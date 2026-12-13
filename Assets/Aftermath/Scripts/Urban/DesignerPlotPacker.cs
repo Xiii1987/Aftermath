@@ -44,12 +44,17 @@ namespace Aftermath.Prototype
         }
         public static bool IsSpawnable(BuildingTemplate t)=>Prepare(t)!=null;
         static bool Front(UrbanChunk c,Vector2Int p,Vector2Int away)=>c.Free(p)&&UrbanChunkGenerator.RoadAccess(c,p,away,out _);
-        static int FreeDepth(UrbanChunk c,Vector2Int p,Vector2Int away){int n=0;while(c.Free(p+away*n)&&UrbanChunkGenerator.SafePlotCell(c,p+away*n,n))n++;return n;}
+        static int FreeDepth(UrbanChunk c,Vector2Int p,Vector2Int away,int blockId){int n=0;while(c.Free(p+away*n)&&UrbanChunkGenerator.SafePlotCell(c,p+away*n,n)&&(blockId<0||c.blockIds[UrbanChunk.I(p+away*n)]==blockId))n++;return n;}
         static bool SolidClear(UrbanChunk c,Design d,Vector2Int f,Vector2Int away,Vector2Int right){
             foreach(var q in d.pieces){if(q.piece.layer==BuildingLayer.Ground&&!q.piece.blocksMovement)continue;var cell=f+right*q.x+away*q.y;if(c.roadOverlap[UrbanChunk.I(cell)])return false;}return true;
         }
         struct Choice{public Design d;public int w,h;public Choice(Design d,int w,int h){this.d=d;this.w=w;this.h=h;}}
-        static int Weight(Choice c,bool terraceRow)=>c.d.weight*(terraceRow&&c.d.asset.category==BuildingCategory.Terraced?5:1);
+        static int Weight(Choice c,bool terraceRow,UrbanZone zone){
+            int multiplier=terraceRow&&c.d.asset.category==BuildingCategory.Terraced?5:1;
+            if(zone==UrbanZone.LowDensity&&c.d.asset.category!=BuildingCategory.Terraced&&c.d.asset.category!=BuildingCategory.Shop)multiplier=8;
+            if(zone==UrbanZone.Industrial)multiplier=Mathf.Clamp(c.d.w*c.d.h/200,1,5);
+            return c.d.weight*multiplier;
+        }
         public static void Pack(UrbanChunk c,BuildingTemplate[] library,System.Random rng,int maxDepth,int fill,int rearAlley=0,int terraceRowChance=80)
         {
             var designs=new List<Design>();foreach(var t in library){var d=Prepare(t);if(d!=null)designs.Add(d);else if(t!=null&&t.placementWeight>0)Debug.LogWarning("Aftermath: skipping invalid building template "+t.name+" (check door, floor and road access).");}
@@ -57,20 +62,42 @@ namespace Aftermath.Prototype
             int minDepth=100,maxWidth=0;foreach(var d in designs){minDepth=Mathf.Min(minDepth,d.h);maxWidth=Mathf.Max(maxWidth,d.w+d.side);}
             int start=rng.Next(4);for(int k=0;k<4;k++){var away=dirs[(start+k)%4];var right=new Vector2Int(away.y,-away.x);
                 for(int line=0;line<UrbanChunk.Size;line++){int u=0;while(u<UrbanChunk.Size){int v=right.x+right.y>0?u:UrbanChunk.Size-1-u;var f=away.x==0?new Vector2Int(v,line):new Vector2Int(line,v);
-                    if(!Front(c,f,away)){u++;continue;}int length=0;while(u+length<UrbanChunk.Size&&Front(c,f+right*length,away))length++;
-                    if(rng.Next(100)>=fill){u+=length;continue;}bool terraceRow=rng.Next(100)<terraceRowChance;
+                    if(!Front(c,f,away)){u++;continue;}var block=UrbanZoning.At(c,f);int blockId=block==null?-1:block.id;
+                    var zone=block==null?UrbanZone.None:block.zone;
+                    int length=0;while(u+length<UrbanChunk.Size&&Front(c,f+right*length,away)&&(blockId<0||c.blockIds[UrbanChunk.I(f+right*length)]==blockId))length++;
+                    if(zone==UrbanZone.Green){u+=length;continue;}
+                    if(rng.Next(100)>=fill){u+=length;continue;}bool terraceRow=rng.Next(100)<terraceRowChance&&zone!=UrbanZone.LowDensity;
+                    bool corner=block!=null&&block.cornerShop&&!block.cornerUsed&&(zone==UrbanZone.Residential||zone==UrbanZone.LowDensity);
+                    // Restrict candidates once per frontage, rather than inside every
+                    // geometry/clearance check. Legacy unzoned packing is unchanged.
+                    var eligible=designs;int rowMinDepth=minDepth,rowMaxWidth=maxWidth;
+                    if(zone!=UrbanZone.None){
+                        eligible=new List<Design>();rowMinDepth=100;rowMaxWidth=0;
+                        foreach(var d in designs)if(UrbanZoning.Allows(zone,d.asset.category,corner)){
+                            eligible.Add(d);rowMinDepth=Mathf.Min(rowMinDepth,d.h);rowMaxWidth=Mathf.Max(rowMaxWidth,d.w+d.side);
+                        }
+                        if(eligible.Count==0){u+=length;continue;}
+                    }
                     // Dynamic programming: maximize packed frontage, then weighted selection among equally good solutions.
                     var options=new List<Choice>[length];var best=new int[length+1];
-                    var depths=new int[length];for(int j=0;j<length;j++){var p=f+right*j;int available=FreeDepth(c,p,away);var far=p+away*available;
-                        if(UrbanChunkGenerator.RoadAccess(c,far-away,-away,out _)&&available>=2*minDepth)available=Mathf.Max(minDepth,(available-rearAlley+1)/2);
+                    var depths=new int[length];for(int j=0;j<length;j++){var p=f+right*j;int available=FreeDepth(c,p,away,blockId);var far=p+away*available;
+                        if(zone!=UrbanZone.Industrial&&UrbanChunkGenerator.RoadAccess(c,far-away,-away,out _)&&available>=2*rowMinDepth)available=Mathf.Max(rowMinDepth,(available-rearAlley+1)/2);
                         depths[j]=available;}
-                    for(int j=length-1;j>=0;j--){options[j]=new List<Choice>();int depth=UrbanChunk.Size;for(int w=1;w<=Mathf.Min(maxWidth,length-j);w++){
+                    for(int j=length-1;j>=0;j--){options[j]=new List<Choice>();int depth=UrbanChunk.Size;for(int w=1;w<=Mathf.Min(rowMaxWidth,length-j);w++){
                             depth=Mathf.Min(depth,depths[j+w-1]);if(depth==0)break;
-                            foreach(var d in designs){if(w<d.w||w>d.w+d.side||depth<d.h||!SolidClear(c,d,f+right*j,away,right))continue;int h=Mathf.Min(depth,Mathf.Min(d.h+d.rear,Mathf.Max(maxDepth,d.h)));options[j].Add(new Choice(d,w,h));}}
+                            foreach(var d in eligible){
+                                if(corner&&d.asset.category==BuildingCategory.Shop&&j!=0&&j+w!=length)continue;
+                                if(w<d.w||w>d.w+d.side||depth<d.h||!SolidClear(c,d,f+right*j,away,right))continue;int h=Mathf.Min(depth,Mathf.Min(d.h+d.rear,Mathf.Max(maxDepth,d.h)));options[j].Add(new Choice(d,w,h));}}
                         best[j]=best[j+1];foreach(var o in options[j])best[j]=Mathf.Max(best[j],o.w+best[j+o.w]);}
-                    int pos=0;while(pos<length){var valid=new List<Choice>();long total=0;foreach(var o in options[pos])if(o.w+best[pos+o.w]==best[pos]){valid.Add(o);total+=Weight(o,terraceRow);}
-                        if(valid.Count==0){pos++;continue;}double roll=rng.NextDouble()*total;var chosen=valid[valid.Count-1];foreach(var o in valid){roll-=Weight(o,terraceRow);if(roll<0){chosen=o;break;}}
-                        Stamp(c,f+right*pos,away,right,chosen);pos+=chosen.w;}
+                    int pos=0;while(pos<length){var valid=new List<Choice>();long total=0;foreach(var o in options[pos])if(o.w+best[pos+o.w]==best[pos]&&!(corner&&block.cornerUsed&&o.d.asset.category==BuildingCategory.Shop)){valid.Add(o);total+=Weight(o,terraceRow,zone);}
+                        // Once a designated corner shop is possible on an optimal
+                        // frontage, prefer it; never scatter more than one per block.
+                        if(corner&&!block.cornerUsed){
+                            var shops=valid.FindAll(o=>o.d.asset.category==BuildingCategory.Shop);
+                            if(shops.Count>0){valid=shops;total=0;foreach(var o in valid)total+=Weight(o,terraceRow,zone);}
+                        }
+                        if(valid.Count==0){pos++;continue;}double roll=rng.NextDouble()*total;var chosen=valid[valid.Count-1];foreach(var o in valid){roll-=Weight(o,terraceRow,zone);if(roll<0){chosen=o;break;}}
+                        Stamp(c,f+right*pos,away,right,chosen);if(corner&&chosen.d.asset.category==BuildingCategory.Shop)block.cornerUsed=true;pos+=chosen.w;}
                     u+=length;
                 }}
             }

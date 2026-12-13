@@ -37,7 +37,7 @@ namespace Aftermath.Buildings.Editor
         {
             EnsureFolder(Pieces);
             Add("Grass",BuildingLayer.Ground,"69824A"); Add("Paving",BuildingLayer.Ground,"A39F91");
-            Add("Soil",BuildingLayer.Ground,"846347"); Add("Wood floor",BuildingLayer.Floor,"BB956C");
+            Add("Soil",BuildingLayer.Ground,"846347"); Add("Concrete",BuildingLayer.Ground,"85888A"); Add("Wood floor",BuildingLayer.Floor,"BB956C");
             Add("Carpet",BuildingLayer.Floor,"98786F"); Add("Kitchen tiles",BuildingLayer.Floor,"B6BEC0");
             Add("Concrete floor",BuildingLayer.Floor,"8A8B87");
             Add("Brick wall",BuildingLayer.Structure,"59443B",true,false,new Vector2(1,.32f)); Add("Interior wall",BuildingLayer.Structure,"8B7462",true,false,new Vector2(1,.25f));

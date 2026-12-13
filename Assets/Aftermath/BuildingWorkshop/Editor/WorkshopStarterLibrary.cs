@@ -11,8 +11,9 @@ namespace Aftermath.BuildingWorkshop.Editor
 {
     internal static class WorkshopStarterLibrary
     {
+        internal const string PlanningFolder=WorkshopAssets.Root+"/StarterDesigns/Town Planning";
         static string NamedFile(BuildingTemplate t)=>BuildingAssetFactory.SafeName(t.name.Replace('_',' '));
-        static bool Eligible(BuildingTemplate t)=>t!=null&&t.formatVersion==154&&t.displayName.StartsWith("Starter ",StringComparison.Ordinal)&&t.frontage==Frontage.South&&t.width<=40&&t.height<=40;
+        static bool Eligible(BuildingTemplate t)=>t!=null&&t.formatVersion==StarterBuildings.Version&&t.displayName.StartsWith("Starter ",StringComparison.Ordinal)&&t.frontage==Frontage.South&&t.width<=40&&t.height<=40;
         internal static BuildingTemplate FindTemplateForName(string name)
         {
             foreach(var guid in AssetDatabase.FindAssets("t:BuildingTemplate")){
@@ -54,6 +55,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         {
             var d=ScriptableObject.CreateInstance<WorkshopDesign>();
             d.buildingName=t.displayName+" 3D";d.width=t.width;d.depth=t.height;WorkshopAssets.Defaults(d);
+            if(t.category==BuildingCategory.Industrial){d.wallHeight=t.width>=24?4.5f:3.5f;d.doorHeight=2.4f;d.doorWidth=.9f;}
             SetMaterials(d,t);
             var floor=new bool[t.width,t.height];
             var doors=new Dictionary<Vector2Int,BuildingPlacement>();
@@ -70,7 +72,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 bool entrance=primary&&hasDoor&&((placement.rotation&1)==1?vertical&&outside==WallFace.B:!vertical&&outside==WallFace.B);
                 bool secondary=hasDoor&&!primary&&((placement.rotation&1)==1?vertical:!vertical);
                 bool party=vertical&&(x==0||x==t.width)&&!entrance&&!secondary;
-                bool allowWindow=!party&&(!vertical||t.category!=BuildingCategory.Terraced);
+                bool allowWindow=!party&&(!vertical||t.category!=BuildingCategory.Terraced)&&(t.category!=BuildingCategory.Industrial||(x+y)%2==0);
                 var kind=entrance||secondary?WallKind.Door:allowWindow&&(x+y)%3==1?WallKind.Window:WallKind.Solid;
                 d.walls.Add(new WorkshopWall{x=x,y=y,vertical=vertical,exterior=true,partyWall=party,kind=kind,faceA=outside==WallFace.A?d.brick:d.plaster,faceB=outside==WallFace.B?d.brick:d.plaster,cap=d.cap});
                 if(entrance){d.hasEntrance=true;d.entranceX=x;d.entranceY=y;d.entranceVertical=vertical;d.entranceOutside=outside;}
@@ -92,7 +94,7 @@ namespace Aftermath.BuildingWorkshop.Editor
 
         internal static void Create()
         {
-            int count=0,rebaked=0;string folder=WorkshopAssets.Root+"/StarterDesigns";WorkshopAssets.Folder(folder);
+            int count=0,rebaked=0;string folder=PlanningFolder;WorkshopAssets.Folder(folder);
             var guids=AssetDatabase.FindAssets("t:BuildingTemplate");Array.Sort(guids,StringComparer.Ordinal);
             foreach(string guid in guids){
                 var t=AssetDatabase.LoadAssetAtPath<BuildingTemplate>(AssetDatabase.GUIDToAssetPath(guid));
@@ -124,7 +126,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                         // Window-to-solid and party-wall visual changes do not alter the
                         // legacy blocked cells. Retain the original layout when unchanged.
                         if(preserve)WorkshopWorldLibrary.RebaseImportedGeometry(d);
-                        var prefab=WorkshopAssets.Bake(d,false,WorkshopAssets.Root+"/StarterPrefabs");
+                        var prefab=WorkshopAssets.Bake(d,false,WorkshopAssets.Root+"/StarterPrefabs/Town Planning");
                         d.lastBakedPrefab=prefab;EditorUtility.SetDirty(d);rebaked++;
                     }
                     if(d.worldTemplate==null){

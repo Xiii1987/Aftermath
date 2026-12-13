@@ -34,6 +34,8 @@ namespace Aftermath.Prototype
         public readonly bool[] roadOverlap=new bool[Count];
         public readonly List<UrbanRoad> roads=new List<UrbanRoad>();
         public readonly List<UrbanPlot> plots=new List<UrbanPlot>();
+        public int[] blockIds;
+        public readonly List<UrbanBlock> blocks=new List<UrbanBlock>();
         public UrbanChunk(int seed,Vector2Int coordinate){this.seed=seed;this.coordinate=coordinate;for(int i=0;i<Count;i++)plotIds[i]=buildingIds[i]=-1;}
         public static bool In(Vector2Int p)=>p.x>=0&&p.y>=0&&p.x<Size&&p.y<Size;
         public static int I(Vector2Int p)=>p.y*Size+p.x;
@@ -62,7 +64,7 @@ namespace Aftermath.Prototype
             int shift=Mathf.Min(Mathf.FloorToInt(spacing*.20f),Mathf.Clamp(jitter,0,8)+Mathf.RoundToInt(spacing*Mathf.Clamp(variation,0,40)/200f));
             return middle+Range(Hash(seed,boundaryX,boundaryY,(horizontal?100:200)+lane),shift);
         }
-        public static UrbanChunk Generate(int seed,Vector2Int coordinate,UrbanWorldProfile profile=null)
+        public static UrbanChunk Generate(int seed,Vector2Int coordinate,UrbanWorldProfile profile=null,bool zonesOnly=false)
         {
             var c=new UrbanChunk(seed,coordinate);var random=new System.Random((int)(Hash(seed,coordinate.x,coordinate.y,555)&0x7fffffff));
             using(UrbanGenerationProfile.Measure("Road routes and portals")){int jitter=profile==null?4:profile.edgeJitter,variation=profile==null?15:profile.roadSpacingVariation,bend=profile==null?4:Mathf.Clamp(profile.roadBend,0,12);
@@ -93,6 +95,9 @@ namespace Aftermath.Prototype
             // The original asphalt widths are authoritative for both packing and visuals.
             using(UrbanGenerationProfile.Measure("Build spline routes"))c.roadGeometry=new UrbanRoadGeometry(c,profile);using(UrbanGenerationProfile.Measure("Rasterize road grid"))c.roadGeometry.Rasterize(c);
             using(UrbanGenerationProfile.Measure("Plot clearance mask"))for(int y=0;y<N;y++)for(int x=0;x<N;x++){var q=new Vector2Int(x,y);c.roadOverlap[UrbanChunk.I(q)]=c.roadGeometry.TouchesPavement(q);}
+            if(profile!=null&&profile.enableZoning&&(zonesOnly||profile.templates!=null&&profile.templates.Length>0))
+                using(UrbanGenerationProfile.Measure("Detect and allocate town zones"))UrbanZoning.Plan(c,profile);
+            if(zonesOnly)return c;
             if(profile!=null&&profile.templates!=null&&profile.templates.Length>0){
                 using(UrbanGenerationProfile.Measure("Designer plot packing"))DesignerPlotPacker.Pack(c,profile.templates,random,Mathf.Clamp(profile.maximumPlotDepth,8,40),Mathf.Clamp(profile.plotFillPercent,0,100),Mathf.Clamp(profile.rearAlleyWidth,0,2),Mathf.Clamp(profile.terraceRowChance,0,100));FinalizeRoads(c);using(UrbanGenerationProfile.Measure("Rear alleys"))DesignerPlotPacker.PaintRearAlleys(c,Mathf.Clamp(profile.rearAlleyWidth,0,2));return c;
             }

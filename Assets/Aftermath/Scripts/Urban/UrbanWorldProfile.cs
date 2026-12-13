@@ -24,6 +24,13 @@ namespace Aftermath.Prototype
         [Range(.5f,2.5f)] public float roadPavementWidth=1.5f;
         [Tooltip("Actual asphalt width, excluding kerbs and pavement.")][Range(2,6)] public float minorRoadWidth=5;
         [Tooltip("Actual asphalt width, excluding kerbs and pavement.")][Range(3,8)] public float mainRoadWidth=7;
+        [Header("Town planning / zoning")]
+        [Tooltip("Assign connected road-bounded land blocks before packing Workshop properties.")]
+        public bool enableZoning=true;
+        [Range(0,100)] public int residentialZoneWeight=55,commercialZoneWeight=15,industrialZoneWeight=20,greenZoneWeight=10;
+        [Range(0,100)] public int industrialClustering=85;
+        [Range(0,100),Tooltip("Chance per suitable residential block, not per building. At most one corner shop in a block.")] public int residentialCornerShopChance=15;
+        [Range(0,100),Tooltip("Share of suitable residential blocks that prefer non-terraced houses.")] public int lowDensityResidentialChance=25;
         [Header("Road frontage plots")]
         [Range(8,40)] public int maximumPlotDepth=40;
         [Range(0,100)] public int plotFillPercent=100;

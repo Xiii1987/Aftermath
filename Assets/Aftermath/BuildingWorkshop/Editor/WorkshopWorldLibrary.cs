@@ -224,6 +224,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 try{
                     string starterFolder=WorkshopAssets.Root+"/StarterDesigns/";
                     if(path.StartsWith(starterFolder,StringComparison.Ordinal)){
+                        if(!path.StartsWith(WorkshopStarterLibrary.PlanningFolder+"/",StringComparison.Ordinal))continue;
                         string stem=Path.GetFileNameWithoutExtension(path);string legacyPath=Guid.TryParseExact(stem,"N",out _)?AssetDatabase.GUIDToAssetPath(stem):null;
                         var legacy=string.IsNullOrEmpty(legacyPath)?null:AssetDatabase.LoadAssetAtPath<BuildingTemplate>(legacyPath);
                         if(legacy==null)legacy=WorkshopStarterLibrary.FindTemplateForName(Path.GetFileNameWithoutExtension(path));
@@ -237,7 +238,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             // starter templates, and no old sprite prefab enters the normal library.
             paths.Clear();foreach(string guid in AssetDatabase.FindAssets("t:BuildingTemplate"))paths.Add(AssetDatabase.GUIDToAssetPath(guid));
             paths.Sort(StringComparer.Ordinal);var list=new List<BuildingTemplate>();
-            foreach(var path in paths){var t=AssetDatabase.LoadAssetAtPath<BuildingTemplate>(path);if(UrbanBuildingVisuals.ValidPrefab(t)&&DesignerPlotPacker.IsSpawnable(t))list.Add(t);}
+            foreach(var path in paths){var t=AssetDatabase.LoadAssetAtPath<BuildingTemplate>(path);if(!StarterBuildings.Retired(t)&&UrbanBuildingVisuals.ValidPrefab(t)&&DesignerPlotPacker.IsSpawnable(t))list.Add(t);}
             AssetDatabase.SaveAssets();return list.ToArray();
         }
     }

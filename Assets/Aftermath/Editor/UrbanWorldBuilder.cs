@@ -42,6 +42,7 @@ namespace Aftermath.Prototype.Editor
                 EditorGUILayout.Space();
                 EditorGUILayout.BeginHorizontal();if(GUILayout.Button("Generate / refresh demo"))Build(false);if(GUILayout.Button("Generate and Play"))Build(true);EditorGUILayout.EndHorizontal();
                 if(GUILayout.Button("Open existing demo"))OpenDemo();
+                if(GUILayout.Button("Preview zones only"))UrbanZonePreview.Open(profile,preset.seed);
                 EditorGUILayout.Space();EditorGUILayout.LabelField("Building library",EditorStyles.boldLabel);
                 int valid=0;if(profile.templates!=null)foreach(var t in profile.templates)if(t!=null&&t.placementWeight>0&&UrbanBuildingVisuals.ValidPrefab(t))valid++;
                 EditorGUILayout.LabelField("Published 3D templates: "+valid);
@@ -67,6 +68,7 @@ namespace Aftermath.Prototype.Editor
                         EditorGUILayout.EndHorizontal();
                     }
                     if(GUILayout.Button("Run building pipeline checks"))WorkshopPipelineTests.Run(profile,preset);
+                    if(GUILayout.Button("Run zoning checks"))UrbanZonePreview.RunChecks(profile,preset.seed);
                     if(GUILayout.Button("Run Workshop geometry checks"))WorkshopTests.Run();
                     if(GUILayout.Button("Run generator tests"))UrbanGeneratorTests.Run(profile);
                     if(GUILayout.Button("Run surface / marking tests"))UrbanSurfaceTests.Run();
@@ -99,6 +101,7 @@ namespace Aftermath.Prototype.Editor
         void ValidateLibrary(){
             int count=0;if(profile.templates!=null)foreach(var t in profile.templates){
                 if(t==null||t.placementWeight<=0)continue;
+                if(Aftermath.Buildings.Editor.StarterBuildings.Retired(t))throw new InvalidOperationException("Retired starter template: "+t.name+". Create / link 3D starter library and refresh the template list.");
                 if(!UrbanBuildingVisuals.ValidPrefab(t)||!DesignerPlotPacker.IsSpawnable(t))throw new InvalidOperationException("Invalid 3D template: "+t.name+". Refresh the Workshop library or remove this template.");
                 count++;
             }
@@ -115,7 +118,7 @@ namespace Aftermath.Prototype.Editor
                 cameraRig.ConfigurePreview(new Vector2(Town.Width*.5f,Town.Height*.5f),Town.Height*.55f,newCameraRig);EditorUtility.SetDirty(cameraRig);EditorUtility.SetDirty(camera);
 
                 using(UrbanGenerationProfile.Measure("Save scene")){EditorSceneManager.MarkSceneDirty(scene);if(!EditorSceneManager.SaveScene(scene,ScenePath))throw new IOException("Unable to save urban demo scene");}using(UrbanGenerationProfile.Measure("Save asset database"))AssetDatabase.SaveAssets();using(UrbanGenerationProfile.Measure("Remove old preview resources / dependency scan"))UrbanSurfaceEditor.RemoveOldPreview(previousPreview,previewAsset);status=$"Seed {town.seed}: {town.buildings.Count} buildings ({newView.ModelCount} 3D), {town.Geometry.roads.Count} road routes, {newView.Markings.junctions} junctions, {newView.Markings.approaches} give-way approaches; {newView.Markings.decals} road decals; {newView.Decorations.plants} plants, {newView.Decorations.dirtPatches} dirt patches, {newView.Decorations.transitionCells} blended cells.";
-                var sv=SceneView.lastActiveSceneView;if(sv!=null){sv.in2DMode=false;sv.orthographic=true;sv.rotation=camera.transform.rotation;sv.pivot=WorldPlane.ToWorld(cameraRig.previewTarget);sv.size=Town.Height*.75f;sv.Repaint();}Selection.activeGameObject=game.gameObject;Debug.Log("Aftermath urban preview: "+status);timing?.Complete(status+" | Generated resources: "+previewResources.Count);completed=true;
+                var sv=SceneView.lastActiveSceneView;if(sv!=null){sv.in2DMode=false;sv.orthographic=true;sv.rotation=camera.transform.rotation;sv.pivot=WorldPlane.ToWorld(cameraRig.previewTarget);sv.size=Town.Height*.75f;sv.Repaint();}Selection.activeGameObject=game.gameObject;Debug.Log("Aftermath urban preview: "+status);if(town.Geometry.blockIds!=null)status+="\n"+UrbanZoning.Summary(town.Geometry);timing?.Complete(status+" | Generated resources: "+previewResources.Count);completed=true;
             }catch(Exception ex){status="Generation failed: "+ex.Message;timing?.Complete(status);Debug.LogException(ex);EditorUtility.ClearProgressBar();EditorUtility.DisplayDialog("World Builder",status,"OK");}
             finally{if(timing!=null){EditorUtility.ClearProgressBar();timing.Dispose();}}
             if(completed&&play)EditorApplication.isPlaying=true;
