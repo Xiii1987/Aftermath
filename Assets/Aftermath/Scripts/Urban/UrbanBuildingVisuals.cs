@@ -15,7 +15,7 @@ namespace Aftermath.Prototype
         readonly Dictionary<BuildingTemplate,Mesh> propMeshes=new Dictionary<BuildingTemplate,Mesh>();
         readonly List<Object> owned;
         readonly GameObject root;
-        Material defaultRoof,defaultProp;
+        Material defaultRoof,defaultProp,commercialProp;
         bool roofVisible;
         public int Count {get;private set;}
         public bool HasModel(int plotId)=>plotId>=0&&plotId<spawned.Length&&spawned[plotId];
@@ -138,16 +138,19 @@ namespace Aftermath.Prototype
                 propMeshes.Add(t,mesh);
             }
             if(mesh==null)return;
-            if(defaultProp==null){
+            bool commercial=t.category==BuildingCategory.Shop||t.category==BuildingCategory.Industrial||t.category==BuildingCategory.Other;
+            var propMaterial=commercial?commercialProp:defaultProp;
+            if(propMaterial==null){
                 var shader=Shader.Find("Universal Render Pipeline/Unlit")??Shader.Find("Unlit/Color")??Shader.Find("Sprites/Default");
                 if(shader==null)return;
-                defaultProp=new Material(shader){name="Shared logical furniture placeholder"};
-                var tint=new Color(.45f,.39f,.32f);
-                if(defaultProp.HasProperty("_BaseColor"))defaultProp.SetColor("_BaseColor",tint);
-                if(defaultProp.HasProperty("_Color"))defaultProp.SetColor("_Color",tint);owned.Add(defaultProp);
+                propMaterial=new Material(shader){name=commercial?"Shared commercial furniture placeholder":"Shared logical furniture placeholder"};
+                var tint=commercial?new Color(.43f,.44f,.45f):new Color(.45f,.39f,.32f);
+                if(propMaterial.HasProperty("_BaseColor"))propMaterial.SetColor("_BaseColor",tint);
+                if(propMaterial.HasProperty("_Color"))propMaterial.SetColor("_Color",tint);owned.Add(propMaterial);
+                if(commercial)commercialProp=propMaterial;else defaultProp=propMaterial;
             }
             var go=new GameObject("Logical props (shared visual)");go.transform.SetParent(parent,false);
-            go.AddComponent<MeshFilter>().sharedMesh=mesh;go.AddComponent<MeshRenderer>().sharedMaterial=defaultProp;
+            go.AddComponent<MeshFilter>().sharedMesh=mesh;go.AddComponent<MeshRenderer>().sharedMaterial=propMaterial;
         }
         public void SetRoofs(bool show){if(roofVisible==show)return;roofVisible=show;foreach(var r in roofs)if(r!=null)r.SetActive(show);}
         public void SetVisible(bool show){if(root.activeSelf!=show)root.SetActive(show);}

@@ -9,6 +9,39 @@ namespace Aftermath.BuildingWorkshop.Editor
         static void Check(bool ok,string name){if(!ok)throw new InvalidOperationException("Workshop: "+name);}
         static void Near(float a,float b,string name)=>Check(Mathf.Abs(a-b)<.002f,name);
         static void MeshCheck(Mesh mesh){var v=mesh.vertices;var n=mesh.normals;var uv=mesh.uv;Check(v.Length>0&&n.Length==v.Length&&uv.Length==v.Length,"Missing vertex data");for(int sub=0;sub<mesh.subMeshCount;sub++){var t=mesh.GetTriangles(sub);for(int i=0;i<t.Length;i+=3){var cross=Vector3.Cross(v[t[i+1]]-v[t[i]],v[t[i+2]]-v[t[i]]);Check(cross.sqrMagnitude>1e-12f,"Degenerate triangle");Check(Vector3.Dot(cross,n[t[i]])>0,"Incorrect triangle normal");}}}
+        static void BoundaryRegression(Material material){
+            var d=ScriptableObject.CreateInstance<WorkshopDesign>();
+            try{
+                d.width=4;d.depth=6;d.brick=d.plaster=d.cap=d.floor=d.frame=d.door=d.glass=material;
+                for(int x=0;x<d.width;x++){
+                    d.walls.Add(new WorkshopWall{x=x,y=0,kind=x==1?WallKind.Door:x==2?WallKind.Window:WallKind.Solid});
+                    d.walls.Add(new WorkshopWall{x=x,y=d.depth});
+                }
+                for(int y=0;y<d.depth;y++){
+                    d.walls.Add(new WorkshopWall{x=0,y=y,vertical=true,partyWall=true});
+                    d.walls.Add(new WorkshopWall{x=d.width,y=y,vertical=true,partyWall=true});
+                }
+                for(int y=0;y<d.depth;y++)for(int x=0;x<d.width;x++)d.floors.Add(new WorkshopFloor{x=x,y=y});
+                Check(WorkshopAssets.Validate(d)==null,"Party wall design rejected");
+                using(var geo=WorkshopGeometry.Build(d,material)){
+                    MeshCheck(geo.shell.mesh);
+                    var bounds=geo.shell.mesh.bounds;float gap=WorkshopGeometry.BoundaryClearance;
+                    Check(bounds.min.x>=gap-.0001f&&bounds.min.y>=gap-.0001f&&bounds.max.x<=d.width-gap+.0001f&&bounds.max.y<=d.depth-gap+.0001f,"Boundary shell protrudes from plot");
+                    Check(d.width+bounds.min.x-bounds.max.x>=2*gap-.0002f,"Adjacent shells overlap");
+                    Check(geo.inserts.Count==2,"Door/window lost after boundary fit");
+                    foreach(var insert in geo.inserts){
+                        MeshCheck(insert.mesh);
+                        foreach(var v in insert.mesh.vertices){
+                            var p=insert.matrix.MultiplyPoint3x4(v);
+                            Check(p.x>=gap-.0001f&&p.y>=gap-.0001f&&p.x<=d.width-gap+.0001f&&p.y<=d.depth-gap+.0001f,"Default insert protrudes from plot");
+                        }
+                    }
+                    Check(!geo.Raycast(new Ray(new Vector3(1.5f,-1,-1),Vector3.up),out var hit)||hit.wall.y>0,"Front door opening blocked after fitting");
+                }
+                d.walls[d.walls.Count-1].kind=WallKind.Window;
+                Check(WorkshopAssets.Validate(d)!=null,"Window accepted on a party wall");
+            }finally{Object.DestroyImmediate(d);}
+        }
         public static void Run(){var d=ScriptableObject.CreateInstance<WorkshopDesign>();Material a=null,b=null;try{
             var shader=Shader.Find("Universal Render Pipeline/Unlit")??Shader.Find("Unlit/Color");Check(shader!=null,"Default shader unavailable");a=new Material(shader);b=new Material(shader);d.brick=a;d.plaster=b;d.cap=b;d.floor=a;d.frame=b;d.door=a;d.glass=a;
             var w=new WorkshopWall{x=1,y=1,faceA=a,faceB=b};d.walls.Add(w);Check(WorkshopAssets.Validate(d)==null,"Valid design rejected");
@@ -19,7 +52,8 @@ namespace Aftermath.BuildingWorkshop.Editor
             using(var geo=WorkshopGeometry.Build(d,b)){MeshCheck(geo.shell.mesh);Check(geo.Raycast(new Ray(new Vector3(2,1,-4),Vector3.forward),out _),"T-junction has no cap");Check(geo.Raycast(new Ray(new Vector3(1.5f,1.5f,-4),Vector3.forward),out var hit)&&hit.floor!=null,"Floor picking");}
             var anchor=WorkshopGeometry.AnchorPosition(d,w,WallFace.A,.5f,1.2f);Near(anchor.x,1.5f,"Anchor along wall");Near(anchor.z,-1.2f,"Anchor height axis");Check(anchor.y>1.1f,"Anchor outside wall face");
             d.walls.Add(new WorkshopWall{x=1,y=1});Check(WorkshopAssets.Validate(d)!=null,"Duplicate edge not rejected");
-            const string msg="Geometry checks passed: thin walls, normals/UVs, material buckets, face picking, open doors/windows, separate inserts, T-junction, floors, anchor orientation and duplicate-edge validation. Inspect the example and bake in Unity for visual/asset verification.";Debug.Log(msg);EditorUtility.DisplayDialog("Building Workshop checks",msg,"OK");
+            BoundaryRegression(a);
+            const string msg="Geometry checks passed: adjacent plot clearance, party-wall rules, fitted door/window inserts, thin walls, normals/UVs, material buckets, face picking, open doors/windows, separate inserts, T-junction, floors, anchor orientation and duplicate-edge validation. Inspect the example and bake in Unity for visual/asset verification.";Debug.Log(msg);EditorUtility.DisplayDialog("Building Workshop checks",msg,"OK");
         }catch(Exception ex){Debug.LogException(ex);EditorUtility.DisplayDialog("Building Workshop checks",ex.Message,"OK");}finally{Object.DestroyImmediate(d);if(a!=null)Object.DestroyImmediate(a);if(b!=null)Object.DestroyImmediate(b);}}
     }
 }

@@ -22,7 +22,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             public void Dispose(){shell?.Dispose();foreach(var p in inserts)p.Dispose();}
             internal bool Raycast(Ray ray,out Pick pick){float best=float.PositiveInfinity;pick=default;bool hit=false;foreach(var t in picks){if(t.Hit(ray,out float d)&&d<best){best=d;pick=t.pick;hit=true;}}return hit;}
         }
-        internal struct Custom {internal GameObject prefab; internal Vector3 position; internal Quaternion rotation; internal string name;}
+        internal struct Custom {internal GameObject prefab; internal Vector3 position; internal Quaternion rotation; internal string name; internal float depthScale;}
         internal struct Triangle
         {
             internal Vector3 a,b,c; internal Pick pick;
@@ -49,7 +49,42 @@ namespace Aftermath.BuildingWorkshop.Editor
         internal static Vector3 Normal(WorkshopWall w)=>w.vertical?Vector3.left:Vector3.up;
         internal static Vector3 Point(WorkshopWall w,float t,float side,float height)=>new Vector3(w.x,w.y,0)+Direction(w)*t+Normal(w)*side+Vector3.back*height;
         internal static Quaternion Orientation(WorkshopWall w,WallFace face)=>Quaternion.LookRotation(Normal(w)*(face==WallFace.A?1:-1),Vector3.back);
-        internal static Vector3 AnchorPosition(WorkshopDesign d,WorkshopWall w,WallFace face,float along,float height)=>Point(w,Mathf.Clamp01(along),(face==WallFace.A?1:-1)*(d.Thickness(w)*.5f+.003f),Mathf.Clamp(height,0,d.wallHeight));
+        // The logical wall remains on its authored grid edge. Only the geometry
+        // is remapped: a shared plot boundary has one half-wall on either side.
+        // Use a continuous monotonic map, not clipping, to preserve jambs,
+        // junctions, UVs, floor seams and non-degenerate triangles.
+        internal const int GeometryVersion=2;
+        internal const float BoundaryClearance=.002f;
+        internal readonly struct BoundaryFit
+        {
+            readonly float width,depth,half;
+            internal BoundaryFit(WorkshopDesign d){
+                width=d.width;depth=d.depth;half=.02f;
+                foreach(var w in d.walls)if(w!=null)half=Mathf.Max(half,d.Thickness(w)*.5f);
+            }
+            float Axis(float p,float extent){
+                float scale=(half-BoundaryClearance)/(2*half);
+                if(p<half)return BoundaryClearance+(p+half)*scale;
+                if(p>extent-half)return extent-BoundaryClearance+(p-extent-half)*scale;
+                return p;
+            }
+            internal Vector3 Map(Vector3 p)=>new Vector3(Axis(p.x,width),Axis(p.y,depth),p.z);
+            internal float InsertDepthScale(Vector3 p,Vector3 normal){
+                bool boundary=Mathf.Abs(normal.x)>.5f?(p.x<half||p.x>width-half):(p.y<half||p.y>depth-half);
+                return boundary?(half-BoundaryClearance)/(2*half):1;
+            }
+        }
+        internal static Vector3 FittedPoint(WorkshopDesign d,WorkshopWall w,float t,float side,float height)=>new BoundaryFit(d).Map(Point(w,t,side,height));
+        internal static Vector3 AnchorPosition(WorkshopDesign d,WorkshopWall w,WallFace face,float along,float height)=>FittedPoint(d,w,Mathf.Clamp01(along),(face==WallFace.A?1:-1)*(d.Thickness(w)*.5f+.003f),Mathf.Clamp(height,0,d.wallHeight));
+        static void FitPart(Part part,BoundaryFit fit){
+            var old=part.matrix;var position=fit.Map(old.GetColumn(3));var rot=old.rotation;
+            var next=Matrix4x4.TRS(position,rot,Vector3.one);var inverse=next.inverse;
+            var vertices=part.mesh.vertices;
+            for(int i=0;i<vertices.Length;i++)vertices[i]=inverse.MultiplyPoint3x4(fit.Map(old.MultiplyPoint3x4(vertices[i])));
+            part.mesh.vertices=vertices;
+            part.mesh.RecalculateBounds();if(vertices.Length>0){part.mesh.RecalculateNormals();part.mesh.RecalculateTangents();}
+            part.matrix=next;
+        }
         static Material Face(WorkshopDesign d,WorkshopWall w,WallFace face){var m=face==WallFace.A?w.faceA:w.faceB;return m!=null?m:d.plaster;}
         static Material Cap(WorkshopDesign d,WorkshopWall w)=>w.cap!=null?w.cap:d.cap;
         static Pick P(WorkshopWall w,WallFace face,bool cap=false)=>new Pick{wall=w,face=face,cap=cap};
@@ -121,7 +156,23 @@ namespace Aftermath.BuildingWorkshop.Editor
                 var thickness=w.kind==WallKind.Door?.018f:.004f;var p0=new Vector3(left-pivotT,0,-thickness);var p1=new Vector3(right-pivotT,hi-lo,thickness);
                 BoxLocal(leaf,p0,p1,material);var part=leaf.Finish(label+(w.kind==WallKind.Door?"_Leaf":"_Glass"));part.matrix=Matrix4x4.TRS(pivot,rot,Vector3.one);result.inserts.Add(part);
             }
-            result.shell=b.Finish("Combined shell");return result;
+            result.shell=b.Finish("Combined shell");
+            var fit=new BoundaryFit(d);
+            // Shell vertices are in root space, so retain an identity transform
+            // for the shell (including its floor and original mesh origin).
+            var shellVertices=result.shell.mesh.vertices;
+            for(int i=0;i<shellVertices.Length;i++)shellVertices[i]=fit.Map(shellVertices[i]);
+            result.shell.mesh.vertices=shellVertices;result.shell.mesh.RecalculateBounds();
+            if(shellVertices.Length>0){result.shell.mesh.RecalculateNormals();result.shell.mesh.RecalculateTangents();}
+            foreach(var part in result.inserts)FitPart(part,fit);
+            for(int i=0;i<result.picks.Count;i++){
+                var tri=result.picks[i];tri.a=fit.Map(tri.a);tri.b=fit.Map(tri.b);tri.c=fit.Map(tri.c);result.picks[i]=tri;
+            }
+            for(int i=0;i<result.customs.Count;i++){
+                var item=result.customs[i];item.depthScale=fit.InsertDepthScale(item.position,item.rotation*Vector3.forward);
+                item.position=fit.Map(item.position);result.customs[i]=item;
+            }
+            return result;
             }catch{result.Dispose();throw;}
         }
         static void BoxLocal(Builder b,Vector3 lo,Vector3 hi,Material mat){Vector3 Pnt(int x,int y,int z)=>new Vector3(x==0?lo.x:hi.x,y==0?lo.y:hi.y,z==0?lo.z:hi.z);Vector2 UV(Vector3 p)=>new Vector2(p.x,p.y);var pick=new Pick();

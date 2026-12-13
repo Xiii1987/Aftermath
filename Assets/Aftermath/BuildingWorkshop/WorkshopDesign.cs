@@ -12,6 +12,7 @@ namespace Aftermath.BuildingWorkshop
         public int x, y;
         public bool vertical; // canonical start -> +X or +Y on XY ground
         public bool exterior = true;
+        [Tooltip("Solid shared boundary wall; no door or window openings.")] public bool partyWall;
         public WallKind kind;
         public Material faceA, faceB, cap;
         public GameObject insertPrefab; // optional: local X width, Y up, +Z towards A

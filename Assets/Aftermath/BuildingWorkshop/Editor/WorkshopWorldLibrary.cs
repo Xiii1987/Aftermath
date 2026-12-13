@@ -40,13 +40,16 @@ namespace Aftermath.BuildingWorkshop.Editor
                 return h;
             }
         }
+        internal static bool ImportedLayoutUnchanged(WorkshopDesign d)=>d.preserveImportedLayout&&d.worldTemplate!=null&&d.importedLayoutHash==Hash(d);
+        internal static void RebaseImportedGeometry(WorkshopDesign d){if(d.preserveImportedLayout)d.importedLayoutHash=Hash(d);}
         static bool PrefabMatches(WorkshopDesign d,GameObject prefab)
         {
             if(prefab==null||!PrefabUtility.IsPartOfPrefabAsset(prefab))return false;
             var meta=prefab.GetComponent<WorkshopBuilding>();var w=d.hasEntrance?d.FindWall(d.entranceX,d.entranceY,d.entranceVertical):null;
             if(meta==null||meta.entrance==null||meta.plotSize!=new Vector2Int(d.width,d.depth)||w==null||w.kind!=WallKind.Door)return false;
             var actual=prefab.transform.InverseTransformPoint(meta.entrance.position);
-            var expected=WorkshopGeometry.Point(w,.5f,(d.entranceOutside==WallFace.A?1:-1)*d.Thickness(w)*.5f,0);
+            float side=(d.entranceOutside==WallFace.A?1:-1)*d.Thickness(w)*.5f;
+            var expected=meta.geometryVersion>=WorkshopGeometry.GeometryVersion?WorkshopGeometry.FittedPoint(d,w,.5f,side,0):WorkshopGeometry.Point(w,.5f,side,0);
             var direction=prefab.transform.InverseTransformDirection(meta.entrance.forward);
             return Vector3.Distance(actual,expected)<.025f&&Vector3.Dot(direction,WorkshopGeometry.Normal(w)*(d.entranceOutside==WallFace.A?1:-1))>.98f;
         }
@@ -221,8 +224,9 @@ namespace Aftermath.BuildingWorkshop.Editor
                 try{
                     string starterFolder=WorkshopAssets.Root+"/StarterDesigns/";
                     if(path.StartsWith(starterFolder,StringComparison.Ordinal)){
-                        string legacyPath=AssetDatabase.GUIDToAssetPath(Path.GetFileNameWithoutExtension(path));
-                        var legacy=AssetDatabase.LoadAssetAtPath<BuildingTemplate>(legacyPath);
+                        string stem=Path.GetFileNameWithoutExtension(path);string legacyPath=Guid.TryParseExact(stem,"N",out _)?AssetDatabase.GUIDToAssetPath(stem):null;
+                        var legacy=string.IsNullOrEmpty(legacyPath)?null:AssetDatabase.LoadAssetAtPath<BuildingTemplate>(legacyPath);
+                        if(legacy==null)legacy=WorkshopStarterLibrary.FindTemplateForName(Path.GetFileNameWithoutExtension(path));
                         if(AdoptStarter(d,legacy))continue;
                         if(legacy!=null){Debug.LogWarning("Aftermath: unable to safely link starter "+d.name+"; use Workshop Bake to publish it explicitly.");continue;}
                     }
