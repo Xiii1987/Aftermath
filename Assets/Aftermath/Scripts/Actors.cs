@@ -17,18 +17,19 @@ namespace Aftermath.Prototype
     }
     public sealed class ZombieActor
     {
-        public Vector2 position;public GameObject view;public readonly List<Vector2> path=new List<Vector2>();public int next,region,id;public float think,attack;public float health=100;public float memory,stalled;public Vector2 lastSeen;public Vector2Int routeGoal;public bool hasRouteGoal;
+        public Vector2 position;public GameObject view;public CharacterSpriteAnimator visual;public readonly List<Vector2> path=new List<Vector2>();public int next,region,id;public float think,attack;public float health=100;public float memory,stalled;public Vector2 lastSeen;public Vector2Int routeGoal;public bool hasRouteGoal;
     }
     // Individual needs are here, never in the world simulation.
     public sealed class LocalActors
     {
         readonly Town town;readonly WorldSimulation sim;readonly Navigation nav;readonly SandboxSettings settings;readonly System.Random rng;
         readonly Func<string,Vector2,Color,float,GameObject> make;readonly Action<GameObject> release;readonly Stack<GameObject> zombiePool=new Stack<GameObject>();
+        readonly Func<Vector2,GameObject> makeZombie;bool zombieMarkers;
         public readonly List<SurvivorActor> survivors=new List<SurvivorActor>(); public readonly List<ZombieActor> zombies=new List<ZombieActor>();
         static readonly float[] AvoidanceAngles={0,35,-35,70,-70,110,-110,180};
         readonly HashSet<string> usedNames=new HashSet<string>();readonly System.Random nameRng;int nextZombieId;
         float reconcile;
-        public LocalActors(Town town,WorldSimulation sim,Navigation nav,Func<string,Vector2,Color,float,GameObject> make,Action<GameObject> release){this.town=town;this.sim=sim;this.nav=nav;settings=sim.settings;this.make=make;this.release=release;rng=new System.Random(town.seed^71357);nameRng=settings.randomizeNamesEachRun?new System.Random():new System.Random(town.seed^96713);sim.ActiveZombieCount=CountRegion;}
+        public LocalActors(Town town,WorldSimulation sim,Navigation nav,Func<string,Vector2,Color,float,GameObject> make,Action<GameObject> release,Func<Vector2,GameObject> makeZombie=null){this.makeZombie=makeZombie;this.town=town;this.sim=sim;this.nav=nav;settings=sim.settings;this.make=make;this.release=release;rng=new System.Random(town.seed^71357);nameRng=settings.randomizeNamesEachRun?new System.Random():new System.Random(town.seed^96713);sim.ActiveZombieCount=CountRegion;}
         public void Start(List<SurvivorState> saved=null){if(saved!=null){foreach(var s in saved){s.activity=s.health<=0?Activity.Dead:Activity.Idle;s.targetBuilding=-1;Add(s);}return;}var b=town.Colony;b.stock[(int)Resource.Food]=18;b.stock[(int)Resource.Water]=20;b.stock[(int)Resource.Medicine]=5;b.stock[(int)Resource.Materials]=12;
             var spawn=new List<Vector2Int>();for(int y=b.y;y<b.y+b.h;y++)for(int x=b.x;x<b.x+b.w;x++){var p=new Vector2Int(x,y);if(town.BuildingAt(p)==b&&town.tiles[Town.Index(x,y)]==Tile.Floor)spawn.Add(p);}if(spawn.Count==0)spawn.Add(b.Interior);
             for(int i=0;i<Mathf.Clamp(settings.survivors,1,12);i++){var p=spawn[i%spawn.Count];Add(new SurvivorState{id=i,name=RandomName(i),position=Town.Center(p),hunger=16+i*3,thirst=22+i*2,fatigue=10+i*2,rate=.85f+(float)rng.NextDouble()*.3f});}}
@@ -203,7 +204,25 @@ namespace Aftermath.Prototype
             var ids=new List<int>();for(int i=0;i<actual.Length;i++)ids.Add(i);ids.Sort((a,b)=>DistanceRegion(a,focus).CompareTo(DistanceRegion(b,focus)));
             foreach(int id in ids){if(!ActiveRegion(id,focus))continue;int target=Mathf.Min(town.regions[id].zombies,6);while(actual[id]<target&&zombies.Count<cap){if(!SpawnZombie(id))break;actual[id]++;}if(zombies.Count>=cap)break;}}
         float DistanceRegion(int id,Vector2 p){int x=id%Town.RegionCols,y=id/Town.RegionCols;return Vector2.Distance(p,new Vector2(Mathf.Min(Town.Width-1,x*Town.RegionSize+10),Mathf.Min(Town.Height-1,y*Town.RegionSize+10)));}
-        bool SpawnZombie(int region){int x=region%Town.RegionCols*Town.RegionSize,y=region/Town.RegionCols*Town.RegionSize;Vector2Int p=Vector2Int.zero;float best=-1;for(int i=0;i<50;i++){var test=new Vector2Int(rng.Next(x,Mathf.Min(x+Town.RegionSize,Town.Width)),rng.Next(y,Mathf.Min(y+Town.RegionSize,Town.Height)));if(!town.Walk(test.x,test.y))continue;float distance=100;foreach(var a in survivors)if(a.state.health>0)distance=Mathf.Min(distance,Vector2.Distance(Town.Center(test),a.state.position));if(distance>best){best=distance;p=test;}if(distance>=9)break;}if(best<0)return false;var z=new ZombieActor{id=nextZombieId++,position=Town.Center(p),region=Town.RegionAt(Town.Center(p)),think=(float)rng.NextDouble()*2};if(zombiePool.Count>0){z.view=zombiePool.Pop();z.view.SetActive(true);z.view.transform.position=WorldPlane.ToWorld(z.position,WorldPlane.MarkerHeight);}else z.view=make("Zombie",z.position,new Color(.83f,.24f,.22f),.55f);zombies.Add(z);return true;}
+        bool SpawnZombie(int region){int x=region%Town.RegionCols*Town.RegionSize,y=region/Town.RegionCols*Town.RegionSize;Vector2Int p=Vector2Int.zero;float best=-1;for(int i=0;i<50;i++){var test=new Vector2Int(rng.Next(x,Mathf.Min(x+Town.RegionSize,Town.Width)),rng.Next(y,Mathf.Min(y+Town.RegionSize,Town.Height)));if(!town.Walk(test.x,test.y))continue;float distance=100;foreach(var a in survivors)if(a.state.health>0)distance=Mathf.Min(distance,Vector2.Distance(Town.Center(test),a.state.position));if(distance>best){best=distance;p=test;}if(distance>=9)break;}if(best<0)return false;var z=new ZombieActor{id=nextZombieId++,position=Town.Center(p),region=Town.RegionAt(Town.Center(p)),think=(float)rng.NextDouble()*2};if(zombiePool.Count>0){z.view=zombiePool.Pop();z.view.SetActive(true);z.view.transform.position=WorldPlane.ToWorld(z.position,WorldPlane.MarkerHeight);}else z.view=makeZombie!=null?makeZombie(z.position):make("Zombie",z.position,new Color(.83f,.24f,.22f),.55f);z.visual=z.view.GetComponent<CharacterSpriteAnimator>();if(z.visual!=null){z.visual.ResetForSpawn(z.id,ZombieSurfaceHeight(z.position));z.visual.SetDebugMode(zombieMarkers);}zombies.Add(z);return true;}
+        public void SetZombieMarkers(bool show)
+        {
+            zombieMarkers=show;
+            foreach(var z in zombies)if(z.visual!=null)z.visual.SetDebugMode(show);
+        }
+        float ZombieSurfaceHeight(Vector2 position)
+        {
+            var cell=Town.Cell(position);
+            if(!Town.In(cell.x,cell.y))return -WorldPlane.TerrainLocalZ;
+            int i=Town.Index(cell.x,cell.y);
+            var tile=town.tiles[i];
+            // Visual height only: interior floors use world zero; road and
+            // pavement meshes have their own existing elevations.
+            if(town.Geometry.floor[i]||tile==Tile.Door)return 0f;
+            if(tile==Tile.Road)return -.04f;
+            if(tile==Tile.Pavement)return -.05f;
+            return -WorldPlane.TerrainLocalZ;
+        }
         void UpdateZombies(float dt){
             foreach(var z in zombies){
                 z.think-=dt;z.attack-=dt;z.memory=Mathf.Max(0,z.memory-dt);
@@ -263,6 +282,7 @@ namespace Aftermath.Prototype
                 }
                 int newRegion=Town.RegionAt(z.position);if(newRegion!=z.region){town.regions[z.region].zombies=Mathf.Max(0,town.regions[z.region].zombies-1);town.regions[newRegion].zombies++;z.region=newRegion;}
                 z.view.transform.position=WorldPlane.ToWorld(z.position,WorldPlane.MarkerHeight);
+                if(z.visual!=null)z.visual.Tick(z.position-before,dt,ZombieSurfaceHeight(z.position));
             }
         }
         public List<SurvivorState> Snapshot(){var result=new List<SurvivorState>();foreach(var a in survivors)result.Add(a.state);return result;}

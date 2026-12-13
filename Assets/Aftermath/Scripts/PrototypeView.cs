@@ -11,6 +11,21 @@ namespace Aftermath.Prototype
             foreach(var b in town.buildings){if(urban.HasModel(b.id))continue;var p=Town.Center(b.Interior);MakeDecor(b.colony?"Colony store":"Furniture / loot point",p+new Vector2(.2f,.2f),b.colony?new Color(.3f,.86f,.87f):new Color(.70f,.55f,.32f),new Vector2(.60f,.60f));
                 if((profile==null||profile.templates==null||profile.templates.Length==0)&&(b.kind==BuildingKind.House||b.colony)){Vector2Int bed=b.Interior;float far=-1;for(int y=b.y;y<b.y+b.h;y++)for(int x=b.x;x<b.x+b.w;x++){var q=new Vector2Int(x,y);if(town.BuildingAt(q)!=b||town.tiles[Town.Index(x,y)]!=Tile.Floor)continue;float distance=(q-b.Interior).sqrMagnitude;if(distance>far){far=distance;bed=q;}}MakeDecor("Bed (placeholder)",Town.Center(bed),new Color(.38f,.55f,.68f),new Vector2(.7f,.92f));}}}
         public GameObject Marker(string name,Vector2 position,Color color,float size){var g=new GameObject(name);g.transform.SetParent(root,false);g.transform.position=WorldPlane.ToWorld(position,WorldPlane.MarkerHeight);g.transform.rotation=WorldPlane.GridRotation;g.transform.localScale=new Vector3(size,size,1);var s=g.AddComponent<SpriteRenderer>();s.sprite=palette.marker;s.sharedMaterial=palette.material;s.color=color;s.sortingOrder=10;return g;}
+        public GameObject ZombieView(Vector2 position,CharacterVisualProfile profile,Camera camera)
+        {
+            var marker=Marker("Zombie debug marker",position,new Color(.83f,.24f,.22f),.55f);
+            if(profile==null||!profile.IsComplete||camera==null)return marker;
+            var actor=new GameObject("Zombie");actor.transform.SetParent(root,false);
+            actor.transform.position=WorldPlane.ToWorld(position,WorldPlane.MarkerHeight);
+            marker.transform.SetParent(actor.transform,true);
+            var child=new GameObject("Character Visual");child.transform.SetParent(actor.transform,false);
+            var renderer=child.AddComponent<SpriteRenderer>();
+            // Default SpriteRenderer material (or profile override), not the flat tilemap material.
+            renderer.sortingOrder=10;
+            var animator=actor.AddComponent<CharacterSpriteAnimator>();
+            animator.Configure(profile,camera,renderer,marker.GetComponent<SpriteRenderer>());
+            return actor;
+        }
         void MakeDecor(string name,Vector2 position,Color color,Vector2 size){var g=Marker(name,position,color,1);g.transform.localScale=new Vector3(size.x,size.y,1);g.GetComponent<SpriteRenderer>().sortingOrder=6;}
         public void Paint()=>urban.Paint();public void SetRoofs(bool show)=>urban.SetRoofs(show);public void SetPlots(bool show)=>urban.SetPlots(show);public void SetLogical(bool show)=>urban.SetLogical(show);
         public static Color KindColor(BuildingKind k){switch(k){case BuildingKind.House:return new Color(.64f,.57f,.46f);case BuildingKind.Shop:return new Color(.72f,.57f,.32f);case BuildingKind.Pharmacy:return new Color(.58f,.67f,.51f);case BuildingKind.Workshop:return new Color(.56f,.47f,.40f);case BuildingKind.Warehouse:return new Color(.44f,.50f,.52f);default:return new Color(.47f,.57f,.32f);}}
