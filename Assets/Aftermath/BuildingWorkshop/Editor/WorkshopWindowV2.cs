@@ -1,0 +1,350 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using UnityEditor;
+using UnityEngine;
+using Aftermath.Buildings;
+using Aftermath.Prototype;
+using Object=UnityEngine.Object;
+
+namespace Aftermath.BuildingWorkshop.Editor
+{
+    public sealed partial class WorkshopWindow
+    {
+        const string MaterialFolder=WorkshopAssets.Root+"/Materials";
+        const string FurnitureFolder=WorkshopAssets.Root+"/Furniture";
+        const string OpeningsFolder=WorkshopAssets.Root+"/Openings";
+        [SerializeField] float inspectorWidth=310,paletteHeight=180;
+        [SerializeField] bool layersOpen=true,showBoundary=true,creating;
+        [SerializeField] Material groundBrush,floorBrush;
+        [SerializeField] BuildingPiece floorPieceBrush;
+        [SerializeField] int openingChoice;
+        [SerializeField] float openingWidth,openingHeight,openingSill;
+        [SerializeField] Vector2 libraryScroll,paletteScroll,materialScroll;
+        WorkshopDesign librarySelection;
+        WorkshopDesign[] designs;
+        BuildingPiece[] pieces;
+        Material[] materials;
+        GameObject[] furniture,openingModels;
+        [SerializeField] GameObject openingPrefab;
+        UrbanSurfaceLibrary surfaceLibrary;
+        readonly Dictionary<BuildingPiece,Material> groundPreviewMaterials=new Dictionary<BuildingPiece,Material>();
+        Material hoverMaterial,propPreviewMaterial;
+        Mesh hoverMesh,cubeMesh;
+        static readonly Tool[] Layers={Tool.Ground,Tool.Floor,Tool.Exterior,Tool.Interior,Tool.Party,Tool.Door,Tool.Window,Tool.Props,Tool.Access,Tool.Entrance,Tool.Anchor,Tool.Select,Tool.Erase,Tool.Paint};
+        static string ToolName(Tool t){
+            switch(t){case Tool.Floor:return "Floors";case Tool.Exterior:return "Exterior walls";case Tool.Interior:return "Interior walls";case Tool.Party:return "Party walls";case Tool.Props:return "Furniture";case Tool.Access:return "Road access";case Tool.Entrance:return "Entrance";case Tool.Anchor:return "Attachments";case Tool.Paint:return "Painting (3D)";default:return t.ToString();}
+        }
+        void ResetV2(){groundBrush=floorBrush=null;plotBrush=floorPieceBrush=null;openingChoice=0;openingWidth=openingHeight=0;openingSill=-1;openingPrefab=null;ReleaseV2Preview();}
+        void ReleaseV2Preview(){
+            foreach(var m in groundPreviewMaterials.Values)if(m!=null)DestroyImmediate(m);groundPreviewMaterials.Clear();
+            if(hoverMaterial!=null)DestroyImmediate(hoverMaterial);if(propPreviewMaterial!=null)DestroyImmediate(propPreviewMaterial);
+            if(hoverMesh!=null)DestroyImmediate(hoverMesh);if(cubeMesh!=null)DestroyImmediate(cubeMesh);
+            hoverMaterial=propPreviewMaterial=null;hoverMesh=cubeMesh=null;
+        }
+        static T[] FindAssets<T>(string filter,string folder=null) where T:Object{
+            var guids=folder==null?AssetDatabase.FindAssets(filter):AssetDatabase.IsValidFolder(folder)?AssetDatabase.FindAssets(filter,new[]{folder}):Array.Empty<string>();
+            var list=new List<T>();foreach(var guid in guids){var asset=AssetDatabase.LoadAssetAtPath<T>(AssetDatabase.GUIDToAssetPath(guid));if(asset!=null)list.Add(asset);}
+            list.Sort((a,b)=>string.Compare(a.name,b.name,StringComparison.OrdinalIgnoreCase));return list.ToArray();
+        }
+        void RefreshAssets(){
+            designs=FindAssets<WorkshopDesign>("t:WorkshopDesign");
+            pieces=FindAssets<BuildingPiece>("t:BuildingPiece");
+            materials=FindAssets<Material>("t:Material",MaterialFolder);
+            furniture=FindAssets<GameObject>("t:Prefab",FurnitureFolder);openingModels=FindAssets<GameObject>("t:Prefab",OpeningsFolder);
+            var libs=FindAssets<UrbanSurfaceLibrary>("t:UrbanSurfaceLibrary");surfaceLibrary=libs.Length>0?libs[0]:null;
+            foreach(var m in groundPreviewMaterials.Values)if(m!=null)DestroyImmediate(m);groundPreviewMaterials.Clear();rebuild=true;
+        }
+        void BackToLibrary(){
+            if(dirty){
+                int answer=EditorUtility.DisplayDialogComplex("Unsaved design","Save your changes before returning to the library?","Save","Cancel","Discard");
+                if(answer==1||answer==0&&!SaveDraft())return;
+            }
+            if(draft!=null&&!EditorUtility.IsPersistent(draft))DestroyImmediate(draft);
+            draft=source=null;dirty=hasUnsavedChanges=false;ClearSelection();geometry?.Dispose();geometry=null;rebuild=true;ResetV2();RefreshAssets();
+        }
+        void DrawLibrary(){
+            GUILayout.FlexibleSpace();EditorGUILayout.BeginHorizontal();GUILayout.FlexibleSpace();
+            EditorGUILayout.BeginVertical(GUILayout.Width(Mathf.Min(500,position.width-40)));
+            GUILayout.Label("Building Workshop",EditorStyles.largeLabel);GUILayout.Space(12);
+            if(creating){
+                GUILayout.Label("New Building",EditorStyles.boldLabel);
+                newWidth=Mathf.Clamp(EditorGUILayout.IntField("Plot width (tiles)",newWidth),1,40);
+                newDepth=Mathf.Clamp(EditorGUILayout.IntField("Plot depth (tiles)",newDepth),1,40);
+                EditorGUILayout.BeginHorizontal();if(GUILayout.Button("Cancel"))creating=false;
+                if(GUILayout.Button("Confirm",GUILayout.Height(30))){creating=false;New(false);GUIUtility.ExitGUI();}
+                EditorGUILayout.EndHorizontal();
+            }else{
+                EditorGUILayout.BeginHorizontal();
+                if(GUILayout.Button("New Building",GUILayout.Height(36)))creating=true;
+                using(new EditorGUI.DisabledScope(librarySelection==null))if(GUILayout.Button("Load Building",GUILayout.Height(36))){Load(librarySelection);GUIUtility.ExitGUI();}
+                EditorGUILayout.EndHorizontal();
+                EditorGUILayout.BeginHorizontal();GUILayout.Label("Saved designs",EditorStyles.boldLabel);GUILayout.FlexibleSpace();if(GUILayout.Button("Refresh"))RefreshAssets();EditorGUILayout.EndHorizontal();
+                libraryScroll=EditorGUILayout.BeginScrollView(libraryScroll,GUILayout.Height(Mathf.Min(280,position.height*.5f)));
+                foreach(var d in designs){
+                    if(d==null)continue;
+                    // Old stock remains available on disk but not in the normal library.
+                    var path=AssetDatabase.GetAssetPath(d);
+                    if(path.StartsWith(WorkshopAssets.Root+"/StarterDesigns/",StringComparison.Ordinal)&&!path.StartsWith(WorkshopStarterLibrary.PlanningFolder+"/",StringComparison.Ordinal))continue;
+                    var rect=GUILayoutUtility.GetRect(1,24,GUILayout.ExpandWidth(true));
+                    if(Event.current.type==EventType.Repaint&&d==librarySelection)EditorGUI.DrawRect(rect,new Color(.20f,.40f,.62f));
+                    GUI.Label(rect,d.buildingName+"    "+d.width+" × "+d.depth,EditorStyles.label);
+                    if(Event.current.type==EventType.MouseDown&&Event.current.button==0&&rect.Contains(Event.current.mousePosition)){
+                        librarySelection=d;bool twice=Event.current.clickCount==2;Event.current.Use();if(twice){Load(d);GUIUtility.ExitGUI();}Repaint();
+                    }
+                }EditorGUILayout.EndScrollView();
+            }
+            EditorGUILayout.EndVertical();GUILayout.FlexibleSpace();EditorGUILayout.EndHorizontal();GUILayout.FlexibleSpace();
+        }
+        void Split(Rect rect,bool vertical){
+            EditorGUIUtility.AddCursorRect(rect,vertical?MouseCursor.ResizeHorizontal:MouseCursor.ResizeVertical);
+            int id=GUIUtility.GetControlID(FocusType.Passive,rect);var e=Event.current;
+            if(e.type==EventType.Repaint)EditorGUI.DrawRect(rect,new Color(.32f,.33f,.34f));
+            if(e.type==EventType.MouseDown&&e.button==0&&rect.Contains(e.mousePosition)){GUIUtility.hotControl=id;e.Use();}
+            else if(e.type==EventType.MouseDrag&&GUIUtility.hotControl==id){
+                if(vertical)inspectorWidth=Mathf.Clamp(inspectorWidth-e.delta.x,260,Mathf.Max(260,position.width-420));
+                else paletteHeight=Mathf.Clamp(paletteHeight-e.delta.y,125,Mathf.Max(125,position.height-330));
+                e.Use();Repaint();
+            }else if(e.type==EventType.MouseUp&&GUIUtility.hotControl==id){GUIUtility.hotControl=0;e.Use();}
+        }
+        void DrawV2(){
+            if(EditorApplication.isPlayingOrWillChangePlaymode){EditorGUILayout.HelpBox("Exit Play Mode to use the Building Workshop.",MessageType.Info);return;}
+            if(designs==null)RefreshAssets();
+            if(draft==null){DrawLibrary();return;}
+            if(tool==Tool.Paint)threeD=true;if(tool==Tool.Roof)tool=Tool.Select;
+            var e=Event.current;
+            if(e.type==EventType.KeyDown&&(e.control||e.command)&&e.keyCode==KeyCode.S){e.Use();SaveDraft();GUIUtility.ExitGUI();}
+            EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);
+            if(GUILayout.Button("Back to Library",EditorStyles.toolbarButton)){BackToLibrary();GUIUtility.ExitGUI();}
+            GUILayout.Label(draft.buildingName,EditorStyles.boldLabel);GUILayout.FlexibleSpace();
+            if(GUILayout.Button("Save as new",EditorStyles.toolbarButton)){var old=source;source=null;if(!SaveDraft())source=old;}
+            EditorGUILayout.EndHorizontal();
+            inspectorWidth=Mathf.Clamp(inspectorWidth,260,Mathf.Max(260,position.width-420));
+            paletteHeight=Mathf.Clamp(paletteHeight,125,Mathf.Max(125,position.height-330));
+            EditorGUILayout.BeginHorizontal();
+            EditorGUILayout.BeginVertical(GUILayout.ExpandWidth(true));
+            EditorGUILayout.BeginHorizontal();
+            int mode=tool==Tool.Paint?2:threeD?1:0;
+            int next=GUILayout.Toolbar(mode,new[]{"Floor plan","3D preview","Painting"});
+            if(next!=mode){if(next==2){tool=Tool.Paint;threeD=true;}else{if(tool==Tool.Paint)tool=Tool.Select;threeD=next==1;}Repaint();}
+            if(GUILayout.Button("Undo",GUILayout.Width(48)))Undo.PerformUndo();if(GUILayout.Button("Redo",GUILayout.Width(48)))Undo.PerformRedo();
+            EditorGUILayout.EndHorizontal();
+            if(threeD){
+                EditorGUILayout.BeginHorizontal();
+                if(GUILayout.Button("Game angle")){pitch=-60;yaw=-30;zoom=1;}
+                if(GUILayout.Button("Top")){pitch=0;yaw=0;zoom=1;}
+                showBoundary=GUILayout.Toggle(showBoundary,"Plot boundary",GUILayout.Width(110));
+                EditorGUILayout.EndHorizontal();
+            }
+            var r=GUILayoutUtility.GetRect(240,10000,180,10000,GUILayout.ExpandWidth(true),GUILayout.ExpandHeight(true));
+            if(threeD)DrawPreview(r);else DrawPlan(r);
+            DrawOverlays(r);
+            var split=GUILayoutUtility.GetRect(1,5,GUILayout.ExpandWidth(true));Split(split,false);
+            DrawPalette();
+            EditorGUILayout.EndVertical();
+            var side=GUILayoutUtility.GetRect(5,1,GUILayout.Width(5),GUILayout.ExpandHeight(true));Split(side,true);
+            DrawRight();EditorGUILayout.EndHorizontal();
+            EditorGUILayout.HelpBox(status,MessageType.None);
+        }
+        int LayerRows(Rect r)=>Mathf.Max(1,Mathf.FloorToInt((r.height-38)/20));
+        Rect LayerRect(Rect r){int rows=LayerRows(r),columns=layersOpen?Mathf.CeilToInt(Layers.Length/(float)rows):1;return new Rect(r.x+6,r.y+6,126*columns,layersOpen?24+Mathf.Min(rows,Layers.Length)*20:24);}
+        Rect SaveRect(Rect r)=>new Rect(r.xMax-230,r.y+6,224,28);
+        bool OverlayContains(Vector2 p,Rect r)=>LayerRect(r).Contains(p)||SaveRect(r).Contains(p);
+        void DrawOverlays(Rect r){
+            var layers=LayerRect(r);GUI.Box(layers,GUIContent.none);
+            if(GUI.Button(new Rect(layers.x+3,layers.y+2,layers.width-6,20),layersOpen?"Layers  ▾":"Layers  ▸"))layersOpen=!layersOpen;
+            if(layersOpen)for(int i=0;i<Layers.Length;i++){
+                var t=Layers[i];var old=GUI.backgroundColor;if(t==tool)GUI.backgroundColor=new Color(.45f,.8f,.65f);
+                if(GUI.Button(new Rect(layers.x+3+(i/LayerRows(r))*126,layers.y+24+(i%LayerRows(r))*20,120,19),ToolName(t))){
+                    if(tool!=t){openingChoice=0;openingWidth=openingHeight=0;openingSill=-1;openingPrefab=null;}
+                    tool=t;threeD=t==Tool.Paint;if(t==Tool.Ground||t==Tool.Props)plotBrush=null;Repaint();
+                }GUI.backgroundColor=old;
+            }
+            var save=SaveRect(r);GUI.Box(save,GUIContent.none);
+            GUI.Label(new Rect(save.x+5,save.y+4,60,20),dirty?"Unsaved":"Saved",EditorStyles.miniLabel);
+            if(GUI.Button(new Rect(save.x+65,save.y+3,58,22),"Save")){SaveDraft();GUIUtility.ExitGUI();}
+            if(GUI.Button(new Rect(save.x+126,save.y+3,95,22),"Bake / Publish")){Bake();GUIUtility.ExitGUI();}
+        }
+        WorkshopOpenings.Preset CurrentOpening(){
+            var options=tool==Tool.Door?WorkshopOpenings.Doors:WorkshopOpenings.Windows;
+            var p=options[Mathf.Clamp(openingChoice,0,options.Length-1)];
+            if(openingWidth>0)p.width=openingWidth;if(openingHeight>0)p.height=openingHeight;if(openingSill>=0)p.sill=openingSill;
+            return p;
+        }
+        void DrawPalette(){
+            EditorGUILayout.BeginVertical("box",GUILayout.Height(paletteHeight));
+            EditorGUILayout.BeginHorizontal();GUILayout.Label(ToolName(tool)+" — tools & assets",EditorStyles.boldLabel);GUILayout.FlexibleSpace();if(GUILayout.Button("Refresh assets"))RefreshAssets();EditorGUILayout.EndHorizontal();
+            EditorGUILayout.BeginHorizontal();
+            paletteScroll=EditorGUILayout.BeginScrollView(paletteScroll,GUILayout.Width(Mathf.Max(170,(position.width-inspectorWidth)*.40f)));
+            if(tool==Tool.Ground||tool==Tool.Props){
+                var layer=tool==Tool.Ground?BuildingLayer.Ground:BuildingLayer.Props;
+                GUILayout.Label("Logical pieces",EditorStyles.miniBoldLabel);
+                foreach(var p in pieces)if(p!=null&&p.layer==layer){
+                    var old=GUI.backgroundColor;if(p==plotBrush)GUI.backgroundColor=new Color(.45f,.8f,.65f);
+                    if(GUILayout.Button(p.Label)){plotBrush=p;if(tool==Tool.Ground)groundBrush=null;}GUI.backgroundColor=old;
+                }
+                GUILayout.Label("Shift-drag to erase.",EditorStyles.miniLabel);
+                if(tool==Tool.Props)propRotation=EditorGUILayout.IntSlider("Rotation (90°)",propRotation,0,3);
+            }else if(tool==Tool.Door||tool==Tool.Window){
+                var options=tool==Tool.Door?WorkshopOpenings.Doors:WorkshopOpenings.Windows;
+                var names=Array.ConvertAll(options,p=>p.name);int selected=EditorGUILayout.Popup("Opening",Mathf.Clamp(openingChoice,0,names.Length-1),names);
+                if(selected!=openingChoice){openingChoice=selected;openingWidth=openingHeight=0;openingSill=-1;openingPrefab=null;}
+                var preset=CurrentOpening();
+                openingWidth=Mathf.Clamp(EditorGUILayout.FloatField("Width (m)",preset.width),.2f,preset.span-.1f);
+                openingHeight=Mathf.Clamp(EditorGUILayout.FloatField("Height (m)",preset.height),.2f,Mathf.Max(.2f,draft.wallHeight-.05f));
+                if(tool==Tool.Window)openingSill=Mathf.Clamp(EditorGUILayout.FloatField("Sill (m)",preset.sill),.05f,Mathf.Max(.05f,draft.wallHeight-.2f));
+                GUILayout.Label("Starts at clicked edge; spans "+preset.span+" tile(s).",EditorStyles.wordWrappedMiniLabel);
+            }else if(tool==Tool.Erase)eraseFloor=EditorGUILayout.Toggle("Erase floors",eraseFloor);
+            else if(tool==Tool.Paint)GUILayout.Label("Hover to highlight. Click or drag to paint. Alt-click to sample.",EditorStyles.wordWrappedMiniLabel);
+            else if(tool==Tool.Access)GUILayout.Label("Select the road-facing plot edge.",EditorStyles.wordWrappedMiniLabel);
+            else if(tool==Tool.Entrance)GUILayout.Label("Select the exterior face of a door.",EditorStyles.wordWrappedMiniLabel);
+            else if(tool==Tool.Floor){GUILayout.Label("Logical floor pieces",EditorStyles.miniBoldLabel);if(GUILayout.Button("Category default"))floorPieceBrush=null;foreach(var p in pieces)if(p!=null&&p.layer==BuildingLayer.Floor){var old=GUI.backgroundColor;if(p==floorPieceBrush)GUI.backgroundColor=new Color(.45f,.8f,.65f);if(GUILayout.Button(p.Label))floorPieceBrush=p;GUI.backgroundColor=old;}GUILayout.Label("Drag a rectangle of floor cells.",EditorStyles.wordWrappedMiniLabel);}
+            else GUILayout.Label("Draw or select grid edges. Materials are applied in Painting mode.",EditorStyles.wordWrappedMiniLabel);
+            EditorGUILayout.EndScrollView();
+            materialScroll=EditorGUILayout.BeginScrollView(materialScroll,GUILayout.ExpandWidth(true));
+            if(tool==Tool.Door||tool==Tool.Window){
+                GUILayout.Label("Opening models",EditorStyles.miniBoldLabel);
+                if(GUILayout.Button("Generated preset model"))openingPrefab=null;
+                foreach(var f in openingModels)if(f!=null){var old=GUI.backgroundColor;if(f==openingPrefab)GUI.backgroundColor=new Color(.45f,.8f,.65f);if(GUILayout.Button(new GUIContent(f.name,AssetPreview.GetAssetPreview(f)),GUILayout.Height(40)))openingPrefab=f;GUI.backgroundColor=old;}
+                if(GUILayout.Button("Create openings folder")){WorkshopAssets.Folder(OpeningsFolder);RefreshAssets();}
+                openingPrefab=(GameObject)EditorGUILayout.ObjectField("Custom insert",openingPrefab,typeof(GameObject),false);
+                GUILayout.Label("Custom inserts must already fit the opening.",EditorStyles.wordWrappedMiniLabel);
+            }else if(tool==Tool.Props){
+                GUILayout.Label("Furniture prefabs",EditorStyles.miniBoldLabel);
+                if(GUILayout.Button("Logical placeholder"))propPrefab=null;
+                foreach(var f in furniture)if(f!=null){
+                    var old=GUI.backgroundColor;if(f==propPrefab)GUI.backgroundColor=new Color(.45f,.8f,.65f);
+                    if(GUILayout.Button(new GUIContent(f.name,AssetPreview.GetAssetPreview(f)),GUILayout.Height(40)))propPrefab=f;GUI.backgroundColor=old;
+                }
+                if(GUILayout.Button("Create furniture folder")){WorkshopAssets.Folder(FurnitureFolder);RefreshAssets();}
+                propPrefab=(GameObject)EditorGUILayout.ObjectField("Custom prefab",propPrefab,typeof(GameObject),false);
+            }else if(tool==Tool.Ground||tool==Tool.Floor||tool==Tool.Paint){
+                GUILayout.Label("Workshop materials",EditorStyles.miniBoldLabel);
+                if(tool==Tool.Ground&&GUILayout.Button("Use logical surface default"))groundBrush=null;
+                if(tool==Tool.Floor&&GUILayout.Button("Use floor default"))floorBrush=null;
+                Material selected=tool==Tool.Ground?groundBrush:tool==Tool.Floor?floorBrush:brush;
+                int columns=Mathf.Max(1,Mathf.FloorToInt((position.width-inspectorWidth)*.55f/90));
+                for(int i=0;i<materials.Length;){
+                    EditorGUILayout.BeginHorizontal();
+                    for(int j=0;j<columns&&i<materials.Length;j++,i++){
+                        var m=materials[i];if(m==null)continue;
+                        EditorGUILayout.BeginVertical(GUILayout.Width(82));
+                        var old=GUI.backgroundColor;if(m==selected)GUI.backgroundColor=new Color(.45f,.8f,.65f);
+                        Texture thumb=AssetPreview.GetAssetPreview(m);
+                        if(GUILayout.Button(new GUIContent(thumb!=null?thumb:Texture2D.whiteTexture,m.name),GUILayout.Width(78),GUILayout.Height(45))){
+                            if(tool==Tool.Ground)groundBrush=m;else if(tool==Tool.Floor)floorBrush=m;else brush=m;
+                            if(!draft.paintPalette.Contains(m)){Change("Add material to design palette");draft.paintPalette.Add(m);}
+                        }GUI.backgroundColor=old;
+                        GUILayout.Label(m.name,EditorStyles.wordWrappedMiniLabel,GUILayout.Width(80));EditorGUILayout.EndVertical();
+                    }GUILayout.FlexibleSpace();EditorGUILayout.EndHorizontal();
+                }
+                EditorGUILayout.BeginHorizontal();
+                if(GUILayout.Button("New material"))CreatePaintMaterial();
+                if(GUILayout.Button("Import selected material"))ImportPaintMaterial(Selection.activeObject as Material);
+                EditorGUILayout.EndHorizontal();
+            }else GUILayout.Label("Switch to Painting for surface materials.",EditorStyles.wordWrappedMiniLabel);
+            EditorGUILayout.EndScrollView();EditorGUILayout.EndHorizontal();EditorGUILayout.EndVertical();
+        }
+        void CreatePaintMaterial(){
+            WorkshopAssets.Folder(MaterialFolder);
+            var path=EditorUtility.SaveFilePanelInProject("New Workshop material","New Surface","mat","Choose a material name",MaterialFolder);
+            if(string.IsNullOrEmpty(path))return;
+            if(!path.StartsWith(MaterialFolder+"/",StringComparison.Ordinal)||AssetDatabase.LoadMainAssetAtPath(path)!=null){status="Choose a new filename inside the Workshop materials folder.";return;}
+            var shader=Shader.Find("Universal Render Pipeline/Lit")??Shader.Find("Standard")??Shader.Find("Unlit/Color");
+            if(shader==null){status="No supported material shader.";return;}
+            var m=new Material(shader);AssetDatabase.CreateAsset(m,path);AssetDatabase.SaveAssets();RegisterMaterial(m);
+        }
+        void ImportPaintMaterial(Material m){
+            if(m==null){status="Select a material in Unity's Project window first.";return;}
+            WorkshopAssets.Folder(MaterialFolder);
+            var src=AssetDatabase.GetAssetPath(m);
+            if(src.StartsWith(MaterialFolder+"/",StringComparison.Ordinal)){RegisterMaterial(m);return;}
+            var path=AssetDatabase.GenerateUniqueAssetPath(MaterialFolder+"/"+m.name+".mat");
+            var copy=new Material(m);AssetDatabase.CreateAsset(copy,path);AssetDatabase.SaveAssets();RegisterMaterial(copy);
+        }
+        void RegisterMaterial(Material m){
+            if(!draft.paintPalette.Contains(m)){Change("Add Workshop material");draft.paintPalette.Add(m);}
+            if(tool==Tool.Ground)groundBrush=m;else if(tool==Tool.Floor)floorBrush=m;else brush=m;
+            Selection.activeObject=m;RefreshAssets();status="Material ready: "+m.name;
+        }
+        Material PreviewGroundMaterial(WorkshopPlotItem item){
+            if(groundPreviewMaterials.TryGetValue(item.piece,out var m)&&m!=null)return m;
+            var shader=Shader.Find("Universal Render Pipeline/Unlit")??Shader.Find("Unlit/Texture")??Shader.Find("Sprites/Default");
+            if(shader==null)return draft.plaster;
+            m=new Material(shader){hideFlags=HideFlags.HideAndDontSave};
+            var def=surfaceLibrary==null?null:surfaceLibrary.ForPiece(item.piece);
+            var tint=def!=null&&def.texture!=null?def.tint:item.piece.placeholderColor;
+            if(m.HasProperty("_BaseColor"))m.SetColor("_BaseColor",tint);if(m.HasProperty("_Color"))m.SetColor("_Color",tint);
+            if(def!=null&&def.texture!=null){if(m.HasProperty("_BaseMap"))m.SetTexture("_BaseMap",def.texture);if(m.HasProperty("_MainTex"))m.SetTexture("_MainTex",def.texture);}
+            groundPreviewMaterials[item.piece]=m;return m;
+        }
+        void SamplePaint(WorkshopGeometry.Pick p){
+            Material m=null;
+            if(p.wall!=null){var w=draft.OpeningLeader(p.wall);m=p.surface==WorkshopGeometry.Surface.Frame?(w.openingFrameMaterial!=null?w.openingFrameMaterial:draft.frame):p.surface==WorkshopGeometry.Surface.Insert?(w.openingInsertMaterial!=null?w.openingInsertMaterial:w.kind==WallKind.Window||w.openingStyle==WorkshopOpeningStyle.GlassDouble?draft.glass:draft.door):p.cap?w.cap:p.face==WallFace.A?w.faceA:w.faceB;}
+            else if(p.floor!=null)m=p.floor.material??draft.floor;
+            else if(p.ground!=null)m=p.ground.material;
+            if(m!=null){brush=m;status="Sampled "+m.name;}else status="This surface uses its default material.";
+        }
+        void DrawHoverMesh(WorkshopGeometry.Pick p){
+            if(tool!=Tool.Paint||p.wall==null&&p.floor==null&&p.ground==null)return;
+            if(hoverMaterial==null){
+                var shader=Shader.Find("Universal Render Pipeline/Unlit")??Shader.Find("Unlit/Color");if(shader==null)return;
+                hoverMaterial=new Material(shader){hideFlags=HideFlags.HideAndDontSave};var green=new Color(.22f,.9f,.36f);
+                if(hoverMaterial.HasProperty("_BaseColor"))hoverMaterial.SetColor("_BaseColor",green);if(hoverMaterial.HasProperty("_Color"))hoverMaterial.SetColor("_Color",green);
+            }
+            if(hoverMesh==null)hoverMesh=new Mesh{hideFlags=HideFlags.HideAndDontSave,name="Workshop paint hover"};
+            var verts=new List<Vector3>();var indices=new List<int>();
+            foreach(var t in geometry.picks){
+                bool same=p.wall!=null?t.pick.wall==p.wall&&t.pick.surface==p.surface&&t.pick.face==p.face&&t.pick.cap==p.cap:p.floor!=null?t.pick.floor==p.floor:t.pick.ground==p.ground;
+                if(!same)continue;var n=Vector3.Cross(t.b-t.a,t.c-t.a).normalized*.003f;int k=verts.Count;
+                verts.Add(t.a+n);verts.Add(t.b+n);verts.Add(t.c+n);indices.Add(k);indices.Add(k+1);indices.Add(k+2);
+            }
+            if(verts.Count==0)return;hoverMesh.Clear();hoverMesh.SetVertices(verts);hoverMesh.SetTriangles(indices,0);hoverMesh.RecalculateNormals();hoverMesh.RecalculateBounds();
+            preview.DrawMesh(hoverMesh,Matrix4x4.identity,hoverMaterial,0);
+        }
+        void DrawPlotBoundary(Rect r,Vector3 pos,Quaternion rot,float aspect,float ortho){
+            var inverse=Quaternion.Inverse(rot);
+            Vector3 P(float x,float y){var q=inverse*(new Vector3(x,y,-.025f)-pos);return new Vector3(r.center.x+q.x/(ortho*aspect)*r.width*.5f,r.center.y-q.y/ortho*r.height*.5f,0);}
+            Handles.BeginGUI();var old=Handles.color;Handles.color=new Color(.96f,.82f,.28f,.9f);
+            var corners=new[]{P(0,0),P(draft.width,0),P(draft.width,draft.depth),P(0,draft.depth)};
+            for(int i=0;i<4;i++){var a=corners[i];var b=corners[(i+1)%4];var delta=b-a;float lo=0,hi=1;
+                bool Clip(float p,float q){if(Mathf.Abs(p)<.00001f)return q>=0;float t=q/p;if(p<0)lo=Mathf.Max(lo,t);else hi=Mathf.Min(hi,t);return lo<=hi;}
+                if(Clip(-delta.x,a.x-r.x)&&Clip(delta.x,r.xMax-a.x)&&Clip(-delta.y,a.y-r.y)&&Clip(delta.y,r.yMax-a.y))Handles.DrawAAPolyLine(2,a+delta*lo,a+delta*hi);
+            }Handles.color=old;Handles.EndGUI();
+        }
+        static Mesh MakePreviewCube(){
+            var m=new Mesh{name="Workshop preview cube",hideFlags=HideFlags.HideAndDontSave};
+            var vertices=new List<Vector3>();var triangles=new List<int>();var uv=new List<Vector2>();
+            foreach(var n in new[]{Vector3.right,Vector3.left,Vector3.up,Vector3.down,Vector3.forward,Vector3.back}){
+                var a=Vector3.Cross(n,Mathf.Abs(n.y)>.5f?Vector3.forward:Vector3.up).normalized*.5f;var b=Vector3.Cross(n,a).normalized*.5f;
+                var c=n*.5f;int k=vertices.Count;vertices.Add(c-a-b);vertices.Add(c+a-b);vertices.Add(c+a+b);vertices.Add(c-a+b);
+                uv.Add(Vector2.zero);uv.Add(Vector2.right);uv.Add(Vector2.one);uv.Add(Vector2.up);
+                triangles.Add(k);triangles.Add(k+1);triangles.Add(k+2);triangles.Add(k);triangles.Add(k+2);triangles.Add(k+3);
+            }
+            m.SetVertices(vertices);m.SetUVs(0,uv);m.SetTriangles(triangles,0);m.RecalculateNormals();m.RecalculateBounds();return m;
+        }
+        void DrawPreviewFurniture(){
+            foreach(var item in draft.plotItems){
+                if(item==null||item.piece==null||item.piece.layer!=BuildingLayer.Props)continue;
+                var pos=new Vector3(item.x+.5f,item.y+.5f,-.005f);
+                var rot=Quaternion.Euler(0,0,-90*item.rotation)*Quaternion.Inverse(WorldPlane.GridRotation);
+                if(item.prefab!=null){
+                    var root=item.prefab.transform;var matrix=Matrix4x4.TRS(pos,rot,root.localScale);
+                    foreach(var mf in item.prefab.GetComponentsInChildren<MeshFilter>(true)){
+                        var mr=mf.GetComponent<MeshRenderer>();if(mf.sharedMesh==null||mr==null)continue;
+                        var local=root.worldToLocalMatrix*mf.transform.localToWorldMatrix;var mats=mr.sharedMaterials;
+                        for(int i=0;i<Mathf.Min(mf.sharedMesh.subMeshCount,mats.Length);i++)if(mats[i]!=null)preview.DrawMesh(mf.sharedMesh,matrix*local,mats[i],i);
+                    }
+                }else{
+                    if(cubeMesh==null){
+                        cubeMesh=MakePreviewCube();
+                    }
+                    if(propPreviewMaterial==null){var shader=Shader.Find("Universal Render Pipeline/Unlit")??Shader.Find("Unlit/Color");if(shader==null)return;propPreviewMaterial=new Material(shader){hideFlags=HideFlags.HideAndDontSave};}
+                    var size=item.piece.SafeVisualSize;float height=item.piece.Label=="Cupboard"?1.15f:item.piece.Label=="Counter"?.85f:.42f;
+                    var tint=draft.category==BuildingCategory.Shop||draft.category==BuildingCategory.Industrial||draft.category==BuildingCategory.Other?new Color(.43f,.44f,.45f):new Color(.45f,.39f,.32f);if(propPreviewMaterial.HasProperty("_BaseColor"))propPreviewMaterial.SetColor("_BaseColor",tint);if(propPreviewMaterial.HasProperty("_Color"))propPreviewMaterial.SetColor("_Color",tint);
+                    preview.DrawMesh(cubeMesh,Matrix4x4.TRS(pos+Vector3.back*height*.5f,rot,new Vector3(size.x,height,size.y)),propPreviewMaterial,0);
+                }
+            }
+        }
+    }
+}

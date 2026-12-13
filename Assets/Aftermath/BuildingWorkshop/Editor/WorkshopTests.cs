@@ -36,24 +36,48 @@ namespace Aftermath.BuildingWorkshop.Editor
                             Check(p.x>=gap-.0001f&&p.y>=gap-.0001f&&p.x<=d.width-gap+.0001f&&p.y<=d.depth-gap+.0001f,"Default insert protrudes from plot");
                         }
                     }
-                    Check(!geo.Raycast(new Ray(new Vector3(1.5f,-1,-1),Vector3.up),out var hit)||hit.wall.y>0,"Front door opening blocked after fitting");
+                    Check(!geo.Raycast(new Ray(new Vector3(1.5f,-1,-1),Vector3.up),out var hit)||hit.surface==WorkshopGeometry.Surface.Insert||hit.wall!=null&&hit.wall.y>0,"Front door opening blocked after fitting");
                 }
                 d.walls[d.walls.Count-1].kind=WallKind.Window;
                 Check(WorkshopAssets.Validate(d)!=null,"Window accepted on a party wall");
             }finally{Object.DestroyImmediate(d);}
         }
+        static void OpeningRegression(Material material){
+            var d=ScriptableObject.CreateInstance<WorkshopDesign>();var piece=ScriptableObject.CreateInstance<Aftermath.Buildings.BuildingPiece>();
+            try{
+                d.width=8;d.depth=6;d.brick=d.plaster=d.cap=d.floor=d.frame=d.door=d.glass=material;
+                for(int i=1;i<7;i++)d.walls.Add(new WorkshopWall{x=i,y=2});
+                var w=d.FindWall(2,2,false);var preset=WorkshopOpenings.Windows[3];
+                Check(WorkshopOpenings.CanPlace(d,w,preset.span)==null,"Wide shopfront rejected");
+                WorkshopOpenings.Apply(d,w,WallKind.Window,preset);
+                Check(WorkshopAssets.Validate(d)==null,"Wide shopfront invalid");
+                piece.layer=Aftermath.Buildings.BuildingLayer.Ground;
+                var ground=new WorkshopPlotItem{x=1,y=0,piece=piece,material=material};d.plotItems.Add(ground);
+                using(var geo=WorkshopGeometry.Build(d,material)){
+                    MeshCheck(geo.shell.mesh);MeshCheck(geo.ground.mesh);
+                    Check(geo.inserts.Count==1,"Shopfront should have one continuous panel");
+                    Check(geo.Raycast(new Ray(new Vector3(3.5f,0,-1),Vector3.up),out var hit)&&hit.surface==WorkshopGeometry.Surface.Insert,"Internal junction obstructs shopfront");
+                    Check(geo.Raycast(new Ray(new Vector3(1.5f,.5f,-4),Vector3.forward),out var land)&&land.ground==ground,"Ground material not independently pickable");
+                }
+                WorkshopOpenings.Clear(d,w);Check(d.FindWall(4,2,false).kind==WallKind.Solid,"Clearing group left an orphan");
+                WorkshopOpenings.Apply(d,w,WallKind.Door,WorkshopOpenings.Doors[1]);
+                using(var geo=WorkshopGeometry.Build(d,material)){Check(geo.inserts.Count==2,"Double door should have two leaves");foreach(var part in geo.inserts)MeshCheck(part.mesh);}
+                d.walls.Add(new WorkshopWall{x=3,y=2,vertical=true,exterior=false});
+                Check(WorkshopAssets.Validate(d)!=null,"Opening across junction accepted");
+            }finally{Object.DestroyImmediate(piece);Object.DestroyImmediate(d);}
+        }
         public static void Run(){var d=ScriptableObject.CreateInstance<WorkshopDesign>();Material a=null,b=null;try{
             var shader=Shader.Find("Universal Render Pipeline/Unlit")??Shader.Find("Unlit/Color");Check(shader!=null,"Default shader unavailable");a=new Material(shader);b=new Material(shader);d.brick=a;d.plaster=b;d.cap=b;d.floor=a;d.frame=b;d.door=a;d.glass=a;
             var w=new WorkshopWall{x=1,y=1,faceA=a,faceB=b};d.walls.Add(w);Check(WorkshopAssets.Validate(d)==null,"Valid design rejected");
             using(var geo=WorkshopGeometry.Build(d,b)){var mesh=geo.shell.mesh;MeshCheck(mesh);Near(mesh.bounds.size.y,.20f,"Exterior thickness");Near(mesh.bounds.size.z,2.5f,"Wall height");Check(mesh.subMeshCount==2,"Material buckets not grouped");Check(geo.Raycast(new Ray(new Vector3(1.5f,2,-1),Vector3.down),out var hit)&&hit.wall==w&&hit.face==WallFace.A,"Face A picking");Check(geo.Raycast(new Ray(new Vector3(1.5f,0,-1),Vector3.up),out hit)&&hit.face==WallFace.B,"Face B picking");}
-            w.kind=WallKind.Door;using(var geo=WorkshopGeometry.Build(d,b)){MeshCheck(geo.shell.mesh);Check(geo.inserts.Count==1,"Missing door leaf");MeshCheck(geo.inserts[0].mesh);Check(!geo.Raycast(new Ray(new Vector3(1.5f,0,-1),Vector3.up),out _),"Door opening filled with shell geometry");Check(geo.Raycast(new Ray(new Vector3(1.5f,0,-2.3f),Vector3.up),out _),"Missing lintel");}
-            w.kind=WallKind.Window;using(var geo=WorkshopGeometry.Build(d,b)){Check(geo.inserts.Count==1,"Missing window glass");Check(!geo.Raycast(new Ray(new Vector3(1.5f,0,-1.4f),Vector3.up),out _),"Window opening filled with shell geometry");Check(geo.Raycast(new Ray(new Vector3(1.5f,0,-.4f),Vector3.up),out _),"Missing window sill");}
+            w.kind=WallKind.Door;using(var geo=WorkshopGeometry.Build(d,b)){MeshCheck(geo.shell.mesh);Check(geo.inserts.Count==1,"Missing door leaf");MeshCheck(geo.inserts[0].mesh);Check(geo.Raycast(new Ray(new Vector3(1.5f,0,-1),Vector3.up),out var doorHit)&&doorHit.surface==WorkshopGeometry.Surface.Insert,"Door panel not independently pickable");Check(geo.Raycast(new Ray(new Vector3(1.5f,0,-2.3f),Vector3.up),out _),"Missing lintel");}
+            w.kind=WallKind.Window;using(var geo=WorkshopGeometry.Build(d,b)){Check(geo.inserts.Count==1,"Missing window glass");Check(geo.Raycast(new Ray(new Vector3(1.5f,0,-1.4f),Vector3.up),out var glassHit)&&glassHit.surface==WorkshopGeometry.Surface.Insert,"Window panel not independently pickable");Check(geo.Raycast(new Ray(new Vector3(1.5f,0,-.4f),Vector3.up),out _),"Missing window sill");}
             w.kind=WallKind.Solid;d.walls.Add(new WorkshopWall{x=2,y=1,vertical=true,exterior=false,faceA=b,faceB=b});d.walls.Add(new WorkshopWall{x=2,y=1,faceA=a,faceB=b});d.floors.Add(new WorkshopFloor{x=1,y=1,material=a});
             using(var geo=WorkshopGeometry.Build(d,b)){MeshCheck(geo.shell.mesh);Check(geo.Raycast(new Ray(new Vector3(2,1,-4),Vector3.forward),out _),"T-junction has no cap");Check(geo.Raycast(new Ray(new Vector3(1.5f,1.5f,-4),Vector3.forward),out var hit)&&hit.floor!=null,"Floor picking");}
             var anchor=WorkshopGeometry.AnchorPosition(d,w,WallFace.A,.5f,1.2f);Near(anchor.x,1.5f,"Anchor along wall");Near(anchor.z,-1.2f,"Anchor height axis");Check(anchor.y>1.1f,"Anchor outside wall face");
             d.walls.Add(new WorkshopWall{x=1,y=1});Check(WorkshopAssets.Validate(d)!=null,"Duplicate edge not rejected");
-            BoundaryRegression(a);
-            const string msg="Geometry checks passed: adjacent plot clearance, party-wall rules, fitted door/window inserts, thin walls, normals/UVs, material buckets, face picking, open doors/windows, separate inserts, T-junction, floors, anchor orientation and duplicate-edge validation. Inspect the example and bake in Unity for visual/asset verification.";Debug.Log(msg);EditorUtility.DisplayDialog("Building Workshop checks",msg,"OK");
+            BoundaryRegression(a);OpeningRegression(a);
+            const string msg="Geometry checks passed: multi-segment openings, double leaves, paint picking, adjacent plot clearance, party-wall rules, fitted door/window inserts, thin walls, normals/UVs, material buckets, face picking, open doors/windows, separate inserts, T-junction, floors, anchor orientation and duplicate-edge validation. Inspect the example and bake in Unity for visual/asset verification.";Debug.Log(msg);EditorUtility.DisplayDialog("Building Workshop checks",msg,"OK");
         }catch(Exception ex){Debug.LogException(ex);EditorUtility.DisplayDialog("Building Workshop checks",ex.Message,"OK");}finally{Object.DestroyImmediate(d);if(a!=null)Object.DestroyImmediate(a);if(b!=null)Object.DestroyImmediate(b);}}
     }
 }

@@ -7,6 +7,7 @@ namespace Aftermath.BuildingWorkshop
 {
     public enum WallKind { Solid, Door, Window }
     public enum WallFace { A, B }
+    public enum WorkshopOpeningStyle { Plain, Double, GlassDouble, Shutter }
     [Serializable] public sealed class WorkshopWall
     {
         public int x, y;
@@ -16,12 +17,18 @@ namespace Aftermath.BuildingWorkshop
         public WallKind kind;
         public Material faceA, faceB, cap;
         public GameObject insertPrefab; // optional: local X width, Y up, +Z towards A
+        public float openingWidth, openingHeight, openingSill=-1; // zero width/height retain legacy defaults
+        public int openingSpan=1; // leader; continuation cells have span zero and a positive offset
+        public int openingOffset;
+        public WorkshopOpeningStyle openingStyle;
+        public Material openingFrameMaterial,openingInsertMaterial;
         public Vector2Int Start => new Vector2Int(x,y);
         public Vector2Int End => Start + (vertical ? Vector2Int.up : Vector2Int.right);
     }
     [Serializable] public sealed class WorkshopFloor
     {
         public int x,y;
+        public BuildingPiece piece; // optional logical floor type, independent of material
         public Material material;
     }
     [Serializable] public sealed class WorkshopAnchor
@@ -41,6 +48,7 @@ namespace Aftermath.BuildingWorkshop
         public BuildingPiece piece;
         [Range(0,3)] public int rotation;
         public GameObject prefab; // optional conventional Y-up visual for a logical prop
+        public Material material; // optional authored ground appearance; no gameplay effect
     }
     [CreateAssetMenu(menuName="Aftermath/Workshop/Building Design",fileName="BuildingDesign")]
     public sealed class WorkshopDesign : ScriptableObject
@@ -81,6 +89,8 @@ namespace Aftermath.BuildingWorkshop
         public WorkshopFloor FindFloor(int x,int y)=>floors.Find(f=>f!=null&&f.x==x&&f.y==y);
         public bool ValidEdge(int x,int y,bool vertical)=>x>=0&&y>=0&&(vertical?x<=width&&y<depth:x<width&&y<=depth);
         public float Thickness(WorkshopWall w)=>Mathf.Clamp(w.exterior?exteriorThickness:interiorThickness,.04f,.4f);
+        public WorkshopWall OpeningLeader(WorkshopWall w)=>w==null||w.openingOffset<=0?w:FindWall(w.x-(w.vertical?0:w.openingOffset),w.y-(w.vertical?w.openingOffset:0),w.vertical);
+        public int Span(WorkshopWall w)=>Mathf.Max(1,w.openingSpan);
         public bool IsEntrance(WorkshopWall w)=>hasEntrance&&w!=null&&w.x==entranceX&&w.y==entranceY&&w.vertical==entranceVertical;
     }
 }

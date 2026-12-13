@@ -20,6 +20,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             foreach(var f in d.floors)if(f==null||f.x<0||f.y<0||f.x>=d.width||f.y>=d.depth||!cells.Add(new Vector2Int(f.x,f.y)))return "Invalid or duplicate floor cell.";
             foreach(var a in d.anchors)if(a==null||d.FindWall(a.x,a.y,a.vertical)==null)return "An attachment has no supporting wall.";
             if(d.hasEntrance){var w=d.FindWall(d.entranceX,d.entranceY,d.entranceVertical);if(w==null||w.kind!=WallKind.Door)return "Entrance must reference a door.";}
+            var openingError=WorkshopOpenings.Validate(d);if(openingError!=null)return openingError;
             var items=new HashSet<Vector3Int>();if(d.plotItems!=null)foreach(var p in d.plotItems){
                 if(p==null||p.piece==null||p.x<0||p.y<0||p.x>=d.width||p.y>=d.depth)return "Invalid logical plot item.";
                 var layer=p.piece.layer;if(layer!=Aftermath.Buildings.BuildingLayer.Ground&&layer!=Aftermath.Buildings.BuildingLayer.Props)return "Plot items must be ground or props.";
@@ -36,6 +37,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             Scene scene=EditorSceneManager.NewPreviewScene();GameObject root=null;bool madeMesh=false,madePrefab=false;try{using(var geo=WorkshopGeometry.Build(d,d.plaster)){
                 root=new GameObject(d.buildingName);SceneManager.MoveGameObjectToScene(root,scene);var meta=root.AddComponent<WorkshopBuilding>();meta.plotSize=new Vector2Int(d.width,d.depth);meta.geometryVersion=WorkshopGeometry.GeometryVersion;
                 var shell=Object.Instantiate(geo.shell.mesh);shell.name="Static shell";AssetDatabase.CreateAsset(shell,meshPath);madeMesh=true;var shellGo=Child(scene,root.transform,"Static shell");SetPart(shellGo,geo.shell,shell);if(collider&&shell.vertexCount>0)shellGo.AddComponent<MeshCollider>().sharedMesh=shell;
+                if(geo.ground!=null&&geo.ground.mesh.vertexCount>0){var gm=Object.Instantiate(geo.ground.mesh);gm.name="Authored ground";AssetDatabase.AddObjectToAsset(gm,meshPath);SetPart(Child(scene,root.transform,"Authored ground"),geo.ground,gm);}
                 var inserts=Child(scene,root.transform,"Doors and windows");foreach(var p in geo.inserts){var mesh=Object.Instantiate(p.mesh);mesh.name=p.name;AssetDatabase.AddObjectToAsset(mesh,meshPath);SetPart(Child(scene,inserts.transform,p.name),p,mesh);}
                 foreach(var p in geo.customs){var obj=PrefabUtility.InstantiatePrefab(p.prefab,scene) as GameObject;if(obj==null)throw new InvalidOperationException("Unable to instantiate "+p.prefab.name);obj.name=p.name;obj.transform.SetParent(inserts.transform,false);obj.transform.localPosition=p.position;obj.transform.localRotation=p.rotation;var scale=obj.transform.localScale;scale.z*=p.depthScale;obj.transform.localScale=scale;}
                 var propCells=new List<Vector2Int>();

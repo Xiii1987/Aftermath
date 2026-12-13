@@ -10,9 +10,10 @@ namespace Aftermath.Buildings
     public sealed class BuildingPlacement
     {
         public int x, y;
+        public Material groundMaterial; // visual-only; non-null means authored ground mesh
         public BuildingPiece piece;
         [Range(0, 3)] public int rotation; // Clockwise quarter-turns.
-        public BuildingPlacement Copy() => new BuildingPlacement { x = x, y = y, piece = piece, rotation = rotation };
+        public BuildingPlacement Copy() => new BuildingPlacement { x = x, y = y, piece = piece, rotation = rotation, groundMaterial=groundMaterial };
     }
 
     [CreateAssetMenu(menuName = "Aftermath/Building Template", fileName = "NewBuildingTemplate")]

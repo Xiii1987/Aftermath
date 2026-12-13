@@ -30,7 +30,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 int h=17;void Add(int v){h=h*31+v;}
                 Add(d.width);Add(d.depth);Add(d.hasEntrance?1:0);Add(d.entranceX);Add(d.entranceY);Add(d.entranceVertical?1:0);Add((int)d.entranceOutside);
                 Add(d.roofEnabled?1:0);
-                foreach(var f in d.floors){Add(f.x);Add(f.y);}
+                foreach(var f in d.floors){Add(f.x);Add(f.y);if(f.piece!=null){Add(12345);foreach(char c in AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(f.piece)))Add(c);}}
                 foreach(var w in d.walls){Add(w.x);Add(w.y);Add(w.vertical?1:0);Add((int)w.kind);Add(w.exterior?1:0);}
                 if(d.roofExcluded!=null)foreach(var p in d.roofExcluded){Add(p.x);Add(p.y);}
                 if(d.plotItems!=null)foreach(var p in d.plotItems){
@@ -68,7 +68,8 @@ namespace Aftermath.BuildingWorkshop.Editor
             var roofs=new HashSet<Vector2Int>();
             foreach(var p in t.placements){
                 if(p==null||p.piece==null)continue;
-                if(p.piece.layer==BuildingLayer.Ground||p.piece.layer==BuildingLayer.Props)d.plotItems.Add(new WorkshopPlotItem{x=p.x,y=p.y,piece=p.piece,rotation=p.rotation});
+                if(p.piece.layer==BuildingLayer.Ground||p.piece.layer==BuildingLayer.Props)d.plotItems.Add(new WorkshopPlotItem{x=p.x,y=p.y,piece=p.piece,rotation=p.rotation,material=p.groundMaterial});
+                if(p.piece.layer==BuildingLayer.Floor){var f=d.FindFloor(p.x,p.y);if(f!=null)f.piece=p.piece;}
                 if(p.piece.layer==BuildingLayer.Roof)roofs.Add(new Vector2Int(p.x,p.y));
             }
             d.roofEnabled=roofs.Count>0;
@@ -140,7 +141,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                         if(piece.blocksMovement&&piece.layer!=BuildingLayer.Roof)blocked[Index(d,p)]=true;
                     }
                     bool HasFloor(Vector2Int p)=>In(d,p)&&floor[Index(d,p)];
-                    foreach(var f in d.floors){var p=new Vector2Int(f.x,f.y);floor[Index(d,p)]=true;Add(p,floorPiece);if(IsRoof(d,p))Add(p,roofPiece);}
+                    foreach(var f in d.floors){var p=new Vector2Int(f.x,f.y);floor[Index(d,p)]=true;if(f.piece!=null&&f.piece.layer!=BuildingLayer.Floor)throw new InvalidOperationException("Invalid logical floor piece.");Add(p,f.piece!=null?f.piece:floorPiece);if(IsRoof(d,p))Add(p,roofPiece);}
                     if(!HasFloor(inside)||HasFloor(outside))throw new InvalidOperationException("Entrance must face out of a floor cell into an exterior yard or pavement.");
                     if(!In(d,outside)){
                         var expected=d.roadFrontage==Frontage.South?Vector2Int.down:d.roadFrontage==Frontage.North?Vector2Int.up:d.roadFrontage==Frontage.East?Vector2Int.right:Vector2Int.left;
@@ -184,6 +185,10 @@ namespace Aftermath.BuildingWorkshop.Editor
                         if(!(In(d,a)&&blocked[Index(d,a)]||In(d,b)&&blocked[Index(d,b)]))throw new InvalidOperationException("Unrepresented wall at "+w.Start);
                     }
                 }
+                // Ground material is deliberately not part of the navigation hash.
+                var groundMaterials=new Dictionary<Vector2Int,Material>();
+                if(d.plotItems!=null)foreach(var item in d.plotItems)if(item!=null&&item.piece!=null&&item.piece.layer==BuildingLayer.Ground)groundMaterials[new Vector2Int(item.x,item.y)]=item.material;
+                foreach(var p in t.placements)if(p.piece.layer==BuildingLayer.Ground){groundMaterials.TryGetValue(new Vector2Int(p.x,p.y),out var m);p.groundMaterial=m;}
                 // Disabled templates can still be published; validate with a temporary positive weight.
                 int weight=t.placementWeight;t.placementWeight=Mathf.Max(1,weight);
                 bool valid=DesignerPlotPacker.IsSpawnable(t);t.placementWeight=weight;

@@ -27,6 +27,7 @@ namespace Aftermath.Prototype
         public readonly UrbanSurface[] surface=new UrbanSurface[Count];
         public readonly bool[] floor=new bool[Count],roof=new bool[Count];
         public readonly UrbanWall[] wall=new UrbanWall[Count];
+        public readonly bool[] authoredGround=new bool[Count];
         public readonly Aftermath.Buildings.BuildingPiece[] groundPieces=new Aftermath.Buildings.BuildingPiece[Count],floorPieces=new Aftermath.Buildings.BuildingPiece[Count],wallPieces=new Aftermath.Buildings.BuildingPiece[Count],propPieces=new Aftermath.Buildings.BuildingPiece[Count],roofPieces=new Aftermath.Buildings.BuildingPiece[Count];
         public readonly byte[] wallRotation=new byte[Count],propRotation=new byte[Count];
         public readonly int[] plotIds=new int[Count],buildingIds=new int[Count];
