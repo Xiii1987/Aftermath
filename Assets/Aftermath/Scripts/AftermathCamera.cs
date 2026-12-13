@@ -9,7 +9,8 @@ namespace Aftermath.Prototype
         [Header("Fixed orthographic view")]
         [Range(10f, 85f)] public float pitch = DefaultPitch;
         [Range(-180f, 180f)] public float yaw = DefaultYaw;
-        [Min(1f)] public float distance = 400f;
+        public const float MinimumViewDistance = 400f;
+        [Min(MinimumViewDistance)] public float distance = MinimumViewDistance;
         public Color background = new Color(.10f, .12f, .13f);
         [Header("Edit-mode preview (no Play required)")]
         public Vector2 previewTarget = new Vector2(125f, 125f);
@@ -88,7 +89,7 @@ namespace Aftermath.Prototype
         void OnValidate()
         {
             pitch = Mathf.Clamp(pitch, 10f, 85f);
-            distance = Mathf.Max(1f, distance);
+            distance = Mathf.Max(MinimumViewDistance, distance);
             previewSize = Mathf.Max(1f, previewSize);
             minZoom = Mathf.Max(.1f, minZoom);
             maxZoom = Mathf.Max(minZoom, maxZoom);
@@ -118,10 +119,17 @@ namespace Aftermath.Prototype
             cam.orthographicSize = Mathf.Max(.1f, size);
             cam.clearFlags = CameraClearFlags.SolidColor;
             cam.backgroundColor = background;
-            cam.nearClipPlane = .1f;
-            cam.farClipPlane = Mathf.Max(1000f, distance + 500f);
+            // Old serialized scenes can have a much shorter distance. Keep the
+            // entire orthographic ground footprint and elevated actors in front
+            // of the near plane, independently of the current zoom.
+            float angle = Mathf.Clamp(pitch, 10f, 85f) * Mathf.Deg2Rad;
+            float footprintDepth = Mathf.Max(previewSize, maxZoom, size) / Mathf.Tan(angle);
+            const float verticalClearance = 32f;
+            float safeDistance = Mathf.Max(MinimumViewDistance, distance, footprintDepth + verticalClearance / Mathf.Sin(angle) + 10f);
+            cam.nearClipPlane = .01f;
+            cam.farClipPlane = Mathf.Max(1000f, safeDistance + Mathf.Max(500f, footprintDepth + verticalClearance));
             var rotation = Quaternion.Euler(pitch, yaw, 0f);
-            transform.SetPositionAndRotation(WorldPlane.ToWorld(center) - rotation * Vector3.forward * distance, rotation);
+            transform.SetPositionAndRotation(WorldPlane.ToWorld(center) - rotation * Vector3.forward * safeDistance, rotation);
         }
         public void Begin(Vector2 center, Vector2 worldLimits)
         {

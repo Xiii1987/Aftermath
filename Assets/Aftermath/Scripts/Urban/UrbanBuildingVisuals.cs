@@ -57,6 +57,17 @@ namespace Aftermath.Prototype
                 Pose(p,t,out var position,out var rotation);
                 go.name=p.id+" "+t.displayName;
                 go.transform.localPosition=position;go.transform.localRotation=rotation;go.transform.localScale=Vector3.one;
+                // V2 authored ground is a separate flat mesh; align only that
+                // child to terrain, leaving the building and interior floor intact.
+                var authoredGround=go.transform.Find("Authored ground");
+                if(authoredGround!=null){
+                    var filter=authoredGround.GetComponent<MeshFilter>();
+                    if(filter!=null&&filter.sharedMesh!=null){
+                        var offset=authoredGround.localPosition;
+                        offset.z=WorldPlane.TerrainLocalZ-filter.sharedMesh.bounds.center.z;
+                        authoredGround.localPosition=offset;
+                    }
+                }
                 // No physics authority: prefab colliders must not affect the simulation.
                 foreach(var c in go.GetComponentsInChildren<Collider>(true))if(c.enabled)c.enabled=false;
                 foreach(var c in go.GetComponentsInChildren<Collider2D>(true))if(c.enabled)c.enabled=false;
