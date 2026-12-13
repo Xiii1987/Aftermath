@@ -67,7 +67,7 @@ namespace Aftermath.Prototype
                         }
                         if(a.think<=0){a.think=.65f+(float)rng.NextDouble()*.35f;if(s.automatic&&!a.manual)Decide(a);}
                     }
-                    a.view.transform.position=new Vector3(s.position.x,s.position.y,0);
+                    a.view.transform.position=WorldPlane.ToWorld(s.position,WorldPlane.MarkerHeight);
                 }
                 reconcile-=step;if(reconcile<=0){reconcile=1.2f;Reconcile(camera);}UpdateZombies(step);
             }}
@@ -203,7 +203,7 @@ namespace Aftermath.Prototype
             var ids=new List<int>();for(int i=0;i<actual.Length;i++)ids.Add(i);ids.Sort((a,b)=>DistanceRegion(a,focus).CompareTo(DistanceRegion(b,focus)));
             foreach(int id in ids){if(!ActiveRegion(id,focus))continue;int target=Mathf.Min(town.regions[id].zombies,6);while(actual[id]<target&&zombies.Count<cap){if(!SpawnZombie(id))break;actual[id]++;}if(zombies.Count>=cap)break;}}
         float DistanceRegion(int id,Vector2 p){int x=id%Town.RegionCols,y=id/Town.RegionCols;return Vector2.Distance(p,new Vector2(Mathf.Min(Town.Width-1,x*Town.RegionSize+10),Mathf.Min(Town.Height-1,y*Town.RegionSize+10)));}
-        bool SpawnZombie(int region){int x=region%Town.RegionCols*Town.RegionSize,y=region/Town.RegionCols*Town.RegionSize;Vector2Int p=Vector2Int.zero;float best=-1;for(int i=0;i<50;i++){var test=new Vector2Int(rng.Next(x,Mathf.Min(x+Town.RegionSize,Town.Width)),rng.Next(y,Mathf.Min(y+Town.RegionSize,Town.Height)));if(!town.Walk(test.x,test.y))continue;float distance=100;foreach(var a in survivors)if(a.state.health>0)distance=Mathf.Min(distance,Vector2.Distance(Town.Center(test),a.state.position));if(distance>best){best=distance;p=test;}if(distance>=9)break;}if(best<0)return false;var z=new ZombieActor{id=nextZombieId++,position=Town.Center(p),region=Town.RegionAt(Town.Center(p)),think=(float)rng.NextDouble()*2};if(zombiePool.Count>0){z.view=zombiePool.Pop();z.view.SetActive(true);z.view.transform.position=new Vector3(z.position.x,z.position.y,0);}else z.view=make("Zombie",z.position,new Color(.83f,.24f,.22f),.55f);zombies.Add(z);return true;}
+        bool SpawnZombie(int region){int x=region%Town.RegionCols*Town.RegionSize,y=region/Town.RegionCols*Town.RegionSize;Vector2Int p=Vector2Int.zero;float best=-1;for(int i=0;i<50;i++){var test=new Vector2Int(rng.Next(x,Mathf.Min(x+Town.RegionSize,Town.Width)),rng.Next(y,Mathf.Min(y+Town.RegionSize,Town.Height)));if(!town.Walk(test.x,test.y))continue;float distance=100;foreach(var a in survivors)if(a.state.health>0)distance=Mathf.Min(distance,Vector2.Distance(Town.Center(test),a.state.position));if(distance>best){best=distance;p=test;}if(distance>=9)break;}if(best<0)return false;var z=new ZombieActor{id=nextZombieId++,position=Town.Center(p),region=Town.RegionAt(Town.Center(p)),think=(float)rng.NextDouble()*2};if(zombiePool.Count>0){z.view=zombiePool.Pop();z.view.SetActive(true);z.view.transform.position=WorldPlane.ToWorld(z.position,WorldPlane.MarkerHeight);}else z.view=make("Zombie",z.position,new Color(.83f,.24f,.22f),.55f);zombies.Add(z);return true;}
         void UpdateZombies(float dt){
             foreach(var z in zombies){
                 z.think-=dt;z.attack-=dt;z.memory=Mathf.Max(0,z.memory-dt);
@@ -262,7 +262,7 @@ namespace Aftermath.Prototype
                     if(remembering&&Vector2.Distance(z.position,z.lastSeen)<.6f){z.memory=0;z.think=0;}
                 }
                 int newRegion=Town.RegionAt(z.position);if(newRegion!=z.region){town.regions[z.region].zombies=Mathf.Max(0,town.regions[z.region].zombies-1);town.regions[newRegion].zombies++;z.region=newRegion;}
-                z.view.transform.position=new Vector3(z.position.x,z.position.y,0);
+                z.view.transform.position=WorldPlane.ToWorld(z.position,WorldPlane.MarkerHeight);
             }
         }
         public List<SurvivorState> Snapshot(){var result=new List<SurvivorState>();foreach(var a in survivors)result.Add(a.state);return result;}
