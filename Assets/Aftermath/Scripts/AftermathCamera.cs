@@ -33,6 +33,57 @@ namespace Aftermath.Prototype
         public float CurrentSize => zoom;
         public float Yaw => yaw;
 
+        // One explicit gameplay camera for rendering, picking and GUI projection.
+        // Other output-to-texture / other-display cameras are intentionally left alone.
+        public static AftermathCamera Resolve(GameObject owner,Camera preferred,out bool addedRig)
+        {
+            var all=Object.FindObjectsByType<Camera>(FindObjectsInactive.Include,FindObjectsSortMode.InstanceID);
+            bool Candidate(Camera c)=>c!=null&&c.gameObject.scene==owner.scene&&c.gameObject.activeInHierarchy&&c.cameraType==CameraType.Game&&c.targetTexture==null;
+            Camera chosen=Candidate(preferred)?preferred:null;
+            var main=Camera.main;
+            if(chosen==null&&Candidate(main)&&main.GetComponent<AftermathCamera>()!=null)chosen=main;
+            if(chosen==null)foreach(var c in all)if(Candidate(c)&&c.enabled&&c.GetComponent<AftermathCamera>()!=null){chosen=c;break;}
+            if(chosen==null&&Candidate(main))chosen=main;
+            if(chosen==null)foreach(var c in all)if(Candidate(c)&&c.enabled){chosen=c;break;}
+            if(chosen==null){
+                var go=new GameObject("Main Camera");
+                if(go.scene!=owner.scene)UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(go,owner.scene);
+#if UNITY_EDITOR
+                if(!Application.isPlaying)UnityEditor.Undo.RegisterCreatedObjectUndo(go,"Create gameplay camera");
+#endif
+                chosen=go.AddComponent<Camera>();
+            }
+#if UNITY_EDITOR
+            if(!Application.isPlaying){UnityEditor.Undo.RecordObject(chosen,"Assign gameplay camera");UnityEditor.Undo.RecordObject(chosen.gameObject,"Tag gameplay camera");}
+#endif
+            chosen.enabled=true;chosen.gameObject.tag="MainCamera";
+            var rig=chosen.GetComponent<AftermathCamera>();addedRig=rig==null;
+            if(addedRig){
+#if UNITY_EDITOR
+                if(!Application.isPlaying)rig=UnityEditor.Undo.AddComponent<AftermathCamera>(chosen.gameObject);else
+#endif
+                rig=chosen.gameObject.AddComponent<AftermathCamera>();
+            }
+            foreach(var c in all){
+                if(c==chosen||!Candidate(c)||!c.enabled||c.targetDisplay!=chosen.targetDisplay)continue;
+                // Disable, never delete; the demo uses a single camera on its display.
+#if UNITY_EDITOR
+                if(!Application.isPlaying)UnityEditor.Undo.RecordObject(c,"Disable duplicate gameplay camera");
+#endif
+                c.enabled=false;
+                if(c.gameObject!=chosen.gameObject){
+                    var listener=c.GetComponent<AudioListener>();if(listener!=null&&listener.enabled){
+#if UNITY_EDITOR
+                        if(!Application.isPlaying)UnityEditor.Undo.RecordObject(listener,"Disable duplicate listener");
+#endif
+                        listener.enabled=false;
+                    }
+                }
+                Debug.LogWarning("Aftermath: disabled additional scene camera '"+c.name+"' to keep world rendering and picking on '"+chosen.name+"'.",c);
+            }
+            return rig;
+        }
+
         void OnEnable() { previewDirty = true; }
         void OnValidate()
         {

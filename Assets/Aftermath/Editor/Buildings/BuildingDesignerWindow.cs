@@ -35,7 +35,7 @@ namespace Aftermath.Buildings.Editor
         static readonly Color AccessColor=new Color(.33f,.93f,.86f);
         static readonly Color EntranceColor=new Color(1,.78f,.28f);
 
-        [MenuItem("Aftermath/Building Designer",false,3)]
+        // Legacy designer retained for migration and rollback; Workshop is the public authoring tool.
         public static void Open()
         {
             var w=GetWindow<BuildingDesignerWindow>();w.titleContent=new GUIContent("Building Designer");

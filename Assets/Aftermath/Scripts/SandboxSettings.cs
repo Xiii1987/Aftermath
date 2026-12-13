@@ -11,7 +11,7 @@ namespace Aftermath.Prototype
     [CreateAssetMenu(menuName="Aftermath/Sandbox Preset", fileName="SandboxPreset")]
     public sealed class SandboxSettings : ScriptableObject
     {
-        public int seed = 42017;
+        public int seed = 11388;
         [Range(6,12)] public int survivors = 6;
         [Range(12,100)] public int visibleZombieCap = 42;
         [Range(0,100)] public int zombiesPerRegion = 24;

@@ -11,6 +11,9 @@ namespace Aftermath.BuildingWorkshop
             public Transform point;
         }
         public Vector2Int plotSize;
+        // Optional separately authored roof. Old baked assets have no roof; the world view supplies a shared fallback.
+        public GameObject roof;
+        public Vector2Int[] visualPropCells;
         public Transform entrance;
         public Attachment[] attachments;
     }

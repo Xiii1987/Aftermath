@@ -78,8 +78,24 @@ namespace Aftermath.Prototype
         sealed class Batch
         {
             public readonly List<Vector3> vertices=new List<Vector3>();readonly List<Vector2> uv=new List<Vector2>();readonly List<Color32> colors=new List<Color32>();readonly List<int> triangles=new List<int>();
-            public void Quad(Vector2 a,Vector2 b,Vector2 c,Vector2 d,Vector2 ua,Vector2 ub,Vector2 uc,Vector2 ud,Color ca,Color cb,Color cc,Color cd){int i=vertices.Count;vertices.Add(a);vertices.Add(b);vertices.Add(c);vertices.Add(d);uv.Add(ua);uv.Add(ub);uv.Add(uc);uv.Add(ud);colors.Add(ca);colors.Add(cb);colors.Add(cc);colors.Add(cd);triangles.Add(i);triangles.Add(i+2);triangles.Add(i+1);triangles.Add(i);triangles.Add(i+3);triangles.Add(i+2);}
-            public void Add(Placement p){var q=Quaternion.Euler(0,0,p.angle);var h=p.size*.5f;Vector2 a=p.center+(Vector2)(q*new Vector3(-h.x,-h.y)),b=p.center+(Vector2)(q*new Vector3(h.x,-h.y)),c=p.center+(Vector2)(q*new Vector3(h.x,h.y)),d=p.center+(Vector2)(q*new Vector3(-h.x,h.y));Quad(a,b,c,d,Vector2.zero,Vector2.right,Vector2.one,Vector2.up,p.tint,p.tint,p.tint,p.tint);}
+            public void Quad(Vector3 a,Vector3 b,Vector3 c,Vector3 d,Vector2 ua,Vector2 ub,Vector2 uc,Vector2 ud,Color ca,Color cb,Color cc,Color cd){int i=vertices.Count;vertices.Add(a);vertices.Add(b);vertices.Add(c);vertices.Add(d);uv.Add(ua);uv.Add(ub);uv.Add(uc);uv.Add(ud);colors.Add(ca);colors.Add(cb);colors.Add(cc);colors.Add(cd);triangles.Add(i);triangles.Add(i+2);triangles.Add(i+1);triangles.Add(i);triangles.Add(i+3);triangles.Add(i+2);}
+            public void Add(Placement p,Vector3 billboardRight,Vector3 billboardUp){
+                if(p.category==1||p.category==2||p.category==5){
+                    // Retain the seeded centre as the plant's base. Transform the camera
+                    // basis into the existing XY mesh space (local -Z is world height).
+                    Vector3 basePoint=new Vector3(p.center.x,p.center.y,0);
+                    Vector3 half=billboardRight*(p.size.x*.5f),rise=billboardUp*p.size.y;
+                    // Keep generated vertices inside the chunk without moving the plant.
+                    float scale=1;
+                    void Limit(Vector3 delta){
+                        if(delta.x>0)scale=Mathf.Min(scale,(N-basePoint.x)/delta.x);else if(delta.x<0)scale=Mathf.Min(scale,-basePoint.x/delta.x);
+                        if(delta.y>0)scale=Mathf.Min(scale,(N-basePoint.y)/delta.y);else if(delta.y<0)scale=Mathf.Min(scale,-basePoint.y/delta.y);
+                    }
+                    Limit(-half);Limit(half);Limit(half+rise);Limit(-half+rise);
+                    half*=Mathf.Clamp01(scale);rise*=Mathf.Clamp01(scale);
+                    Quad(basePoint-half,basePoint+half,basePoint+half+rise,basePoint-half+rise,Vector2.zero,Vector2.right,Vector2.one,Vector2.up,p.tint,p.tint,p.tint,p.tint);return;
+                }
+                var q=Quaternion.Euler(0,0,p.angle);var h=p.size*.5f;Vector2 a=p.center+(Vector2)(q*new Vector3(-h.x,-h.y)),b=p.center+(Vector2)(q*new Vector3(h.x,-h.y)),c=p.center+(Vector2)(q*new Vector3(h.x,h.y)),d=p.center+(Vector2)(q*new Vector3(-h.x,h.y));Quad(a,b,c,d,Vector2.zero,Vector2.right,Vector2.one,Vector2.up,p.tint,p.tint,p.tint,p.tint);}
             public bool Render(string name,Transform parent,int order,Material source,Texture2D tex,List<Object> owned){if(vertices.Count==0)return false;var mesh=new Mesh{name=name+" Mesh",indexFormat=vertices.Count>65535?IndexFormat.UInt32:IndexFormat.UInt16};mesh.SetVertices(vertices);mesh.SetUVs(0,uv);mesh.SetColors(colors);mesh.SetTriangles(triangles,0);mesh.RecalculateBounds();owned.Add(mesh);var mat=new Material(source){name=name+" Material"};owned.Add(mat);mat.SetTexture("_MainTex",tex!=null?tex:Texture2D.whiteTexture);mat.SetColor("_Color",Color.white);var go=new GameObject(name);go.transform.SetParent(parent,false);go.transform.localPosition=new Vector3(0,0,-order*.01f);go.AddComponent<MeshFilter>().sharedMesh=mesh;var r=go.AddComponent<MeshRenderer>();r.sharedMaterial=mat;r.sortingOrder=order;r.shadowCastingMode=ShadowCastingMode.Off;r.receiveShadows=false;return true;}
         }
         // Unlike the placement mask, this describes the visible ground underneath the
@@ -156,10 +172,10 @@ namespace Aftermath.Prototype
             if(gardenBatch.Render("Garden dirt transitions",parent,-14,mat,tex,owned))stats.meshBatches++;}
             return count;
         }
-        public static Stats Build(UrbanChunk c,UrbanSurfaceLibrary lib,Transform parent,List<Object> owned)
+        public static Stats Build(UrbanChunk c,UrbanSurfaceLibrary lib,Transform parent,List<Object> owned,float viewYaw=AftermathCamera.DefaultYaw,float viewPitch=AftermathCamera.DefaultPitch)
         {
             var stats=new Stats();if(lib==null||lib.decorations==null)return stats;var shader=Shader.Find("Aftermath/Urban Surface Unlit");if(shader==null||!shader.isSupported){Debug.LogWarning("Aftermath: ground decoration shader unavailable; skipping decoration visuals.");return stats;}var mat=new Material(shader){name="Ground decoration base"};owned.Add(mat);
-            using(UrbanGenerationProfile.Measure("Dirt transition sampling and meshes"))stats.transitionCells=Transitions(c,lib,parent,mat,owned,ref stats);var batches=new Dictionary<(Texture2D,int),Batch>();using(UrbanGenerationProfile.Measure("Vegetation scatter and batch assembly"))foreach(var p in Plan(c,lib)){int order=p.garden?(p.dirt?-13:-12):(p.dirt?-18:-17);var key=(p.texture,order);if(!batches.TryGetValue(key,out var batch)){batch=new Batch();batches.Add(key,batch);}batch.Add(p);if(p.dirt)stats.dirtPatches++;else stats.plants++;}
+            using(UrbanGenerationProfile.Measure("Dirt transition sampling and meshes"))stats.transitionCells=Transitions(c,lib,parent,mat,owned,ref stats);var batches=new Dictionary<(Texture2D,int),Batch>();var cameraRotation=Quaternion.Euler(viewPitch,viewYaw,0);var inverse=Quaternion.Inverse(WorldPlane.GridRotation);var billboardRight=inverse*(cameraRotation*Vector3.right);var billboardUp=inverse*(cameraRotation*Vector3.up);using(UrbanGenerationProfile.Measure("Vegetation scatter and batch assembly"))foreach(var p in Plan(c,lib)){int order=p.garden?(p.dirt?-13:-12):(p.dirt?-18:-17);var key=(p.texture,order);if(!batches.TryGetValue(key,out var batch)){batch=new Batch();batches.Add(key,batch);}batch.Add(p,billboardRight,billboardUp);if(p.dirt)stats.dirtPatches++;else stats.plants++;}
             using(UrbanGenerationProfile.Measure("Upload vegetation meshes"))foreach(var kv in batches)if(kv.Value.Render("Ground detail / "+kv.Key.Item1.name+" / "+kv.Key.Item2,parent,kv.Key.Item2,mat,kv.Key.Item1,owned))stats.meshBatches++;return stats;
         }
     }

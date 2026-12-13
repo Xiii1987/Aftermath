@@ -1,0 +1,155 @@
+using System.Collections.Generic;
+using UnityEngine;
+using Aftermath.Buildings;
+using Aftermath.BuildingWorkshop;
+using Object=UnityEngine.Object;
+
+namespace Aftermath.Prototype
+{
+    // Visual-only. The plot packer and Town remain authoritative for gameplay.
+    public sealed class UrbanBuildingVisuals
+    {
+        readonly bool[] spawned;
+        readonly List<GameObject> roofs=new List<GameObject>();
+        readonly Dictionary<BuildingTemplate,Mesh> roofMeshes=new Dictionary<BuildingTemplate,Mesh>();
+        readonly Dictionary<BuildingTemplate,Mesh> propMeshes=new Dictionary<BuildingTemplate,Mesh>();
+        readonly List<Object> owned;
+        readonly GameObject root;
+        Material defaultRoof,defaultProp;
+        bool roofVisible;
+        public int Count {get;private set;}
+        public bool HasModel(int plotId)=>plotId>=0&&plotId<spawned.Length&&spawned[plotId];
+
+        public static bool ValidPrefab(BuildingTemplate t)
+        {
+            if(t==null||t.visualPrefab==null)return false;
+            var m=t.visualPrefab.GetComponent<WorkshopBuilding>();
+            return m!=null&&m.entrance!=null&&m.plotSize==new Vector2Int(t.width,t.height);
+        }
+
+        // The Workshop authors in local XY, with negative Z representing height.
+        // The rotated Urban Grid maps that basis to XZ ground / positive world Y.
+        // Apply the SAME continuous-cell transform as DesignerPlotPacker.Norm and At.
+        public static void Pose(UrbanPlot p,BuildingTemplate t,out Vector3 localPosition,out Quaternion localRotation)
+        {
+            int normalTurn=0;Vector2 offset=Vector2.zero;
+            switch(t.frontage){
+                case Frontage.East:normalTurn=1;offset=new Vector2(0,t.width);break;
+                case Frontage.North:normalTurn=2;offset=new Vector2(t.width,t.height);break;
+                case Frontage.West:normalTurn=3;offset=new Vector2(t.height,0);break;
+            }
+            int plotTurn=p.away==Vector2Int.up?0:p.away==Vector2Int.right?1:p.away==Vector2Int.down?2:3;
+            Vector2 corner=(Vector2)p.front+Vector2.one*.5f-((Vector2)p.right+(Vector2)p.away)*.5f;
+            Vector2 origin=corner+(Vector2)p.right*offset.x+(Vector2)p.away*offset.y;
+            localPosition=new Vector3(origin.x,origin.y,0);
+            localRotation=Quaternion.Euler(0,0,-90*(normalTurn+plotTurn));
+        }
+
+        public UrbanBuildingVisuals(UrbanChunk chunk,Transform grid,List<Object> owned)
+        {
+            this.owned=owned;
+            spawned=new bool[chunk.plots.Count];
+            root=new GameObject("3D buildings");root.transform.SetParent(grid,false);
+            foreach(var p in chunk.plots){
+                var t=p.template;if(!ValidPrefab(t))continue;
+                // Generated previews are independent scene snapshots; mesh and material assets stay shared.
+                var go=Object.Instantiate(t.visualPrefab,root.transform,false);
+                Pose(p,t,out var position,out var rotation);
+                go.name=p.id+" "+t.displayName;
+                go.transform.localPosition=position;go.transform.localRotation=rotation;go.transform.localScale=Vector3.one;
+                // No physics authority: prefab colliders must not affect the simulation.
+                foreach(var c in go.GetComponentsInChildren<Collider>(true))if(c.enabled)c.enabled=false;
+                foreach(var c in go.GetComponentsInChildren<Collider2D>(true))if(c.enabled)c.enabled=false;
+                foreach(var body in go.GetComponentsInChildren<Rigidbody>(true)){body.useGravity=false;body.isKinematic=true;}
+                foreach(var body in go.GetComponentsInChildren<Rigidbody2D>(true))body.simulated=false;
+                var meta=go.GetComponent<WorkshopBuilding>();
+                var roof=meta.roof!=null&&meta.roof!=go?meta.roof:MakeRoof(t,go.transform);
+                MakeProps(t,meta,go.transform);
+                if(roof!=null){roof.SetActive(false);roofs.Add(roof);}
+                spawned[p.id]=true;Count++;
+            }
+        }
+
+        GameObject MakeRoof(BuildingTemplate t,Transform parent)
+        {
+            if(!roofMeshes.TryGetValue(t,out var mesh)){
+                var verts=new List<Vector3>();var uv=new List<Vector2>();var indices=new List<int>();
+                float z=-(Mathf.Max(.5f,t.visualWallHeight)+.02f);
+                foreach(var p in t.placements){
+                    if(p==null||p.piece==null||p.piece.layer!=BuildingLayer.Roof)continue;
+                    int i=verts.Count;float x=p.x,y=p.y;
+                    verts.Add(new Vector3(x,y,z));verts.Add(new Vector3(x+1,y,z));
+                    verts.Add(new Vector3(x+1,y+1,z));verts.Add(new Vector3(x,y+1,z));
+                    uv.Add(new Vector2(x,y));uv.Add(new Vector2(x+1,y));uv.Add(new Vector2(x+1,y+1));uv.Add(new Vector2(x,y+1));
+                    indices.Add(i);indices.Add(i+2);indices.Add(i+1);indices.Add(i);indices.Add(i+3);indices.Add(i+2);
+                }
+                mesh=null;
+                if(verts.Count>0){
+                    mesh=new Mesh{name=t.displayName+" shared roof",indexFormat=verts.Count>65535?UnityEngine.Rendering.IndexFormat.UInt32:UnityEngine.Rendering.IndexFormat.UInt16};
+                    mesh.SetVertices(verts);mesh.SetUVs(0,uv);mesh.SetTriangles(indices,0);mesh.RecalculateNormals();mesh.RecalculateBounds();owned.Add(mesh);
+                }
+                roofMeshes.Add(t,mesh);
+            }
+            if(mesh==null)return null;
+            var material=t.visualRoofMaterial;
+            if(material==null){
+                if(defaultRoof==null){
+                    var shader=Shader.Find("Universal Render Pipeline/Unlit")??Shader.Find("Unlit/Color")??Shader.Find("Sprites/Default");
+                    if(shader==null)return null;
+                    defaultRoof=new Material(shader){name="Shared workshop roof placeholder"};
+                    var tint=new Color(.31f,.33f,.36f);
+                    if(defaultRoof.HasProperty("_BaseColor"))defaultRoof.SetColor("_BaseColor",tint);
+                    if(defaultRoof.HasProperty("_Color"))defaultRoof.SetColor("_Color",tint);
+                    owned.Add(defaultRoof);
+                }
+                material=defaultRoof;
+            }
+            var go=new GameObject("Roof (shared visual)");go.transform.SetParent(parent,false);
+            go.AddComponent<MeshFilter>().sharedMesh=mesh;go.AddComponent<MeshRenderer>().sharedMaterial=material;
+            return go;
+        }
+        // Keep inherited furniture blockers visible even when their 3D artwork is
+        // not yet authored. One shared mesh per template, not one primitive per item.
+        void MakeProps(BuildingTemplate t,WorkshopBuilding meta,Transform parent)
+        {
+            if(!propMeshes.TryGetValue(t,out var mesh)){
+                var verts=new List<Vector3>();var uv=new List<Vector2>();var triangles=new List<int>();
+                var authored=new HashSet<Vector2Int>(meta.visualPropCells??new Vector2Int[0]);
+                void Quad(Vector3 a,Vector3 b,Vector3 c,Vector3 d){
+                    int i=verts.Count;verts.Add(a);verts.Add(b);verts.Add(c);verts.Add(d);
+                    uv.Add(Vector2.zero);uv.Add(Vector2.right);uv.Add(Vector2.one);uv.Add(Vector2.up);
+                    triangles.Add(i);triangles.Add(i+1);triangles.Add(i+2);triangles.Add(i);triangles.Add(i+2);triangles.Add(i+3);
+                }
+                foreach(var p in t.placements){
+                    if(p==null||p.piece==null||p.piece.layer!=BuildingLayer.Props||authored.Contains(new Vector2Int(p.x,p.y)))continue;
+                    var size=p.piece.SafeVisualSize*.5f;var center=new Vector3(p.x+.5f,p.y+.5f,0);
+                    var rot=Quaternion.Euler(0,0,-90*p.rotation);
+                    float height=p.piece.Label=="Cupboard"?1.15f:p.piece.Label=="Counter"?.85f:.42f;
+                    Vector3 V(float x,float y,float z)=>center+rot*new Vector3(x*size.x,y*size.y,z);
+                    var a=V(-1,-1,-.005f);var b=V(1,-1,-.005f);var c=V(1,1,-.005f);var d=V(-1,1,-.005f);
+                    var e=V(-1,-1,-height);var f=V(1,-1,-height);var g=V(1,1,-height);var h=V(-1,1,-height);
+                    Quad(e,h,g,f);Quad(a,e,f,b);Quad(b,f,g,c);Quad(c,g,h,d);Quad(d,h,e,a);Quad(a,b,c,d);
+                }
+                mesh=null;
+                if(verts.Count>0){
+                    mesh=new Mesh{name=t.displayName+" shared logical props",indexFormat=verts.Count>65535?UnityEngine.Rendering.IndexFormat.UInt32:UnityEngine.Rendering.IndexFormat.UInt16};
+                    mesh.SetVertices(verts);mesh.SetUVs(0,uv);mesh.SetTriangles(triangles,0);mesh.RecalculateNormals();mesh.RecalculateBounds();owned.Add(mesh);
+                }
+                propMeshes.Add(t,mesh);
+            }
+            if(mesh==null)return;
+            if(defaultProp==null){
+                var shader=Shader.Find("Universal Render Pipeline/Unlit")??Shader.Find("Unlit/Color")??Shader.Find("Sprites/Default");
+                if(shader==null)return;
+                defaultProp=new Material(shader){name="Shared logical furniture placeholder"};
+                var tint=new Color(.45f,.39f,.32f);
+                if(defaultProp.HasProperty("_BaseColor"))defaultProp.SetColor("_BaseColor",tint);
+                if(defaultProp.HasProperty("_Color"))defaultProp.SetColor("_Color",tint);owned.Add(defaultProp);
+            }
+            var go=new GameObject("Logical props (shared visual)");go.transform.SetParent(parent,false);
+            go.AddComponent<MeshFilter>().sharedMesh=mesh;go.AddComponent<MeshRenderer>().sharedMaterial=defaultProp;
+        }
+        public void SetRoofs(bool show){if(roofVisible==show)return;roofVisible=show;foreach(var r in roofs)if(r!=null)r.SetActive(show);}
+        public void SetVisible(bool show){if(root.activeSelf!=show)root.SetActive(show);}
+    }
+}

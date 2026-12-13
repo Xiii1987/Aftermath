@@ -5,8 +5,7 @@ using Aftermath.Buildings;
 using Aftermath.Prototype;
 namespace Aftermath.BuildingWorkshop.Editor {
  internal static class WorkshopStarterLibrary {
-  [MenuItem("Aftermath/Create 3D Starter Building Library")]
-  static void Create(){
+  internal static void Create(){
    int count=0; string folder=WorkshopAssets.Root+"/StarterDesigns"; WorkshopAssets.Folder(folder);
    foreach(string guid in AssetDatabase.FindAssets("t:BuildingTemplate")){
     var t=AssetDatabase.LoadAssetAtPath<BuildingTemplate>(AssetDatabase.GUIDToAssetPath(guid));
@@ -23,10 +22,11 @@ namespace Aftermath.BuildingWorkshop.Editor {
      for(int y=0;y<t.height;y++)for(int x=0;x<t.width;x++)if(floor[x,y]){if(!Has(x,y-1))Edge(x,y,false,WallFace.B,x,y);if(!Has(x,y+1))Edge(x,y+1,false,WallFace.A,x,y);if(!Has(x-1,y))Edge(x,y,true,WallFace.A,x,y);if(!Has(x+1,y))Edge(x+1,y,true,WallFace.B,x,y);}
      if(!d.hasEntrance){DestroyDraft(d);Debug.LogWarning("No exterior entrance: "+t.name);continue;}AssetDatabase.CreateAsset(d,path);
     }
+    if(d.worldTemplate!=null){if(d.worldTemplate==t&&UrbanBuildingVisuals.ValidPrefab(t))count++;continue;}
     if(d.width!=t.width||d.depth!=t.height){Debug.LogWarning("Workshop plot size differs: "+t.name);continue;}
     if(d.lastBakedPrefab==null){d.lastBakedPrefab=WorkshopAssets.Bake(d,false,WorkshopAssets.Root+"/StarterPrefabs");EditorUtility.SetDirty(d);}
     if(t.visualPrefab!=null&&t.visualPrefab.GetComponent<WorkshopBuilding>()==null){Debug.LogWarning("Kept existing custom visual prefab on "+t.name);continue;}
-    Undo.RecordObject(t,"Link 3D starter prefab");t.visualPrefab=d.lastBakedPrefab;EditorUtility.SetDirty(t);count++;
+    if(WorkshopWorldLibrary.AdoptStarter(d,t))count++;else Debug.LogWarning("Could not link 3D starter safely: "+t.name);
    }AssetDatabase.SaveAssets();Debug.Log("Aftermath: linked "+count+" 3D starter buildings. Regenerate the World Builder preview.");
   }
   static void DestroyDraft(WorkshopDesign d)=>UnityEngine.Object.DestroyImmediate(d);

@@ -32,6 +32,8 @@ namespace Aftermath.Buildings
         public Vector2Int entranceCell = new Vector2Int(-1, -1);
         public List<BuildingPlacement> placements = new List<BuildingPlacement>();
         public GameObject visualPrefab;
+        [Min(.5f)] public float visualWallHeight=2.5f;
+        public Material visualRoofMaterial;
 
         public bool Contains(int x, int y) => x >= 0 && y >= 0 && x < width && y < height;
         public bool IsWalkable(int x, int y)

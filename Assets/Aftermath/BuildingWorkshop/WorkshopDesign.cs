@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using Aftermath.Buildings;
 
 namespace Aftermath.BuildingWorkshop
 {
@@ -33,6 +34,13 @@ namespace Aftermath.BuildingWorkshop
         [Min(0)] public float height = 1.2f;
         public float roll;
     }
+    [Serializable] public sealed class WorkshopPlotItem
+    {
+        public int x,y;
+        public BuildingPiece piece;
+        [Range(0,3)] public int rotation;
+        public GameObject prefab; // optional conventional Y-up visual for a logical prop
+    }
     [CreateAssetMenu(menuName="Aftermath/Workshop/Building Design",fileName="BuildingDesign")]
     public sealed class WorkshopDesign : ScriptableObject
     {
@@ -53,6 +61,21 @@ namespace Aftermath.BuildingWorkshop
         public bool entranceVertical;
         public WallFace entranceOutside=WallFace.A;
         public GameObject lastBakedPrefab;
+        [Header("World Builder export")]
+        public BuildingCategory category=BuildingCategory.Terraced;
+        public Frontage roadFrontage=Frontage.South;
+        public Vector2Int roadAccessCell=new Vector2Int(-1,-1);
+        [Min(0)] public int placementWeight=10;
+        public bool allowRearExpansion,allowSideExpansion;
+        [Range(0,40)] public int extraRearTiles,extraSideTiles;
+        public BuildingPiece expansionGround;
+        public bool roofEnabled=true;
+        public Material roofMaterial;
+        public List<Vector2Int> roofExcluded=new List<Vector2Int>();
+        public List<WorkshopPlotItem> plotItems=new List<WorkshopPlotItem>();
+        [HideInInspector] public BuildingTemplate worldTemplate;
+        [HideInInspector] public bool preserveImportedLayout;
+        [HideInInspector] public int importedLayoutHash;
         public WorkshopWall FindWall(int x,int y,bool vertical)=>walls.Find(w=>w!=null&&w.x==x&&w.y==y&&w.vertical==vertical);
         public WorkshopFloor FindFloor(int x,int y)=>floors.Find(f=>f!=null&&f.x==x&&f.y==y);
         public bool ValidEdge(int x,int y,bool vertical)=>x>=0&&y>=0&&(vertical?x<=width&&y<depth:x<width&&y<=depth);

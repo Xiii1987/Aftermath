@@ -15,6 +15,8 @@ namespace Aftermath.Prototype
     {
         public int id,width,depth;public Vector2Int front,away,right,roadAccess,plotAccess,door,interior,exit,min,max;
         public BuildingKind kind;public bool paved;public string definitionName;
+        // Authored visual reference; intentionally excluded from layout hashing and saves.
+        public Aftermath.Buildings.BuildingTemplate template;
         public Vector2Int At(int u,int v)=>front+right*u+away*v;
     }
     public sealed class UrbanChunk

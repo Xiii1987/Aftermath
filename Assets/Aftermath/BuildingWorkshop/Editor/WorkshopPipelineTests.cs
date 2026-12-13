@@ -1,0 +1,101 @@
+using System;
+using System.Collections.Generic;
+using UnityEditor;
+using UnityEngine;
+using Aftermath.Buildings;
+using Aftermath.Prototype;
+using Object=UnityEngine.Object;
+
+namespace Aftermath.BuildingWorkshop.Editor
+{
+    internal static class WorkshopPipelineTests
+    {
+        static void Check(bool ok,string message){if(!ok)throw new InvalidOperationException(message);}
+        static Vector2Int Normalize(BuildingTemplate t,Vector2Int p){
+            switch(t.frontage){
+                case Frontage.East:return new Vector2Int(p.y,t.width-1-p.x);
+                case Frontage.North:return new Vector2Int(t.width-1-p.x,t.height-1-p.y);
+                case Frontage.West:return new Vector2Int(t.height-1-p.y,p.x);
+                default:return p;
+            }
+        }
+        static void PoseTests()
+        {
+            var t=ScriptableObject.CreateInstance<BuildingTemplate>();t.width=7;t.height=11;
+            try{
+                foreach(Frontage frontage in Enum.GetValues(typeof(Frontage))){
+                    t.frontage=frontage;
+                    foreach(var away in new[]{Vector2Int.up,Vector2Int.right,Vector2Int.down,Vector2Int.left}){
+                        var p=new UrbanPlot{front=new Vector2Int(60,80),away=away,right=new Vector2Int(away.y,-away.x)};
+                        UrbanBuildingVisuals.Pose(p,t,out var pos,out var rot);
+                        for(int y=0;y<t.height;y++)for(int x=0;x<t.width;x++){
+                            var norm=Normalize(t,new Vector2Int(x,y));var expected=Town.Center(p.At(norm.x,norm.y));
+                            var actual=pos+rot*new Vector3(x+.5f,y+.5f,0);
+                            Check(Vector2.Distance(expected,(Vector2)actual)<.001f,"Prefab centre shifted: "+frontage+" / "+away);
+                        }
+                        Check(Vector3.Distance(WorldPlane.GridRotation*(rot*Vector3.back),Vector3.up)<.001f,"Height axis is wrong");
+                    }
+                }
+            }finally{Object.DestroyImmediate(t);}
+        }
+
+        static void ExportTests()
+        {
+            var d=ScriptableObject.CreateInstance<WorkshopDesign>();BuildingTemplate t=null;
+            try{
+                d.buildingName="Pipeline test";d.width=6;d.depth=8;d.roadFrontage=Frontage.South;d.roadAccessCell=new Vector2Int(2,0);
+                for(int y=1;y<6;y++)for(int x=1;x<5;x++)d.floors.Add(new WorkshopFloor{x=x,y=y});
+                for(int x=1;x<5;x++){
+                    d.walls.Add(new WorkshopWall{x=x,y=1,kind=x==2?WallKind.Door:WallKind.Solid});
+                    d.walls.Add(new WorkshopWall{x=x,y=6});
+                }
+                for(int y=1;y<6;y++){d.walls.Add(new WorkshopWall{x=1,y=y,vertical=true});d.walls.Add(new WorkshopWall{x=5,y=y,vertical=true});}
+                d.hasEntrance=true;d.entranceX=2;d.entranceY=1;d.entranceOutside=WallFace.B;
+                t=WorkshopWorldLibrary.CreateDraft(d);
+                Check(DesignerPlotPacker.IsSpawnable(t),"Generated Workshop logical layout is not spawnable");
+                Check(t.entranceCell==new Vector2Int(2,1)&&t.accessCell==new Vector2Int(2,0),"Entrance / access export shifted");
+                Check(t.IsWalkable(2,1)&&!t.IsWalkable(1,1)&&t.IsWalkable(2,2),"Door, wall or interior exported incorrectly");
+                Check(t.placements.Exists(p=>p.piece.layer==BuildingLayer.Roof),"Roof coverage missing");
+                Object.DestroyImmediate(t);t=null;
+                d.entranceOutside=WallFace.A;bool refused=false;
+                try{t=WorkshopWorldLibrary.CreateDraft(d);}catch(InvalidOperationException){refused=true;}
+                Check(refused,"Invalid entrance facing inside was accepted");
+            }finally{if(t!=null)Object.DestroyImmediate(t);Object.DestroyImmediate(d);}
+        }
+
+        static int LibraryTests(UrbanWorldProfile profile,SandboxSettings preset)
+        {
+            Check(profile!=null&&preset!=null&&profile.templates!=null,"Refresh the 3D library first.");
+            var town=Town.Generate(preset,preset.seed,profile);var hash=town.LayoutHash;int count=town.Geometry.plots.Count;
+            foreach(var p in town.Geometry.plots)Check(UrbanBuildingVisuals.ValidPrefab(p.template),"Missing 3D prefab for plot "+p.id);
+            var again=Town.Generate(preset,preset.seed,profile);
+            Check(again.LayoutHash==hash&&again.Geometry.plots.Count==count,"Seeded layout changed on repeat");
+            // Spawn only representative plots, not an entire second visual town.
+            var sample=new UrbanChunk(preset.seed,Vector2Int.zero);
+            var chosen=new HashSet<BuildingTemplate>();
+            foreach(var p in town.Geometry.plots){
+                if(!chosen.Add(p.template))continue;
+                sample.plots.Add(new UrbanPlot{id=sample.plots.Count,template=p.template,front=p.front,away=p.away,right=p.right,definitionName=p.definitionName});
+            }
+            int sampleHash=sample.LayoutHash();
+            var owned=new List<Object>();var root=new GameObject("Workshop pipeline test");root.transform.rotation=WorldPlane.GridRotation;
+            try{
+                var visuals=new UrbanBuildingVisuals(sample,root.transform,owned);
+                Check(visuals.Count==sample.plots.Count,"Missing model instances");
+                foreach(var c in root.GetComponentsInChildren<Collider>(true))Check(!c.enabled,"A visual collider is enabled");
+                foreach(var c in root.GetComponentsInChildren<Collider2D>(true))Check(!c.enabled,"A visual 2D collider is enabled");
+                visuals.SetRoofs(true);visuals.SetRoofs(false);visuals.SetVisible(false);visuals.SetVisible(true);
+                Check(sample.LayoutHash()==sampleHash&&town.LayoutHash==hash,"Visual generation changed logical layout");
+            }finally{Object.DestroyImmediate(root);for(int i=owned.Count-1;i>=0;i--)if(owned[i]!=null)Object.DestroyImmediate(owned[i]);}
+            return count;
+        }
+        internal static void Run(UrbanWorldProfile profile,SandboxSettings preset)
+        {
+            try{
+                PoseTests();ExportTests();int n=LibraryTests(profile,preset);
+                string message="All 16 orientation combinations, logical export / invalid entrance, deterministic seed "+preset.seed+", "+n+" valid 3D plots, representative prefab spawning, roof toggles and disabled visual colliders passed.";
+                Debug.Log(message);EditorUtility.DisplayDialog("Building pipeline checks",message,"OK");
+            }catch(Exception ex){Debug.LogException(ex);EditorUtility.DisplayDialog("Building pipeline checks",ex.Message,"OK");}
+        }
+    }
+}
