@@ -25,11 +25,12 @@ namespace Aftermath.Prototype
         readonly Town town;readonly WorldSimulation sim;readonly Navigation nav;readonly SandboxSettings settings;readonly System.Random rng;
         readonly Func<string,Vector2,Color,float,GameObject> make;readonly Action<GameObject> release;readonly Stack<GameObject> zombiePool=new Stack<GameObject>();
         readonly Func<Vector2,GameObject> makeZombie;bool zombieMarkers;
+        readonly ZombieSpacing zombieSpacing;
         public readonly List<SurvivorActor> survivors=new List<SurvivorActor>(); public readonly List<ZombieActor> zombies=new List<ZombieActor>();
         static readonly float[] AvoidanceAngles={0,35,-35,70,-70,110,-110,180};
         readonly HashSet<string> usedNames=new HashSet<string>();readonly System.Random nameRng;int nextZombieId;
         float reconcile;
-        public LocalActors(Town town,WorldSimulation sim,Navigation nav,Func<string,Vector2,Color,float,GameObject> make,Action<GameObject> release,Func<Vector2,GameObject> makeZombie=null){this.makeZombie=makeZombie;this.town=town;this.sim=sim;this.nav=nav;settings=sim.settings;this.make=make;this.release=release;rng=new System.Random(town.seed^71357);nameRng=settings.randomizeNamesEachRun?new System.Random():new System.Random(town.seed^96713);sim.ActiveZombieCount=CountRegion;}
+        public LocalActors(Town town,WorldSimulation sim,Navigation nav,Func<string,Vector2,Color,float,GameObject> make,Action<GameObject> release,Func<Vector2,GameObject> makeZombie=null){this.makeZombie=makeZombie;this.town=town;zombieSpacing=new ZombieSpacing(WalkSegment);this.sim=sim;this.nav=nav;settings=sim.settings;this.make=make;this.release=release;rng=new System.Random(town.seed^71357);nameRng=settings.randomizeNamesEachRun?new System.Random():new System.Random(town.seed^96713);sim.ActiveZombieCount=CountRegion;}
         public void Start(List<SurvivorState> saved=null){if(saved!=null){foreach(var s in saved){s.activity=s.health<=0?Activity.Dead:Activity.Idle;s.targetBuilding=-1;Add(s);}return;}var b=town.Colony;b.stock[(int)Resource.Food]=18;b.stock[(int)Resource.Water]=20;b.stock[(int)Resource.Medicine]=5;b.stock[(int)Resource.Materials]=12;
             var spawn=new List<Vector2Int>();for(int y=b.y;y<b.y+b.h;y++)for(int x=b.x;x<b.x+b.w;x++){var p=new Vector2Int(x,y);if(town.BuildingAt(p)==b&&town.tiles[Town.Index(x,y)]==Tile.Floor)spawn.Add(p);}if(spawn.Count==0)spawn.Add(b.Interior);
             for(int i=0;i<Mathf.Clamp(settings.survivors,1,12);i++){var p=spawn[i%spawn.Count];Add(new SurvivorState{id=i,name=RandomName(i),position=Town.Center(p),hunger=16+i*3,thirst=22+i*2,fatigue=10+i*2,rate=.85f+(float)rng.NextDouble()*.3f});}}
@@ -204,7 +205,73 @@ namespace Aftermath.Prototype
             var ids=new List<int>();for(int i=0;i<actual.Length;i++)ids.Add(i);ids.Sort((a,b)=>DistanceRegion(a,focus).CompareTo(DistanceRegion(b,focus)));
             foreach(int id in ids){if(!ActiveRegion(id,focus))continue;int target=Mathf.Min(town.regions[id].zombies,6);while(actual[id]<target&&zombies.Count<cap){if(!SpawnZombie(id))break;actual[id]++;}if(zombies.Count>=cap)break;}}
         float DistanceRegion(int id,Vector2 p){int x=id%Town.RegionCols,y=id/Town.RegionCols;return Vector2.Distance(p,new Vector2(Mathf.Min(Town.Width-1,x*Town.RegionSize+10),Mathf.Min(Town.Height-1,y*Town.RegionSize+10)));}
-        bool SpawnZombie(int region){int x=region%Town.RegionCols*Town.RegionSize,y=region/Town.RegionCols*Town.RegionSize;Vector2Int p=Vector2Int.zero;float best=-1;for(int i=0;i<50;i++){var test=new Vector2Int(rng.Next(x,Mathf.Min(x+Town.RegionSize,Town.Width)),rng.Next(y,Mathf.Min(y+Town.RegionSize,Town.Height)));if(!town.Walk(test.x,test.y))continue;float distance=100;foreach(var a in survivors)if(a.state.health>0)distance=Mathf.Min(distance,Vector2.Distance(Town.Center(test),a.state.position));if(distance>best){best=distance;p=test;}if(distance>=9)break;}if(best<0)return false;var z=new ZombieActor{id=nextZombieId++,position=Town.Center(p),region=Town.RegionAt(Town.Center(p)),think=(float)rng.NextDouble()*2};if(zombiePool.Count>0){z.view=zombiePool.Pop();z.view.SetActive(true);z.view.transform.position=WorldPlane.ToWorld(z.position,WorldPlane.MarkerHeight);}else z.view=makeZombie!=null?makeZombie(z.position):make("Zombie",z.position,new Color(.83f,.24f,.22f),.55f);z.visual=z.view.GetComponent<CharacterSpriteAnimator>();if(z.visual!=null){z.visual.ResetForSpawn(z.id,ZombieSurfaceHeight(z.position));z.visual.SetDebugMode(zombieMarkers);}zombies.Add(z);return true;}
+        bool SpawnCellAllowed(Vector2Int cell)
+        {
+            if(!town.Walk(cell.x,cell.y))return false;
+            var p=Town.Center(cell);
+            return ZombieSpacing.OutsideColony(p,town.Colony,Mathf.Max(0,settings.zombieColonySpawnRadius))
+                &&(!settings.zombieSeparationEnabled||ZombieSpacing.SpawnClear(p,zombies,Mathf.Clamp(settings.zombieSeparation,.1f,2f)));
+        }
+        float SpawnSurvivorDistance(Vector2Int cell)
+        {
+            float distance=100;var p=Town.Center(cell);
+            foreach(var a in survivors)if(a.state.health>0)distance=Mathf.Min(distance,Vector2.Distance(p,a.state.position));
+            return distance;
+        }
+        bool ChooseZombieSpawn(int region,out Vector2Int p)
+        {
+            int x=region%Town.RegionCols*Town.RegionSize,y=region/Town.RegionCols*Town.RegionSize;
+            int xmax=Mathf.Min(x+Town.RegionSize,Town.Width),ymax=Mathf.Min(y+Town.RegionSize,Town.Height);
+            p=default;float best=-1;
+            // Fully excluded regions can be rejected by testing the farthest corners.
+            float radius=Mathf.Max(0,settings.zombieColonySpawnRadius);
+            if(!ZombieSpacing.OutsideColony(new Vector2(x+.5f,y+.5f),town.Colony,radius)
+                &&!ZombieSpacing.OutsideColony(new Vector2(xmax-.5f,y+.5f),town.Colony,radius)
+                &&!ZombieSpacing.OutsideColony(new Vector2(x+.5f,ymax-.5f),town.Colony,radius)
+                &&!ZombieSpacing.OutsideColony(new Vector2(xmax-.5f,ymax-.5f),town.Colony,radius))return false;
+            for(int i=0;i<50;i++){
+                var test=new Vector2Int(rng.Next(x,xmax),rng.Next(y,ymax));
+                if(!SpawnCellAllowed(test))continue;
+                float distance=SpawnSurvivorDistance(test);
+                if(distance>best){best=distance;p=test;}
+                if(distance>=9)break;
+            }
+            if(best>=0)return true;
+            // A narrow valid strip on the edge of the exclusion area may have
+            // been missed by random sampling; never relax the distance rule.
+            for(int yy=y;yy<ymax;yy++)for(int xx=x;xx<xmax;xx++){
+                var test=new Vector2Int(xx,yy);if(!SpawnCellAllowed(test))continue;
+                float distance=SpawnSurvivorDistance(test);
+                if(distance>best){best=distance;p=test;}
+            }
+            return best>=0;
+        }
+        public void AddZombiePopulationNearColony(int count)
+        {
+            // Debug population injection: pick eligible regions just outside
+            // the buffer, rather than adding to a region that cannot spawn.
+            var candidates=new List<int>();
+            var distances=new Dictionary<int,float>();
+            var center=Town.Center(town.Colony.Interior);
+            float radius=Mathf.Max(0,settings.zombieColonySpawnRadius);
+            for(int id=0;id<town.regions.Count;id++){
+                int x=id%Town.RegionCols*Town.RegionSize,y=id/Town.RegionCols*Town.RegionSize;
+                int xmax=Mathf.Min(x+Town.RegionSize,Town.Width),ymax=Mathf.Min(y+Town.RegionSize,Town.Height);
+                float best=float.PositiveInfinity;
+                for(int yy=y;yy<ymax;yy++)for(int xx=x;xx<xmax;xx++){
+                    if(!town.Walk(xx,yy))continue;
+                    var p=Town.Center(new Vector2Int(xx,yy));
+                    if(ZombieSpacing.OutsideColony(p,town.Colony,radius))best=Mathf.Min(best,(p-center).sqrMagnitude);
+                }
+                if(!float.IsInfinity(best)){candidates.Add(id);distances[id]=best;}
+            }
+            candidates.Sort((a,b)=>{int c=distances[a].CompareTo(distances[b]);return c!=0?c:a.CompareTo(b);});
+            int n=Mathf.Min(4,candidates.Count);
+            if(n==0)return;
+            for(int i=0;i<count;i++)town.regions[candidates[i%n]].zombies++;
+            sim.dirty=true;
+        }
+        bool SpawnZombie(int region){if(!ChooseZombieSpawn(region,out var p))return false;var z=new ZombieActor{id=nextZombieId++,position=Town.Center(p),region=Town.RegionAt(Town.Center(p)),think=(float)rng.NextDouble()*2};if(zombiePool.Count>0){z.view=zombiePool.Pop();z.view.SetActive(true);z.view.transform.position=WorldPlane.ToWorld(z.position,WorldPlane.MarkerHeight);}else z.view=makeZombie!=null?makeZombie(z.position):make("Zombie",z.position,new Color(.83f,.24f,.22f),.55f);z.visual=z.view.GetComponent<CharacterSpriteAnimator>();if(z.visual!=null){z.visual.ResetForSpawn(z.id,ZombieSurfaceHeight(z.position));z.visual.SetDebugMode(zombieMarkers);}zombies.Add(z);return true;}
         public void SetZombieMarkers(bool show)
         {
             zombieMarkers=show;
@@ -223,7 +290,13 @@ namespace Aftermath.Prototype
             if(tile==Tile.Pavement)return -.05f;
             return -WorldPlane.TerrainLocalZ;
         }
+        void MoveZombie(ZombieActor z,Vector2 desired,float step)
+        {
+            if(settings.zombieSeparationEnabled)zombieSpacing.Move(z,desired,step,settings.zombieSeparation,settings.zombieSeparationStrength,settings.zombieNeighborRadius);
+            else if(WalkSegment(z.position,desired))z.position=desired;
+        }
         void UpdateZombies(float dt){
+            if(settings.zombieSeparationEnabled)zombieSpacing.Rebuild(zombies);
             foreach(var z in zombies){
                 z.think-=dt;z.attack-=dt;z.memory=Mathf.Max(0,z.memory-dt);
                 SurvivorActor prey=null;float dist=settings.zombieDetection;
@@ -232,13 +305,14 @@ namespace Aftermath.Prototype
                 float step=Mathf.Max(0,settings.zombieSpeed)*dt;
                 if(prey!=null){
                     // A visible target is a continuous position, not the center of its tile.
-                    // Group separation must not override hunting or melee range.
+                    // All movement states share local spacing; melee can still act without moving.
                     z.lastSeen=prey.state.position;z.memory=3;z.path.Clear();z.next=0;z.hasRouteGoal=false;z.think=0;z.stalled=0;
                     if(dist<=settings.meleeRange){
                         if(z.attack<=0){z.attack=Mathf.Max(.1f,settings.zombieAttackCooldown);prey.state.health-=Mathf.Max(0,settings.zombieAttackDamage);sim.Submit(new WorldRequest(RequestKind.Noise,z.region,.16f));if(prey.state.health<=0)Die(prey);}
+                        MoveZombie(z,z.position,step);
                     }else{
                         Vector2 desired=Vector2.MoveTowards(z.position,prey.state.position,step);
-                        if(WalkSegment(z.position,desired))z.position=desired;
+                        MoveZombie(z,desired,step);
                     }
                 }else{
                     bool remembering=z.memory>0;
@@ -262,17 +336,7 @@ namespace Aftermath.Prototype
                     bool following=z.next<z.path.Count;
                     Vector2 target=following?z.path[z.next]:z.position;
                     Vector2 desired=following?Vector2.MoveTowards(z.position,target,step):z.position;
-                    if(settings.zombieGrouping&&!remembering){
-                        Vector2 separation=Vector2.zero;
-                        foreach(var other in zombies){if(other==z)continue;Vector2 delta=z.position-other.position;float distance=delta.magnitude;
-                            if(distance<settings.zombieSeparation&&Visible(z.position,other.position)){Vector2 direction=distance>.001f?delta/distance:(z.id<other.id?Vector2.left:Vector2.right);separation+=direction*(1-distance/Mathf.Max(.01f,settings.zombieSeparation));}}
-                        Vector2 adjusted=desired+Vector2.ClampMagnitude(separation,1)*step*.45f;
-                        // Separation is secondary to progressing along the path, and is disabled
-                        // at the actual waypoint to avoid bouncing either side of its arrival radius.
-                        bool progress=!following||(Vector2.Distance(z.position,target)>step+.12f&&Vector2.Distance(adjusted,target)<Vector2.Distance(z.position,target)-step*.2f);
-                        if(progress&&WalkSegment(z.position,adjusted))desired=adjusted;
-                    }
-                    if(WalkSegment(z.position,desired))z.position=desired;
+                    MoveZombie(z,desired,step);
                     if(following){
                         if(Vector2.Distance(z.position,target)<.12f){z.next++;z.stalled=0;}
                         else if(Vector2.Distance(before,target)-Vector2.Distance(z.position,target)<Mathf.Max(.0001f,step*.1f))z.stalled+=dt;else z.stalled=0;

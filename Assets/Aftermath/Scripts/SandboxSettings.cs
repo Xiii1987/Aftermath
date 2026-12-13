@@ -39,7 +39,14 @@ namespace Aftermath.Prototype
         [Min(.1f)] public float survivorAttackCooldown=.8f, zombieAttackCooldown=1;
         [Min(.2f)] public float meleeRange=1.05f;
         [Min(1)] public float threatDetection=8, zombieDetection=9, zombieGatherRadius=12;
-        [Min(.2f)] public float avoidanceRadius=2.4f, zombieSeparation=.65f, zombieGroupSpacing=1.5f;
+        [Min(.2f)] public float avoidanceRadius=2.4f, zombieGroupSpacing=1.5f;
+        [Header("Zombie spacing and spawning")]
+        public bool zombieSeparationEnabled=true;
+        [Range(.2f,2f)] public float zombieSeparation=.45f;
+        [Range(0,2)] public float zombieSeparationStrength=1f;
+        [Range(.2f,3f)] public float zombieNeighborRadius=.8f;
+        [Tooltip("Minimum distance from the colony building bounds for newly activated zombies. Does not restrict movement.")]
+        [Range(0,100)] public float zombieColonySpawnRadius=30f;
         [Range(0,100)] public float retreatHealth=35;
         [Min(0)] public int threatCost=65;
         [Min(.2f)] public float repathInterval=.75f;

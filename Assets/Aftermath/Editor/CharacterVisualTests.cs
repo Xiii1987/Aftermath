@@ -10,6 +10,48 @@ namespace Aftermath.Prototype
     {
         static void Check(bool condition,string message){if(!condition)throw new InvalidOperationException(message);}
 
+        static void CheckSpacing()
+        {
+            var colony=new BuildingState{x=10,y=20,w=5,h=8};
+            Check(!ZombieSpacing.OutsideColony(new Vector2(12,24),colony,30),"Colony interior spawn allowed");
+            Check(!ZombieSpacing.OutsideColony(new Vector2(44.99f,24),colony,30),"Spawn inside 30m buffer");
+            Check(ZombieSpacing.OutsideColony(new Vector2(45,24),colony,30),"Exact buffer boundary rejected");
+            Check(ZombieSpacing.OutsideColony(new Vector2(45.01f,24),colony,30),"Valid exterior spawn rejected");
+            Check(!ZombieSpacing.OutsideColony(new Vector2(35,48),colony,30),"Diagonal spawn within buffer accepted");
+            Check(ZombieSpacing.OutsideColony(new Vector2(12,24),colony,0),"Zero-radius option not disabled");
+
+            var a=new ZombieActor{id=0,position=new Vector2(.8f,0)};
+            var b=new ZombieActor{id=1,position=new Vector2(1.4f,0)};
+            var actors=new List<ZombieActor>{a,b};
+            var spacing=new ZombieSpacing((from,to)=>true);
+            spacing.Rebuild(actors);
+            Check(!ZombieSpacing.SpawnClear(new Vector2(1.1f,0),actors,.45f),"Overlapping spawn accepted");
+            Check(ZombieSpacing.SpawnClear(new Vector2(2,0),actors,.45f),"Clear spawn rejected");
+            spacing.Move(a,new Vector2(2,0),1.2f,.45f,1,.8f);
+            Check(Vector2.Distance(a.position,b.position)>=.4499f,"Movement penetrated another zombie");
+            Check(a.position!=new Vector2(2,0),"Movement tunneled through another zombie");
+            for(int i=0;i<30;i++){
+                spacing.Move(a,new Vector2(4,0),.12f,.45f,1,.8f);
+                spacing.Move(b,new Vector2(4,0),.12f,.45f,1,.8f);
+                Check(Vector2.Distance(a.position,b.position)>=.4499f,"Crowd movement created overlap");
+            }
+            Check(Mathf.Max(a.position.x,b.position.x)>2,"Crowd could not advance");
+
+            a.position=new Vector2(.8f,0);b.position=new Vector2(.8f,0);
+            spacing.Rebuild(actors);
+            spacing.Move(a,a.position,.12f,.45f,1,.8f);
+            Check(Vector2.Distance(a.position,b.position)>.1f,"Idle overlap was not relieved");
+
+            // Recovery and normal steering must respect the same wall check.
+            a.position=new Vector2(.9f,0);b.position=new Vector2(.85f,0);
+            var wallSpacing=new ZombieSpacing((from,to)=>to.x<=1f);
+            wallSpacing.Rebuild(actors);
+            wallSpacing.Move(a,a.position,.2f,.45f,1,.8f);
+            Check(a.position.x<=1f,"Overlap recovery crossed a wall");
+            wallSpacing.Move(a,new Vector2(1.2f,0),.3f,.45f,1,.8f);
+            Check(a.position.x<=1f,"Steering crossed a wall");
+        }
+
         [MenuItem("Aftermath/Characters/Run Visual Checks",false,21)]
         static void Run()
         {
@@ -56,6 +98,10 @@ namespace Aftermath.Prototype
                 animator.ResetForSpawn(4,-.2f);
                 Check(animator.Facing==4&&!animator.Moving&&renderer.sprite==sprites[4],"Spawn idle incorrect");
                 Check(renderer.enabled&&!marker.enabled,"Artwork not enabled");
+                Check(Vector3.Dot(visual.transform.up,Vector3.up)>.9999f,"Sprite is not upright");
+                Check(Mathf.Abs(visual.transform.localScale.y*Mathf.Cos(30*Mathf.Deg2Rad)-profile.Scale)<.0001f,"Projected height changed");
+                Check(Mathf.Abs(visual.transform.position.y-(-.2f+profile.footHeightOffset))<.0001f,"Foot anchor moved");
+                CheckSpacing();
                 var forward30=WorldPlane.Forward(30);
                 animator.Tick(-forward30*.5f,.2f,-.2f);
                 Check(animator.Moving&&animator.Facing==0&&animator.FrameIndex==1&&renderer.sprite==sprites[16],"Walking frame incorrect");
@@ -69,7 +115,7 @@ namespace Aftermath.Prototype
                 Check(animator.Facing==7&&!animator.Moving&&animator.FrameIndex==0&&renderer.sprite==sprites[7],"Pooled visual retained previous state");
                 animator.Configure(null,camera,renderer,marker);
                 Check(!animator.HasArtwork&&marker.enabled&&!renderer.enabled,"Missing profile fallback failed");
-                Debug.Log("Aftermath character visual checks passed: grid mapping, eight directions, hysteresis, walk/idle, pause, debug and pool reset.");
+                Debug.Log("Aftermath character visual checks passed: grid mapping, eight directions, hysteresis, walk/idle, pause, debug, pool reset, upright billboard, spacing and colony spawn buffer.");
             }finally{for(int i=owned.Count-1;i>=0;i--)if(owned[i]!=null)Object.DestroyImmediate(owned[i]);}
         }
     }

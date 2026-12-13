@@ -76,10 +76,13 @@ namespace Aftermath.Prototype
             var t=sprite.transform;
             var anchor=new Vector2(Mathf.Clamp01(profile.footAnchor.x)*next.rect.width,Mathf.Clamp01(profile.footAnchor.y)*next.rect.height);
             var offset=profile.useSpritePivots?Vector2.zero:(next.pivot-anchor)*(scale/next.pixelsPerUnit);
-            var rotation=camera.transform.rotation;
+            // Keep the quad vertical, so its head does not lean into nearby walls.
+            // Compensate the orthographic projection, keeping the original on-screen height.
+            var rotation=Quaternion.Euler(0,camera.transform.eulerAngles.y,0);
+            float compensation=1f/Mathf.Max(.15f,Mathf.Abs(Vector3.Dot(camera.transform.up,Vector3.up)));
             var foot=new Vector3(transform.position.x,surfaceY+profile.footHeightOffset,transform.position.z);
-            t.SetPositionAndRotation(foot+rotation*new Vector3(offset.x,offset.y,0),rotation);
-            t.localScale=Vector3.one*scale;
+            t.SetPositionAndRotation(foot+rotation*new Vector3(offset.x,offset.y*compensation,0),rotation);
+            t.localScale=new Vector3(scale,scale*compensation,scale);
         }
     }
 }
