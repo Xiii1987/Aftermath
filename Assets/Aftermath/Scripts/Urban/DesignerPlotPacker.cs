@@ -1,0 +1,102 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+using Aftermath.Buildings;
+namespace Aftermath.Prototype
+{
+    // Normalizes every designer template to a south-facing local plot. The plot is
+    // allocated only after a viable asset (including its access route) is selected.
+    public static class DesignerPlotPacker
+    {
+        sealed class Design
+        {
+            public BuildingTemplate asset; public int w,h,weight,side,rear;
+            public Vector2Int access,door,interior,exit,min,max;
+            public BuildingPlacement[] pieces; public bool[] floor,blocked;
+            public BuildingKind kind; public bool paved;
+            public Vector2Int Norm(Vector2Int p){switch(asset.frontage){case Frontage.North:return new Vector2Int(asset.width-1-p.x,asset.height-1-p.y);case Frontage.East:return new Vector2Int(p.y,asset.width-1-p.x);case Frontage.West:return new Vector2Int(asset.height-1-p.y,p.x);default:return p;}}
+            public int Turn=>asset.frontage==Frontage.East?1:asset.frontage==Frontage.North?2:asset.frontage==Frontage.West?3:0;
+        }
+        static readonly Vector2Int[] dirs={Vector2Int.up,Vector2Int.right,Vector2Int.down,Vector2Int.left};
+        static Design Prepare(BuildingTemplate t)
+        {
+            if(t==null||t.placementWeight<=0||t.placements==null||!Enum.IsDefined(typeof(Frontage),t.frontage))return null;
+            var d=new Design{asset=t,weight=Mathf.Clamp(t.placementWeight,1,100000),side=t.allowSideExpansion?Mathf.Clamp(t.extraSideTiles,0,40):0,rear=t.allowRearExpansion?Mathf.Clamp(t.extraRearTiles,0,40):0};
+            bool flip=t.frontage==Frontage.East||t.frontage==Frontage.West;d.w=flip?t.height:t.width;d.h=flip?t.width:t.height;
+            if(d.w<1||d.h<1||d.w>100||d.h>100||!BuildingTemplate.OnFrontage(t.accessCell,t.width,t.height,t.frontage)||!t.Contains(t.entranceCell.x,t.entranceCell.y))return null;
+            d.access=d.Norm(t.accessCell);d.door=d.Norm(t.entranceCell);d.floor=new bool[d.w*d.h];d.blocked=new bool[d.floor.Length];d.min=new Vector2Int(100,100);d.max=new Vector2Int(-1,-1);var pieces=new List<BuildingPlacement>();bool door=false;
+            var seenLayers=new HashSet<int>();
+            foreach(var p in t.placements){if(p==null||p.piece==null||!t.Contains(p.x,p.y)||(int)p.piece.layer<0||(int)p.piece.layer>4)return null;var q=d.Norm(new Vector2Int(p.x,p.y));int i=q.y*d.w+q.x;if(!seenLayers.Add(i+(int)p.piece.layer*d.floor.Length))return null;
+                pieces.Add(new BuildingPlacement{x=q.x,y=q.y,piece=p.piece,rotation=(p.rotation+d.Turn)&3});
+                if(p.piece.layer==BuildingLayer.Floor){d.floor[i]=true;d.min=Vector2Int.Min(d.min,q);d.max=Vector2Int.Max(d.max,q);}
+                if(p.piece.layer!=BuildingLayer.Roof&&p.piece.blocksMovement)d.blocked[i]=true;
+                if(p.piece.layer==BuildingLayer.Structure&&p.piece.isDoor&&q==d.door)door=true;
+            }
+            if(!door||d.max.x<0||d.blocked[d.access.x]||d.blocked[d.door.y*d.w+d.door.x]||!d.floor[d.door.y*d.w+d.door.x])return null;
+            // Reachability on the authored land. Exterior pavement is accessible only through its marked access point.
+            var reachable=new bool[d.floor.Length];var queue=new Queue<Vector2Int>();queue.Enqueue(d.access);reachable[d.access.x]=true;
+            while(queue.Count>0){var p=queue.Dequeue();foreach(var dir in dirs){var n=p+dir;if(n.x<0||n.x>=d.w||n.y<0||n.y>=d.h)continue;int i=n.y*d.w+n.x;if(reachable[i]||d.blocked[i])continue;reachable[i]=true;queue.Enqueue(n);}}
+            if(!reachable[d.door.y*d.w+d.door.x])return null;
+            bool foundInside=false,foundOutside=false;foreach(var dir in dirs){var n=d.door+dir;if(n.y==-1&&n.x>=0&&n.x<d.w){foundOutside=true;d.exit=n;continue;}if(n.x<0||n.x>=d.w||n.y<0||n.y>=d.h)continue;int i=n.y*d.w+n.x;if(d.blocked[i]||!reachable[i])continue;if(d.floor[i]){if(!foundInside)d.interior=n;foundInside=true;}else{if(!foundOutside)d.exit=n;foundOutside=true;}}
+            if(!foundInside||!foundOutside)return null;
+            for(int i=0;i<d.floor.Length;i++)if(d.floor[i]&&!d.blocked[i]&&!reachable[i])return null;
+            d.pieces=pieces.ToArray();switch(t.category){case BuildingCategory.Shop:d.kind=BuildingKind.Shop;d.paved=true;break;case BuildingCategory.Industrial:d.kind=BuildingKind.Warehouse;d.paved=true;break;default:d.kind=BuildingKind.House;break;}return d;
+        }
+        public static bool IsSpawnable(BuildingTemplate t)=>Prepare(t)!=null;
+        static bool Front(UrbanChunk c,Vector2Int p,Vector2Int away)=>c.Free(p)&&UrbanChunkGenerator.RoadAccess(c,p,away,out _);
+        static int FreeDepth(UrbanChunk c,Vector2Int p,Vector2Int away){int n=0;while(c.Free(p+away*n)&&UrbanChunkGenerator.SafePlotCell(c,p+away*n,n))n++;return n;}
+        static bool SolidClear(UrbanChunk c,Design d,Vector2Int f,Vector2Int away,Vector2Int right){
+            foreach(var q in d.pieces){if(q.piece.layer==BuildingLayer.Ground&&!q.piece.blocksMovement)continue;var cell=f+right*q.x+away*q.y;if(c.roadOverlap[UrbanChunk.I(cell)])return false;}return true;
+        }
+        struct Choice{public Design d;public int w,h;public Choice(Design d,int w,int h){this.d=d;this.w=w;this.h=h;}}
+        static int Weight(Choice c,bool terraceRow)=>c.d.weight*(terraceRow&&c.d.asset.category==BuildingCategory.Terraced?5:1);
+        public static void Pack(UrbanChunk c,BuildingTemplate[] library,System.Random rng,int maxDepth,int fill,int rearAlley=0,int terraceRowChance=80)
+        {
+            var designs=new List<Design>();foreach(var t in library){var d=Prepare(t);if(d!=null)designs.Add(d);else if(t!=null&&t.placementWeight>0)Debug.LogWarning("Aftermath: skipping invalid building template "+t.name+" (check door, floor and road access).");}
+            if(designs.Count==0)throw new InvalidOperationException("No spawnable designer templates. Create a reachable building or restore starter designs.");
+            int minDepth=100,maxWidth=0;foreach(var d in designs){minDepth=Mathf.Min(minDepth,d.h);maxWidth=Mathf.Max(maxWidth,d.w+d.side);}
+            int start=rng.Next(4);for(int k=0;k<4;k++){var away=dirs[(start+k)%4];var right=new Vector2Int(away.y,-away.x);
+                for(int line=0;line<UrbanChunk.Size;line++){int u=0;while(u<UrbanChunk.Size){int v=right.x+right.y>0?u:UrbanChunk.Size-1-u;var f=away.x==0?new Vector2Int(v,line):new Vector2Int(line,v);
+                    if(!Front(c,f,away)){u++;continue;}int length=0;while(u+length<UrbanChunk.Size&&Front(c,f+right*length,away))length++;
+                    if(rng.Next(100)>=fill){u+=length;continue;}bool terraceRow=rng.Next(100)<terraceRowChance;
+                    // Dynamic programming: maximize packed frontage, then weighted selection among equally good solutions.
+                    var options=new List<Choice>[length];var best=new int[length+1];
+                    var depths=new int[length];for(int j=0;j<length;j++){var p=f+right*j;int available=FreeDepth(c,p,away);var far=p+away*available;
+                        if(UrbanChunkGenerator.RoadAccess(c,far-away,-away,out _)&&available>=2*minDepth)available=Mathf.Max(minDepth,(available-rearAlley+1)/2);
+                        depths[j]=available;}
+                    for(int j=length-1;j>=0;j--){options[j]=new List<Choice>();int depth=UrbanChunk.Size;for(int w=1;w<=Mathf.Min(maxWidth,length-j);w++){
+                            depth=Mathf.Min(depth,depths[j+w-1]);if(depth==0)break;
+                            foreach(var d in designs){if(w<d.w||w>d.w+d.side||depth<d.h||!SolidClear(c,d,f+right*j,away,right))continue;int h=Mathf.Min(depth,Mathf.Min(d.h+d.rear,Mathf.Max(maxDepth,d.h)));options[j].Add(new Choice(d,w,h));}}
+                        best[j]=best[j+1];foreach(var o in options[j])best[j]=Mathf.Max(best[j],o.w+best[j+o.w]);}
+                    int pos=0;while(pos<length){var valid=new List<Choice>();long total=0;foreach(var o in options[pos])if(o.w+best[pos+o.w]==best[pos]){valid.Add(o);total+=Weight(o,terraceRow);}
+                        if(valid.Count==0){pos++;continue;}double roll=rng.NextDouble()*total;var chosen=valid[valid.Count-1];foreach(var o in valid){roll-=Weight(o,terraceRow);if(roll<0){chosen=o;break;}}
+                        Stamp(c,f+right*pos,away,right,chosen);pos+=chosen.w;}
+                    u+=length;
+                }}
+            }
+        }
+        // Optional shared paved rear passages between opposing compact rows. Only existing
+        // one/two-cell gaps qualify; never move a house or pave another owner's land.
+        internal static void PaintRearAlleys(UrbanChunk c,int width){
+            if(width<=0)return;var cells=new HashSet<int>();
+            foreach(var p in c.plots)for(int u=0;u<p.width;u++){
+                var q=p.At(u,p.depth-1);var gap=new List<int>(width);
+                for(int k=1;k<=width+1;k++){var a=q+p.away*k;if(!UrbanChunk.In(a))break;int i=UrbanChunk.I(a),other=c.plotIds[i];
+                    if(other>=0){var target=c.plots[other];if(gap.Count>0&&target.away==-p.away&&((a.x-target.front.x)*target.away.x+(a.y-target.front.y)*target.away.y)==target.depth-1)foreach(int j in gap)cells.Add(j);break;}
+                    if(k>width||c.navigation[i]!=Tile.Grass||c.surface[i]!=UrbanSurface.None||c.roadOverlap[i])break;gap.Add(i);
+                }
+            }
+            foreach(int i in cells){c.surface[i]=UrbanSurface.Path;c.navigation[i]=Tile.Pavement;}
+        }
+        static void Stamp(UrbanChunk c,Vector2Int f,Vector2Int away,Vector2Int right,Choice choice)
+        {
+            var d=choice.d;UrbanChunkGenerator.RoadAccess(c,f+right*d.access.x,away,out var access);var p=new UrbanPlot{id=c.plots.Count,front=f,away=away,right=right,width=choice.w,depth=choice.h,kind=d.kind,paved=d.paved,definitionName=d.asset.displayName,roadAccess=access,plotAccess=f+right*d.access.x,min=new Vector2Int(UrbanChunk.Size,UrbanChunk.Size),max=new Vector2Int(-1,-1)};
+            for(int y=0;y<p.depth;y++)for(int x=0;x<p.width;x++){int i=UrbanChunk.I(p.At(x,y));c.plotIds[i]=p.id;c.surface[i]=d.paved?UrbanSurface.Yard:UrbanSurface.Garden;c.navigation[i]=Tile.Garden;if(x>=d.w||y>=d.h)c.groundPieces[i]=d.asset.expansionGround;}
+            int turn=away==Vector2Int.up?0:away==Vector2Int.right?1:away==Vector2Int.down?2:3;
+            foreach(var q in d.pieces){var world=p.At(q.x,q.y);int i=UrbanChunk.I(world);switch(q.piece.layer){case BuildingLayer.Ground:c.groundPieces[i]=q.piece;break;case BuildingLayer.Floor:c.floor[i]=true;c.floorPieces[i]=q.piece;c.buildingIds[i]=p.id;c.navigation[i]=Tile.Floor;p.min=Vector2Int.Min(p.min,world);p.max=Vector2Int.Max(p.max,world);break;case BuildingLayer.Structure:c.wallPieces[i]=q.piece;c.wallRotation[i]=(byte)((q.rotation+turn)&3);c.wall[i]=q.piece.isDoor?(c.wallRotation[i]%2==0?UrbanWall.DoorHorizontal:UrbanWall.DoorVertical):(c.wallRotation[i]%2==0?UrbanWall.Horizontal:UrbanWall.Vertical);break;case BuildingLayer.Props:c.propPieces[i]=q.piece;c.propRotation[i]=(byte)((q.rotation+turn)&3);break;case BuildingLayer.Roof:c.roof[i]=true;c.roofPieces[i]=q.piece;break;}}
+            // Apply blocking after floor paint (placement list order is arbitrary).
+            foreach(var q in d.pieces){int i=UrbanChunk.I(p.At(q.x,q.y));if(q.piece.layer!=BuildingLayer.Roof&&q.piece.blocksMovement)c.navigation[i]=Tile.Wall;else if(q.piece.layer==BuildingLayer.Structure&&q.piece.isDoor&&!d.blocked[q.y*d.w+q.x])c.navigation[i]=Tile.Door;}
+            p.door=p.At(d.door.x,d.door.y);p.interior=p.At(d.interior.x,d.interior.y);p.exit=p.At(d.exit.x,d.exit.y);c.plots.Add(p);
+        }
+    }
+}

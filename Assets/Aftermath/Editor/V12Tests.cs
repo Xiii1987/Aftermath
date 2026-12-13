@@ -1,0 +1,77 @@
+using System;
+using System.Collections.Generic;
+using UnityEditor;
+using UnityEngine;
+using Aftermath.Buildings;
+namespace Aftermath.Prototype.Editor
+{
+    internal static class V12Tests
+    {
+        static void Check(bool value,string label){if(!value)throw new InvalidOperationException(label);}
+        public static void Run(UrbanWorldProfile profile){var settings=ScriptableObject.CreateInstance<SandboxSettings>();try{
+            Check(profile!=null&&profile.templates!=null&&profile.templates.Length>0,"Generate the demo or refresh the designer library first.");
+            int count=0;var widths=new HashSet<int>();var names=new HashSet<string>();
+            for(int seed=0;seed<12;seed++){var t=Town.Generate(settings,seed,profile);var again=Town.Generate(settings,seed,profile);Check(t.LayoutHash==again.LayoutHash,"Non-deterministic generation at seed "+seed);var nav=new Navigation(t);var path=new List<Vector2>();foreach(var p in t.Geometry.plots){count++;widths.Add(p.width);names.Add(p.definitionName);Check(t.Geometry.IsRoad(p.roadAccess),"Plot without road access");Check(t.Geometry.IsPavement(p.roadAccess+p.away),"Plot without pavement access");Check(nav.Find(Town.Center(t.Colony.Interior),p.interior,path),"Unreachable interior");foreach(var cell in path){var q=Town.Cell(cell);Check(t.Walk(q.x,q.y),"Path crosses obstacle");}for(int y=0;y<p.depth;y++)for(int x=0;x<p.width;x++){var q=p.At(x,y);Check(UrbanChunk.In(q)&&t.Geometry.plotIds[UrbanChunk.I(q)]==p.id,"Overlapping plot");int i=UrbanChunk.I(q);Check(!t.Geometry.roadOverlap[i]||y==0,"Road overlap beyond open frontage");Check(!t.Geometry.roadOverlap[i]||(!t.Geometry.floor[i]&&t.Geometry.wall[i]==UrbanWall.None&&t.Geometry.propPieces[i]==null),"Road covers solid structure");}}}
+            string msg=$"Designer library: 12 seeds, {count} plots, {widths.Count} allocated widths, {names.Count} template names. Road access, no overlap, deterministic layout and reachable interiors passed.";Debug.Log(msg);EditorUtility.DisplayDialog("V1.2 designer checks",msg,"OK");
+        }catch(Exception ex){Debug.LogException(ex);EditorUtility.DisplayDialog("V1.2 designer checks",ex.Message,"OK");}finally{UnityEngine.Object.DestroyImmediate(settings);}}
+        public static void RunActors(){var s=ScriptableObject.CreateInstance<SandboxSettings>();var root=new GameObject("Temporary V1.2 tests");try{
+            s.zombiesPerRegion=0;s.visibleZombieCap=1;s.survivorAttackDamage=100;s.survivorCombat=true;s.retreatHealth=0;s.randomizeNamesEachRun=false;
+            var t=Town.Generate(s,1234);var sim=new WorldSimulation(t,s);var nav=new Navigation(t);
+            GameObject Make(string label,Vector2 pos,Color col,float size){var go=new GameObject(label);go.transform.SetParent(root.transform);go.transform.position=pos;return go;}
+            var actors=new LocalActors(t,sim,nav,Make,g=>UnityEngine.Object.DestroyImmediate(g));actors.Start();var unique=new HashSet<string>();foreach(var a in actors.survivors)Check(unique.Add(a.state.name),"Duplicate names");
+            var fighter=actors.survivors[0];fighter.state.position=Town.Center(t.Colony.Interior);foreach(var a in actors.survivors){a.state.automatic=false;if(a!=fighter){a.state.health=0;a.view.SetActive(false);}}
+            int region=Town.RegionAt(fighter.state.position);t.regions[region].zombies=1;var z=new ZombieActor{position=fighter.state.position,region=region,id=99,view=Make("Test zombie",fighter.state.position,Color.red,1)};actors.zombies.Add(z);
+            actors.Update(.05f,fighter.state.position);Check(sim.ZombieTotal()==0&&actors.zombies.Count==0,"Combat kill did not deduct population");actors.Reconcile(fighter.state.position);Check(actors.zombies.Count==0,"Dead zombie respawned from empty population");
+            var roundTrip=JsonUtility.FromJson<SurvivorState>(JsonUtility.ToJson(fighter.state));Check(roundTrip.name==fighter.state.name,"Name save round trip");
+            // With all population instantiated, background migration cannot move it twice.
+            t.regions[region].zombies=1;actors.zombies.Add(new ZombieActor{region=region,position=fighter.state.position,view=Make("Reserved zombie",fighter.state.position,Color.red,1)});s.migrationPerHour=1;s.population=true;for(int i=0;i<60;i++)sim.Step();Check(t.regions[region].zombies==1&&sim.ZombieTotal()==1,"Abstract migration moved reserved active population");
+            MovementChecks();
+            Debug.Log("Aftermath V1.2.1 actor checks passed: names, saves, combat, population, forward path, corner escape, pursuit and gathering.");EditorUtility.DisplayDialog("V1.2.1 actor checks","Actor and movement regression checks passed. Observe complex crowds in Play Mode as well.","OK");
+        }catch(Exception ex){Debug.LogException(ex);EditorUtility.DisplayDialog("V1.2 actor checks",ex.Message,"OK");}finally{UnityEngine.Object.DestroyImmediate(root);UnityEngine.Object.DestroyImmediate(s);}}
+        static void MovementChecks(){
+            var s=ScriptableObject.CreateInstance<SandboxSettings>();var root=new GameObject("Temporary movement regression tests");
+            try{
+                s.zombiesPerRegion=0;s.visibleZombieCap=1;s.survivorCombat=false;s.threatAvoidance=true;
+                s.zombieGrouping=true;s.zombieSpeed=.1f;s.survivorSpeed=3.8f;s.retreatHealth=35;
+                var t=Town.Generate(s,1234);var sim=new WorldSimulation(t,s);var nav=new Navigation(t);
+                GameObject Make(string label,Vector2 pos,Color col,float size){var go=new GameObject(label);go.transform.SetParent(root.transform);go.transform.position=pos;return go;}
+                var actors=new LocalActors(t,sim,nav,Make,g=>UnityEngine.Object.DestroyImmediate(g));
+                actors.Start();var a=actors.survivors[0];foreach(var other in actors.survivors){other.state.automatic=false;if(other!=a){other.state.health=0;other.view.SetActive(false);}}
+                void ClearTerrain(Tile tile){for(int i=0;i<t.tiles.Length;i++){t.tiles[i]=tile;t.buildingIds[i]=-1;}}
+                void PlaceSurvivor(Vector2 pos,float hp){actors.Cancel(a);a.state.position=pos;a.state.health=hp;a.state.automatic=false;a.view.SetActive(true);a.repath=0;}
+                void RemoveZombies(){foreach(var z in actors.zombies)UnityEngine.Object.DestroyImmediate(z.view);actors.zombies.Clear();foreach(var r in t.regions)r.zombies=0;}
+                ZombieActor Zombie(Vector2 pos,int id){int region=Town.RegionAt(pos);t.regions[region].zombies++;var z=new ZombieActor{position=pos,region=region,id=id,view=Make("Test zombie",pos,Color.red,1)};actors.zombies.Add(z);return z;}
+                void Advance(float seconds,Vector2 focus){int n=Mathf.RoundToInt(seconds/.05f);for(int i=0;i<n;i++)actors.Update(.05f,focus);}
+                // Replanning from the far side of a cell should not send the actor back to its center.
+                ClearTerrain(Tile.Grass);var path=new List<Vector2>();
+                Check(nav.Find(new Vector2(20.85f,20.5f),new Vector2Int(25,20),path),"Forward route missing");
+                Check(path.Count>0&&path[0].x>20.85f,"Repath sent the actor back to its current tile center");
+                PlaceSurvivor(new Vector2(20.85f,20.5f),100);actors.MoveOrder(a,new Vector2Int(25,20));Advance(2,new Vector2(25,20));
+                Check(Vector2.Distance(a.state.position,new Vector2(25.5f,20.5f))<.15f,"Unobstructed movement did not finish");
+                // A stationary zombie in an open street: route around it rather than oscillate or walk into melee.
+                s.zombieSpeed=0;s.zombieAttackDamage=0;PlaceSurvivor(new Vector2(20.5f,20.5f),100);
+                var obstacle=Zombie(new Vector2(23.5f,20.5f),100);actors.MoveOrder(a,new Vector2Int(27,20));
+                float closest=99;for(int i=0;i<100;i++){actors.Update(.05f,new Vector2(24,20));closest=Mathf.Min(closest,Vector2.Distance(a.state.position,obstacle.position));}
+                Check(Vector2.Distance(a.state.position,new Vector2(27.5f,20.5f))<.15f,"Threat-aware route did not finish");
+                Check(closest>s.meleeRange,"Survivor walked into melee despite an open detour");
+                RemoveZombies();s.zombieSpeed=.1f;s.zombieAttackDamage=5;
+                // L-shaped corridor: the survivor loses line of sight at the corner but must keep fleeing.
+                ClearTerrain(Tile.Wall);for(int x=18;x<=24;x++)t.tiles[Town.Index(x,20)]=Tile.Floor;
+                for(int y=20;y<=25;y++)t.tiles[Town.Index(24,y)]=Tile.Floor;
+                PlaceSurvivor(new Vector2(20.5f,20.5f),20);Zombie(new Vector2(18.5f,20.5f),101);
+                Advance(2.5f,new Vector2(22,21));
+                Check(Town.Cell(a.state.position).x==24&&a.state.position.y>21.5f,"Flee route was interrupted or stalled at the corner");
+                Check(t.Walk(Town.Cell(a.state.position).x,Town.Cell(a.state.position).y),"Flee moved into a wall");
+                // Pursuit must use the actual survivor position, even between cell centers.
+                RemoveZombies();ClearTerrain(Tile.Grass);PlaceSurvivor(new Vector2(27.85f,24.15f),100);s.zombieSpeed=1.5f;
+                var hunter=Zombie(new Vector2(23.1f,24.85f),102);Advance(4,new Vector2(25,24));
+                Check(Vector2.Distance(hunter.position,a.state.position)<=s.meleeRange+.05f&&a.state.health<100,"Zombie failed to pursue or attack an off-center survivor");
+                // Idle grouping must not prevent the follower from moving towards its leader.
+                RemoveZombies();a.state.health=0;a.view.SetActive(false);s.visibleZombieCap=2;
+                var leader=Zombie(new Vector2(25.5f,25.5f),103);var follower=Zombie(new Vector2(31.5f,25.5f),104);
+                Advance(3,new Vector2(28,25));
+                Check(Vector2.Distance(leader.position,follower.position)<3,"Idle zombie failed to gather towards its group");
+            }finally{UnityEngine.Object.DestroyImmediate(root);UnityEngine.Object.DestroyImmediate(s);}
+        }
+    }
+}

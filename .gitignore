@@ -1,0 +1,17 @@
+# Ignore everything by default
+/*
+
+# Keep Git configuration
+!/.gitignore
+
+# Include Assets directory
+!/Assets/
+/Assets/**
+!/Assets/**/
+
+# Include C# source code
+!/Assets/**/*.cs
+
+# Include assembly definitions
+!/Assets/**/*.asmdef
+!/Assets/**/*.asmref

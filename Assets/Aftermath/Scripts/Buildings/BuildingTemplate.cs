@@ -1,0 +1,58 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace Aftermath.Buildings
+{
+    public enum BuildingCategory { Detached, SemiDetached, Terraced, Bungalow, Flats, Shop, Industrial, Other }
+
+    [Serializable]
+    public sealed class BuildingPlacement
+    {
+        public int x, y;
+        public BuildingPiece piece;
+        [Range(0, 3)] public int rotation; // Clockwise quarter-turns.
+        public BuildingPlacement Copy() => new BuildingPlacement { x = x, y = y, piece = piece, rotation = rotation };
+    }
+
+    [CreateAssetMenu(menuName = "Aftermath/Building Template", fileName = "NewBuildingTemplate")]
+    public sealed class BuildingTemplate : ScriptableObject
+    {
+        public int formatVersion = 2;
+        [Min(0)] public int placementWeight = 10;
+        public bool allowRearExpansion = true, allowSideExpansion = false;
+        [Min(0)] public int extraRearTiles = 6, extraSideTiles = 0;
+        public BuildingPiece expansionGround;
+        public string displayName = "New Building";
+        public BuildingCategory category;
+        [Min(1)] public int width = 10, height = 10;
+        public Frontage frontage = Frontage.South;
+        // Coordinates are local to the plot; (0,0) is its south-west cell.
+        public Vector2Int accessCell = new Vector2Int(4, 0);
+        public Vector2Int entranceCell = new Vector2Int(-1, -1);
+        public List<BuildingPlacement> placements = new List<BuildingPlacement>();
+        public GameObject visualPrefab;
+
+        public bool Contains(int x, int y) => x >= 0 && y >= 0 && x < width && y < height;
+        public bool IsWalkable(int x, int y)
+        {
+            if (!Contains(x, y)) return false;
+            if (placements == null) return true;
+            foreach (var p in placements)
+                if (p != null && p.piece != null && p.x == x && p.y == y &&
+                    p.piece.layer != BuildingLayer.Roof && p.piece.blocksMovement) return false;
+            return true;
+        }
+        public static bool OnFrontage(Vector2Int p, int w, int h, Frontage f)
+        {
+            if (p.x < 0 || p.y < 0 || p.x >= w || p.y >= h) return false;
+            switch (f) { case Frontage.North: return p.y == h-1; case Frontage.East: return p.x == w-1;
+                case Frontage.South: return p.y == 0; default: return p.x == 0; }
+        }
+        public static Vector2Int DefaultAccess(int w, int h, Frontage f)
+        {
+            switch (f) { case Frontage.North: return new Vector2Int((w-1)/2,h-1); case Frontage.East: return new Vector2Int(w-1,(h-1)/2);
+                case Frontage.South: return new Vector2Int((w-1)/2,0); default: return new Vector2Int(0,(h-1)/2); }
+        }
+    }
+}

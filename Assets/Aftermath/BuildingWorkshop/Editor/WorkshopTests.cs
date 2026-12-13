@@ -1,0 +1,25 @@
+using System;
+using UnityEditor;
+using UnityEngine;
+using Object=UnityEngine.Object;
+namespace Aftermath.BuildingWorkshop.Editor
+{
+    internal static class WorkshopTests
+    {
+        static void Check(bool ok,string name){if(!ok)throw new InvalidOperationException("Workshop: "+name);}
+        static void Near(float a,float b,string name)=>Check(Mathf.Abs(a-b)<.002f,name);
+        static void MeshCheck(Mesh mesh){var v=mesh.vertices;var n=mesh.normals;var uv=mesh.uv;Check(v.Length>0&&n.Length==v.Length&&uv.Length==v.Length,"Missing vertex data");for(int sub=0;sub<mesh.subMeshCount;sub++){var t=mesh.GetTriangles(sub);for(int i=0;i<t.Length;i+=3){var cross=Vector3.Cross(v[t[i+1]]-v[t[i]],v[t[i+2]]-v[t[i]]);Check(cross.sqrMagnitude>1e-12f,"Degenerate triangle");Check(Vector3.Dot(cross,n[t[i]])>0,"Incorrect triangle normal");}}}
+        [MenuItem("Aftermath/Run Building Workshop Checks",false,6)] public static void Run(){var d=ScriptableObject.CreateInstance<WorkshopDesign>();Material a=null,b=null;try{
+            var shader=Shader.Find("Universal Render Pipeline/Unlit")??Shader.Find("Unlit/Color");Check(shader!=null,"Default shader unavailable");a=new Material(shader);b=new Material(shader);d.brick=a;d.plaster=b;d.cap=b;d.floor=a;d.frame=b;d.door=a;d.glass=a;
+            var w=new WorkshopWall{x=1,y=1,faceA=a,faceB=b};d.walls.Add(w);Check(WorkshopAssets.Validate(d)==null,"Valid design rejected");
+            using(var geo=WorkshopGeometry.Build(d,b)){var mesh=geo.shell.mesh;MeshCheck(mesh);Near(mesh.bounds.size.y,.20f,"Exterior thickness");Near(mesh.bounds.size.z,2.5f,"Wall height");Check(mesh.subMeshCount==2,"Material buckets not grouped");Check(geo.Raycast(new Ray(new Vector3(1.5f,2,-1),Vector3.down),out var hit)&&hit.wall==w&&hit.face==WallFace.A,"Face A picking");Check(geo.Raycast(new Ray(new Vector3(1.5f,0,-1),Vector3.up),out hit)&&hit.face==WallFace.B,"Face B picking");}
+            w.kind=WallKind.Door;using(var geo=WorkshopGeometry.Build(d,b)){MeshCheck(geo.shell.mesh);Check(geo.inserts.Count==1,"Missing door leaf");MeshCheck(geo.inserts[0].mesh);Check(!geo.Raycast(new Ray(new Vector3(1.5f,0,-1),Vector3.up),out _),"Door opening filled with shell geometry");Check(geo.Raycast(new Ray(new Vector3(1.5f,0,-2.3f),Vector3.up),out _),"Missing lintel");}
+            w.kind=WallKind.Window;using(var geo=WorkshopGeometry.Build(d,b)){Check(geo.inserts.Count==1,"Missing window glass");Check(!geo.Raycast(new Ray(new Vector3(1.5f,0,-1.4f),Vector3.up),out _),"Window opening filled with shell geometry");Check(geo.Raycast(new Ray(new Vector3(1.5f,0,-.4f),Vector3.up),out _),"Missing window sill");}
+            w.kind=WallKind.Solid;d.walls.Add(new WorkshopWall{x=2,y=1,vertical=true,exterior=false,faceA=b,faceB=b});d.walls.Add(new WorkshopWall{x=2,y=1,faceA=a,faceB=b});d.floors.Add(new WorkshopFloor{x=1,y=1,material=a});
+            using(var geo=WorkshopGeometry.Build(d,b)){MeshCheck(geo.shell.mesh);Check(geo.Raycast(new Ray(new Vector3(2,1,-4),Vector3.forward),out _),"T-junction has no cap");Check(geo.Raycast(new Ray(new Vector3(1.5f,1.5f,-4),Vector3.forward),out var hit)&&hit.floor!=null,"Floor picking");}
+            var anchor=WorkshopGeometry.AnchorPosition(d,w,WallFace.A,.5f,1.2f);Near(anchor.x,1.5f,"Anchor along wall");Near(anchor.z,-1.2f,"Anchor height axis");Check(anchor.y>1.1f,"Anchor outside wall face");
+            d.walls.Add(new WorkshopWall{x=1,y=1});Check(WorkshopAssets.Validate(d)!=null,"Duplicate edge not rejected");
+            const string msg="Geometry checks passed: thin walls, normals/UVs, material buckets, face picking, open doors/windows, separate inserts, T-junction, floors, anchor orientation and duplicate-edge validation. Inspect the example and bake in Unity for visual/asset verification.";Debug.Log(msg);EditorUtility.DisplayDialog("Building Workshop checks",msg,"OK");
+        }catch(Exception ex){Debug.LogException(ex);EditorUtility.DisplayDialog("Building Workshop checks",ex.Message,"OK");}finally{Object.DestroyImmediate(d);if(a!=null)Object.DestroyImmediate(a);if(b!=null)Object.DestroyImmediate(b);}}
+    }
+}
