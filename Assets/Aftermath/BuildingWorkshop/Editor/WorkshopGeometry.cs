@@ -132,7 +132,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             void Add(Vector2Int p,WorkshopWall w){if(!nodes.TryGetValue(p,out var n)){n=new Node();nodes.Add(p,n);}n.edges.Add(w);n.half=Mathf.Max(n.half,d.Thickness(w)*.5f);}
             Vector2Int End(WorkshopWall w)=>w.Start+(w.vertical?Vector2Int.up:Vector2Int.right)*d.Span(w);
             foreach(var w in d.walls){if(w.openingOffset>0)continue;Add(w.Start,w);Add(End(w),w);}
-            foreach(var f in d.floors){float x=f.x,y=f.y;const float z=.001f;b.Quad(new Vector3(x,y,z),new Vector3(x+1,y,z),new Vector3(x+1,y+1,z),new Vector3(x,y+1,z),Vector3.back,f.material!=null?f.material:d.floor,new Pick{floor=f},HorizontalUV);}
+            if(d.RenderFloor)foreach(var f in d.floors){float x=f.x,y=f.y;const float z=.001f;b.Quad(new Vector3(x,y,z),new Vector3(x+1,y,z),new Vector3(x+1,y+1,z),new Vector3(x,y+1,z),Vector3.back,f.material!=null?f.material:d.floor,new Pick{floor=f},HorizontalUV);}
             foreach(var kv in nodes)Junction(b,d,kv.Key,kv.Value);
             foreach(var w in d.walls){if(w.openingOffset>0)continue;var n0=nodes[w.Start];var n1=nodes[End(w)];bool open0=n0.edges.Count==1,open1=n1.edges.Count==1;float s=open0?0:n0.half,e=open1?d.Span(w):d.Span(w)-n1.half;float h=d.Thickness(w)*.5f,H=d.wallHeight;var a=Face(d,w,WallFace.A);var other=Face(d,w,WallFace.B);var cap=Cap(d,w);
                 if(w.kind==WallKind.Solid){Strip(b,w,s,e,h,0,H,a,other,cap,open0,open1,true,true);continue;}

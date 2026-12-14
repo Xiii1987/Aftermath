@@ -14,6 +14,9 @@ namespace Aftermath.BuildingWorkshop
         public int geometryVersion;
         // Optional separately authored roof. Old baked assets have no roof; the world view supplies a shared fallback.
         public GameObject roof;
+        // Authoring snapshot, serialized in the same prefab. Upper storeys are visual only.
+        public WorkshopStorey[] storeys;
+        public float storeyHeight;
         public Vector2Int[] visualPropCells;
         public Transform entrance;
         public Attachment[] attachments;

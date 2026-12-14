@@ -14,7 +14,24 @@ namespace Aftermath.BuildingWorkshop.Editor
         internal static Material MaterialAsset(string name,Color color){Folder(Root+"/Materials");string path=Root+"/Materials/"+name+".mat";var old=AssetDatabase.LoadAssetAtPath<Material>(path);if(old!=null)return old;
             var shader=Shader.Find("Universal Render Pipeline/Unlit")??Shader.Find("Unlit/Color")??Shader.Find("Standard");if(shader==null)throw new InvalidOperationException("No supported default material shader found.");var m=new Material(shader){name=name};if(m.HasProperty("_BaseColor"))m.SetColor("_BaseColor",color);if(m.HasProperty("_Color"))m.SetColor("_Color",color);AssetDatabase.CreateAsset(m,path);return m;}
         internal static void Defaults(WorkshopDesign d){d.brick=MaterialAsset("Brick placeholder",new Color(.50f,.26f,.17f));d.plaster=MaterialAsset("Plaster placeholder",new Color(.79f,.76f,.65f));d.cap=MaterialAsset("Wall cap placeholder",new Color(.48f,.46f,.42f));d.floor=MaterialAsset("Floor placeholder",new Color(.63f,.48f,.32f));d.frame=MaterialAsset("Frame placeholder",new Color(.85f,.82f,.72f));d.door=MaterialAsset("Door placeholder",new Color(.30f,.38f,.27f));d.glass=MaterialAsset("Glass placeholder",new Color(.37f,.60f,.67f));d.paintPalette=new List<Material>{d.brick,d.plaster,d.cap,d.floor,d.frame,d.door,d.glass,MaterialAsset("Kitchen placeholder",new Color(.57f,.68f,.67f)),MaterialAsset("Carpet placeholder",new Color(.42f,.47f,.32f))};AssetDatabase.SaveAssets();}
-        internal static string Validate(WorkshopDesign d){if(d==null)return "No design.";if(d.width<1||d.width>40||d.depth<1||d.depth>40)return "Plot size must be 1–40 metres.";if(d.wallHeight<.5f||d.wallHeight>6||float.IsNaN(d.wallHeight))return "Wall height must be 0.5–6 metres.";
+        internal static string Validate(WorkshopDesign d){
+            if(d==null)return "No design.";
+            int previous=d.activeStorey;
+            try{
+                for(int i=0;i<d.StoreyCount;i++){
+                    d.activeStorey=i;
+                    if(i>0&&d.upperStoreys[i-1]==null)return "Missing upper storey.";
+                    var error=ValidateLevel(d);if(error!=null)return (i==0?"":"Storey "+i+": ")+error;
+                    if(i>0){
+                        foreach(var cell in d.floors)if(!d.ContainsCell(i-1,cell.x,cell.y))return "Upper footprint extends beyond the floor below.";
+                        foreach(var w in d.walls)if(!d.SupportsEdge(i,w.x,w.y,w.vertical))return "Upper wall has no supporting footprint.";
+                        if(d.anchors.Count!=0||d.plotItems.Count!=0)return "Upper storeys are exterior only.";
+                    }
+                    if(!Enum.IsDefined(typeof(WorkshopRoofType),d.RoofType)||float.IsNaN(d.RoofPitch)||float.IsInfinity(d.RoofPitch)||d.RoofPitch<5||d.RoofPitch>60)return "Invalid roof settings.";
+                }return null;
+            }finally{d.activeStorey=previous;}
+        }
+        static string ValidateLevel(WorkshopDesign d){if(d.width<1||d.width>40||d.depth<1||d.depth>40)return "Plot size must be 1–40 metres.";if(d.wallHeight<.5f||d.wallHeight>6||float.IsNaN(d.wallHeight))return "Wall height must be 0.5–6 metres.";
             foreach(float value in new[]{d.exteriorThickness,d.interiorThickness,d.doorWidth,d.doorHeight,d.windowWidth,d.windowHeight,d.windowSill})if(float.IsNaN(value)||float.IsInfinity(value)||value<=0)return "Module dimensions must be finite positive numbers.";
             if(d.walls==null||d.floors==null||d.anchors==null)return "Missing design lists.";var edges=new HashSet<Vector3Int>();var cells=new HashSet<Vector2Int>();foreach(var w in d.walls){if(w==null||!d.ValidEdge(w.x,w.y,w.vertical)||!edges.Add(new Vector3Int(w.x,w.y,w.vertical?1:0))||!Enum.IsDefined(typeof(WallKind),w.kind))return "Invalid or duplicate wall edge.";if(w.partyWall&&(!w.exterior||w.kind!=WallKind.Solid||w.insertPrefab!=null))return "Party walls must be solid exterior walls without inserts.";if(w.insertPrefab!=null&&!PrefabUtility.IsPartOfPrefabAsset(w.insertPrefab))return "Door/window inserts must be prefab assets.";}
             foreach(var f in d.floors)if(f==null||f.x<0||f.y<0||f.x>=d.width||f.y>=d.depth||!cells.Add(new Vector2Int(f.x,f.y)))return "Invalid or duplicate floor cell.";
@@ -33,7 +50,11 @@ namespace Aftermath.BuildingWorkshop.Editor
         static string Safe(string s){s=(s??"Building").Trim();foreach(char c in System.IO.Path.GetInvalidFileNameChars())s=s.Replace(c,'_');foreach(char c in "<>:\"/\\|?*")s=s.Replace(c,'_');s=s.Trim('.',' ');return string.IsNullOrEmpty(s)?"Building":s.Length>70?s.Substring(0,70):s;}
         static GameObject Child(Scene scene,Transform parent,string name){var go=new GameObject(name);SceneManager.MoveGameObjectToScene(go,scene);go.transform.SetParent(parent,false);return go;}
         static void SetPart(GameObject go,WorkshopGeometry.Part p,Mesh saved){go.AddComponent<MeshFilter>().sharedMesh=saved;go.AddComponent<MeshRenderer>().sharedMaterials=p.materials;go.transform.localPosition=p.matrix.GetColumn(3);go.transform.localRotation=p.matrix.rotation;}
-        internal static GameObject Bake(WorkshopDesign d,bool collider,string destination=null){string error=Validate(d);if(error!=null)throw new InvalidOperationException(error);if(d.walls.Count+d.floors.Count==0)throw new InvalidOperationException("Draw at least one wall or floor before baking.");destination=destination??Root+"/Prefabs";Folder(destination);string path=AssetDatabase.GenerateUniqueAssetPath(destination+"/"+Safe(d.buildingName)+".prefab");string meshPath=System.IO.Path.ChangeExtension(path,"asset").Replace('\\','/');if(AssetDatabase.LoadMainAssetAtPath(meshPath)!=null||System.IO.File.Exists(meshPath))meshPath=AssetDatabase.GenerateUniqueAssetPath(meshPath);
+        internal static GameObject Bake(WorkshopDesign d,bool collider,string destination=null){
+            int previous=d.activeStorey;d.activeStorey=0;
+            try{return BakeGround(d,destination);}finally{d.activeStorey=previous;}
+        }
+        static GameObject BakeGround(WorkshopDesign d,string destination){string error=Validate(d);if(error!=null)throw new InvalidOperationException(error);if(d.walls.Count+d.floors.Count==0)throw new InvalidOperationException("Draw at least one wall or floor before baking.");destination=destination??Root+"/Prefabs";Folder(destination);string path=AssetDatabase.GenerateUniqueAssetPath(destination+"/"+Safe(d.buildingName)+".prefab");string meshPath=System.IO.Path.ChangeExtension(path,"asset").Replace('\\','/');if(AssetDatabase.LoadMainAssetAtPath(meshPath)!=null||System.IO.File.Exists(meshPath))meshPath=AssetDatabase.GenerateUniqueAssetPath(meshPath);
             Scene scene=EditorSceneManager.NewPreviewScene();GameObject root=null;bool madeMesh=false,madePrefab=false;try{using(var geo=WorkshopGeometry.Build(d,d.plaster)){
                 root=new GameObject(d.buildingName);SceneManager.MoveGameObjectToScene(root,scene);var meta=root.AddComponent<WorkshopBuilding>();meta.plotSize=new Vector2Int(d.width,d.depth);meta.geometryVersion=WorkshopGeometry.GeometryVersion;
                 var shell=Object.Instantiate(geo.shell.mesh);shell.name="Static shell";AssetDatabase.CreateAsset(shell,meshPath);madeMesh=true;var shellGo=Child(scene,root.transform,"Static shell");SetPart(shellGo,geo.shell,shell);// Selection is mathematical and editor-only; never bake a shell collider.
@@ -49,6 +70,36 @@ namespace Aftermath.BuildingWorkshop.Editor
                     propCells.Add(new Vector2Int(p.x,p.y));
                 }
                 meta.visualPropCells=propCells.ToArray();
+                meta.storeyHeight=d.wallHeight;meta.storeys=new WorkshopStorey[d.StoreyCount];
+                for(int level=0;level<d.StoreyCount;level++)meta.storeys[level]=d.Snapshot(level);
+                // The runtime's existing roof toggle also hides decorative upper floors.
+                // All geometry is generated once here, never by the World Builder.
+                var exterior=Child(scene,root.transform,"Upper storeys and roofs");meta.roof=exterior;
+                void PersistPart(Transform parent,WorkshopGeometry.Part part){
+                    if(part==null||part.mesh==null||part.mesh.vertexCount==0)return;
+                    var mesh=Object.Instantiate(part.mesh);mesh.name=part.name;AssetDatabase.AddObjectToAsset(mesh,meshPath);
+                    SetPart(Child(scene,parent,part.name),part,mesh);
+                }
+                try{
+                    for(int level=0;level<d.StoreyCount;level++){
+                        d.activeStorey=level;
+                        var storey=Child(scene,exterior.transform,level==0?"Ground roof":"Storey "+level);
+                        storey.transform.localPosition=Vector3.back*(level*d.wallHeight);
+                        if(level>0){
+                            using(var upper=WorkshopGeometry.Build(d,d.plaster)){
+                                PersistPart(storey.transform,upper.shell);
+                                foreach(var part in upper.inserts)PersistPart(storey.transform,part);
+                                foreach(var custom in upper.customs){
+                                    var obj=PrefabUtility.InstantiatePrefab(custom.prefab,scene) as GameObject;
+                                    if(obj==null)throw new InvalidOperationException("Unable to instantiate upper opening.");
+                                    obj.name=custom.name;obj.transform.SetParent(storey.transform,false);obj.transform.localPosition=custom.position;obj.transform.localRotation=custom.rotation;
+                                    var scale=obj.transform.localScale;scale.z*=custom.depthScale;obj.transform.localScale=scale;
+                                }
+                            }
+                        }
+                        using(var roof=WorkshopRoof.Build(d,level))PersistPart(storey.transform,roof);
+                    }
+                }finally{d.activeStorey=0;}
                 var anchors=Child(scene,root.transform,"Anchors");var records=new List<WorkshopBuilding.Attachment>();foreach(var a in d.anchors){var w=d.FindWall(a.x,a.y,a.vertical);var point=Child(scene,anchors.transform,string.IsNullOrWhiteSpace(a.label)?"Attachment":a.label).transform;point.localPosition=WorkshopGeometry.AnchorPosition(d,w,a.face,a.along,a.height);point.localRotation=WorkshopGeometry.Orientation(w,a.face)*Quaternion.AngleAxis(a.roll,Vector3.forward);records.Add(new WorkshopBuilding.Attachment{label=a.label,type=a.type,point=point});}
                 foreach(var w in d.walls)if(w.kind!=WallKind.Solid){var point=Child(scene,anchors.transform,w.kind+" socket "+w.x+"_"+w.y+(w.vertical?"_V":"_H")).transform;float low=w.kind==WallKind.Door?0:Mathf.Clamp(d.windowSill,.05f,d.wallHeight-.2f);point.localPosition=WorkshopGeometry.FittedPoint(d,w,.5f,0,low);point.localRotation=WorkshopGeometry.Orientation(w,WallFace.A);records.Add(new WorkshopBuilding.Attachment{label=point.name,type=w.kind.ToString(),point=point});}
                 meta.attachments=records.ToArray();if(d.hasEntrance){var w=d.FindWall(d.entranceX,d.entranceY,d.entranceVertical);var point=Child(scene,anchors.transform,"Road entrance").transform;point.localPosition=WorkshopGeometry.FittedPoint(d,w,.5f,(d.entranceOutside==WallFace.A?1:-1)*d.Thickness(w)*.5f,0);point.localRotation=WorkshopGeometry.Orientation(w,d.entranceOutside);meta.entrance=point;}

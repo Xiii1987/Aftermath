@@ -111,7 +111,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(EditorApplication.isPlayingOrWillChangePlaymode){EditorGUILayout.HelpBox("Exit Play Mode to use the Building Workshop.",MessageType.Info);return;}
             if(designs==null)RefreshAssets();
             if(draft==null){DrawLibrary();return;}
-            if(tool==Tool.Paint)threeD=true;if(tool==Tool.Roof)tool=Tool.Select;
+            if(tool==Tool.Paint)threeD=true;if(tool==Tool.Roof)tool=Tool.Select;if(draft.activeStorey>0&&!UpperTool(tool))tool=Tool.Select;
             var e=Event.current;
             if(e.type==EventType.KeyDown&&(e.control||e.command)&&e.keyCode==KeyCode.S){e.Use();SaveDraft();GUIUtility.ExitGUI();}
             EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);
@@ -129,11 +129,13 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(next!=mode){if(next==2){tool=Tool.Paint;threeD=true;}else{threeD=next==1;if(tool==Tool.Paint||threeD&&tool!=Tool.Door&&tool!=Tool.Window&&tool!=Tool.Erase)tool=Tool.Select;}Repaint();}
             if(GUILayout.Button("Undo",GUILayout.Width(48)))Undo.PerformUndo();if(GUILayout.Button("Redo",GUILayout.Width(48)))Undo.PerformRedo();
             EditorGUILayout.EndHorizontal();
+            DrawStoreyToolbar();
             if(threeD){
                 EditorGUILayout.BeginHorizontal();
                 if(GUILayout.Button("Game angle")){pitch=-60;yaw=-30;zoom=1;}
                 if(GUILayout.Button("Top")){pitch=0;yaw=0;zoom=1;}
                 showBoundary=GUILayout.Toggle(showBoundary,"Plot boundary",GUILayout.Width(110));
+                bool exterior=GUILayout.Toggle(showExterior,"Exterior / roofs",GUILayout.Width(125));if(exterior!=showExterior){showExterior=exterior;rebuild=true;Repaint();}
                 EditorGUILayout.EndHorizontal();
             }
             var r=GUILayoutUtility.GetRect(240,10000,180,10000,GUILayout.ExpandWidth(true),GUILayout.ExpandHeight(true));
@@ -155,9 +157,9 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(GUI.Button(new Rect(layers.x+3,layers.y+2,layers.width-6,20),layersOpen?"Layers  ▾":"Layers  ▸"))layersOpen=!layersOpen;
             if(layersOpen)for(int i=0;i<Layers.Length;i++){
                 var t=Layers[i];var old=GUI.backgroundColor;if(t==tool)GUI.backgroundColor=new Color(.45f,.8f,.65f);
-                if(GUI.Button(new Rect(layers.x+3+(i/LayerRows(r))*126,layers.y+24+(i%LayerRows(r))*20,120,19),ToolName(t))){
+                bool clicked;using(new EditorGUI.DisabledScope(draft.activeStorey>0&&!UpperTool(t)))clicked=GUI.Button(new Rect(layers.x+3+(i/LayerRows(r))*126,layers.y+24+(i%LayerRows(r))*20,120,19),ToolName(t));if(clicked){
                     if(tool!=t){openingChoice=0;openingWidth=openingHeight=0;openingSill=-1;openingPrefab=null;}
-                    tool=t;if(t==Tool.Paint)threeD=true;else if(t!=Tool.Select&&t!=Tool.Door&&t!=Tool.Window&&t!=Tool.Erase)threeD=false;if(t==Tool.Ground||t==Tool.Props)plotBrush=null;Repaint();
+                    tool=t;if(showExterior){showExterior=false;rebuild=true;}if(t==Tool.Paint)threeD=true;else if(t!=Tool.Select&&t!=Tool.Door&&t!=Tool.Window&&t!=Tool.Erase)threeD=false;if(t==Tool.Ground||t==Tool.Props)plotBrush=null;Repaint();
                 }GUI.backgroundColor=old;
             }
             var save=SaveRect(r);GUI.Box(save,GUIContent.none);
@@ -198,7 +200,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             else if(tool==Tool.Paint)GUILayout.Label("Hover to highlight. Click or drag to paint. Alt-click to sample.",EditorStyles.wordWrappedMiniLabel);
             else if(tool==Tool.Access)GUILayout.Label("Select the road-facing plot edge.",EditorStyles.wordWrappedMiniLabel);
             else if(tool==Tool.Entrance)GUILayout.Label("Select the exterior face of a door.",EditorStyles.wordWrappedMiniLabel);
-            else if(tool==Tool.Floor){GUILayout.Label("Logical floor pieces",EditorStyles.miniBoldLabel);if(GUILayout.Button("Category default"))floorPieceBrush=null;foreach(var p in pieces)if(p!=null&&p.layer==BuildingLayer.Floor){var old=GUI.backgroundColor;if(p==floorPieceBrush)GUI.backgroundColor=new Color(.45f,.8f,.65f);if(GUILayout.Button(p.Label))floorPieceBrush=p;GUI.backgroundColor=old;}GUILayout.Label("Drag a rectangle of floor cells.",EditorStyles.wordWrappedMiniLabel);}
+            else if(tool==Tool.Floor){GUILayout.Label("Logical floor pieces",EditorStyles.miniBoldLabel);if(GUILayout.Button("Category default"))floorPieceBrush=null;foreach(var p in pieces)if(p!=null&&p.layer==BuildingLayer.Floor){var old=GUI.backgroundColor;if(p==floorPieceBrush)GUI.backgroundColor=new Color(.45f,.8f,.65f);if(GUILayout.Button(p.Label))floorPieceBrush=p;GUI.backgroundColor=old;}GUILayout.Label(draft.activeStorey>0?"Edit the supported upper footprint; visible floor is optional.":"Drag a rectangle of floor cells.",EditorStyles.wordWrappedMiniLabel);}
             else GUILayout.Label("Draw or select grid edges. Materials are applied in Painting mode.",EditorStyles.wordWrappedMiniLabel);
             EditorGUILayout.EndScrollView();
             materialScroll=EditorGUILayout.BeginScrollView(materialScroll,GUILayout.ExpandWidth(true));

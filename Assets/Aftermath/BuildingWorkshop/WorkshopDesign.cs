@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Serialization;
 using Aftermath.Buildings;
 
 namespace Aftermath.BuildingWorkshop
@@ -51,6 +52,21 @@ namespace Aftermath.BuildingWorkshop
         public GameObject prefab; // optional conventional Y-up visual for a logical prop
         public Material material; // optional authored ground appearance; no gameplay effect
     }
+    public enum WorkshopRoofType { Flat, Hipped, GabledTerrace, MonoPitch, None }
+    [Serializable] public sealed class WorkshopStorey
+    {
+        public List<WorkshopWall> walls=new List<WorkshopWall>();
+        // Footprint cells are required even when no upper interior mesh is wanted.
+        public List<WorkshopFloor> floors=new List<WorkshopFloor>();
+        public bool renderFloor;
+        public bool roofEnabled=true;
+        public WorkshopRoofType roofType=WorkshopRoofType.Flat;
+        public Material roofMaterial;
+        public List<Vector2Int> roofExcluded=new List<Vector2Int>();
+        public float roofPitch=35;
+        public List<WorkshopAnchor> anchors=new List<WorkshopAnchor>();
+        public List<WorkshopPlotItem> plotItems=new List<WorkshopPlotItem>();
+    }
     [CreateAssetMenu(menuName="Aftermath/Workshop/Building Design",fileName="BuildingDesign")]
     public sealed class WorkshopDesign : ScriptableObject
     {
@@ -63,10 +79,28 @@ namespace Aftermath.BuildingWorkshop
         [Min(.05f)] public float windowSill=.9f;
         public Material brick, plaster, cap, floor, frame, door, glass;
         public List<Material> paintPalette=new List<Material>();
-        public List<WorkshopWall> walls=new List<WorkshopWall>();
-        public List<WorkshopFloor> floors=new List<WorkshopFloor>();
-        public List<WorkshopAnchor> anchors=new List<WorkshopAnchor>();
-        public bool hasEntrance;
+        [FormerlySerializedAs("walls"),SerializeField] List<WorkshopWall> groundWalls=new List<WorkshopWall>();
+        [FormerlySerializedAs("floors"),SerializeField] List<WorkshopFloor> groundFloors=new List<WorkshopFloor>();
+        [FormerlySerializedAs("anchors"),SerializeField] List<WorkshopAnchor> groundAnchors=new List<WorkshopAnchor>();
+        [FormerlySerializedAs("hasEntrance"),SerializeField] bool groundEntrance;
+        public List<WorkshopStorey> upperStoreys=new List<WorkshopStorey>();
+        [NonSerialized] public int activeStorey;
+        WorkshopStorey Active=>activeStorey>0&&upperStoreys!=null&&activeStorey<=upperStoreys.Count?upperStoreys[activeStorey-1]:null;
+        public int StoreyCount=>1+(upperStoreys?.Count??0);
+        public List<WorkshopWall> walls {get=>Active?.walls??groundWalls;set{if(Active!=null)Active.walls=value;else groundWalls=value;}}
+        public List<WorkshopFloor> floors {get=>Active?.floors??groundFloors;set{if(Active!=null)Active.floors=value;else groundFloors=value;}}
+        public List<WorkshopAnchor> anchors {get=>Active?.anchors??groundAnchors;set{if(Active!=null)Active.anchors=value;else groundAnchors=value;}}
+        public bool hasEntrance {get=>activeStorey==0&&groundEntrance;set{if(activeStorey==0)groundEntrance=value;}}
+        public bool RenderFloor=>Active==null||Active.renderFloor;
+        public List<WorkshopFloor> FloorsAt(int level)=>level==0?groundFloors:upperStoreys[level-1].floors;
+        public bool ContainsCell(int level,int x,int y)=>FloorsAt(level).Exists(f=>f!=null&&f.x==x&&f.y==y);
+        public bool SupportsEdge(int level,int x,int y,bool vertical)=>ContainsCell(level,x,y)||ContainsCell(level,x-(vertical?1:0),y-(vertical?0:1));
+        public WorkshopStorey AddStorey(){
+            if(upperStoreys==null)upperStoreys=new List<WorkshopStorey>();
+            var level=new WorkshopStorey();foreach(var f in FloorsAt(StoreyCount-1))if(f!=null)level.floors.Add(new WorkshopFloor{x=f.x,y=f.y});
+            upperStoreys.Add(level);return level;
+        }
+        public WorkshopStorey Snapshot(int level)=>level==0?new WorkshopStorey{walls=groundWalls,floors=groundFloors,anchors=groundAnchors,plotItems=groundPlotItems,renderFloor=true,roofEnabled=groundRoofEnabled,roofType=groundRoofType,roofMaterial=groundRoofMaterial,roofExcluded=groundRoofExcluded,roofPitch=groundRoofPitch}:upperStoreys[level-1];
         public int entranceX,entranceY;
         public bool entranceVertical;
         public WallFace entranceOutside=WallFace.A;
@@ -79,10 +113,18 @@ namespace Aftermath.BuildingWorkshop
         public bool allowRearExpansion,allowSideExpansion;
         [Range(0,40)] public int extraRearTiles,extraSideTiles;
         public BuildingPiece expansionGround;
-        public bool roofEnabled=true;
-        public Material roofMaterial;
-        public List<Vector2Int> roofExcluded=new List<Vector2Int>();
-        public List<WorkshopPlotItem> plotItems=new List<WorkshopPlotItem>();
+        [FormerlySerializedAs("roofEnabled"),SerializeField] bool groundRoofEnabled=true;
+        [FormerlySerializedAs("roofMaterial"),SerializeField] Material groundRoofMaterial;
+        [FormerlySerializedAs("roofExcluded"),SerializeField] List<Vector2Int> groundRoofExcluded=new List<Vector2Int>();
+        [FormerlySerializedAs("plotItems"),SerializeField] List<WorkshopPlotItem> groundPlotItems=new List<WorkshopPlotItem>();
+        public WorkshopRoofType groundRoofType=WorkshopRoofType.Flat;
+        public float groundRoofPitch=35;
+        public bool roofEnabled{get=>Active?.roofEnabled??groundRoofEnabled;set{if(Active!=null)Active.roofEnabled=value;else groundRoofEnabled=value;}}
+        public Material roofMaterial{get=>Active!=null?Active.roofMaterial:groundRoofMaterial;set{if(Active!=null)Active.roofMaterial=value;else groundRoofMaterial=value;}}
+        public List<Vector2Int> roofExcluded{get=>Active?.roofExcluded??groundRoofExcluded;set{if(Active!=null)Active.roofExcluded=value;else groundRoofExcluded=value;}}
+        public List<WorkshopPlotItem> plotItems{get=>Active?.plotItems??groundPlotItems;set{if(Active!=null)Active.plotItems=value;else groundPlotItems=value;}}
+        public WorkshopRoofType RoofType{get=>Active?.roofType??groundRoofType;set{if(Active!=null)Active.roofType=value;else groundRoofType=value;}}
+        public float RoofPitch{get=>Active?.roofPitch??groundRoofPitch;set{if(Active!=null)Active.roofPitch=value;else groundRoofPitch=value;}}
         [HideInInspector] public BuildingTemplate worldTemplate;
         [HideInInspector] public bool preserveImportedLayout;
         [HideInInspector] public int importedLayoutHash;

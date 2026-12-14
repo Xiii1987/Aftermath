@@ -66,6 +66,21 @@ namespace Aftermath.BuildingWorkshop.Editor
                 Check(WorkshopAssets.Validate(d)!=null,"Opening across junction accepted");
             }finally{Object.DestroyImmediate(piece);Object.DestroyImmediate(d);}
         }
+        static void StoreyRegression(Material material){
+            var d=ScriptableObject.CreateInstance<WorkshopDesign>();
+            try{
+                d.width=5;d.depth=6;d.brick=d.plaster=d.cap=d.floor=material;
+                for(int x=0;x<4;x++)for(int y=0;y<5;y++)d.floors.Add(new WorkshopFloor{x=x,y=y});
+                var upper=d.AddStorey();upper.floors.RemoveAll(f=>f.x>=2);upper.roofType=WorkshopRoofType.Hipped;
+                d.activeStorey=1;d.walls.Add(new WorkshopWall{x=0,y=0,vertical=true});
+                Check(WorkshopAssets.Validate(d)==null,"Supported upper storey rejected");
+                using(var geo=WorkshopGeometry.Build(d,material)){Check(geo.shell.mesh.vertexCount>0,"Upper wall missing");Check(!geo.picks.Exists(t=>t.pick.floor!=null),"Invisible upper floor emitted geometry");}
+                using(var roof=WorkshopRoof.Build(d,1)){MeshCheck(roof.mesh);Check(roof.mesh.bounds.min.z<-d.wallHeight,"Hipped roof has no rise");}
+                using(var roof=WorkshopRoof.Build(d,0)){MeshCheck(roof.mesh);Check(roof.mesh.bounds.min.x>=2-.001f,"Roof covers area occupied by storey above");}
+                d.floors.Add(new WorkshopFloor{x=4,y=5});Check(WorkshopAssets.Validate(d)!=null,"Unsupported upper footprint accepted");d.floors.RemoveAt(d.floors.Count-1);
+                d.activeStorey=0;Check(d.walls.Count==0,"Upper walls leaked into ground layout");
+            }finally{Object.DestroyImmediate(d);}
+        }
         public static void Run(){var d=ScriptableObject.CreateInstance<WorkshopDesign>();Material a=null,b=null;try{
             var shader=Shader.Find("Universal Render Pipeline/Unlit")??Shader.Find("Unlit/Color");Check(shader!=null,"Default shader unavailable");a=new Material(shader);b=new Material(shader);d.brick=a;d.plaster=b;d.cap=b;d.floor=a;d.frame=b;d.door=a;d.glass=a;
             var w=new WorkshopWall{x=1,y=1,faceA=a,faceB=b};d.walls.Add(w);Check(WorkshopAssets.Validate(d)==null,"Valid design rejected");
@@ -76,7 +91,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             using(var geo=WorkshopGeometry.Build(d,b)){MeshCheck(geo.shell.mesh);Check(geo.Raycast(new Ray(new Vector3(2,1,-4),Vector3.forward),out _),"T-junction has no cap");Check(geo.Raycast(new Ray(new Vector3(1.5f,1.5f,-4),Vector3.forward),out var hit)&&hit.floor!=null,"Floor picking");}
             var anchor=WorkshopGeometry.AnchorPosition(d,w,WallFace.A,.5f,1.2f);Near(anchor.x,1.5f,"Anchor along wall");Near(anchor.z,-1.2f,"Anchor height axis");Check(anchor.y>1.1f,"Anchor outside wall face");
             d.walls.Add(new WorkshopWall{x=1,y=1});Check(WorkshopAssets.Validate(d)!=null,"Duplicate edge not rejected");
-            BoundaryRegression(a);OpeningRegression(a);
+            BoundaryRegression(a);OpeningRegression(a);StoreyRegression(a);
             const string msg="Geometry checks passed: multi-segment openings, double leaves, paint picking, adjacent plot clearance, party-wall rules, fitted door/window inserts, thin walls, normals/UVs, material buckets, face picking, open doors/windows, separate inserts, T-junction, floors, anchor orientation and duplicate-edge validation. Inspect the example and bake in Unity for visual/asset verification.";Debug.Log(msg);EditorUtility.DisplayDialog("Building Workshop checks",msg,"OK");
         }catch(Exception ex){Debug.LogException(ex);EditorUtility.DisplayDialog("Building Workshop checks",ex.Message,"OK");}finally{Object.DestroyImmediate(d);if(a!=null)Object.DestroyImmediate(a);if(b!=null)Object.DestroyImmediate(b);}}
     }
