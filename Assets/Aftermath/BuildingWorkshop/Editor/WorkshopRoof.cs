@@ -28,6 +28,21 @@ namespace Aftermath.BuildingWorkshop.Editor
             var cells=new HashSet<Vector2Int>();
             foreach(var f in data.floors){var p=new Vector2Int(f.x,f.y);if((data.roofExcluded==null||!data.roofExcluded.Contains(p))&&(level+1>=d.StoreyCount||!d.ContainsCell(level+1,p.x,p.y)))cells.Add(p);}
             if(cells.Count==0)return null;
+            var footprint=new HashSet<Vector2Int>();foreach(var floor in data.floors)footprint.Add(new Vector2Int(floor.x,floor.y));
+            var wallByEdge=new Dictionary<Vector3Int,WorkshopWall>();foreach(var wall in data.walls)if(wall!=null)wallByEdge[new Vector3Int(wall.x,wall.y,wall.vertical?1:0)]=wall;
+            var fit=new WorkshopGeometry.BoundaryFit(d,data.walls);
+            // Expand only complete external runs. Internal bay seams and boundaries
+            // against an upper storey stay on the shared grid line.
+            float EdgeOffset(int x,int y,int count,bool vertical,int outside){
+                float half=float.PositiveInfinity;
+                for(int i=0;i<count;i++){
+                    int ex=x+(vertical?0:i),ey=y+(vertical?i:0);
+                    var neighbour=new Vector2Int(ex+(vertical&&outside<0?-1:0),ey+(!vertical&&outside<0?-1:0));
+                    if(footprint.Contains(neighbour))return 0;
+                    if(!wallByEdge.TryGetValue(new Vector3Int(ex,ey,vertical?1:0),out var wall)||!wall.exterior)return 0;
+                    half=Mathf.Min(half,d.Thickness(wall)*.5f);
+                }return float.IsInfinity(half)?0:half;
+            }
             var verts=new List<Vector3>();var uv=new List<Vector2>();var roof=new List<int>();var ends=new List<int>();
             float slope=Mathf.Tan(Mathf.Clamp(data.roofPitch,5,60)*Mathf.Deg2Rad);
             bool alongX=d.roadFrontage==Frontage.North||d.roadFrontage==Frontage.South;
@@ -41,7 +56,8 @@ namespace Aftermath.BuildingWorkshop.Editor
                 int w=1,h=1;while(cells.Contains(new Vector2Int(x+w,y)))w++;
                 bool row=true;while(row){for(int j=0;j<w;j++)if(!cells.Contains(new Vector2Int(x+j,y+h))){row=false;break;}if(row)h++;}
                 for(int j=0;j<w;j++)for(int k=0;k<h;k++)cells.Remove(new Vector2Int(x+j,y+k));
-                float l=x,r=x+w,b=y,t=y+h;
+                float l=x-EdgeOffset(x,y,h,true,-1),r=x+w+EdgeOffset(x+w,y,h,true,1),b=y-EdgeOffset(x,y,w,false,-1),t=y+h+EdgeOffset(x,y+h,w,false,1);
+                var lo=fit.Map(new Vector3(l,b,0));var hi=fit.Map(new Vector3(r,t,0));l=lo.x;b=lo.y;r=hi.x;t=hi.y;
                 var polygon=new List<Vector2>{new Vector2(l,b),new Vector2(r,b),new Vector2(r,t),new Vector2(l,t)};
                 var west=new Plane2(1,0,-l);var east=new Plane2(-1,0,r);var south=new Plane2(0,1,-b);var north=new Plane2(0,-1,t);
                 Plane2[] planes;

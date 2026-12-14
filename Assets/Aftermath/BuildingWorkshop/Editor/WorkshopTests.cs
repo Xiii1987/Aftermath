@@ -51,6 +51,11 @@ namespace Aftermath.BuildingWorkshop.Editor
                 Check(WorkshopOpenings.CanPlace(d,w,preset.span)==null,"Wide shopfront rejected");
                 WorkshopOpenings.Apply(d,w,WallKind.Window,preset);
                 Check(WorkshopAssets.Validate(d)==null,"Wide shopfront invalid");
+                Check(WorkshopOpenings.CanPlace(d,w,1)!=null,"Door accepted on existing window leader");
+                Check(WorkshopOpenings.CanPlace(d,d.FindWall(3,2,false),1)!=null,"Door accepted on existing window continuation");
+                Check(WorkshopOpenings.CanPlace(d,d.FindWall(1,2,false),2)!=null,"Overlapping opening accepted");
+                bool rejected=false;try{WorkshopOpenings.Apply(d,w,WallKind.Door,WorkshopOpenings.Doors[0]);}catch(InvalidOperationException){rejected=true;}
+                Check(rejected&&w.kind==WallKind.Window&&d.FindWall(4,2,false).kind==WallKind.Window,"Rejected placement mutated shopfront");
                 piece.layer=Aftermath.Buildings.BuildingLayer.Ground;
                 var ground=new WorkshopPlotItem{x=1,y=0,piece=piece,material=material};d.plotItems.Add(ground);
                 using(var geo=WorkshopGeometry.Build(d,material)){
@@ -112,6 +117,20 @@ namespace Aftermath.BuildingWorkshop.Editor
                 Check(WorkshopAssets.Validate(d)==null,"Upper wall attachment invalid");
             }finally{Object.DestroyImmediate(piece);Object.DestroyImmediate(d);}
         }
+        static void RoofFitRegression(Material material){
+            var d=ScriptableObject.CreateInstance<WorkshopDesign>();
+            try{
+                d.width=6;d.depth=6;d.brick=d.plaster=d.cap=d.floor=material;
+                for(int x=0;x<4;x++)for(int y=1;y<5;y++)d.floors.Add(new WorkshopFloor{x=x,y=y});
+                for(int i=0;i<4;i++){d.walls.Add(new WorkshopWall{x=i,y=1});d.walls.Add(new WorkshopWall{x=i,y=5});d.walls.Add(new WorkshopWall{x=0,y=i+1,vertical=true});d.walls.Add(new WorkshopWall{x=4,y=i+1,vertical=true});}
+                foreach(var type in new[]{WorkshopRoofType.Flat,WorkshopRoofType.Hipped,WorkshopRoofType.GabledTerrace,WorkshopRoofType.MonoPitch}){
+                    d.RoofType=type;using(var roof=WorkshopRoof.Build(d,0)){
+                        MeshCheck(roof.mesh);var bounds=roof.mesh.bounds;
+                        Near(bounds.min.x,WorkshopGeometry.BoundaryClearance,"Roof exceeds plot boundary");Near(bounds.max.x,4+d.exteriorThickness*.5f,"Roof east fascia inset");Near(bounds.min.y,1-d.exteriorThickness*.5f,"Roof south fascia inset");Near(bounds.max.y,5+d.exteriorThickness*.5f,"Roof north fascia inset");
+                    }
+                }
+            }finally{Object.DestroyImmediate(d);}
+        }
         public static void Run(){var d=ScriptableObject.CreateInstance<WorkshopDesign>();Material a=null,b=null;try{
             var shader=Shader.Find("Universal Render Pipeline/Unlit")??Shader.Find("Unlit/Color");Check(shader!=null,"Default shader unavailable");a=new Material(shader);b=new Material(shader);d.brick=a;d.plaster=b;d.cap=b;d.floor=a;d.frame=b;d.door=a;d.glass=a;
             var w=new WorkshopWall{x=1,y=1,faceA=a,faceB=b};d.walls.Add(w);Check(WorkshopAssets.Validate(d)==null,"Valid design rejected");
@@ -127,7 +146,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             using(var geo=WorkshopGeometry.Build(d,b)){MeshCheck(geo.shell.mesh);Check(geo.Raycast(new Ray(new Vector3(2,1,-4),Vector3.forward),out _),"T-junction has no cap");Check(geo.Raycast(new Ray(new Vector3(1.5f,1.5f,-4),Vector3.forward),out var hit)&&hit.floor!=null,"Floor picking");}
             var anchor=WorkshopGeometry.AnchorPosition(d,w,WallFace.A,.5f,1.2f);Near(anchor.x,1.5f,"Anchor along wall");Near(anchor.z,-1.2f,"Anchor height axis");Check(anchor.y>1.1f,"Anchor outside wall face");
             d.walls.Add(new WorkshopWall{x=1,y=1});Check(WorkshopAssets.Validate(d)!=null,"Duplicate edge not rejected");
-            BoundaryRegression(a);OpeningRegression(a);StoreyRegression(a);WorkshopV31Regression(a);
+            BoundaryRegression(a);OpeningRegression(a);StoreyRegression(a);WorkshopV31Regression(a);RoofFitRegression(a);
             const string msg="Geometry checks passed: multi-segment openings, double leaves, paint picking, adjacent plot clearance, party-wall rules, fitted door/window inserts, thin walls, normals/UVs, material buckets, face picking, open doors/windows, separate inserts, T-junction, floors, anchor orientation and duplicate-edge validation. Inspect the example and bake in Unity for visual/asset verification.";Debug.Log(msg);EditorUtility.DisplayDialog("Building Workshop checks",msg,"OK");
         }catch(Exception ex){Debug.LogException(ex);EditorUtility.DisplayDialog("Building Workshop checks",ex.Message,"OK");}finally{Object.DestroyImmediate(d);if(a!=null)Object.DestroyImmediate(a);if(b!=null)Object.DestroyImmediate(b);}}
     }

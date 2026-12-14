@@ -181,7 +181,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         }
         void EditOpening3D(WorkshopGeometry.Pick pick,bool remove)
         {
-            var w=draft.OpeningLeader(pick.wall);
+            var w=remove?draft.OpeningLeader(pick.wall):pick.wall;
             if(w==null){status="Choose a wall section.";return;}
             if(remove){
                 if(w.kind==WallKind.Solid){status="Walls are erased in floor plan only.";return;}
@@ -237,7 +237,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                             OpeningOverlay(w,hover.face,l,rr,low,high,new Color(1,.35f,.3f,.95f));
                         }
                     }else if(tool==Tool.Door||tool==Tool.Window){
-                        var preset=CurrentOpening();var target=OpeningStart(w,preset.span);
+                        var preset=CurrentOpening();var target=OpeningStart(hover.wall,preset.span);
                         var error=WorkshopOpenings.CanPlace(draft,target,preset.span);
                         float width=Mathf.Min(preset.span-.1f,preset.width),low=tool==Tool.Door?0:preset.sill,high=Mathf.Min(draft.wallHeight-.05f,low+preset.height);
                         OpeningOverlay(target,hover.face,(preset.span-width)*.5f,(preset.span+width)*.5f,low,high,error==null?new Color(.35f,.95f,.72f,.95f):new Color(1,.35f,.3f,.95f));

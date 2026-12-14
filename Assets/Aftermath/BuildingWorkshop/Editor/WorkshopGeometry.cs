@@ -60,9 +60,10 @@ namespace Aftermath.BuildingWorkshop.Editor
         internal readonly struct BoundaryFit
         {
             readonly float width,depth,half;
-            internal BoundaryFit(WorkshopDesign d){
+            internal BoundaryFit(WorkshopDesign d):this(d,d.walls){}
+            internal BoundaryFit(WorkshopDesign d,List<WorkshopWall> walls){
                 width=d.width;depth=d.depth;half=.02f;
-                foreach(var w in d.walls)if(w!=null)half=Mathf.Max(half,d.Thickness(w)*.5f);
+                foreach(var w in walls)if(w!=null)half=Mathf.Max(half,d.Thickness(w)*.5f);
             }
             float Axis(float p,float extent){
                 float scale=(half-BoundaryClearance)/(2*half);

@@ -21,11 +21,12 @@ namespace Aftermath.BuildingWorkshop.Editor
         }
         internal static string CanPlace(WorkshopDesign d,WorkshopWall w,int span){
             if(w==null||w.partyWall)return "Choose a non-party wall.";
-            w=d.OpeningLeader(w);if(w==null)return "Invalid opening group.";
+            if(span<1||span>4)return "Invalid opening span.";
+            if(w.kind!=WallKind.Solid||w.openingOffset!=0)return "Opening overlaps an existing door or window. Erase it first.";
             for(int i=0;i<span;i++){
                 var q=At(d,w,i);
                 if(q==null||q.partyWall||q.exterior!=w.exterior)return "Opening requires a continuous compatible wall run.";
-                if(q.kind!=WallKind.Solid&&d.OpeningLeader(q)!=w)return "Opening intersects another opening.";
+                if(q.kind!=WallKind.Solid||q.openingOffset!=0)return "Opening overlaps an existing door or window. Erase it first.";
                 if(i>0&&Junction(d,w,i))return "Opening cannot cross a wall junction.";
             }return null;
         }
@@ -35,11 +36,10 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(d.IsEntrance(w))d.hasEntrance=false;
         }
         internal static WorkshopWall Apply(WorkshopDesign d,WorkshopWall w,WallKind kind,Preset p){
-            w=d.OpeningLeader(w);bool entrance=d.IsEntrance(w);Clear(d,w);
+            var error=CanPlace(d,w,p.span);if(error!=null)throw new InvalidOperationException(error);
             for(int i=0;i<p.span;i++){
                 var q=At(d,w,i);q.kind=kind;q.openingOffset=i;q.openingSpan=i==0?p.span:0;q.openingWidth=p.width;q.openingHeight=p.height;q.openingSill=p.sill;q.openingStyle=p.style;
             }
-            if(entrance&&kind==WallKind.Door)d.hasEntrance=true;
             return w;
         }
         internal static string Validate(WorkshopDesign d){
