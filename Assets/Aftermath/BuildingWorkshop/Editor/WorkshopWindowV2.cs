@@ -126,7 +126,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             EditorGUILayout.BeginHorizontal();
             int mode=tool==Tool.Paint?2:threeD?1:0;
             int next=GUILayout.Toolbar(mode,new[]{"Floor plan","3D preview","Painting"});
-            if(next!=mode){if(next==2){tool=Tool.Paint;threeD=true;}else{if(tool==Tool.Paint)tool=Tool.Select;threeD=next==1;}Repaint();}
+            if(next!=mode){if(next==2){tool=Tool.Paint;threeD=true;}else{threeD=next==1;if(tool==Tool.Paint||threeD&&tool!=Tool.Door&&tool!=Tool.Window&&tool!=Tool.Erase)tool=Tool.Select;}Repaint();}
             if(GUILayout.Button("Undo",GUILayout.Width(48)))Undo.PerformUndo();if(GUILayout.Button("Redo",GUILayout.Width(48)))Undo.PerformRedo();
             EditorGUILayout.EndHorizontal();
             if(threeD){
@@ -157,7 +157,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 var t=Layers[i];var old=GUI.backgroundColor;if(t==tool)GUI.backgroundColor=new Color(.45f,.8f,.65f);
                 if(GUI.Button(new Rect(layers.x+3+(i/LayerRows(r))*126,layers.y+24+(i%LayerRows(r))*20,120,19),ToolName(t))){
                     if(tool!=t){openingChoice=0;openingWidth=openingHeight=0;openingSill=-1;openingPrefab=null;}
-                    tool=t;threeD=t==Tool.Paint;if(t==Tool.Ground||t==Tool.Props)plotBrush=null;Repaint();
+                    tool=t;if(t==Tool.Paint)threeD=true;else if(t!=Tool.Select&&t!=Tool.Door&&t!=Tool.Window&&t!=Tool.Erase)threeD=false;if(t==Tool.Ground||t==Tool.Props)plotBrush=null;Repaint();
                 }GUI.backgroundColor=old;
             }
             var save=SaveRect(r);GUI.Box(save,GUIContent.none);
@@ -193,8 +193,8 @@ namespace Aftermath.BuildingWorkshop.Editor
                 openingWidth=Mathf.Clamp(EditorGUILayout.FloatField("Width (m)",preset.width),.2f,preset.span-.1f);
                 openingHeight=Mathf.Clamp(EditorGUILayout.FloatField("Height (m)",preset.height),.2f,Mathf.Max(.2f,draft.wallHeight-.05f));
                 if(tool==Tool.Window)openingSill=Mathf.Clamp(EditorGUILayout.FloatField("Sill (m)",preset.sill),.05f,Mathf.Max(.05f,draft.wallHeight-.2f));
-                GUILayout.Label("Starts at clicked edge; spans "+preset.span+" tile(s).",EditorStyles.wordWrappedMiniLabel);
-            }else if(tool==Tool.Erase)eraseFloor=EditorGUILayout.Toggle("Erase floors",eraseFloor);
+                GUILayout.Label("Starts at clicked edge; spans "+preset.span+" tile(s). In 3D, Shift-click removes the opening.",EditorStyles.wordWrappedMiniLabel);
+            }else if(tool==Tool.Erase){if(threeD)GUILayout.Label("Click a door or window to restore its wall. Walls are erased in floor plan only.",EditorStyles.wordWrappedMiniLabel);else eraseFloor=EditorGUILayout.Toggle("Erase floors",eraseFloor);}
             else if(tool==Tool.Paint)GUILayout.Label("Hover to highlight. Click or drag to paint. Alt-click to sample.",EditorStyles.wordWrappedMiniLabel);
             else if(tool==Tool.Access)GUILayout.Label("Select the road-facing plot edge.",EditorStyles.wordWrappedMiniLabel);
             else if(tool==Tool.Entrance)GUILayout.Label("Select the exterior face of a door.",EditorStyles.wordWrappedMiniLabel);
@@ -286,16 +286,17 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(m!=null){brush=m;status="Sampled "+m.name;}else status="This surface uses its default material.";
         }
         void DrawHoverMesh(WorkshopGeometry.Pick p){
-            if(tool!=Tool.Paint||p.wall==null&&p.floor==null&&p.ground==null)return;
+            if(p.wall==null&&p.floor==null&&p.ground==null)return;
             if(hoverMaterial==null){
                 var shader=Shader.Find("Universal Render Pipeline/Unlit")??Shader.Find("Unlit/Color");if(shader==null)return;
-                hoverMaterial=new Material(shader){hideFlags=HideFlags.HideAndDontSave};var green=new Color(.22f,.9f,.36f);
+                hoverMaterial=new Material(shader){hideFlags=HideFlags.HideAndDontSave};var green=new Color(1f,1f,1f,.10f);
+                if(hoverMaterial.HasProperty("_Surface"))hoverMaterial.SetFloat("_Surface",1);if(hoverMaterial.HasProperty("_SrcBlend"))hoverMaterial.SetFloat("_SrcBlend",(float)UnityEngine.Rendering.BlendMode.SrcAlpha);if(hoverMaterial.HasProperty("_DstBlend"))hoverMaterial.SetFloat("_DstBlend",(float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);if(hoverMaterial.HasProperty("_ZWrite"))hoverMaterial.SetFloat("_ZWrite",0);hoverMaterial.SetOverrideTag("RenderType","Transparent");hoverMaterial.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");hoverMaterial.DisableKeyword("_ALPHAPREMULTIPLY_ON");hoverMaterial.renderQueue=(int)UnityEngine.Rendering.RenderQueue.Transparent;
                 if(hoverMaterial.HasProperty("_BaseColor"))hoverMaterial.SetColor("_BaseColor",green);if(hoverMaterial.HasProperty("_Color"))hoverMaterial.SetColor("_Color",green);
             }
             if(hoverMesh==null)hoverMesh=new Mesh{hideFlags=HideFlags.HideAndDontSave,name="Workshop paint hover"};
             var verts=new List<Vector3>();var indices=new List<int>();
             foreach(var t in geometry.picks){
-                bool same=p.wall!=null?t.pick.wall==p.wall&&t.pick.surface==p.surface&&t.pick.face==p.face&&t.pick.cap==p.cap:p.floor!=null?t.pick.floor==p.floor:t.pick.ground==p.ground;
+                bool same=p.wall!=null?t.pick.wall==p.wall&&(tool!=Tool.Paint||t.pick.surface==p.surface&&t.pick.face==p.face&&t.pick.cap==p.cap):p.floor!=null?t.pick.floor==p.floor:t.pick.ground==p.ground;
                 if(!same)continue;var n=Vector3.Cross(t.b-t.a,t.c-t.a).normalized*.003f;int k=verts.Count;
                 verts.Add(t.a+n);verts.Add(t.b+n);verts.Add(t.c+n);indices.Add(k);indices.Add(k+1);indices.Add(k+2);
             }

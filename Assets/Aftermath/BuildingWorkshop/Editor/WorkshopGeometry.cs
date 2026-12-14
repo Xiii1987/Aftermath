@@ -40,7 +40,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(Vector3.Cross(b-a,c-a).sqrMagnitude<1e-12f)return;
                 if(Vector3.Dot(Vector3.Cross(b-a,c-a),normal)<0){var t=b;b=d;d=t;}
                 material=material!=null?material:fallback;int sub=materials.IndexOf(material);if(sub<0){sub=materials.Count;materials.Add(material);indices.Add(new List<int>());}
-                int i=vertices.Count;foreach(var p in new[]{a,b,c,d}){vertices.Add(p);normals.Add(normal);uv.Add(map(p));}
+                int i=vertices.Count;foreach(var p in new[]{a,b,c,d}){vertices.Add(p);normals.Add(normal);var tex=map(p);if(pick.wall!=null&&pick.surface==Surface.Shell){var scale=pick.wall.uvScale==Vector2.zero?Vector2.one:pick.wall.uvScale;tex=Vector2.Scale(tex,scale)+pick.wall.uvOffset;}uv.Add(tex);}
                 indices[sub].AddRange(new[]{i,i+1,i+2,i,i+2,i+3});
                 if(picks!=null){picks.Add(new Triangle{a=a,b=b,c=c,pick=pick});picks.Add(new Triangle{a=a,b=c,c=d,pick=pick});}
             }

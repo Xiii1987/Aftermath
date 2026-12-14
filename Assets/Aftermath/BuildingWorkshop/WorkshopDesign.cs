@@ -16,6 +16,7 @@ namespace Aftermath.BuildingWorkshop
         [Tooltip("Solid shared boundary wall; no door or window openings.")] public bool partyWall;
         public WallKind kind;
         public Material faceA, faceB, cap;
+        public Vector2 uvScale=Vector2.one, uvOffset=Vector2.zero;
         public GameObject insertPrefab; // optional: local X width, Y up, +Z towards A
         public float openingWidth, openingHeight, openingSill=-1; // zero width/height retain legacy defaults
         public int openingSpan=1; // leader; continuation cells have span zero and a positive offset
