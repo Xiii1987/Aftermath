@@ -67,14 +67,14 @@ namespace Aftermath.BuildingWorkshop.Editor
                         var aa=pts[j];var bb=pts[j+1];var pa=P(aa);var pb=P(bb);
                         var ba=new Vector3(aa.x,aa.y,-d.wallHeight);var bc=new Vector3(bb.x,bb.y,-d.wallHeight);
                         float u0=Vector2.Dot(aa,tangent),u1=Vector2.Dot(bb,tangent);
-                        Tri(ba,bc,pb,normal,ends,new Vector2(u0,d.wallHeight),new Vector2(u1,d.wallHeight),new Vector2(u1,-pb.z));
-                        Tri(ba,pb,pa,normal,ends,new Vector2(u0,d.wallHeight),new Vector2(u1,-pb.z),new Vector2(u0,-pa.z));
+                        Tri(ba,bc,pb,normal,ends,new Vector2(u0,0),new Vector2(u1,0),new Vector2(u1,(-pb.z-d.wallHeight)/WorkshopDesign.StandardStoreyHeight));
+                        Tri(ba,pb,pa,normal,ends,new Vector2(u0,0),new Vector2(u1,(-pb.z-d.wallHeight)/WorkshopDesign.StandardStoreyHeight),new Vector2(u0,(-pa.z-d.wallHeight)/WorkshopDesign.StandardStoreyHeight));
                     }
                 }
             }
             var mesh=new Mesh{name="Generated "+data.roofType+" roof",indexFormat=verts.Count>65535?IndexFormat.UInt32:IndexFormat.UInt16};
             mesh.SetVertices(verts);mesh.SetUVs(0,uv);mesh.subMeshCount=2;mesh.SetTriangles(roof,0);mesh.SetTriangles(ends,1);mesh.RecalculateNormals();mesh.RecalculateBounds();if(verts.Count>0)mesh.RecalculateTangents();
-            return new WorkshopGeometry.Part{name=mesh.name,mesh=mesh,materials=new[]{data.roofMaterial!=null?data.roofMaterial:d.cap!=null?d.cap:d.plaster,d.brick!=null?d.brick:d.plaster}};
+            return new WorkshopGeometry.Part{name=mesh.name,mesh=mesh,materials=new[]{data.roofMaterial!=null?data.roofMaterial:d.cap!=null?d.cap:d.plaster,data.roofWallMaterial!=null?data.roofWallMaterial:d.brick!=null?d.brick:d.plaster}};
         }
     }
 }

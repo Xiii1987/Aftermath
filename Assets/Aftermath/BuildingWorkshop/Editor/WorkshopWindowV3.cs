@@ -8,6 +8,20 @@ namespace Aftermath.BuildingWorkshop.Editor
         [SerializeField] WallFace selectedFace;
         [SerializeField] bool showExterior;
         [SerializeField] float previewCut;
+        [SerializeField] Vector3 previewPan;
+        float PreviewExtent()=>Mathf.Sqrt(draft.width*draft.width+draft.depth*draft.depth+draft.wallHeight*draft.wallHeight*draft.StoreyCount*draft.StoreyCount)*.5f;
+        WallFace ExteriorFace(Edge edge,WallFace fallback){
+            bool a=draft.ContainsCell(draft.activeStorey,edge.x-(edge.vertical?1:0),edge.y);
+            bool b=draft.ContainsCell(draft.activeStorey,edge.x,edge.y-(edge.vertical?0:1));
+            return a==b?fallback:a?WallFace.B:WallFace.A;
+        }
+        void SetRoofPreview(bool visible){showExterior=visible;rebuild=true;Repaint();}
+        Material WorkshopMaterialField(string label,Material current){
+            var list=new System.Collections.Generic.List<Material>{null};if(materials!=null)foreach(var m in materials)if(m!=null&&!list.Contains(m))list.Add(m);
+            if(current!=null&&!list.Contains(current))list.Add(current);
+            int index=Mathf.Max(0,list.IndexOf(current));var labels=list.ConvertAll(m=>m==null?"Default":m.name).ToArray();
+            return list[EditorGUILayout.Popup(label,index,labels)];
+        }
 
         // The near plane is based on projected preview bounds, independent of zoom.
         // A positive cut moves the plane inward from the frontmost visible bounds.
@@ -85,14 +99,14 @@ namespace Aftermath.BuildingWorkshop.Editor
             EditorGUILayout.Space();EditorGUILayout.LabelField("ROOF / STOREY",EditorStyles.boldLabel);
             EditorGUI.BeginChangeCheck();
             var type=(WorkshopRoofType)EditorGUILayout.EnumPopup("Roof type",draft.roofEnabled?draft.RoofType:WorkshopRoofType.None);
-            var mat=(Material)EditorGUILayout.ObjectField("Roof material",draft.roofMaterial,typeof(Material),false);
+            var mat=WorkshopMaterialField("Roof surface",draft.roofMaterial);var wallMat=WorkshopMaterialField("Roof wall",draft.RoofWallMaterial);
             float angle=draft.RoofPitch;if(type!=WorkshopRoofType.None&&type!=WorkshopRoofType.Flat)angle=EditorGUILayout.Slider("Roof pitch",angle,5,60);
             bool floor=draft.RenderFloor;if(draft.activeStorey>0)floor=EditorGUILayout.Toggle("Render upper floor",floor);
             if(EditorGUI.EndChangeCheck()){
-                Change("Edit storey roof");draft.RoofType=type;draft.roofEnabled=type!=WorkshopRoofType.None;draft.roofMaterial=mat;draft.RoofPitch=angle;
+                Change("Edit storey roof");draft.RoofType=type;draft.roofEnabled=type!=WorkshopRoofType.None;draft.roofMaterial=mat;draft.RoofWallMaterial=wallMat;draft.RoofPitch=angle;
                 if(draft.activeStorey>0)draft.upperStoreys[draft.activeStorey-1].renderFloor=floor;
             }
-            if(GUILayout.Button("Preview entire exterior")){threeD=true;showExterior=true;tool=Tool.Select;rebuild=true;Repaint();}
+            if(GUILayout.Button(showExterior?"Hide roof":"Show roof")){threeD=true;SetRoofPreview(!showExterior);}
             if(showExterior)EditorGUILayout.HelpBox("Exterior preview shows all baked storeys and roofs. Turn it off to edit the active storey.",MessageType.Info);
         }
         bool CanEditFootprint(Vector2Int start,Vector2Int end,bool erase){
@@ -145,6 +159,15 @@ namespace Aftermath.BuildingWorkshop.Editor
         }
 
 
+        WorkshopWall OpeningStart(WorkshopWall clicked,int span){
+            if(clicked==null||clicked.kind!=WallKind.Solid)return clicked;
+            WorkshopWall best=null;float score=float.PositiveInfinity;
+            for(int i=0;i<span;i++){
+                var w=draft.FindWall(clicked.x-(clicked.vertical?0:i),clicked.y-(clicked.vertical?i:0),clicked.vertical);
+                if(WorkshopOpenings.CanPlace(draft,w,span)!=null)continue;
+                float s=Mathf.Abs(i-(span-1)*.5f);if(s<score){best=w;score=s;}
+            }return best??clicked;
+        }
         void EditOpening3D(WorkshopGeometry.Pick pick,bool remove)
         {
             var w=draft.OpeningLeader(pick.wall);
@@ -154,7 +177,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 Change("Remove opening");WorkshopOpenings.Clear(draft,w);Select(w);selectedFace=pick.face;return;
             }
             var preset=CurrentOpening();
-            var error=WorkshopOpenings.CanPlace(draft,w,preset.span);
+            w=OpeningStart(w,preset.span);var error=WorkshopOpenings.CanPlace(draft,w,preset.span);
             if(error!=null){status=error;return;}
             Change("Place 3D opening");
             var leader=WorkshopOpenings.Apply(draft,w,tool==Tool.Door?WallKind.Door:WallKind.Window,preset);
@@ -171,10 +194,10 @@ namespace Aftermath.BuildingWorkshop.Editor
                 float side=(face==WallFace.A?1:-1)*draft.Thickness(w)*.5f;
                 float span=draft.Span(w);
                 var points=new[]{Project(WorkshopGeometry.FittedPoint(draft,w,0,side,0)),Project(WorkshopGeometry.FittedPoint(draft,w,span,side,0)),Project(WorkshopGeometry.FittedPoint(draft,w,span,side,draft.wallHeight)),Project(WorkshopGeometry.FittedPoint(draft,w,0,side,draft.wallHeight))};
-                foreach(var pt in points)if(!r.Contains(new Vector2(pt.x,pt.y)))return;
+                // Draw visible corners even when zoom crops the remaining corners.
                 var old=Handles.color;Handles.color=color;
                 for(int i=0;i<4;i++){
-                    var a=points[i];var b=points[(i+3)%4]-a;var c=points[(i+1)%4]-a;
+                    var a=points[i];if(!r.Contains(new Vector2(a.x,a.y)))continue;var b=points[(i+3)%4]-a;var c=points[(i+1)%4]-a;
                     Handles.DrawAAPolyLine(1.5f,a+b.normalized*Mathf.Min(12,b.magnitude*.23f),a,a+c.normalized*Mathf.Min(12,c.magnitude*.23f));
                 }
                 Handles.color=old;
@@ -184,7 +207,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 var selected=SelectedWall;
                 if(selected!=null)Brackets(selected,selectedFace,new Color(.48f,.76f,1f,.95f));
                 var w=draft.OpeningLeader(hover.wall);
-                if(w!=null&&w!=selected)Brackets(w,hover.face,new Color(1,1,1,.85f));
+                if(w!=null)Brackets(w,hover.face,tool==Tool.Erase?new Color(1,.35f,.3f,.95f):new Color(1,1,1,.85f));
             }finally{Handles.EndGUI();}
         }
     }
