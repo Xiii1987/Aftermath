@@ -190,6 +190,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(w.kind==WallKind.Solid){status="Walls are erased in floor plan only.";return;}
                 Change("Remove opening");WorkshopOpenings.Clear(draft,w);Select(w);selectedFace=pick.face;return;
             }
+            if(!HasOpeningSelection){status="Select an opening from the catalogue first.";return;}
             var preset=CurrentOpening();
             w=OpeningStart(w,preset.span);var error=WorkshopOpenings.CanPlace(draft,w,preset.span);
             if(error!=null){status=error;return;}
@@ -239,7 +240,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                             WorkshopGeometry.Opening(draft,w,0,draft.Span(w),out float l,out float rr,out float low,out float high);
                             OpeningOverlay(w,hover.face,l,rr,low,high,new Color(1,.35f,.3f,.95f));
                         }
-                    }else if(tool==Tool.Door||tool==Tool.Window){
+                    }else if((tool==Tool.Door||tool==Tool.Window)&&HasOpeningSelection){
                         var preset=CurrentOpening();var target=OpeningStart(hover.wall,preset.span);
                         var error=WorkshopOpenings.CanPlace(draft,target,preset.span);
                         float width=Mathf.Min(preset.span-.1f,preset.width),low=tool==Tool.Door?0:preset.sill,high=Mathf.Min(draft.wallHeight-.05f,low+preset.height);

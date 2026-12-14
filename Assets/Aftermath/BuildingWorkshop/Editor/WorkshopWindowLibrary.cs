@@ -47,11 +47,11 @@ namespace Aftermath.BuildingWorkshop.Editor
         void DrawAssetGrid<T>(T[] assets,T selected,Action<T> choose,string defaultLabel) where T:Object{
             if(assets==null)assets=Array.Empty<T>();
             int columns=Mathf.Max(1,Mathf.FloorToInt((position.width-inspectorWidth)*.55f/94));
-            int count=assets.Length+1;
+            int first=defaultLabel==null?0:1;int count=assets.Length+first;
             for(int i=0;i<count;){
                 EditorGUILayout.BeginHorizontal();
                 for(int col=0;col<columns&&i<count;col++,i++){
-                    T asset=i==0?null:assets[i-1];string label=asset==null?defaultLabel:asset.name;
+                    T asset=first==1&&i==0?null:assets[i-first];string label=asset==null?defaultLabel:asset.name;
                     EditorGUILayout.BeginVertical(GUILayout.Width(88));
                     var old=GUI.backgroundColor;if(asset==selected)GUI.backgroundColor=new Color(.45f,.8f,.65f);
                     Texture thumbnail=asset==null?null:AssetPreview.GetAssetPreview(asset);
@@ -64,7 +64,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         }
         void AssignAttachment(GameObject asset){
             attachmentBrush=asset;
-            if(SelectedAttachment!=null){Change("Assign attachment model");SelectedAttachment.prefab=asset;}
+            if(asset!=null&&replaceAttachment&&SelectedAttachment!=null){Change("Assign attachment model");SelectedAttachment.prefab=asset;replaceAttachment=false;}
         }
         void InspectMaterial(Material m){
             if(m==inspectedMaterial&&materialEditor!=null)return;

@@ -18,6 +18,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         void RemoveAnchor(WorkshopAnchor a){Change("Erase attachment");draft.anchors.Remove(a);ClearSelection();}
         float AnchorHeight=>draft.wallHeight*(anchorSlot==0?1f/3:anchorSlot==1?.5f:2f/3);
         void PlaceAnchor(WorkshopGeometry.Pick pick,Vector3 hit){
+            if(attachmentBrush==null){status="Select an attachment asset from the catalogue first.";return;}
             if(pick.wall==null||pick.cap){status="Choose a wall face.";return;}
             var w=pick.wall;
             int segment=Mathf.Clamp(Mathf.FloorToInt(w.vertical?hit.y-w.y:hit.x-w.x),0,draft.Span(w)-1);
@@ -96,7 +97,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                         if(geometry.Raycast(ray,out var occluder,out var depth)&&occluder.anchor!=a&&screen.z-preview.camera.nearClipPlane>depth+.12f)continue;
                         Marker(point,a==hover.anchor&&tool==Tool.Erase?Color.red:a==SelectedAttachment?Color.cyan:new Color(.7f,.85f,1,.85f),a==SelectedAttachment?6:4);
                     }
-                    if(tool==Tool.Anchor&&hover.wall!=null&&!hover.cap){
+                    if(tool==Tool.Anchor&&attachmentBrush!=null&&hover.wall!=null&&!hover.cap){
                         var w=hover.wall;Marker(WorkshopGeometry.AnchorPosition(draft,w,hover.face,.5f,AnchorHeight),new Color(.3f,1,.7f),5);
                     }
                 }
@@ -140,14 +141,14 @@ namespace Aftermath.BuildingWorkshop.Editor
                     Change("Edit furniture");p.x=cell.x;p.y=cell.y;p.rotation=rotation;p.offset=offset;p.visualRotation=visualRotation;p.visualScale=scale;p.prefab=prefab;SelectProp(p);
                 }
                 EditorGUILayout.HelpBox("Loot settings will be added here later.",MessageType.Info);
-                if(GUILayout.Button("Browse furniture assets")){tool=Tool.Props;threeD=false;roofPalette=0;}
+                if(GUILayout.Button("Browse furniture assets")){tool=Tool.Props;threeD=false;roofPalette=0;replaceFurniture=true;propPrefab=p.prefab;plotBrush=p.piece;}
                 if(GUILayout.Button("Remove furniture"))RemoveProp(p);
             }else{
                 EditorGUILayout.LabelField("WALL ATTACHMENT",EditorStyles.boldLabel);
                 EditorGUI.BeginChangeCheck();
                 string label=EditorGUILayout.TextField("Name",a.label);
                 var prefab=(GameObject)EditorGUILayout.ObjectField("Model",a.prefab,typeof(GameObject),false);
-                if(GUILayout.Button("Browse attachment assets")){tool=Tool.Anchor;threeD=true;roofPalette=0;ReleaseMaterialInspector();}
+                if(GUILayout.Button("Browse attachment assets")){tool=Tool.Anchor;threeD=true;roofPalette=0;replaceAttachment=true;attachmentBrush=a.prefab;ReleaseMaterialInspector();}
                 float along=EditorGUILayout.Slider("Along wall",a.along,0,1);
                 float h=EditorGUILayout.Slider("Height",a.height,0,draft.wallHeight);
                 var offset=EditorGUILayout.Vector3Field("Position offset",a.offset);

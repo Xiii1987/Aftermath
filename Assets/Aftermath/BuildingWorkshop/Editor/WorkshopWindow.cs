@@ -81,7 +81,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 foreach(var a in draft.anchors){var w=draft.FindWall(a.x,a.y,a.vertical);if(w==null)continue;var p=WorkshopGeometry.AnchorPosition(draft,w,a.face,a.along,a.height);Handles.color=Color.cyan;Handles.DrawSolidDisc(PlanPos(b,size,p.x,p.y),Vector3.forward,3);}
                 if(b.Contains(ev.mousePosition)&&!OverlayContains(ev.mousePosition,outer)&&(tool==Tool.Props||tool==Tool.Select||tool==Tool.Erase||tool==Tool.Access)){
                     var gp=GridPos(b,size,ev.mousePosition);var cell=Cell(gp);var prop=FindProp(cell.x,cell.y);
-                    if(tool==Tool.Props||prop!=null){var rr=FloorRect(cell.x,cell.y);var c=tool==Tool.Erase||ev.shift?new Color(1,.3f,.25f,.25f):new Color(.3f,.9f,.8f,.20f);EditorGUI.DrawRect(rr,c);}
+                    if(tool==Tool.Props&&plotBrush!=null||prop!=null){var rr=FloorRect(cell.x,cell.y);var c=tool==Tool.Erase||ev.shift?new Color(1,.3f,.25f,.25f):new Color(.3f,.9f,.8f,.20f);EditorGUI.DrawRect(rr,c);}
                     if(tool==Tool.Access){var edge=NearestEdge(gp);if(edge.vertical&&(edge.x==0||edge.x==draft.width)||!edge.vertical&&(edge.y==0||edge.y==draft.depth))EdgeLine(edge,Color.cyan,5);}
                 }
                 if((tool==Tool.Exterior||tool==Tool.Interior||tool==Tool.Party)&&b.Contains(ev.mousePosition)&&!OverlayContains(ev.mousePosition,outer)){
@@ -133,7 +133,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(tool==Tool.Select){ReleaseMaterialInspector();var prop=FindProp(dragCell.x,dragCell.y);if(onWall)Select(w);else if(prop!=null)SelectProp(prop);else Select(f);return;}
             if(tool==Tool.Paint)return;
             if(w==null){status="Draw a wall on that grid edge first.";return;}
-            if(tool==Tool.Door||tool==Tool.Window){var preset=CurrentOpening();w=OpeningStart(w,preset.span);var error=WorkshopOpenings.CanPlace(draft,w,preset.span);if(error!=null){status=error;return;}Change("Change wall opening");var leader=WorkshopOpenings.Apply(draft,w,tool==Tool.Door?WallKind.Door:WallKind.Window,preset);leader.insertPrefab=openingPrefab;Select(leader);}
+            if(tool==Tool.Door||tool==Tool.Window){if(Event.current.shift){if(w.kind!=WallKind.Solid){Change("Remove opening");WorkshopOpenings.Clear(draft,w);Select(w);}return;}if(!HasOpeningSelection){status="Select an opening from the catalogue first.";return;}var preset=CurrentOpening();w=OpeningStart(w,preset.span);var error=WorkshopOpenings.CanPlace(draft,w,preset.span);if(error!=null){status=error;return;}Change("Change wall opening");var leader=WorkshopOpenings.Apply(draft,w,tool==Tool.Door?WallKind.Door:WallKind.Window,preset);leader.insertPrefab=openingPrefab;Select(leader);}
             else if(tool==Tool.Erase){Change("Erase wall");WorkshopOpenings.Clear(draft,w);draft.walls.Remove(w);draft.anchors.RemoveAll(a=>a.x==w.x&&a.y==w.y&&a.vertical==w.vertical);if(draft.IsEntrance(w))draft.hasEntrance=false;ClearSelection();}
             else if(tool==Tool.Anchor){threeD=true;status="Place attachments on walls in the 3D view.";}
             else if(tool==Tool.Entrance){w=draft.OpeningLeader(w);if(w.kind!=WallKind.Door){status="Choose a door edge for the road entrance.";return;}Change("Set road entrance");draft.hasEntrance=true;draft.entranceX=w.x;draft.entranceY=w.y;draft.entranceVertical=w.vertical;draft.entranceOutside=ExteriorFace(e,dragFace);Select(w);}}
