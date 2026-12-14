@@ -107,7 +107,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(draft.activeStorey>0)draft.upperStoreys[draft.activeStorey-1].renderFloor=floor;
             }
             if(GUILayout.Button(showExterior?"Hide roof":"Show roof")){threeD=true;SetRoofPreview(!showExterior);}
-            if(showExterior)EditorGUILayout.HelpBox("Exterior preview shows all baked storeys and roofs. Turn it off to edit the active storey.",MessageType.Info);
+            if(showExterior)EditorGUILayout.HelpBox("Exterior preview shows all storeys and roofs. Hide roof to edit the active storey.",MessageType.Info);
         }
         bool CanEditFootprint(Vector2Int start,Vector2Int end,bool erase){
             int level=draft.activeStorey;
@@ -202,12 +202,36 @@ namespace Aftermath.BuildingWorkshop.Editor
                 }
                 Handles.color=old;
             }
+            void OpeningOverlay(WorkshopWall w,WallFace face,float l,float right,float low,float high,Color color){
+                if(w==null)return;
+                float side=(face==WallFace.A?1:-1)*draft.Thickness(w)*.5f;
+                var p=new[]{Project(WorkshopGeometry.FittedPoint(draft,w,l,side,low)),Project(WorkshopGeometry.FittedPoint(draft,w,right,side,low)),Project(WorkshopGeometry.FittedPoint(draft,w,right,side,high)),Project(WorkshopGeometry.FittedPoint(draft,w,l,side,high))};
+                // Clip via GUI group instead of hiding a whole preview when zoomed.
+                GUI.BeginGroup(r);
+                try{
+                    for(int i=0;i<p.Length;i++)p[i]-=new Vector3(r.x,r.y,0);
+                    Handles.DrawSolidRectangleWithOutline(p,new Color(color.r,color.g,color.b,.14f),new Color(color.r,color.g,color.b,.8f));
+                }finally{GUI.EndGroup();}
+            }
             Handles.BeginGUI();
             try{
                 var selected=SelectedWall;
                 if(selected!=null)Brackets(selected,selectedFace,new Color(.48f,.76f,1f,.95f));
                 var w=draft.OpeningLeader(hover.wall);
-                if(w!=null)Brackets(w,hover.face,tool==Tool.Erase?new Color(1,.35f,.3f,.95f):new Color(1,1,1,.85f));
+                if(w!=null){
+                    bool removing=tool==Tool.Erase||((tool==Tool.Door||tool==Tool.Window)&&Event.current.shift);
+                    if(removing){
+                        if(w.kind!=WallKind.Solid){
+                            WorkshopGeometry.Opening(draft,w,0,draft.Span(w),out float l,out float rr,out float low,out float high);
+                            OpeningOverlay(w,hover.face,l,rr,low,high,new Color(1,.35f,.3f,.95f));
+                        }
+                    }else if(tool==Tool.Door||tool==Tool.Window){
+                        var preset=CurrentOpening();var target=OpeningStart(w,preset.span);
+                        var error=WorkshopOpenings.CanPlace(draft,target,preset.span);
+                        float width=Mathf.Min(preset.span-.1f,preset.width),low=tool==Tool.Door?0:preset.sill,high=Mathf.Min(draft.wallHeight-.05f,low+preset.height);
+                        OpeningOverlay(target,hover.face,(preset.span-width)*.5f,(preset.span+width)*.5f,low,high,error==null?new Color(.35f,.95f,.72f,.95f):new Color(1,.35f,.3f,.95f));
+                    }else Brackets(w,hover.face,new Color(1,1,1,.85f));
+                }
             }finally{Handles.EndGUI();}
         }
     }

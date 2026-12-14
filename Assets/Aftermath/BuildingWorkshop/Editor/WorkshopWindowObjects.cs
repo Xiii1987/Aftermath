@@ -34,6 +34,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         }
         bool TryPick(Ray ray,Rect r,Vector3 pos,Quaternion rot,float aspect,float ortho,out WorkshopGeometry.Pick pick,out Vector3 hit){
             bool found=geometry.Raycast(ray,out pick,out float depth);hit=found?ray.GetPoint(depth):Vector3.zero;
+            foreach(var level in otherStoreys){var delta=Vector3.back*((level.level-draft.activeStorey)*draft.wallHeight);if(level.geo.Raycast(new Ray(ray.origin-delta,ray.direction),out _,out float otherDepth)&&otherDepth<depth-.002f){pick=default;hit=Vector3.zero;return false;}}
             if(tool!=Tool.Select&&tool!=Tool.Erase&&tool!=Tool.Anchor)return found;
             float best=12;
             foreach(var a in draft.anchors){
@@ -46,6 +47,25 @@ namespace Aftermath.BuildingWorkshop.Editor
                 best=distance;pick=new WorkshopGeometry.Pick{anchor=a};hit=point;found=true;
             }
             return found;
+        }
+        void FocusSelection(){
+            Vector3 target;
+            if(SelectedAttachment!=null)target=WorkshopGeometry.AttachmentPosition(draft,SelectedAttachment);
+            else if(SelectedProp!=null)target=WorkshopGeometry.PropPosition(SelectedProp)+Vector3.back*WorkshopGeometry.PropHeight(SelectedProp)*.5f;
+            else if(SelectedWall!=null)target=WorkshopGeometry.FittedPoint(draft,SelectedWall,draft.Span(SelectedWall)*.5f,0,draft.wallHeight*.5f);
+            else if(SelectedFloor!=null)target=new Vector3(SelectedFloor.x+.5f,SelectedFloor.y+.5f,0);
+            else {previewPan=Vector3.zero;zoom=1;previewCut=0;Repaint();return;}
+            var center=new Vector3(draft.width*.5f,draft.depth*.5f,draft.wallHeight*(draft.activeStorey-(showExterior?(draft.StoreyCount-1)*.5f:0))-draft.wallHeight*.3f);
+            previewPan=target-center;zoom=Mathf.Clamp(3/Mathf.Max(1,PreviewExtent()),.2f,1);previewCut=0;Repaint();
+        }
+        void DrawSelectedOpening(WorkshopWall w){
+            WorkshopGeometry.Opening(draft,w,0,draft.Span(w),out float l,out float r,out float low,out float high);
+            EditorGUI.BeginChangeCheck();
+            float width=EditorGUILayout.Slider("Opening width",r-l,.1f,draft.Span(w)-.1f);
+            float sill=w.kind==WallKind.Door?0:EditorGUILayout.Slider("Sill",low,.05f,draft.wallHeight-.2f);
+            float height=EditorGUILayout.Slider("Opening height",high-low,.1f,Mathf.Max(.1f,draft.wallHeight-sill-.05f));
+            if(EditorGUI.EndChangeCheck()){Change("Resize opening");w.openingWidth=width;w.openingHeight=height;w.openingSill=sill;}
+            if(GUILayout.Button("Restore solid wall")){Change("Remove opening");WorkshopOpenings.Clear(draft,w);}
         }
         void DrawAttachments(int level,Matrix4x4 offset){
             int old=draft.activeStorey;draft.activeStorey=level;
@@ -120,13 +140,14 @@ namespace Aftermath.BuildingWorkshop.Editor
                     Change("Edit furniture");p.x=cell.x;p.y=cell.y;p.rotation=rotation;p.offset=offset;p.visualRotation=visualRotation;p.visualScale=scale;p.prefab=prefab;SelectProp(p);
                 }
                 EditorGUILayout.HelpBox("Loot settings will be added here later.",MessageType.Info);
+                if(GUILayout.Button("Browse furniture assets")){tool=Tool.Props;threeD=false;roofPalette=0;}
                 if(GUILayout.Button("Remove furniture"))RemoveProp(p);
             }else{
                 EditorGUILayout.LabelField("WALL ATTACHMENT",EditorStyles.boldLabel);
                 EditorGUI.BeginChangeCheck();
                 string label=EditorGUILayout.TextField("Name",a.label);
                 var prefab=(GameObject)EditorGUILayout.ObjectField("Model",a.prefab,typeof(GameObject),false);
-                if(GUILayout.Button("Browse attachment assets")){tool=Tool.Anchor;threeD=true;ReleaseMaterialInspector();}
+                if(GUILayout.Button("Browse attachment assets")){tool=Tool.Anchor;threeD=true;roofPalette=0;ReleaseMaterialInspector();}
                 float along=EditorGUILayout.Slider("Along wall",a.along,0,1);
                 float h=EditorGUILayout.Slider("Height",a.height,0,draft.wallHeight);
                 var offset=EditorGUILayout.Vector3Field("Position offset",a.offset);

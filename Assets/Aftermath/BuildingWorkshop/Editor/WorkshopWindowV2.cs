@@ -148,10 +148,10 @@ namespace Aftermath.BuildingWorkshop.Editor
             DrawRight();EditorGUILayout.EndHorizontal();
             EditorGUILayout.HelpBox(status,MessageType.None);
         }
-        int LayerRows(Rect r)=>Mathf.Max(1,Mathf.FloorToInt((r.height-112-(threeD?70:0))/20));
+        int LayerRows(Rect r)=>Mathf.Max(1,Mathf.FloorToInt((r.height-112-(threeD?92:0))/20));
         Rect LayerRect(Rect r){int rows=LayerRows(r),columns=layersOpen?Mathf.CeilToInt(Layers.Length/(float)rows):1;return new Rect(r.x+6,r.y+6,126*columns,(layersOpen?24+Mathf.Min(rows,Layers.Length)*20:24)+72);}
         Rect SaveRect(Rect r)=>new Rect(r.xMax-230,r.y+6,224,threeD?54:28);
-        Rect ClipRect(Rect r){var layers=LayerRect(r);return new Rect(layers.x,layers.yMax+4,126,66);}
+        Rect ClipRect(Rect r){var layers=LayerRect(r);return new Rect(layers.x,layers.yMax+4,126,88);}
         bool OverlayContains(Vector2 p,Rect r)=>LayerRect(r).Contains(p)||SaveRect(r).Contains(p)||(threeD&&ClipRect(r).Contains(p));
         void DrawOverlays(Rect r){
             var layers=LayerRect(r);GUI.Box(layers,GUIContent.none);
@@ -166,7 +166,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             float controlsY=layers.yMax-68;
             foreach(var t in new[]{Tool.Select,Tool.Erase}){
                 var old=GUI.backgroundColor;if(tool==t)GUI.backgroundColor=new Color(.45f,.8f,.65f);
-                if(GUI.Button(new Rect(layers.x+3,controlsY,layers.width-6,30),ToolName(t))){ReleaseMaterialInspector();roofPalette=0;tool=t;Repaint();}
+                if(GUI.Button(new Rect(layers.x+3,controlsY,layers.width-6,30),ToolName(t))){ReleaseMaterialInspector();roofPalette=0;tool=t;if(showExterior){showExterior=false;rebuild=true;}Repaint();}
                 GUI.backgroundColor=old;controlsY+=32;
             }
             if(threeD){
@@ -175,7 +175,8 @@ namespace Aftermath.BuildingWorkshop.Editor
                 float cut=GUI.HorizontalSlider(new Rect(clip.x+8,clip.y+23,110,16),previewCut,0,6);
                 cut=Mathf.Round(cut*10f)/10f;
                 if(!Mathf.Approximately(cut,previewCut)){previewCut=cut;Repaint();}
-                if(GUI.Button(new Rect(clip.x+3,clip.y+41,120,20),"Reset / Focus")){previewCut=0;zoom=1;previewPan=Vector3.zero;Repaint();}
+                if(GUI.Button(new Rect(clip.x+3,clip.y+41,120,20),"Reset view")){previewCut=0;zoom=1;previewPan=Vector3.zero;Repaint();}
+                if(GUI.Button(new Rect(clip.x+3,clip.y+62,120,20),"Focus selection"))FocusSelection();
             }
             var save=SaveRect(r);GUI.Box(save,GUIContent.none);
             GUI.Label(new Rect(save.x+5,save.y+4,60,20),dirty?"Unsaved":"Saved",EditorStyles.miniLabel);
@@ -304,7 +305,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(m!=null){brush=m;if(Array.IndexOf(materials,m)>=0)InspectMaterial(m);status="Sampled "+m.name;}else status="This surface uses its default material.";
         }
         void DrawHoverMesh(WorkshopGeometry.Pick p){
-            if(p.wall==null&&p.floor==null&&p.ground==null||tool==Tool.Paint&&p.cap)return;
+            if(p.wall==null&&p.floor==null&&p.ground==null||tool==Tool.Paint&&p.cap||tool==Tool.Erase&&(p.wall==null||p.wall.kind==WallKind.Solid))return;
             if(hoverMaterial==null){
                 var shader=Shader.Find("Universal Render Pipeline/Unlit")??Shader.Find("Sprites/Default");if(shader==null)return;
                 hoverMaterial=new Material(shader){hideFlags=HideFlags.HideAndDontSave};var green=new Color(1f,1f,1f,.10f);

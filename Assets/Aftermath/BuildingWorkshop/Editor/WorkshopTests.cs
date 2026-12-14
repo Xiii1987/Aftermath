@@ -83,6 +83,31 @@ namespace Aftermath.BuildingWorkshop.Editor
                 d.activeStorey=0;Check(d.walls.Count==0,"Upper walls leaked into ground layout");
             }finally{Object.DestroyImmediate(d);}
         }
+        static void WorkshopV31Regression(Material material){
+            var d=ScriptableObject.CreateInstance<WorkshopDesign>();
+            var piece=ScriptableObject.CreateInstance<Aftermath.Buildings.BuildingPiece>();
+            try{
+                d.brick=d.plaster=d.cap=d.floor=material;
+                var wall=new WorkshopWall{x=1,y=1};d.walls.Add(wall);
+                d.floors.Add(new WorkshopFloor{x=2,y=2});
+                piece.layer=Aftermath.Buildings.BuildingLayer.Props;
+                var prop=new WorkshopPlotItem{x=2,y=2,piece=piece};d.plotItems.Add(prop);
+                using(var geo=WorkshopGeometry.Build(d,material)){
+                    var mesh=geo.shell.mesh;var v=mesh.vertices;var uv=mesh.uv;
+                    bool bottom=false,top=false;
+                    for(int i=0;i<v.Length;i++){
+                        if(Mathf.Abs(mesh.normals[i].y)<.9f||v[i].x<.9f||v[i].x>2.1f)continue;
+                        if(Mathf.Abs(v[i].z)<.001f&&Mathf.Abs(uv[i].y)<.001f)bottom=true;
+                        if(Mathf.Abs(v[i].z+2.5f)<.001f&&Mathf.Abs(uv[i].y-1)<.001f)top=true;
+                    }
+                    Check(bottom&&top,"Wall UV is not normalized to storey height");
+                    Check(geo.Raycast(new Ray(new Vector3(2.5f,2.5f,-4),Vector3.forward),out var picked)&&picked.prop==prop,"Furniture cannot be picked above floor");
+                }
+                var upper=d.AddStorey();upper.walls.Add(new WorkshopWall{x=2,y=2});
+                upper.anchors.Add(new WorkshopAnchor{x=2,y=2,height=WorkshopDesign.StandardStoreyHeight/3});
+                Check(WorkshopAssets.Validate(d)==null,"Upper wall attachment invalid");
+            }finally{Object.DestroyImmediate(piece);Object.DestroyImmediate(d);}
+        }
         public static void Run(){var d=ScriptableObject.CreateInstance<WorkshopDesign>();Material a=null,b=null;try{
             var shader=Shader.Find("Universal Render Pipeline/Unlit")??Shader.Find("Unlit/Color");Check(shader!=null,"Default shader unavailable");a=new Material(shader);b=new Material(shader);d.brick=a;d.plaster=b;d.cap=b;d.floor=a;d.frame=b;d.door=a;d.glass=a;
             var w=new WorkshopWall{x=1,y=1,faceA=a,faceB=b};d.walls.Add(w);Check(WorkshopAssets.Validate(d)==null,"Valid design rejected");
@@ -98,7 +123,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             using(var geo=WorkshopGeometry.Build(d,b)){MeshCheck(geo.shell.mesh);Check(geo.Raycast(new Ray(new Vector3(2,1,-4),Vector3.forward),out _),"T-junction has no cap");Check(geo.Raycast(new Ray(new Vector3(1.5f,1.5f,-4),Vector3.forward),out var hit)&&hit.floor!=null,"Floor picking");}
             var anchor=WorkshopGeometry.AnchorPosition(d,w,WallFace.A,.5f,1.2f);Near(anchor.x,1.5f,"Anchor along wall");Near(anchor.z,-1.2f,"Anchor height axis");Check(anchor.y>1.1f,"Anchor outside wall face");
             d.walls.Add(new WorkshopWall{x=1,y=1});Check(WorkshopAssets.Validate(d)!=null,"Duplicate edge not rejected");
-            BoundaryRegression(a);OpeningRegression(a);StoreyRegression(a);
+            BoundaryRegression(a);OpeningRegression(a);StoreyRegression(a);WorkshopV31Regression(a);
             const string msg="Geometry checks passed: multi-segment openings, double leaves, paint picking, adjacent plot clearance, party-wall rules, fitted door/window inserts, thin walls, normals/UVs, material buckets, face picking, open doors/windows, separate inserts, T-junction, floors, anchor orientation and duplicate-edge validation. Inspect the example and bake in Unity for visual/asset verification.";Debug.Log(msg);EditorUtility.DisplayDialog("Building Workshop checks",msg,"OK");
         }catch(Exception ex){Debug.LogException(ex);EditorUtility.DisplayDialog("Building Workshop checks",ex.Message,"OK");}finally{Object.DestroyImmediate(d);if(a!=null)Object.DestroyImmediate(a);if(b!=null)Object.DestroyImmediate(b);}}
     }
