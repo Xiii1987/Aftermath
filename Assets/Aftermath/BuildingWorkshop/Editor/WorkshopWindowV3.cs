@@ -78,7 +78,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         }
         readonly System.Collections.Generic.List<(int level,WorkshopGeometry.Result geo)> otherStoreys=new System.Collections.Generic.List<(int,WorkshopGeometry.Result)>();
         readonly System.Collections.Generic.List<(int level,WorkshopGeometry.Part part)> previewRoofs=new System.Collections.Generic.List<(int,WorkshopGeometry.Part)>();
-        static bool UpperTool(Tool t)=>t==Tool.Exterior||t==Tool.Party||t==Tool.Floor||t==Tool.Window||t==Tool.Door||t==Tool.Select||t==Tool.Erase||t==Tool.Paint;
+        static bool UpperTool(Tool t)=>t==Tool.Exterior||t==Tool.Party||t==Tool.Floor||t==Tool.Window||t==Tool.Door||t==Tool.Select||t==Tool.Erase||t==Tool.Paint||t==Tool.Anchor;
         void DrawStoreyToolbar(){
             EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);
             GUILayout.Label("Storeys",EditorStyles.miniLabel,GUILayout.Width(48));
@@ -143,7 +143,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 for(int i=0;i<part.mesh.subMeshCount;i++)if(part.materials[i]!=null)preview.DrawMesh(part.mesh,offset*part.matrix,part.materials[i],i);
             }
             foreach(var item in otherStoreys){
-                var offset=Offset(item.level);Draw(item.geo.shell,offset);Draw(item.geo.ground,offset);
+                var offset=Offset(item.level);DrawAttachments(item.level,offset);Draw(item.geo.shell,offset);Draw(item.geo.ground,offset);
                 foreach(var part in item.geo.inserts)Draw(part,offset);
                 foreach(var custom in item.geo.customs){
                     var root=custom.prefab.transform;var scale=root.localScale;scale.z*=custom.depthScale;

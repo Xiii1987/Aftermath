@@ -9,7 +9,7 @@ namespace Aftermath.BuildingWorkshop.Editor
     internal static class WorkshopGeometry
     {
         internal enum Surface { Shell, Frame, Insert }
-        internal struct Pick { public Surface surface; public WorkshopWall wall; public WorkshopFloor floor; public WorkshopPlotItem ground; public WallFace face; public bool cap; }
+        internal struct Pick { public Surface surface; public WorkshopWall wall; public WorkshopFloor floor; public WorkshopPlotItem ground,prop; public WorkshopAnchor anchor; public WallFace face; public bool cap; }
         internal sealed class Part : IDisposable
         {
             internal string name; internal Mesh mesh; internal Material[] materials; internal Matrix4x4 matrix=Matrix4x4.identity;
@@ -21,7 +21,8 @@ namespace Aftermath.BuildingWorkshop.Editor
             internal readonly List<Custom> customs=new List<Custom>();
             internal readonly List<Triangle> picks=new List<Triangle>();
             public void Dispose(){shell?.Dispose();ground?.Dispose();foreach(var p in inserts)p.Dispose();}
-            internal bool Raycast(Ray ray,out Pick pick){float best=float.PositiveInfinity;pick=default;bool hit=false;foreach(var t in picks){if(t.Hit(ray,out float d)&&d<best){best=d;pick=t.pick;hit=true;}}if(hit&&pick.wall!=null&&pick.surface!=Surface.Shell)pick.face=Vector3.Dot(ray.direction,Normal(pick.wall))<0?WallFace.A:WallFace.B;return hit;}
+            internal bool Raycast(Ray ray,out Pick pick)=>Raycast(ray,out pick,out _);
+            internal bool Raycast(Ray ray,out Pick pick,out float best){best=float.PositiveInfinity;pick=default;bool hit=false;foreach(var t in picks){if(t.Hit(ray,out float d)&&d<best){best=d;pick=t.pick;hit=true;}}if(hit&&pick.wall!=null&&pick.surface!=Surface.Shell)pick.face=Vector3.Dot(ray.direction,Normal(pick.wall))<0?WallFace.A:WallFace.B;return hit;}
         }
         internal struct Custom {internal GameObject prefab; internal Vector3 position; internal Quaternion rotation; internal string name; internal float depthScale;internal WorkshopWall wall;}
         internal struct Triangle
@@ -201,8 +202,49 @@ namespace Aftermath.BuildingWorkshop.Editor
                 var item=result.customs[i];item.depthScale=fit.InsertDepthScale(item.position,item.rotation*Vector3.forward);
                 item.position=fit.Map(item.position);result.customs[i]=item;AddCustomPicks(result,item);
             }
+            AddEditorObjectPicks(d,result);
             return result;
             }catch{result.Dispose();throw;}
+        }
+        internal static Vector3 SafeScale(Vector3 scale)=>scale==Vector3.zero?Vector3.one:scale;
+        internal static Vector3 PropPosition(WorkshopPlotItem p)=>new Vector3(p.x+.5f,p.y+.5f,-.005f)+p.offset;
+        internal static Quaternion PropRotation(WorkshopPlotItem p)=>Quaternion.Euler(0,0,-90*p.rotation)*Quaternion.Inverse(Aftermath.Prototype.WorldPlane.GridRotation)*Quaternion.Euler(p.visualRotation);
+        internal static Matrix4x4 PropMatrix(WorkshopPlotItem p)=>Matrix4x4.TRS(PropPosition(p),PropRotation(p),Vector3.Scale(p.prefab!=null?p.prefab.transform.localScale:Vector3.one,SafeScale(p.visualScale)));
+        internal static float PropHeight(WorkshopPlotItem p)=>p.piece.Label=="Cupboard"?1.15f:p.piece.Label=="Counter"?.85f:.42f;
+        internal static Matrix4x4 PlaceholderMatrix(WorkshopPlotItem p){
+            var size=p.piece.SafeVisualSize;float height=PropHeight(p);
+            return PropMatrix(p)*Matrix4x4.TRS(Vector3.up*height*.5f,Quaternion.identity,new Vector3(size.x,height,size.y));
+        }
+        internal static Quaternion AttachmentRotation(WorkshopDesign d,WorkshopAnchor a)=>Orientation(d.FindWall(a.x,a.y,a.vertical),a.face)*Quaternion.AngleAxis(a.roll,Vector3.forward)*Quaternion.Euler(a.rotation);
+        internal static Vector3 AttachmentPosition(WorkshopDesign d,WorkshopAnchor a)=>AnchorPosition(d,d.FindWall(a.x,a.y,a.vertical),a.face,a.along,a.height)+Orientation(d.FindWall(a.x,a.y,a.vertical),a.face)*a.offset;
+        internal static Matrix4x4 AttachmentMatrix(WorkshopDesign d,WorkshopAnchor a)=>Matrix4x4.TRS(AttachmentPosition(d,a),AttachmentRotation(d,a),Vector3.Scale(a.prefab!=null?a.prefab.transform.localScale:Vector3.one,SafeScale(a.scale)));
+        static void BoundsPicks(Result result,Bounds bounds,Matrix4x4 m,Pick pick){
+            var lo=bounds.min;var hi=bounds.max;
+            Vector3 V(int x,int y,int z)=>m.MultiplyPoint3x4(new Vector3(x==0?lo.x:hi.x,y==0?lo.y:hi.y,z==0?lo.z:hi.z));
+            void Tri(Vector3 a,Vector3 b,Vector3 c)=>result.picks.Add(new Triangle{a=a,b=b,c=c,pick=pick});
+            void Q(Vector3 a,Vector3 b,Vector3 c,Vector3 d){Tri(a,b,c);Tri(a,c,d);}
+            Q(V(0,0,0),V(1,0,0),V(1,1,0),V(0,1,0));Q(V(0,0,1),V(0,1,1),V(1,1,1),V(1,0,1));
+            Q(V(0,0,0),V(0,1,0),V(0,1,1),V(0,0,1));Q(V(1,0,0),V(1,0,1),V(1,1,1),V(1,1,0));
+            Q(V(0,0,0),V(0,0,1),V(1,0,1),V(1,0,0));Q(V(0,1,0),V(1,1,0),V(1,1,1),V(0,1,1));
+        }
+        static void ModelPicks(Result result,GameObject prefab,Matrix4x4 matrix,Pick pick){
+            var root=prefab.transform;
+            foreach(var mf in prefab.GetComponentsInChildren<MeshFilter>(true)){
+                if(mf.sharedMesh==null||mf.GetComponent<MeshRenderer>()==null)continue;
+                BoundsPicks(result,mf.sharedMesh.bounds,matrix*root.worldToLocalMatrix*mf.transform.localToWorldMatrix,pick);
+            }
+        }
+        static void AddEditorObjectPicks(WorkshopDesign d,Result result){
+            foreach(var p in d.plotItems){
+                if(p==null||p.piece==null||p.piece.layer!=Aftermath.Buildings.BuildingLayer.Props)continue;
+                var pick=new Pick{prop=p};
+                if(p.prefab!=null)ModelPicks(result,p.prefab,PropMatrix(p),pick);
+                else BoundsPicks(result,new Bounds(Vector3.zero,Vector3.one),PlaceholderMatrix(p),pick);
+            }
+            foreach(var a in d.anchors){
+                if(a==null||d.FindWall(a.x,a.y,a.vertical)==null)continue;
+                if(a.prefab!=null)ModelPicks(result,a.prefab,AttachmentMatrix(d,a),new Pick{anchor=a});
+            }
         }
         static void AddCustomPicks(Result result,Custom item){
             var root=item.prefab.transform;var scale=root.localScale;scale.z*=item.depthScale;

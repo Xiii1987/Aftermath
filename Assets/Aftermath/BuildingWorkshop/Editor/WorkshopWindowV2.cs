@@ -160,7 +160,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 var t=Layers[i];var old=GUI.backgroundColor;if(t==tool)GUI.backgroundColor=new Color(.45f,.8f,.65f);
                 bool clicked;using(new EditorGUI.DisabledScope(draft.activeStorey>0&&!UpperTool(t)))clicked=GUI.Button(new Rect(layers.x+3+(i/LayerRows(r))*126,layers.y+24+(i%LayerRows(r))*20,120,19),ToolName(t));if(clicked){
                     if(tool!=t){openingChoice=0;openingWidth=openingHeight=0;openingSill=-1;openingPrefab=null;}
-                    tool=t;if(showExterior){showExterior=false;rebuild=true;}if(t==Tool.Paint)threeD=true;else if(t!=Tool.Select&&t!=Tool.Door&&t!=Tool.Window&&t!=Tool.Erase)threeD=false;if(t==Tool.Ground||t==Tool.Props)plotBrush=null;Repaint();
+                    tool=t;if(showExterior){showExterior=false;rebuild=true;}if(t==Tool.Paint)threeD=true;else if(t==Tool.Anchor)threeD=true;else if(t!=Tool.Select&&t!=Tool.Door&&t!=Tool.Window&&t!=Tool.Erase)threeD=false;if(t==Tool.Ground||t==Tool.Props)plotBrush=null;Repaint();
                 }GUI.backgroundColor=old;
             }
             float controlsY=layers.yMax-68;
@@ -347,10 +347,10 @@ namespace Aftermath.BuildingWorkshop.Editor
         void DrawPreviewFurniture(){
             foreach(var item in draft.plotItems){
                 if(item==null||item.piece==null||item.piece.layer!=BuildingLayer.Props)continue;
-                var pos=new Vector3(item.x+.5f,item.y+.5f,-.005f);
-                var rot=Quaternion.Euler(0,0,-90*item.rotation)*Quaternion.Inverse(WorldPlane.GridRotation);
+                var pos=WorkshopGeometry.PropPosition(item);
+                var rot=WorkshopGeometry.PropRotation(item);
                 if(item.prefab!=null){
-                    var root=item.prefab.transform;var matrix=Matrix4x4.TRS(pos,rot,root.localScale);
+                    var root=item.prefab.transform;var matrix=WorkshopGeometry.PropMatrix(item);
                     foreach(var mf in item.prefab.GetComponentsInChildren<MeshFilter>(true)){
                         var mr=mf.GetComponent<MeshRenderer>();if(mf.sharedMesh==null||mr==null)continue;
                         var local=root.worldToLocalMatrix*mf.transform.localToWorldMatrix;var mats=mr.sharedMaterials;
@@ -363,7 +363,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                     if(propPreviewMaterial==null){var shader=Shader.Find("Universal Render Pipeline/Unlit")??Shader.Find("Unlit/Color");if(shader==null)return;propPreviewMaterial=new Material(shader){hideFlags=HideFlags.HideAndDontSave};}
                     var size=item.piece.SafeVisualSize;float height=item.piece.Label=="Cupboard"?1.15f:item.piece.Label=="Counter"?.85f:.42f;
                     var tint=draft.category==BuildingCategory.Shop||draft.category==BuildingCategory.Industrial||draft.category==BuildingCategory.Other?new Color(.43f,.44f,.45f):new Color(.45f,.39f,.32f);if(propPreviewMaterial.HasProperty("_BaseColor"))propPreviewMaterial.SetColor("_BaseColor",tint);if(propPreviewMaterial.HasProperty("_Color"))propPreviewMaterial.SetColor("_Color",tint);
-                    preview.DrawMesh(cubeMesh,Matrix4x4.TRS(pos+Vector3.back*height*.5f,rot,new Vector3(size.x,height,size.y)),propPreviewMaterial,0);
+                    preview.DrawMesh(cubeMesh,WorkshopGeometry.PlaceholderMatrix(item),propPreviewMaterial,0);
                 }
             }
         }

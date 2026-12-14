@@ -26,7 +26,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                     if(i>0){
                         foreach(var cell in d.floors)if(!d.ContainsCell(i-1,cell.x,cell.y))return "Upper footprint extends beyond the floor below.";
                         foreach(var w in d.walls)if(!d.SupportsEdge(i,w.x,w.y,w.vertical))return "Upper wall has no supporting footprint.";
-                        if(d.anchors.Count!=0||d.plotItems.Count!=0)return "Upper storeys are exterior only.";
+                        if(d.plotItems.Count!=0)return "Upper storeys are exterior only.";
                     }
                     if(!Enum.IsDefined(typeof(WorkshopRoofType),d.RoofType)||float.IsNaN(d.RoofPitch)||float.IsInfinity(d.RoofPitch)||d.RoofPitch<5||d.RoofPitch>60)return "Invalid roof settings.";
                 }return null;
@@ -36,7 +36,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             foreach(float value in new[]{d.exteriorThickness,d.interiorThickness,d.doorWidth,d.doorHeight,d.windowWidth,d.windowHeight,d.windowSill})if(float.IsNaN(value)||float.IsInfinity(value)||value<=0)return "Module dimensions must be finite positive numbers.";
             if(d.walls==null||d.floors==null||d.anchors==null)return "Missing design lists.";var edges=new HashSet<Vector3Int>();var cells=new HashSet<Vector2Int>();foreach(var w in d.walls){if(w==null||!d.ValidEdge(w.x,w.y,w.vertical)||!edges.Add(new Vector3Int(w.x,w.y,w.vertical?1:0))||!Enum.IsDefined(typeof(WallKind),w.kind))return "Invalid or duplicate wall edge.";if(w.partyWall&&(!w.exterior||w.kind!=WallKind.Solid||w.insertPrefab!=null))return "Party walls must be solid exterior walls without inserts.";if(w.insertPrefab!=null&&!PrefabUtility.IsPartOfPrefabAsset(w.insertPrefab))return "Door/window inserts must be prefab assets.";}
             foreach(var f in d.floors)if(f==null||f.x<0||f.y<0||f.x>=d.width||f.y>=d.depth||!cells.Add(new Vector2Int(f.x,f.y)))return "Invalid or duplicate floor cell.";
-            foreach(var a in d.anchors)if(a==null||d.FindWall(a.x,a.y,a.vertical)==null)return "An attachment has no supporting wall.";
+            foreach(var a in d.anchors){if(a==null||d.FindWall(a.x,a.y,a.vertical)==null)return "An attachment has no supporting wall.";if(a.prefab!=null&&!PrefabUtility.IsPartOfPrefabAsset(a.prefab))return "Attachments must be prefab assets.";}
             if(d.hasEntrance){var w=d.FindWall(d.entranceX,d.entranceY,d.entranceVertical);if(w==null||w.kind!=WallKind.Door)return "Entrance must reference a door.";}
             var openingError=WorkshopOpenings.Validate(d);if(openingError!=null)return openingError;
             var items=new HashSet<Vector3Int>();if(d.plotItems!=null)foreach(var p in d.plotItems){
@@ -55,6 +55,18 @@ namespace Aftermath.BuildingWorkshop.Editor
             int previous=d.activeStorey;d.activeStorey=0;
             try{return BakeGround(d,destination);}finally{d.activeStorey=previous;}
         }
+        static void BakeAttachments(WorkshopDesign d,Scene scene,Transform parent,List<WorkshopBuilding.Attachment> records){
+            foreach(var a in d.anchors){
+                var point=Child(scene,parent,string.IsNullOrWhiteSpace(a.label)?"Attachment":a.label).transform;
+                point.localPosition=WorkshopGeometry.AttachmentPosition(d,a);point.localRotation=WorkshopGeometry.AttachmentRotation(d,a);
+                if(a.prefab!=null){
+                    var obj=PrefabUtility.InstantiatePrefab(a.prefab,scene) as GameObject;if(obj==null)throw new InvalidOperationException("Unable to instantiate attachment.");
+                    obj.transform.SetParent(point,false);obj.transform.localPosition=Vector3.zero;obj.transform.localRotation=Quaternion.identity;
+                    obj.transform.localScale=Vector3.Scale(obj.transform.localScale,WorkshopGeometry.SafeScale(a.scale));
+                }
+                records?.Add(new WorkshopBuilding.Attachment{label=a.label,type=a.type,point=point});
+            }
+        }
         static GameObject BakeGround(WorkshopDesign d,string destination){string error=Validate(d);if(error!=null)throw new InvalidOperationException(error);if(d.walls.Count+d.floors.Count==0)throw new InvalidOperationException("Draw at least one wall or floor before baking.");destination=destination??Root+"/Prefabs";Folder(destination);string path=AssetDatabase.GenerateUniqueAssetPath(destination+"/"+Safe(d.buildingName)+".prefab");string meshPath=System.IO.Path.ChangeExtension(path,"asset").Replace('\\','/');if(AssetDatabase.LoadMainAssetAtPath(meshPath)!=null||System.IO.File.Exists(meshPath))meshPath=AssetDatabase.GenerateUniqueAssetPath(meshPath);
             Scene scene=EditorSceneManager.NewPreviewScene();GameObject root=null;bool madeMesh=false,madePrefab=false;try{using(var geo=WorkshopGeometry.Build(d,d.plaster)){
                 root=new GameObject(d.buildingName);SceneManager.MoveGameObjectToScene(root,scene);var meta=root.AddComponent<WorkshopBuilding>();meta.plotSize=new Vector2Int(d.width,d.depth);meta.geometryVersion=WorkshopGeometry.GeometryVersion;
@@ -66,8 +78,8 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(d.plotItems!=null)foreach(var p in d.plotItems){
                     if(p.piece.layer!=Aftermath.Buildings.BuildingLayer.Props||p.prefab==null)continue;
                     var obj=PrefabUtility.InstantiatePrefab(p.prefab,scene) as GameObject;if(obj==null)throw new InvalidOperationException("Unable to instantiate prop "+p.prefab.name);
-                    obj.transform.SetParent(root.transform,false);obj.transform.localPosition=new Vector3(p.x+.5f,p.y+.5f,-.005f);
-                    obj.transform.localRotation=Quaternion.Euler(0,0,-90*p.rotation)*Quaternion.Inverse(Aftermath.Prototype.WorldPlane.GridRotation);
+                    obj.transform.SetParent(root.transform,false);obj.transform.localPosition=WorkshopGeometry.PropPosition(p);
+                    obj.transform.localRotation=WorkshopGeometry.PropRotation(p);obj.transform.localScale=Vector3.Scale(obj.transform.localScale,WorkshopGeometry.SafeScale(p.visualScale));
                     propCells.Add(new Vector2Int(p.x,p.y));
                 }
                 meta.visualPropCells=propCells.ToArray();
@@ -98,10 +110,11 @@ namespace Aftermath.BuildingWorkshop.Editor
                                 }
                             }
                         }
+                        if(level>0)BakeAttachments(d,scene,storey.transform,null);
                         using(var roof=WorkshopRoof.Build(d,level))PersistPart(storey.transform,roof);
                     }
                 }finally{d.activeStorey=0;}
-                var anchors=Child(scene,root.transform,"Anchors");var records=new List<WorkshopBuilding.Attachment>();foreach(var a in d.anchors){var w=d.FindWall(a.x,a.y,a.vertical);var point=Child(scene,anchors.transform,string.IsNullOrWhiteSpace(a.label)?"Attachment":a.label).transform;point.localPosition=WorkshopGeometry.AnchorPosition(d,w,a.face,a.along,a.height);point.localRotation=WorkshopGeometry.Orientation(w,a.face)*Quaternion.AngleAxis(a.roll,Vector3.forward);records.Add(new WorkshopBuilding.Attachment{label=a.label,type=a.type,point=point});}
+                var anchors=Child(scene,root.transform,"Anchors");var records=new List<WorkshopBuilding.Attachment>();BakeAttachments(d,scene,anchors.transform,records);
                 foreach(var w in d.walls)if(w.kind!=WallKind.Solid){var point=Child(scene,anchors.transform,w.kind+" socket "+w.x+"_"+w.y+(w.vertical?"_V":"_H")).transform;float low=w.kind==WallKind.Door?0:Mathf.Clamp(d.windowSill,.05f,d.wallHeight-.2f);point.localPosition=WorkshopGeometry.FittedPoint(d,w,.5f,0,low);point.localRotation=WorkshopGeometry.Orientation(w,WallFace.A);records.Add(new WorkshopBuilding.Attachment{label=point.name,type=w.kind.ToString(),point=point});}
                 meta.attachments=records.ToArray();if(d.hasEntrance){var w=d.FindWall(d.entranceX,d.entranceY,d.entranceVertical);var point=Child(scene,anchors.transform,"Road entrance").transform;point.localPosition=WorkshopGeometry.FittedPoint(d,w,.5f,(d.entranceOutside==WallFace.A?1:-1)*d.Thickness(w)*.5f,0);point.localRotation=WorkshopGeometry.Orientation(w,d.entranceOutside);meta.entrance=point;}
                 // Imported visual models may carry colliders. Keep their existing components disabled.

@@ -1,0 +1,140 @@
+using UnityEditor;
+using UnityEngine;
+using Aftermath.Buildings;
+using System.Collections.Generic;
+
+namespace Aftermath.BuildingWorkshop.Editor
+{
+    public sealed partial class WorkshopWindow
+    {
+        int selectedPropX=-1,selectedPropY=-1;
+        int anchorSlot=1;
+        WorkshopPlotItem FindProp(int x,int y)=>draft.plotItems.Find(p=>p!=null&&p.piece!=null&&p.piece.layer==BuildingLayer.Props&&p.x==x&&p.y==y);
+        WorkshopPlotItem SelectedProp=>draft==null?null:FindProp(selectedPropX,selectedPropY);
+        WorkshopAnchor SelectedAttachment=>draft!=null&&selectedAnchor>=0&&selectedAnchor<draft.anchors.Count?draft.anchors[selectedAnchor]:null;
+        void SelectProp(WorkshopPlotItem p){ClearSelection();selectedPropX=p.x;selectedPropY=p.y;}
+        void SelectAnchor(WorkshopAnchor a){ClearSelection();selectedAnchor=draft.anchors.IndexOf(a);}
+        void RemoveProp(WorkshopPlotItem p){Change("Erase furniture");draft.plotItems.Remove(p);ClearSelection();}
+        void RemoveAnchor(WorkshopAnchor a){Change("Erase attachment");draft.anchors.Remove(a);ClearSelection();}
+        float AnchorHeight=>draft.wallHeight*(anchorSlot==0?1f/3:anchorSlot==1?.5f:2f/3);
+        void PlaceAnchor(WorkshopGeometry.Pick pick,Vector3 hit){
+            if(pick.wall==null||pick.cap){status="Choose a wall face.";return;}
+            var w=pick.wall;
+            int segment=Mathf.Clamp(Mathf.FloorToInt(w.vertical?hit.y-w.y:hit.x-w.x),0,draft.Span(w)-1);
+            w=draft.FindWall(w.x+(w.vertical?0:segment),w.y+(w.vertical?segment:0),w.vertical)??w;
+            var existing=draft.anchors.Find(a=>a.x==w.x&&a.y==w.y&&a.vertical==w.vertical&&a.face==pick.face&&Mathf.Abs(a.height-AnchorHeight)<.02f);
+            if(existing!=null){SelectAnchor(existing);return;}
+            Change("Place wall attachment");
+            var anchor=new WorkshopAnchor{x=w.x,y=w.y,vertical=w.vertical,face=pick.face,height=AnchorHeight};
+            draft.anchors.Add(anchor);SelectAnchor(anchor);
+        }
+        Vector3 ProjectPreview(Vector3 p,Rect r,Vector3 pos,Quaternion rot,float aspect,float ortho){
+            var q=Quaternion.Inverse(rot)*(p-pos);
+            return new Vector3(r.center.x+q.x/(ortho*aspect)*r.width*.5f,r.center.y-q.y/ortho*r.height*.5f,q.z);
+        }
+        bool TryPick(Ray ray,Rect r,Vector3 pos,Quaternion rot,float aspect,float ortho,out WorkshopGeometry.Pick pick,out Vector3 hit){
+            bool found=geometry.Raycast(ray,out pick,out float depth);hit=found?ray.GetPoint(depth):Vector3.zero;
+            if(tool!=Tool.Select&&tool!=Tool.Erase&&tool!=Tool.Anchor)return found;
+            float best=12;
+            foreach(var a in draft.anchors){
+                var point=WorkshopGeometry.AttachmentPosition(draft,a);
+                var p=ProjectPreview(point,r,pos,rot,aspect,ortho);
+                if(p.z<preview.camera.nearClipPlane)continue;
+                float distance=Vector2.Distance(new Vector2(p.x,p.y),Event.current.mousePosition);
+                // Prevent selecting markers through an unrelated foreground surface.
+                if(distance>=best||found&&p.z-preview.camera.nearClipPlane>depth+.18f)continue;
+                best=distance;pick=new WorkshopGeometry.Pick{anchor=a};hit=point;found=true;
+            }
+            return found;
+        }
+        void DrawAttachments(int level,Matrix4x4 offset){
+            int old=draft.activeStorey;draft.activeStorey=level;
+            try{
+                foreach(var a in draft.anchors){
+                    if(a.prefab==null||draft.FindWall(a.x,a.y,a.vertical)==null)continue;
+                    var root=a.prefab.transform;var matrix=offset*WorkshopGeometry.AttachmentMatrix(draft,a);
+                    foreach(var mf in a.prefab.GetComponentsInChildren<MeshFilter>(true)){
+                        var mr=mf.GetComponent<MeshRenderer>();if(mf.sharedMesh==null||mr==null)continue;
+                        var local=root.worldToLocalMatrix*mf.transform.localToWorldMatrix;var mats=mr.sharedMaterials;
+                        for(int i=0;i<Mathf.Min(mf.sharedMesh.subMeshCount,mats.Length);i++)if(mats[i]!=null)preview.DrawMesh(mf.sharedMesh,matrix*local,mats[i],i);
+                    }
+                }
+            }finally{draft.activeStorey=old;}
+        }
+        void DrawObjectFeedback(Rect r,Vector3 pos,Quaternion rot,float aspect,float ortho,WorkshopGeometry.Pick hover){
+            Handles.BeginGUI();var old=Handles.color;
+            try{
+                Vector3 Project(Vector3 p)=>ProjectPreview(p,r,pos,rot,aspect,ortho);
+                void Marker(Vector3 p,Color c,float radius){
+                    var q=Project(p);if(q.z<preview.camera.nearClipPlane||!r.Contains(new Vector2(q.x,q.y)))return;q.z=0;
+                    Handles.color=c;Handles.DrawSolidDisc(q,Vector3.forward,radius);
+                }
+                if(tool==Tool.Anchor||tool==Tool.Select||tool==Tool.Erase){
+                    foreach(var a in draft.anchors){
+                        var point=WorkshopGeometry.AttachmentPosition(draft,a);var screen=Project(point);
+                        var ray=new Ray(pos+rot*new Vector3((screen.x-r.center.x)*2*ortho*aspect/r.width,(r.center.y-screen.y)*2*ortho/r.height,preview.camera.nearClipPlane),rot*Vector3.forward);
+                        if(geometry.Raycast(ray,out var occluder,out var depth)&&occluder.anchor!=a&&screen.z-preview.camera.nearClipPlane>depth+.12f)continue;
+                        Marker(point,a==hover.anchor&&tool==Tool.Erase?Color.red:a==SelectedAttachment?Color.cyan:new Color(.7f,.85f,1,.85f),a==SelectedAttachment?6:4);
+                    }
+                    if(tool==Tool.Anchor&&hover.wall!=null&&!hover.cap){
+                        var w=hover.wall;Marker(WorkshopGeometry.AnchorPosition(draft,w,hover.face,.5f,AnchorHeight),new Color(.3f,1,.7f),5);
+                    }
+                }
+                var prop=hover.prop??SelectedProp;
+                if(prop!=null){
+                    var points=new List<Vector3>();
+                    foreach(var t in geometry.picks)if(t.pick.prop==prop){points.Add(Project(t.a));points.Add(Project(t.b));points.Add(Project(t.c));}
+                    if(points.Count>0){
+                        float l=float.PositiveInfinity,b=float.PositiveInfinity,rr=float.NegativeInfinity,top=float.NegativeInfinity;
+                        foreach(var p in points){l=Mathf.Min(l,p.x);rr=Mathf.Max(rr,p.x);b=Mathf.Min(b,p.y);top=Mathf.Max(top,p.y);}
+                        var rect=Rect.MinMaxRect(Mathf.Max(l,r.x),Mathf.Max(b,r.y),Mathf.Min(rr,r.xMax),Mathf.Min(top,r.yMax));
+                        if(rect.width>0&&rect.height>0){
+                            var c=tool==Tool.Erase&&hover.prop!=null?new Color(1,.3f,.25f):prop==SelectedProp?Color.cyan:Color.white;
+                            EditorGUI.DrawRect(rect,new Color(c.r,c.g,c.b,.10f));Handles.color=c;
+                            foreach(var corner in new[]{new Vector2(rect.xMin,rect.yMin),new Vector2(rect.xMax,rect.yMin),new Vector2(rect.xMax,rect.yMax),new Vector2(rect.xMin,rect.yMax)}){
+                                var dx=corner.x==rect.xMin?1:-1;var dy=corner.y==rect.yMin?1:-1;
+                                Handles.DrawAAPolyLine(1.5f,corner+Vector2.right*dx*9,corner,corner+Vector2.up*dy*9);
+                            }
+                        }
+                    }
+                }
+            }finally{Handles.color=old;Handles.EndGUI();}
+        }
+        bool DrawContextInspector(){
+            var p=SelectedProp;var a=SelectedAttachment;
+            if(p==null&&a==null)return false;
+            if(GUILayout.Button("Building properties")){ClearSelection();return true;}
+            if(p!=null){
+                EditorGUILayout.LabelField("FURNITURE",EditorStyles.boldLabel);
+                EditorGUILayout.LabelField(p.piece.Label);
+                EditorGUI.BeginChangeCheck();
+                var cell=EditorGUILayout.Vector2IntField("Grid cell",new Vector2Int(p.x,p.y));
+                int rotation=EditorGUILayout.IntSlider("Grid rotation",p.rotation,0,3);
+                var offset=EditorGUILayout.Vector3Field("Position offset",p.offset);
+                var visualRotation=EditorGUILayout.Vector3Field("Rotation offset",p.visualRotation);
+                var scale=EditorGUILayout.Vector3Field("Scale",WorkshopGeometry.SafeScale(p.visualScale));
+                var prefab=(GameObject)EditorGUILayout.ObjectField("Model",p.prefab,typeof(GameObject),false);
+                if(EditorGUI.EndChangeCheck()){
+                    var occupied=FindProp(cell.x,cell.y);
+                    if(cell.x<0||cell.y<0||cell.x>=draft.width||cell.y>=draft.depth||occupied!=null&&occupied!=p){status="Choose an empty cell inside the plot.";return true;}
+                    Change("Edit furniture");p.x=cell.x;p.y=cell.y;p.rotation=rotation;p.offset=offset;p.visualRotation=visualRotation;p.visualScale=scale;p.prefab=prefab;SelectProp(p);
+                }
+                EditorGUILayout.HelpBox("Loot settings will be added here later.",MessageType.Info);
+                if(GUILayout.Button("Remove furniture"))RemoveProp(p);
+            }else{
+                EditorGUILayout.LabelField("WALL ATTACHMENT",EditorStyles.boldLabel);
+                EditorGUI.BeginChangeCheck();
+                string label=EditorGUILayout.TextField("Name",a.label);
+                var prefab=(GameObject)EditorGUILayout.ObjectField("Model",a.prefab,typeof(GameObject),false);
+                float along=EditorGUILayout.Slider("Along wall",a.along,0,1);
+                float h=EditorGUILayout.Slider("Height",a.height,0,draft.wallHeight);
+                var offset=EditorGUILayout.Vector3Field("Position offset",a.offset);
+                var rotation=EditorGUILayout.Vector3Field("Rotation",a.rotation);
+                var scale=EditorGUILayout.Vector3Field("Scale",WorkshopGeometry.SafeScale(a.scale));
+                if(EditorGUI.EndChangeCheck()){Change("Edit wall attachment");a.label=label;a.prefab=prefab;a.along=along;a.height=h;a.offset=offset;a.rotation=rotation;a.scale=scale;}
+                if(GUILayout.Button("Remove attachment"))RemoveAnchor(a);
+            }
+            return true;
+        }
+    }
+}

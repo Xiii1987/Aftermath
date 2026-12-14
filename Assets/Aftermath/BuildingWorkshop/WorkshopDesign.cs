@@ -43,6 +43,9 @@ namespace Aftermath.BuildingWorkshop
         [Range(0,1)] public float along = .5f;
         [Min(0)] public float height = 1.2f;
         public float roll;
+        public GameObject prefab;
+        public Vector3 offset,rotation;
+        public Vector3 scale=Vector3.one;
     }
     [Serializable] public sealed class WorkshopPlotItem
     {
@@ -51,6 +54,8 @@ namespace Aftermath.BuildingWorkshop
         [Range(0,3)] public int rotation;
         public GameObject prefab; // optional conventional Y-up visual for a logical prop
         public Material material; // optional authored ground appearance; no gameplay effect
+        public Vector3 offset,visualRotation;
+        public Vector3 visualScale=Vector3.one;
     }
     public enum WorkshopRoofType { Flat, Hipped, GabledTerrace, MonoPitch, None }
     [Serializable] public sealed class WorkshopStorey
