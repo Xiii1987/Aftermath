@@ -76,6 +76,8 @@ namespace Aftermath.BuildingWorkshop.Editor
                 Check(WorkshopAssets.Validate(d)==null,"Supported upper storey rejected");
                 using(var geo=WorkshopGeometry.Build(d,material)){Check(geo.shell.mesh.vertexCount>0,"Upper wall missing");Check(!geo.picks.Exists(t=>t.pick.floor!=null),"Invisible upper floor emitted geometry");}
                 using(var roof=WorkshopRoof.Build(d,1)){MeshCheck(roof.mesh);Check(roof.mesh.bounds.min.z<-d.wallHeight,"Hipped roof has no rise");}
+                foreach(var type in new[]{WorkshopRoofType.Flat,WorkshopRoofType.GabledTerrace,WorkshopRoofType.MonoPitch}){upper.roofType=type;using(var roof=WorkshopRoof.Build(d,1)){MeshCheck(roof.mesh);Check(roof.mesh.bounds.min.z<-d.wallHeight,"Roof is below wall top");}}
+                upper.roofType=WorkshopRoofType.None;Check(WorkshopRoof.Build(d,1)==null,"None roof generated geometry");upper.roofType=WorkshopRoofType.Hipped;
                 using(var roof=WorkshopRoof.Build(d,0)){MeshCheck(roof.mesh);Check(roof.mesh.bounds.min.x>=2-.001f,"Roof covers area occupied by storey above");}
                 d.floors.Add(new WorkshopFloor{x=4,y=5});Check(WorkshopAssets.Validate(d)!=null,"Unsupported upper footprint accepted");d.floors.RemoveAt(d.floors.Count-1);
                 d.activeStorey=0;Check(d.walls.Count==0,"Upper walls leaked into ground layout");
@@ -85,6 +87,11 @@ namespace Aftermath.BuildingWorkshop.Editor
             var shader=Shader.Find("Universal Render Pipeline/Unlit")??Shader.Find("Unlit/Color");Check(shader!=null,"Default shader unavailable");a=new Material(shader);b=new Material(shader);d.brick=a;d.plaster=b;d.cap=b;d.floor=a;d.frame=b;d.door=a;d.glass=a;
             var w=new WorkshopWall{x=1,y=1,faceA=a,faceB=b};d.walls.Add(w);Check(WorkshopAssets.Validate(d)==null,"Valid design rejected");
             using(var geo=WorkshopGeometry.Build(d,b)){var mesh=geo.shell.mesh;MeshCheck(mesh);Near(mesh.bounds.size.y,.20f,"Exterior thickness");Near(mesh.bounds.size.z,2.5f,"Wall height");Check(mesh.subMeshCount==2,"Material buckets not grouped");Check(geo.Raycast(new Ray(new Vector3(1.5f,2,-1),Vector3.down),out var hit)&&hit.wall==w&&hit.face==WallFace.A,"Face A picking");Check(geo.Raycast(new Ray(new Vector3(1.5f,0,-1),Vector3.up),out hit)&&hit.face==WallFace.B,"Face B picking");}
+            using(var before=WorkshopGeometry.Build(d,b)){
+                var uv=before.shell.mesh.uv[0];w.uvScale=new Vector2(2,3);w.uvOffset=new Vector2(.25f,.5f);
+                using(var after=WorkshopGeometry.Build(d,b)){var changed=after.shell.mesh.uv[0];Near(changed.x,uv.x*2+.25f,"Per-wall UV X");Near(changed.y,uv.y*3+.5f,"Per-wall UV Y");}
+                w.uvScale=Vector2.one;w.uvOffset=Vector2.zero;
+            }
             w.kind=WallKind.Door;using(var geo=WorkshopGeometry.Build(d,b)){MeshCheck(geo.shell.mesh);Check(geo.inserts.Count==1,"Missing door leaf");MeshCheck(geo.inserts[0].mesh);Check(geo.Raycast(new Ray(new Vector3(1.5f,0,-1),Vector3.up),out var doorHit)&&doorHit.surface==WorkshopGeometry.Surface.Insert,"Door panel not independently pickable");Check(geo.Raycast(new Ray(new Vector3(1.5f,0,-2.3f),Vector3.up),out _),"Missing lintel");}
             w.kind=WallKind.Window;using(var geo=WorkshopGeometry.Build(d,b)){Check(geo.inserts.Count==1,"Missing window glass");Check(geo.Raycast(new Ray(new Vector3(1.5f,0,-1.4f),Vector3.up),out var glassHit)&&glassHit.surface==WorkshopGeometry.Surface.Insert,"Window panel not independently pickable");Check(geo.Raycast(new Ray(new Vector3(1.5f,0,-.4f),Vector3.up),out _),"Missing window sill");}
             w.kind=WallKind.Solid;d.walls.Add(new WorkshopWall{x=2,y=1,vertical=true,exterior=false,faceA=b,faceB=b});d.walls.Add(new WorkshopWall{x=2,y=1,faceA=a,faceB=b});d.floors.Add(new WorkshopFloor{x=1,y=1,material=a});

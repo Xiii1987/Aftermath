@@ -21,9 +21,9 @@ namespace Aftermath.BuildingWorkshop.Editor
             internal readonly List<Custom> customs=new List<Custom>();
             internal readonly List<Triangle> picks=new List<Triangle>();
             public void Dispose(){shell?.Dispose();ground?.Dispose();foreach(var p in inserts)p.Dispose();}
-            internal bool Raycast(Ray ray,out Pick pick){float best=float.PositiveInfinity;pick=default;bool hit=false;foreach(var t in picks){if(t.Hit(ray,out float d)&&d<best){best=d;pick=t.pick;hit=true;}}return hit;}
+            internal bool Raycast(Ray ray,out Pick pick){float best=float.PositiveInfinity;pick=default;bool hit=false;foreach(var t in picks){if(t.Hit(ray,out float d)&&d<best){best=d;pick=t.pick;hit=true;}}if(hit&&pick.wall!=null&&pick.surface!=Surface.Shell)pick.face=Vector3.Dot(ray.direction,Normal(pick.wall))<0?WallFace.A:WallFace.B;return hit;}
         }
-        internal struct Custom {internal GameObject prefab; internal Vector3 position; internal Quaternion rotation; internal string name; internal float depthScale;}
+        internal struct Custom {internal GameObject prefab; internal Vector3 position; internal Quaternion rotation; internal string name; internal float depthScale;internal WorkshopWall wall;}
         internal struct Triangle
         {
             internal Vector3 a,b,c; internal Pick pick;
@@ -145,7 +145,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 // jamb reveals, just the open vertical interval.
                 foreach(float t in new[]{l,r}){var dir=Direction(w)*(t==l?1:-1);b.Quad(Point(w,t,-h,low),Point(w,t,h,low),Point(w,t,h,high),Point(w,t,-h,high),dir,cap,P(w,WallFace.A,true),q=>new Vector2(Vector3.Dot(q,Normal(w)),-q.z));}
                 string label=w.kind+"_"+w.x+"_"+w.y+(w.vertical?"_V":"_H");
-                if(w.insertPrefab!=null){result.customs.Add(new Custom{prefab=w.insertPrefab,name=label,position=Point(w,d.Span(w)*.5f,0,low),rotation=Orientation(w,WallFace.A)});continue;}
+                if(w.insertPrefab!=null){result.customs.Add(new Custom{prefab=w.insertPrefab,wall=w,name=label,position=Point(w,d.Span(w)*.5f,0,low),rotation=Orientation(w,WallFace.A)});continue;}
                 float frame=Mathf.Min(.045f,(r-l)*.18f);float depth=Mathf.Min(h,.055f);
                 // Default frame is part of the static shell. Its own cap/side material is uniform.
                 var frameMat=w.openingFrameMaterial!=null?w.openingFrameMaterial:d.frame;
@@ -199,10 +199,35 @@ namespace Aftermath.BuildingWorkshop.Editor
             }
             for(int i=0;i<result.customs.Count;i++){
                 var item=result.customs[i];item.depthScale=fit.InsertDepthScale(item.position,item.rotation*Vector3.forward);
-                item.position=fit.Map(item.position);result.customs[i]=item;
+                item.position=fit.Map(item.position);result.customs[i]=item;AddCustomPicks(result,item);
             }
             return result;
             }catch{result.Dispose();throw;}
+        }
+        static void AddCustomPicks(Result result,Custom item){
+            var root=item.prefab.transform;var scale=root.localScale;scale.z*=item.depthScale;
+            var transform=Matrix4x4.TRS(item.position,item.rotation,scale);
+            var pick=new Pick{wall=item.wall,surface=Surface.Insert};
+            foreach(var mf in item.prefab.GetComponentsInChildren<MeshFilter>(true)){
+                var mesh=mf.sharedMesh;if(mesh==null||mf.GetComponent<MeshRenderer>()==null)continue;
+                var m=transform*root.worldToLocalMatrix*mf.transform.localToWorldMatrix;
+                void Tri(Vector3 a,Vector3 b,Vector3 c){result.picks.Add(new Triangle{a=m.MultiplyPoint3x4(a),b=m.MultiplyPoint3x4(b),c=m.MultiplyPoint3x4(c),pick=pick});}
+                if(mesh.isReadable){
+                    var v=mesh.vertices;
+                    for(int sub=0;sub<mesh.subMeshCount;sub++){
+                        if(mesh.GetTopology(sub)!=MeshTopology.Triangles)continue;
+                        var indices=mesh.GetTriangles(sub);for(int i=0;i+2<indices.Length;i+=3)Tri(v[indices[i]],v[indices[i+1]],v[indices[i+2]]);
+                    }
+                }else{
+                    // Read/Write disabled imported meshes use a preview-only bounds proxy.
+                    var lo=mesh.bounds.min;var hi=mesh.bounds.max;
+                    Vector3 V(int x,int y,int z)=>new Vector3(x==0?lo.x:hi.x,y==0?lo.y:hi.y,z==0?lo.z:hi.z);
+                    void Quad(Vector3 a,Vector3 b,Vector3 c,Vector3 d){Tri(a,b,c);Tri(a,c,d);}
+                    Quad(V(0,0,0),V(1,0,0),V(1,1,0),V(0,1,0));Quad(V(0,0,1),V(0,1,1),V(1,1,1),V(1,0,1));
+                    Quad(V(0,0,0),V(0,1,0),V(0,1,1),V(0,0,1));Quad(V(1,0,0),V(1,0,1),V(1,1,1),V(1,1,0));
+                    Quad(V(0,0,0),V(0,0,1),V(1,0,1),V(1,0,0));Quad(V(0,1,0),V(1,1,0),V(1,1,1),V(0,1,1));
+                }
+            }
         }
         static void BoxLocal(Builder b,Vector3 lo,Vector3 hi,Material mat,Pick pick=default){Vector3 Pnt(int x,int y,int z)=>new Vector3(x==0?lo.x:hi.x,y==0?lo.y:hi.y,z==0?lo.z:hi.z);Vector2 UV(Vector3 p)=>new Vector2(p.x,p.y);
             b.Quad(Pnt(0,0,1),Pnt(1,0,1),Pnt(1,1,1),Pnt(0,1,1),Vector3.forward,mat,pick,UV);

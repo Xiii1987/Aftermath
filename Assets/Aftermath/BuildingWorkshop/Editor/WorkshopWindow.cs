@@ -121,11 +121,10 @@ namespace Aftermath.BuildingWorkshop.Editor
                     if(!showExterior&&geometry.Raycast(new Ray(pos+rot*new Vector3(x,y,0),rot*Vector3.forward),out var pick)){
                         if(tool==Tool.Paint||tool==Tool.Select||tool==Tool.Door||tool==Tool.Window||tool==Tool.Erase)pickHover=pick;
                         if((ev.type==EventType.MouseDown||tool==Tool.Paint&&ev.type==EventType.MouseDrag)&&ev.button==0){
-                            if(tool==Tool.Paint){if(ev.alt)SamplePaint(pick);else Paint(pick);}else if(tool==Tool.Door||tool==Tool.Window||tool==Tool.Erase){EditOpening3D(pick,ev.shift||tool==Tool.Erase);}else if(tool==Tool.Select){if(pick.wall!=null){Select(pick.wall);selectedFace=pick.face;}else if(pick.floor!=null)Select(pick.floor);else ClearSelection();}
+                            if(tool==Tool.Paint){if(ev.alt)SamplePaint(pick);else Paint(pick);if(pick.wall!=null)selectedFace=pick.face;}else if(tool==Tool.Door||tool==Tool.Window||tool==Tool.Erase){EditOpening3D(pick,ev.shift||tool==Tool.Erase);}else if(tool==Tool.Select){if(pick.wall!=null){Select(pick.wall);selectedFace=pick.face;}else if(pick.floor!=null)Select(pick.floor);else ClearSelection();}
                             ev.Use();Repaint();
                         }
-                    }
-                    
+                    }else if(!showExterior&&tool==Tool.Select&&ev.type==EventType.MouseDown&&ev.button==0){ClearSelection();ev.Use();Repaint();}
                 }
                 if(ev.type!=EventType.Repaint)return;preview.BeginPreview(r,GUIStyle.none);Texture texture=null;try{preview.camera.transform.SetPositionAndRotation(pos,rot);preview.camera.aspect=aspect;
                 void Draw(WorkshopGeometry.Part p){if(p==null||p.mesh==null)return;for(int i=0;i<p.mesh.subMeshCount;i++)if(p.materials[i]!=null)preview.DrawMesh(p.mesh,p.matrix,p.materials[i],i);}
