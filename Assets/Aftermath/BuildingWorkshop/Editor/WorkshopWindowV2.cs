@@ -31,11 +31,13 @@ namespace Aftermath.BuildingWorkshop.Editor
         readonly Dictionary<BuildingPiece,Material> groundPreviewMaterials=new Dictionary<BuildingPiece,Material>();
         Material hoverMaterial,propPreviewMaterial;
         Mesh hoverMesh,cubeMesh;
-        static readonly Tool[] Layers={Tool.Ground,Tool.Floor,Tool.Exterior,Tool.Interior,Tool.Party,Tool.Door,Tool.Window,Tool.Props,Tool.Access,Tool.Entrance,Tool.Anchor};
+        static readonly Tool[] Layers={Tool.Ground,Tool.Floor,Tool.Exterior,Tool.Interior,Tool.Party,Tool.Door,Tool.Window,Tool.Props,Tool.Access,Tool.Entrance,Tool.Anchor,Tool.Roof};
         static string ToolName(Tool t){
-            switch(t){case Tool.Floor:return "Floors";case Tool.Exterior:return "Exterior walls";case Tool.Interior:return "Interior walls";case Tool.Party:return "Party walls";case Tool.Props:return "Furniture";case Tool.Access:return "Road access";case Tool.Entrance:return "Entrance";case Tool.Anchor:return "Attachments";case Tool.Paint:return "Painting (3D)";default:return t.ToString();}
+            switch(t){case Tool.Floor:return "Floors";case Tool.Exterior:return "Exterior walls";case Tool.Interior:return "Interior walls";case Tool.Party:return "Party walls";case Tool.Props:return "Furniture";case Tool.Access:return "Road access";case Tool.Entrance:return "Entrance";case Tool.Anchor:return "Attachments";case Tool.Roof:return "Roofs";case Tool.Paint:return "Painting (3D)";default:return t.ToString();}
         }
-        void ResetV2(){ReleaseMaterialInspector();roofPalette=0;attachmentBrush=null;groundBrush=floorBrush=null;plotBrush=floorPieceBrush=null;openingChoice=0;openingWidth=openingHeight=0;openingSill=-1;openingPrefab=null;ReleaseV2Preview();}
+        [SerializeField] float planZoom=1;
+        [SerializeField] Vector2 planPan;
+        void ResetV2(){planZoom=1;planPan=Vector2.zero;ReleaseMaterialInspector();roofPalette=0;attachmentBrush=null;groundBrush=floorBrush=null;plotBrush=floorPieceBrush=null;openingChoice=0;openingWidth=openingHeight=0;openingSill=-1;openingPrefab=null;ReleaseV2Preview();}
         void ReleaseV2Preview(){ReleaseMaterialInspector();
             foreach(var m in groundPreviewMaterials.Values)if(m!=null)DestroyImmediate(m);groundPreviewMaterials.Clear();
             if(hoverMaterial!=null)DestroyImmediate(hoverMaterial);if(propPreviewMaterial!=null)DestroyImmediate(propPreviewMaterial);
@@ -111,7 +113,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(EditorApplication.isPlayingOrWillChangePlaymode){EditorGUILayout.HelpBox("Exit Play Mode to use the Building Workshop.",MessageType.Info);return;}
             if(designs==null)RefreshAssets();
             if(draft==null){DrawLibrary();return;}
-            if(roofPalette!=0&&tool==Tool.Paint)tool=Tool.Select;if(tool==Tool.Paint||tool==Tool.Anchor)threeD=true;if(tool==Tool.Roof)tool=Tool.Select;if(draft.activeStorey>0&&!UpperTool(tool))tool=Tool.Select;
+            if(roofPalette!=0&&tool==Tool.Paint)tool=Tool.Select;if(tool==Tool.Paint||tool==Tool.Anchor||tool==Tool.Roof)threeD=true;if(draft.activeStorey>0&&!UpperTool(tool))tool=Tool.Select;
             var e=Event.current;
             if(e.type==EventType.KeyDown&&(e.control||e.command)&&e.keyCode==KeyCode.S){e.Use();SaveDraft();GUIUtility.ExitGUI();}
             EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);
@@ -126,7 +128,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             EditorGUILayout.BeginHorizontal();
             int mode=tool==Tool.Paint?2:threeD?1:0;
             int next=GUILayout.Toolbar(mode,new[]{"Floor plan","3D preview","Painting"});
-            if(next!=mode){ReleaseMaterialInspector();roofPalette=0;if(next==2){tool=Tool.Paint;threeD=true;}else{threeD=next==1;if(tool==Tool.Paint||threeD&&tool!=Tool.Door&&tool!=Tool.Window&&tool!=Tool.Erase)tool=Tool.Select;}Repaint();}
+            if(next!=mode){ReleaseMaterialInspector();roofPalette=0;if(next==2){tool=Tool.Paint;threeD=true;}else{threeD=next==1;if(tool==Tool.Paint||!threeD&&(tool==Tool.Anchor||tool==Tool.Roof)||threeD&&tool!=Tool.Door&&tool!=Tool.Window&&tool!=Tool.Erase)tool=Tool.Select;}Repaint();}
             if(GUILayout.Button("Undo",GUILayout.Width(48)))Undo.PerformUndo();if(GUILayout.Button("Redo",GUILayout.Width(48)))Undo.PerformRedo();
             EditorGUILayout.EndHorizontal();
             DrawStoreyToolbar();
@@ -139,7 +141,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 EditorGUILayout.EndHorizontal();
             }
             var r=GUILayoutUtility.GetRect(240,10000,180,10000,GUILayout.ExpandWidth(true),GUILayout.ExpandHeight(true));
-            if(threeD)DrawPreview(r);else DrawPlan(r);
+            if(threeD)DrawPreview(r);else{GUI.BeginGroup(r);try{DrawPlan(new Rect(0,0,r.width,r.height));}finally{GUI.EndGroup();}}
             DrawOverlays(r);
             var split=GUILayoutUtility.GetRect(1,5,GUILayout.ExpandWidth(true));Split(split,false);
             DrawPalette();
@@ -148,41 +150,74 @@ namespace Aftermath.BuildingWorkshop.Editor
             DrawRight();EditorGUILayout.EndHorizontal();
             EditorGUILayout.HelpBox(status,MessageType.None);
         }
-        int LayerRows(Rect r)=>Mathf.Max(1,Mathf.FloorToInt((r.height-112-(threeD?92:0))/20));
-        Rect LayerRect(Rect r){int rows=LayerRows(r),columns=layersOpen?Mathf.CeilToInt(Layers.Length/(float)rows):1;return new Rect(r.x+6,r.y+6,126*columns,(layersOpen?24+Mathf.Min(rows,Layers.Length)*20:24)+72);}
+        bool CompactControls(Rect r)=>r.height<330;
+        Rect ControlRect(Rect r){
+            float h=CompactControls(r)?(threeD?66:34):(threeD?158:94);
+            float w=CompactControls(r)?Mathf.Min(380,r.width-12):126;
+            return new Rect(r.x+6,r.yMax-h-6,w,h);
+        }
+        int LayerRows(Rect r)=>Mathf.Max(1,Mathf.FloorToInt((ControlRect(r).y-r.y-34)/20));
+        Rect LayerRect(Rect r){int rows=LayerRows(r),columns=layersOpen?Mathf.CeilToInt(Layers.Length/(float)rows):1;return new Rect(r.x+6,r.y+6,126*columns,layersOpen?24+Mathf.Min(rows,Layers.Length)*20:24);}
         Rect SaveRect(Rect r)=>new Rect(r.xMax-230,r.y+6,224,threeD?54:28);
-        Rect ClipRect(Rect r){var layers=LayerRect(r);return new Rect(layers.x,layers.yMax+4,126,88);}
-        bool OverlayContains(Vector2 p,Rect r)=>LayerRect(r).Contains(p)||SaveRect(r).Contains(p)||(threeD&&ClipRect(r).Contains(p));
+        bool OverlayContains(Vector2 p,Rect r)=>LayerRect(r).Contains(p)||SaveRect(r).Contains(p)||ControlRect(r).Contains(p);
+        void SwitchTool(Tool t){
+            if(tool!=t){
+                openingChoice=0;openingWidth=openingHeight=0;openingSill=-1;openingPrefab=null;
+                attachmentBrush=null;propPrefab=null;ClearSelection();
+                if(t==Tool.Ground||t==Tool.Props)plotBrush=null;
+            }
+            ReleaseMaterialInspector();roofPalette=0;tool=t;
+            if(t==Tool.Roof){
+                draft.activeStorey=draft.StoreyCount-1;ClearSelection();threeD=true;roofPalette=1;SetRoofPreview(true);
+            }else{
+                if(showExterior)SetRoofPreview(false);
+                if(t==Tool.Paint||t==Tool.Anchor)threeD=true;
+                else if(t!=Tool.Select&&t!=Tool.Door&&t!=Tool.Window&&t!=Tool.Erase)threeD=false;
+            }
+            Repaint();
+        }
         void DrawOverlays(Rect r){
             var layers=LayerRect(r);GUI.Box(layers,GUIContent.none);
             if(GUI.Button(new Rect(layers.x+3,layers.y+2,layers.width-6,20),layersOpen?"Layers  ▾":"Layers  ▸"))layersOpen=!layersOpen;
             if(layersOpen)for(int i=0;i<Layers.Length;i++){
                 var t=Layers[i];var old=GUI.backgroundColor;if(t==tool)GUI.backgroundColor=new Color(.45f,.8f,.65f);
-                bool clicked;using(new EditorGUI.DisabledScope(draft.activeStorey>0&&!UpperTool(t)))clicked=GUI.Button(new Rect(layers.x+3+(i/LayerRows(r))*126,layers.y+24+(i%LayerRows(r))*20,120,19),ToolName(t));if(clicked){
-                    if(tool!=t){openingChoice=0;openingWidth=openingHeight=0;openingSill=-1;openingPrefab=null;}
-                    ReleaseMaterialInspector();roofPalette=0;tool=t;if(showExterior){showExterior=false;rebuild=true;}if(t==Tool.Paint)threeD=true;else if(t==Tool.Anchor)threeD=true;else if(t!=Tool.Select&&t!=Tool.Door&&t!=Tool.Window&&t!=Tool.Erase)threeD=false;if(t==Tool.Ground||t==Tool.Props)plotBrush=null;Repaint();
-                }GUI.backgroundColor=old;
+                bool clicked;using(new EditorGUI.DisabledScope(draft.activeStorey>0&&!UpperTool(t)))clicked=GUI.Button(new Rect(layers.x+3+(i/LayerRows(r))*126,layers.y+24+(i%LayerRows(r))*20,120,19),ToolName(t));
+                if(clicked)SwitchTool(t);GUI.backgroundColor=old;
             }
-            float controlsY=layers.yMax-68;
-            foreach(var t in new[]{Tool.Select,Tool.Erase}){
+            var controls=ControlRect(r);GUI.Box(controls,GUIContent.none);
+            bool compact=CompactControls(r);
+            float buttonWidth=compact?(controls.width-12)/3:120;
+            for(int i=0;i<2;i++){
+                var t=i==0?Tool.Select:Tool.Erase;
                 var old=GUI.backgroundColor;if(tool==t)GUI.backgroundColor=new Color(.45f,.8f,.65f);
-                if(GUI.Button(new Rect(layers.x+3,controlsY,layers.width-6,30),ToolName(t))){ReleaseMaterialInspector();roofPalette=0;tool=t;if(showExterior){showExterior=false;rebuild=true;}Repaint();}
-                GUI.backgroundColor=old;controlsY+=32;
+                if(GUI.Button(new Rect(controls.x+3+(compact?i*(buttonWidth+3):0),controls.y+3+(compact?0:i*32),buttonWidth,28),ToolName(t)))SwitchTool(t);
+                GUI.backgroundColor=old;
             }
             if(threeD){
-                var clip=ClipRect(r);GUI.Box(clip,GUIContent.none);
-                GUI.Label(new Rect(clip.x+5,clip.y+2,116,18),previewCut<=0?"Clipping: Auto":$"Clipping: {previewCut:0.0} m",EditorStyles.miniLabel);
-                float cut=GUI.HorizontalSlider(new Rect(clip.x+8,clip.y+23,110,16),previewCut,0,6);
-                cut=Mathf.Round(cut*10f)/10f;
-                if(!Mathf.Approximately(cut,previewCut)){previewCut=cut;Repaint();}
-                if(GUI.Button(new Rect(clip.x+3,clip.y+41,120,20),"Reset view")){previewCut=0;zoom=1;previewPan=Vector3.zero;Repaint();}
-                if(GUI.Button(new Rect(clip.x+3,clip.y+62,120,20),"Focus selection"))FocusSelection();
+                float y=controls.y+(compact?35:69);
+                float x=controls.x+4,w=compact?Mathf.Max(48,controls.width*.47f):118;
+                GUI.Label(new Rect(x,y,w,16),previewCut<=0?"Clipping: Auto":$"Clipping: {previewCut:0.0} m",EditorStyles.miniLabel);
+                float cut=GUI.HorizontalSlider(new Rect(x+4,y+17,w-8,14),previewCut,0,6);
+                cut=Mathf.Round(cut*10f)/10f;if(!Mathf.Approximately(cut,previewCut)){previewCut=cut;Repaint();}
+                if(GUI.Button(compact?new Rect(controls.x+3+2*(buttonWidth+3),controls.y+3,buttonWidth,28):new Rect(x,y+39,w,20),"Reset view")){previewCut=0;zoom=1;previewPan=Vector3.zero;Repaint();}
+                if(GUI.Button(compact?new Rect(controls.x+w+10,y,controls.width-w-15,24):new Rect(x,y+61,w,20),"Focus selection"))FocusSelection();
+            }else{
+                if(GUI.Button(compact?new Rect(controls.x+3+2*(buttonWidth+3),controls.y+3,buttonWidth,28):new Rect(controls.x+3,controls.y+67,120,23),"Reset plan")){planZoom=1;planPan=Vector2.zero;Repaint();}
             }
             var save=SaveRect(r);GUI.Box(save,GUIContent.none);
             GUI.Label(new Rect(save.x+5,save.y+4,60,20),dirty?"Unsaved":"Saved",EditorStyles.miniLabel);
             if(GUI.Button(new Rect(save.x+65,save.y+3,58,22),"Save")){SaveDraft();GUIUtility.ExitGUI();}
             if(GUI.Button(new Rect(save.x+126,save.y+3,95,22),"Bake / Publish")){Bake();GUIUtility.ExitGUI();}
             if(threeD&&GUI.Button(new Rect(save.x+65,save.y+29,156,22),showExterior?"Hide roof":"Show roof"))SetRoofPreview(!showExterior);
+        }
+        void HandlePlanNavigation(Rect view){
+            var ev=Event.current;
+            if(!view.Contains(ev.mousePosition)||OverlayContains(ev.mousePosition,view)||dragging)return;
+            if(ev.type==EventType.ScrollWheel){
+                float old=planZoom;planZoom=Mathf.Clamp(planZoom*Mathf.Exp(-ev.delta.y*.10f),.35f,8);
+                var center=view.center+planPan;planPan+=(ev.mousePosition-center)*(1-planZoom/Mathf.Max(.001f,old));
+                ev.Use();Repaint();
+            }else if(ev.type==EventType.MouseDrag&&ev.button==2){planPan+=ev.delta;ev.Use();Repaint();}
         }
         WorkshopOpenings.Preset CurrentOpening(){
             var options=tool==Tool.Door?WorkshopOpenings.Doors:WorkshopOpenings.Windows;
@@ -195,7 +230,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             EditorGUILayout.BeginHorizontal();GUILayout.Label(roofPalette!=0?"Roof — material library":ToolName(tool)+" — tools & assets",EditorStyles.boldLabel);GUILayout.FlexibleSpace();if(GUILayout.Button("Refresh assets"))RefreshAssets();EditorGUILayout.EndHorizontal();
             EditorGUILayout.BeginHorizontal();
             paletteScroll=EditorGUILayout.BeginScrollView(paletteScroll,GUILayout.Width(Mathf.Max(170,(position.width-inspectorWidth)*.40f)));
-            if(roofPalette!=0){GUILayout.Label(roofPalette==1?"Choose roof surface":"Choose roof wall",EditorStyles.boldLabel);if(GUILayout.Button("Back to tool palette"))roofPalette=0;}
+            if(tool==Tool.Roof){GUILayout.Label("Roof material catalogue",EditorStyles.boldLabel);roofPalette=GUILayout.Toolbar(roofPalette==2?1:0,new[]{"Roof surface","Roof wall"})+1;GUILayout.Label("Choose a material on the right. Roof type and pitch are in the inspector.",EditorStyles.wordWrappedMiniLabel);}
             else if(tool==Tool.Ground||tool==Tool.Props){
                 var layer=tool==Tool.Ground?BuildingLayer.Ground:BuildingLayer.Props;
                 GUILayout.Label("Logical pieces",EditorStyles.miniBoldLabel);
@@ -224,7 +259,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             else GUILayout.Label("Draw or select grid edges. Materials are applied in Painting mode.",EditorStyles.wordWrappedMiniLabel);
             EditorGUILayout.EndScrollView();
             materialScroll=EditorGUILayout.BeginScrollView(materialScroll,GUILayout.ExpandWidth(true));
-            if(roofPalette!=0){
+            if(tool==Tool.Roof){
                 DrawAssetGrid(materials,roofPalette==1?draft.roofMaterial:draft.RoofWallMaterial,m=>{
                     Change("Assign roof material");if(roofPalette==1)draft.roofMaterial=m;else draft.RoofWallMaterial=m;
                 },"Default");
