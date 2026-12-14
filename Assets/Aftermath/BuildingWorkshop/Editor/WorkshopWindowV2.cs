@@ -111,7 +111,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(EditorApplication.isPlayingOrWillChangePlaymode){EditorGUILayout.HelpBox("Exit Play Mode to use the Building Workshop.",MessageType.Info);return;}
             if(designs==null)RefreshAssets();
             if(draft==null){DrawLibrary();return;}
-            if(roofPalette!=0&&tool==Tool.Paint)tool=Tool.Select;if(tool==Tool.Paint)threeD=true;if(tool==Tool.Roof)tool=Tool.Select;if(draft.activeStorey>0&&!UpperTool(tool))tool=Tool.Select;
+            if(roofPalette!=0&&tool==Tool.Paint)tool=Tool.Select;if(tool==Tool.Paint||tool==Tool.Anchor)threeD=true;if(tool==Tool.Roof)tool=Tool.Select;if(draft.activeStorey>0&&!UpperTool(tool))tool=Tool.Select;
             var e=Event.current;
             if(e.type==EventType.KeyDown&&(e.control||e.command)&&e.keyCode==KeyCode.S){e.Use();SaveDraft();GUIUtility.ExitGUI();}
             EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);
@@ -134,7 +134,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 EditorGUILayout.BeginHorizontal();
                 if(GUILayout.Button("Game angle")){pitch=-60;yaw=-30;zoom=1;previewCut=0;previewPan=Vector3.zero;}
                 if(GUILayout.Button("Top")){pitch=0;yaw=0;zoom=1;previewCut=0;previewPan=Vector3.zero;}
-                showBoundary=GUILayout.Toggle(showBoundary,"Plot boundary",GUILayout.Width(110));
+                GUILayout.Label("RMB orbit · MMB pan · Wheel zoom",EditorStyles.miniLabel);showBoundary=GUILayout.Toggle(showBoundary,"Plot boundary",GUILayout.Width(110));
                 bool exterior=GUILayout.Toggle(showExterior,"Exterior / roofs",GUILayout.Width(125));if(exterior!=showExterior){showExterior=exterior;rebuild=true;Repaint();}
                 EditorGUILayout.EndHorizontal();
             }
@@ -218,7 +218,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             }else if(tool==Tool.Anchor){anchorSlot=GUILayout.Toolbar(anchorSlot,new[]{"1/3","1/2","2/3"});GUILayout.Label("Click a wall to place an anchor, then select an asset.",EditorStyles.wordWrappedMiniLabel);DrawImportControls(AttachmentFolder,"Attachment",AssignAttachment);}
             else if(tool==Tool.Erase){if(threeD)GUILayout.Label("Erase furniture, attachments or openings. Walls are erased in floor plan only.",EditorStyles.wordWrappedMiniLabel);else eraseFloor=EditorGUILayout.Toggle("Erase floors",eraseFloor);}
             else if(tool==Tool.Paint)GUILayout.Label("Hover to highlight. Click or drag to paint. Alt-click to sample.",EditorStyles.wordWrappedMiniLabel);
-            else if(tool==Tool.Access)GUILayout.Label("Select the road-facing plot edge.",EditorStyles.wordWrappedMiniLabel);
+            else if(tool==Tool.Access)GUILayout.Label("Click the outer plot boundary to set road frontage and access together.",EditorStyles.wordWrappedMiniLabel);
             else if(tool==Tool.Entrance)GUILayout.Label("Select the exterior face of a door.",EditorStyles.wordWrappedMiniLabel);
             else if(tool==Tool.Floor){GUILayout.Label("Logical floor pieces",EditorStyles.miniBoldLabel);if(GUILayout.Button("Category default"))floorPieceBrush=null;foreach(var p in pieces)if(p!=null&&p.layer==BuildingLayer.Floor){var old=GUI.backgroundColor;if(p==floorPieceBrush)GUI.backgroundColor=new Color(.45f,.8f,.65f);if(GUILayout.Button(p.Label))floorPieceBrush=p;GUI.backgroundColor=old;}GUILayout.Label(draft.activeStorey>0?"Edit the supported upper footprint; visible floor is optional.":"Drag a rectangle of floor cells.",EditorStyles.wordWrappedMiniLabel);}
             else GUILayout.Label("Draw or select grid edges. Materials are applied in Painting mode.",EditorStyles.wordWrappedMiniLabel);

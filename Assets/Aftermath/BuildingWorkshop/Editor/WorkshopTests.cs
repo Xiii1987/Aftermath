@@ -90,6 +90,10 @@ namespace Aftermath.BuildingWorkshop.Editor
                 d.brick=d.plaster=d.cap=d.floor=material;
                 var wall=new WorkshopWall{x=1,y=1};d.walls.Add(wall);
                 d.floors.Add(new WorkshopFloor{x=2,y=2});
+                Check(d.ExteriorFace(0,2,2,false,WallFace.A)==WallFace.B,"South wall faces inward");
+                Check(d.ExteriorFace(0,2,3,false,WallFace.B)==WallFace.A,"North wall faces inward");
+                Check(d.ExteriorFace(0,2,2,true,WallFace.B)==WallFace.A,"West wall faces inward");
+                Check(d.ExteriorFace(0,3,2,true,WallFace.A)==WallFace.B,"East wall faces inward");
                 piece.layer=Aftermath.Buildings.BuildingLayer.Props;
                 var prop=new WorkshopPlotItem{x=2,y=2,piece=piece};d.plotItems.Add(prop);
                 using(var geo=WorkshopGeometry.Build(d,material)){

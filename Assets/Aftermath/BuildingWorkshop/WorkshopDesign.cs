@@ -101,6 +101,11 @@ namespace Aftermath.BuildingWorkshop
         public List<WorkshopFloor> FloorsAt(int level)=>level==0?groundFloors:upperStoreys[level-1].floors;
         public bool ContainsCell(int level,int x,int y)=>FloorsAt(level).Exists(f=>f!=null&&f.x==x&&f.y==y);
         public bool SupportsEdge(int level,int x,int y,bool vertical)=>ContainsCell(level,x,y)||ContainsCell(level,x-(vertical?1:0),y-(vertical?0:1));
+        public WallFace ExteriorFace(int level,int x,int y,bool vertical,WallFace fallback){
+            bool a=ContainsCell(level,x-(vertical?1:0),y);
+            bool b=ContainsCell(level,x,y-(vertical?0:1));
+            return a==b?fallback:a?WallFace.B:WallFace.A;
+        }
         public WorkshopStorey AddStorey(){
             if(upperStoreys==null)upperStoreys=new List<WorkshopStorey>();
             var level=new WorkshopStorey();foreach(var f in FloorsAt(StoreyCount-1))if(f!=null)level.floors.Add(new WorkshopFloor{x=f.x,y=f.y});

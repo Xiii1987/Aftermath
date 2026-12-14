@@ -55,7 +55,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             else if(SelectedWall!=null)target=WorkshopGeometry.FittedPoint(draft,SelectedWall,draft.Span(SelectedWall)*.5f,0,draft.wallHeight*.5f);
             else if(SelectedFloor!=null)target=new Vector3(SelectedFloor.x+.5f,SelectedFloor.y+.5f,0);
             else {previewPan=Vector3.zero;zoom=1;previewCut=0;Repaint();return;}
-            var center=new Vector3(draft.width*.5f,draft.depth*.5f,draft.wallHeight*(draft.activeStorey-(showExterior?(draft.StoreyCount-1)*.5f:0))-draft.wallHeight*.3f);
+            var center=new Vector3(draft.width*.5f,draft.depth*.5f,draft.wallHeight*(draft.activeStorey-(draft.StoreyCount-1)*.5f)-draft.wallHeight*.3f);
             previewPan=target-center;zoom=Mathf.Clamp(3/Mathf.Max(1,PreviewExtent()),.2f,1);previewCut=0;Repaint();
         }
         void DrawSelectedOpening(WorkshopWall w){
@@ -76,7 +76,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                     foreach(var mf in a.prefab.GetComponentsInChildren<MeshFilter>(true)){
                         var mr=mf.GetComponent<MeshRenderer>();if(mf.sharedMesh==null||mr==null)continue;
                         var local=root.worldToLocalMatrix*mf.transform.localToWorldMatrix;var mats=mr.sharedMaterials;
-                        for(int i=0;i<Mathf.Min(mf.sharedMesh.subMeshCount,mats.Length);i++)if(mats[i]!=null)preview.DrawMesh(mf.sharedMesh,matrix*local,mats[i],i);
+                        for(int i=0;i<Mathf.Min(mf.sharedMesh.subMeshCount,mats.Length);i++)if(mats[i]!=null)preview.DrawMesh(mf.sharedMesh,matrix*local,level==old?mats[i]:InactiveMaterial(mats[i]),i);
                     }
                 }
             }finally{draft.activeStorey=old;}

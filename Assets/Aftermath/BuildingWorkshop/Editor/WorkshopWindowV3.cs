@@ -11,9 +11,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         [SerializeField] Vector3 previewPan;
         float PreviewExtent()=>Mathf.Sqrt(draft.width*draft.width+draft.depth*draft.depth+draft.wallHeight*draft.wallHeight*draft.StoreyCount*draft.StoreyCount)*.5f;
         WallFace ExteriorFace(Edge edge,WallFace fallback){
-            bool a=draft.ContainsCell(draft.activeStorey,edge.x-(edge.vertical?1:0),edge.y);
-            bool b=draft.ContainsCell(draft.activeStorey,edge.x,edge.y-(edge.vertical?0:1));
-            return a==b?fallback:a?WallFace.B:WallFace.A;
+            return draft.ExteriorFace(draft.activeStorey,edge.x,edge.y,edge.vertical,fallback);
         }
         void SetRoofPreview(bool visible){showExterior=visible;rebuild=true;Repaint();}
         Material WorkshopMaterialField(string label,Material current){
@@ -83,7 +81,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);
             GUILayout.Label("Storeys",EditorStyles.miniLabel,GUILayout.Width(48));
             for(int i=0;i<draft.StoreyCount;i++){var color=GUI.backgroundColor;if(draft.activeStorey==i)GUI.backgroundColor=new Color(.38f,.75f,1f);if(GUILayout.Toggle(draft.activeStorey==i,i==0?"Ground":i==1?"First":i==2?"Second":"Level "+i,EditorStyles.toolbarButton)&&draft.activeStorey!=i){
-                draft.activeStorey=i;ClearSelection();showExterior=false;previewCut=0;rebuild=true;if(!UpperTool(tool)&&i>0)tool=Tool.Select;Repaint();
+                draft.activeStorey=i;ClearSelection();ReleaseMaterialInspector();roofPalette=0;showExterior=false;previewCut=0;previewPan=Vector3.zero;rebuild=true;if(!UpperTool(tool)&&i>0)tool=Tool.Select;Repaint();
             }GUI.backgroundColor=color;}
             using(new EditorGUI.DisabledScope(draft.StoreyCount>=4||draft.FloorsAt(draft.StoreyCount-1).Count==0)){
                 if(GUILayout.Button("+ Storey",EditorStyles.toolbarButton)){Change("Add upper storey");draft.AddStorey();draft.activeStorey=draft.StoreyCount-1;ClearSelection();showExterior=false;previewCut=0;tool=Tool.Exterior;threeD=false;GUIUtility.ExitGUI();}
@@ -123,7 +121,20 @@ namespace Aftermath.BuildingWorkshop.Editor
                 }
             }return true;
         }
+        readonly System.Collections.Generic.Dictionary<Material,Material> dimMaterials=new System.Collections.Generic.Dictionary<Material,Material>();
+        Material InactiveMaterial(Material original){
+            if(original==null||showExterior)return original;
+            if(!dimMaterials.TryGetValue(original,out var dim)||dim==null){
+                dim=new Material(original){hideFlags=HideFlags.HideAndDontSave};
+                foreach(var property in new[]{"_BaseColor","_Color"})if(dim.HasProperty(property)){
+                    var c=original.GetColor(property);dim.SetColor(property,new Color(c.r*.64f,c.g*.64f,c.b*.64f,c.a));
+                }
+                dimMaterials[original]=dim;
+            }
+            return dim;
+        }
         void ReleaseStoreyPreview(){
+            foreach(var material in dimMaterials.Values)if(material!=null)DestroyImmediate(material);dimMaterials.Clear();
             foreach(var item in otherStoreys)item.geo.Dispose();otherStoreys.Clear();
             foreach(var item in previewRoofs)item.part?.Dispose();previewRoofs.Clear();
         }
@@ -138,9 +149,9 @@ namespace Aftermath.BuildingWorkshop.Editor
         }
         void DrawOtherStoreys(){
             Matrix4x4 Offset(int level)=>Matrix4x4.Translate(Vector3.back*((level-draft.activeStorey)*draft.wallHeight));
-            void Draw(WorkshopGeometry.Part part,Matrix4x4 offset){
+            void Draw(WorkshopGeometry.Part part,Matrix4x4 offset,bool dim=true){
                 if(part==null||part.mesh==null)return;
-                for(int i=0;i<part.mesh.subMeshCount;i++)if(part.materials[i]!=null)preview.DrawMesh(part.mesh,offset*part.matrix,part.materials[i],i);
+                for(int i=0;i<part.mesh.subMeshCount;i++)if(part.materials[i]!=null)preview.DrawMesh(part.mesh,offset*part.matrix,dim?InactiveMaterial(part.materials[i]):part.materials[i],i);
             }
             foreach(var item in otherStoreys){
                 var offset=Offset(item.level);DrawAttachments(item.level,offset);Draw(item.geo.shell,offset);Draw(item.geo.ground,offset);
@@ -151,11 +162,11 @@ namespace Aftermath.BuildingWorkshop.Editor
                     foreach(var mf in custom.prefab.GetComponentsInChildren<MeshFilter>(true)){
                         var mr=mf.GetComponent<MeshRenderer>();if(mf.sharedMesh==null||mr==null)continue;
                         var local=root.worldToLocalMatrix*mf.transform.localToWorldMatrix;var mats=mr.sharedMaterials;
-                        for(int i=0;i<Mathf.Min(mf.sharedMesh.subMeshCount,mats.Length);i++)if(mats[i]!=null)preview.DrawMesh(mf.sharedMesh,matrix*local,mats[i],i);
+                        for(int i=0;i<Mathf.Min(mf.sharedMesh.subMeshCount,mats.Length);i++)if(mats[i]!=null)preview.DrawMesh(mf.sharedMesh,matrix*local,InactiveMaterial(mats[i]),i);
                     }
                 }
             }
-            foreach(var item in previewRoofs)Draw(item.part,Offset(item.level));
+            foreach(var item in previewRoofs)Draw(item.part,Offset(item.level),false);
         }
 
 
