@@ -82,9 +82,9 @@ namespace Aftermath.BuildingWorkshop.Editor
         void DrawStoreyToolbar(){
             EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);
             GUILayout.Label("Storeys",EditorStyles.miniLabel,GUILayout.Width(48));
-            for(int i=0;i<draft.StoreyCount;i++)if(GUILayout.Toggle(draft.activeStorey==i,i==0?"Ground":i==1?"First":i==2?"Second":"Level "+i,EditorStyles.toolbarButton)&&draft.activeStorey!=i){
+            for(int i=0;i<draft.StoreyCount;i++){var color=GUI.backgroundColor;if(draft.activeStorey==i)GUI.backgroundColor=new Color(.38f,.75f,1f);if(GUILayout.Toggle(draft.activeStorey==i,i==0?"Ground":i==1?"First":i==2?"Second":"Level "+i,EditorStyles.toolbarButton)&&draft.activeStorey!=i){
                 draft.activeStorey=i;ClearSelection();showExterior=false;previewCut=0;rebuild=true;if(!UpperTool(tool)&&i>0)tool=Tool.Select;Repaint();
-            }
+            }GUI.backgroundColor=color;}
             using(new EditorGUI.DisabledScope(draft.StoreyCount>=4||draft.FloorsAt(draft.StoreyCount-1).Count==0)){
                 if(GUILayout.Button("+ Storey",EditorStyles.toolbarButton)){Change("Add upper storey");draft.AddStorey();draft.activeStorey=draft.StoreyCount-1;ClearSelection();showExterior=false;previewCut=0;tool=Tool.Exterior;threeD=false;GUIUtility.ExitGUI();}
             }
@@ -99,7 +99,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             EditorGUILayout.Space();EditorGUILayout.LabelField("ROOF / STOREY",EditorStyles.boldLabel);
             EditorGUI.BeginChangeCheck();
             var type=(WorkshopRoofType)EditorGUILayout.EnumPopup("Roof type",draft.roofEnabled?draft.RoofType:WorkshopRoofType.None);
-            var mat=WorkshopMaterialField("Roof surface",draft.roofMaterial);var wallMat=WorkshopMaterialField("Roof wall",draft.RoofWallMaterial);
+            var mat=WorkshopMaterialField("Roof surface",draft.roofMaterial);if(GUILayout.Button("Browse roof surfaces")){roofPalette=1;ReleaseMaterialInspector();}var wallMat=WorkshopMaterialField("Roof wall",draft.RoofWallMaterial);if(GUILayout.Button("Browse roof wall materials")){roofPalette=2;ReleaseMaterialInspector();}
             float angle=draft.RoofPitch;if(type!=WorkshopRoofType.None&&type!=WorkshopRoofType.Flat)angle=EditorGUILayout.Slider("Roof pitch",angle,5,60);
             bool floor=draft.RenderFloor;if(draft.activeStorey>0)floor=EditorGUILayout.Toggle("Render upper floor",floor);
             if(EditorGUI.EndChangeCheck()){

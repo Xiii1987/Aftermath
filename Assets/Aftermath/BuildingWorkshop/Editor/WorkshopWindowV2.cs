@@ -35,8 +35,8 @@ namespace Aftermath.BuildingWorkshop.Editor
         static string ToolName(Tool t){
             switch(t){case Tool.Floor:return "Floors";case Tool.Exterior:return "Exterior walls";case Tool.Interior:return "Interior walls";case Tool.Party:return "Party walls";case Tool.Props:return "Furniture";case Tool.Access:return "Road access";case Tool.Entrance:return "Entrance";case Tool.Anchor:return "Attachments";case Tool.Paint:return "Painting (3D)";default:return t.ToString();}
         }
-        void ResetV2(){groundBrush=floorBrush=null;plotBrush=floorPieceBrush=null;openingChoice=0;openingWidth=openingHeight=0;openingSill=-1;openingPrefab=null;ReleaseV2Preview();}
-        void ReleaseV2Preview(){
+        void ResetV2(){ReleaseMaterialInspector();roofPalette=0;attachmentBrush=null;groundBrush=floorBrush=null;plotBrush=floorPieceBrush=null;openingChoice=0;openingWidth=openingHeight=0;openingSill=-1;openingPrefab=null;ReleaseV2Preview();}
+        void ReleaseV2Preview(){ReleaseMaterialInspector();
             foreach(var m in groundPreviewMaterials.Values)if(m!=null)DestroyImmediate(m);groundPreviewMaterials.Clear();
             if(hoverMaterial!=null)DestroyImmediate(hoverMaterial);if(propPreviewMaterial!=null)DestroyImmediate(propPreviewMaterial);
             if(hoverMesh!=null)DestroyImmediate(hoverMesh);if(cubeMesh!=null)DestroyImmediate(cubeMesh);
@@ -47,7 +47,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             var list=new List<T>();foreach(var guid in guids){var asset=AssetDatabase.LoadAssetAtPath<T>(AssetDatabase.GUIDToAssetPath(guid));if(asset!=null)list.Add(asset);}
             list.Sort((a,b)=>string.Compare(a.name,b.name,StringComparison.OrdinalIgnoreCase));return list.ToArray();
         }
-        void RefreshAssets(){
+        void RefreshAssets(){ClearCategoryCache();
             designs=FindAssets<WorkshopDesign>("t:WorkshopDesign");
             pieces=FindAssets<BuildingPiece>("t:BuildingPiece");
             materials=FindAssets<Material>("t:Material",MaterialFolder);
@@ -111,7 +111,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(EditorApplication.isPlayingOrWillChangePlaymode){EditorGUILayout.HelpBox("Exit Play Mode to use the Building Workshop.",MessageType.Info);return;}
             if(designs==null)RefreshAssets();
             if(draft==null){DrawLibrary();return;}
-            if(tool==Tool.Paint)threeD=true;if(tool==Tool.Roof)tool=Tool.Select;if(draft.activeStorey>0&&!UpperTool(tool))tool=Tool.Select;
+            if(roofPalette!=0&&tool==Tool.Paint)tool=Tool.Select;if(tool==Tool.Paint)threeD=true;if(tool==Tool.Roof)tool=Tool.Select;if(draft.activeStorey>0&&!UpperTool(tool))tool=Tool.Select;
             var e=Event.current;
             if(e.type==EventType.KeyDown&&(e.control||e.command)&&e.keyCode==KeyCode.S){e.Use();SaveDraft();GUIUtility.ExitGUI();}
             EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);
@@ -126,7 +126,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             EditorGUILayout.BeginHorizontal();
             int mode=tool==Tool.Paint?2:threeD?1:0;
             int next=GUILayout.Toolbar(mode,new[]{"Floor plan","3D preview","Painting"});
-            if(next!=mode){if(next==2){tool=Tool.Paint;threeD=true;}else{threeD=next==1;if(tool==Tool.Paint||threeD&&tool!=Tool.Door&&tool!=Tool.Window&&tool!=Tool.Erase)tool=Tool.Select;}Repaint();}
+            if(next!=mode){ReleaseMaterialInspector();roofPalette=0;if(next==2){tool=Tool.Paint;threeD=true;}else{threeD=next==1;if(tool==Tool.Paint||threeD&&tool!=Tool.Door&&tool!=Tool.Window&&tool!=Tool.Erase)tool=Tool.Select;}Repaint();}
             if(GUILayout.Button("Undo",GUILayout.Width(48)))Undo.PerformUndo();if(GUILayout.Button("Redo",GUILayout.Width(48)))Undo.PerformRedo();
             EditorGUILayout.EndHorizontal();
             DrawStoreyToolbar();
@@ -160,13 +160,13 @@ namespace Aftermath.BuildingWorkshop.Editor
                 var t=Layers[i];var old=GUI.backgroundColor;if(t==tool)GUI.backgroundColor=new Color(.45f,.8f,.65f);
                 bool clicked;using(new EditorGUI.DisabledScope(draft.activeStorey>0&&!UpperTool(t)))clicked=GUI.Button(new Rect(layers.x+3+(i/LayerRows(r))*126,layers.y+24+(i%LayerRows(r))*20,120,19),ToolName(t));if(clicked){
                     if(tool!=t){openingChoice=0;openingWidth=openingHeight=0;openingSill=-1;openingPrefab=null;}
-                    tool=t;if(showExterior){showExterior=false;rebuild=true;}if(t==Tool.Paint)threeD=true;else if(t==Tool.Anchor)threeD=true;else if(t!=Tool.Select&&t!=Tool.Door&&t!=Tool.Window&&t!=Tool.Erase)threeD=false;if(t==Tool.Ground||t==Tool.Props)plotBrush=null;Repaint();
+                    ReleaseMaterialInspector();roofPalette=0;tool=t;if(showExterior){showExterior=false;rebuild=true;}if(t==Tool.Paint)threeD=true;else if(t==Tool.Anchor)threeD=true;else if(t!=Tool.Select&&t!=Tool.Door&&t!=Tool.Window&&t!=Tool.Erase)threeD=false;if(t==Tool.Ground||t==Tool.Props)plotBrush=null;Repaint();
                 }GUI.backgroundColor=old;
             }
             float controlsY=layers.yMax-68;
             foreach(var t in new[]{Tool.Select,Tool.Erase}){
                 var old=GUI.backgroundColor;if(tool==t)GUI.backgroundColor=new Color(.45f,.8f,.65f);
-                if(GUI.Button(new Rect(layers.x+3,controlsY,layers.width-6,30),ToolName(t))){tool=t;Repaint();}
+                if(GUI.Button(new Rect(layers.x+3,controlsY,layers.width-6,30),ToolName(t))){ReleaseMaterialInspector();roofPalette=0;tool=t;Repaint();}
                 GUI.backgroundColor=old;controlsY+=32;
             }
             if(threeD){
@@ -191,10 +191,11 @@ namespace Aftermath.BuildingWorkshop.Editor
         }
         void DrawPalette(){
             EditorGUILayout.BeginVertical("box",GUILayout.Height(paletteHeight));
-            EditorGUILayout.BeginHorizontal();GUILayout.Label(ToolName(tool)+" — tools & assets",EditorStyles.boldLabel);GUILayout.FlexibleSpace();if(GUILayout.Button("Refresh assets"))RefreshAssets();EditorGUILayout.EndHorizontal();
+            EditorGUILayout.BeginHorizontal();GUILayout.Label(roofPalette!=0?"Roof — material library":ToolName(tool)+" — tools & assets",EditorStyles.boldLabel);GUILayout.FlexibleSpace();if(GUILayout.Button("Refresh assets"))RefreshAssets();EditorGUILayout.EndHorizontal();
             EditorGUILayout.BeginHorizontal();
             paletteScroll=EditorGUILayout.BeginScrollView(paletteScroll,GUILayout.Width(Mathf.Max(170,(position.width-inspectorWidth)*.40f)));
-            if(tool==Tool.Ground||tool==Tool.Props){
+            if(roofPalette!=0){GUILayout.Label(roofPalette==1?"Choose roof surface":"Choose roof wall",EditorStyles.boldLabel);if(GUILayout.Button("Back to tool palette"))roofPalette=0;}
+            else if(tool==Tool.Ground||tool==Tool.Props){
                 var layer=tool==Tool.Ground?BuildingLayer.Ground:BuildingLayer.Props;
                 GUILayout.Label("Logical pieces",EditorStyles.miniBoldLabel);
                 foreach(var p in pieces)if(p!=null&&p.layer==layer){
@@ -202,7 +203,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                     if(GUILayout.Button(p.Label)){plotBrush=p;if(tool==Tool.Ground)groundBrush=null;}GUI.backgroundColor=old;
                 }
                 GUILayout.Label("Shift-drag to erase.",EditorStyles.miniLabel);
-                if(tool==Tool.Props)propRotation=EditorGUILayout.IntSlider("Rotation (90°)",propRotation,0,3);
+                if(tool==Tool.Props){propRotation=EditorGUILayout.IntSlider("Rotation (90°)",propRotation,0,3);DrawImportControls(FurnitureFolder,"Furniture",p=>propPrefab=p);}
             }else if(tool==Tool.Door||tool==Tool.Window){
                 var options=tool==Tool.Door?WorkshopOpenings.Doors:WorkshopOpenings.Windows;
                 var names=Array.ConvertAll(options,p=>p.name);int selected=EditorGUILayout.Popup("Opening",Mathf.Clamp(openingChoice,0,names.Length-1),names);
@@ -211,8 +212,10 @@ namespace Aftermath.BuildingWorkshop.Editor
                 openingWidth=Mathf.Clamp(EditorGUILayout.FloatField("Width (m)",preset.width),.2f,preset.span-.1f);
                 openingHeight=Mathf.Clamp(EditorGUILayout.FloatField("Height (m)",preset.height),.2f,Mathf.Max(.2f,draft.wallHeight-.05f));
                 if(tool==Tool.Window)openingSill=Mathf.Clamp(EditorGUILayout.FloatField("Sill (m)",preset.sill),.05f,Mathf.Max(.05f,draft.wallHeight-.2f));
-                GUILayout.Label("Starts at clicked edge; spans "+preset.span+" tile(s). In 3D, Shift-click removes the opening.",EditorStyles.wordWrappedMiniLabel);
-            }else if(tool==Tool.Erase){if(threeD)GUILayout.Label("Click a door or window to restore its wall. Walls are erased in floor plan only.",EditorStyles.wordWrappedMiniLabel);else eraseFloor=EditorGUILayout.Toggle("Erase floors",eraseFloor);}
+                GUILayout.Label("Spans "+preset.span+" tile(s). In 3D, Shift-click removes the opening.",EditorStyles.wordWrappedMiniLabel);
+                DrawImportControls(OpeningCategoryFolder,tool==Tool.Door?"Door":"Window",p=>openingPrefab=p);
+            }else if(tool==Tool.Anchor){anchorSlot=GUILayout.Toolbar(anchorSlot,new[]{"1/3","1/2","2/3"});GUILayout.Label("Click a wall to place an anchor, then select an asset.",EditorStyles.wordWrappedMiniLabel);DrawImportControls(AttachmentFolder,"Attachment",AssignAttachment);}
+            else if(tool==Tool.Erase){if(threeD)GUILayout.Label("Erase furniture, attachments or openings. Walls are erased in floor plan only.",EditorStyles.wordWrappedMiniLabel);else eraseFloor=EditorGUILayout.Toggle("Erase floors",eraseFloor);}
             else if(tool==Tool.Paint)GUILayout.Label("Hover to highlight. Click or drag to paint. Alt-click to sample.",EditorStyles.wordWrappedMiniLabel);
             else if(tool==Tool.Access)GUILayout.Label("Select the road-facing plot edge.",EditorStyles.wordWrappedMiniLabel);
             else if(tool==Tool.Entrance)GUILayout.Label("Select the exterior face of a door.",EditorStyles.wordWrappedMiniLabel);
@@ -220,22 +223,18 @@ namespace Aftermath.BuildingWorkshop.Editor
             else GUILayout.Label("Draw or select grid edges. Materials are applied in Painting mode.",EditorStyles.wordWrappedMiniLabel);
             EditorGUILayout.EndScrollView();
             materialScroll=EditorGUILayout.BeginScrollView(materialScroll,GUILayout.ExpandWidth(true));
-            if(tool==Tool.Door||tool==Tool.Window){
-                GUILayout.Label("Opening models",EditorStyles.miniBoldLabel);
-                if(GUILayout.Button("Generated preset model"))openingPrefab=null;
-                foreach(var f in openingModels)if(f!=null){var old=GUI.backgroundColor;if(f==openingPrefab)GUI.backgroundColor=new Color(.45f,.8f,.65f);if(GUILayout.Button(new GUIContent(f.name,AssetPreview.GetAssetPreview(f)),GUILayout.Height(40)))openingPrefab=f;GUI.backgroundColor=old;}
-                if(GUILayout.Button("Create openings folder")){WorkshopAssets.Folder(OpeningsFolder);RefreshAssets();}
-                openingPrefab=(GameObject)EditorGUILayout.ObjectField("Custom insert",openingPrefab,typeof(GameObject),false);
-                GUILayout.Label("Custom inserts must already fit the opening.",EditorStyles.wordWrappedMiniLabel);
+            if(roofPalette!=0){
+                DrawAssetGrid(materials,roofPalette==1?draft.roofMaterial:draft.RoofWallMaterial,m=>{
+                    Change("Assign roof material");if(roofPalette==1)draft.roofMaterial=m;else draft.RoofWallMaterial=m;
+                },"Default");
+            }else if(tool==Tool.Door||tool==Tool.Window){
+                DrawAssetGrid(FindCategoryAssets(OpeningCategoryFolder),openingPrefab,p=>openingPrefab=p,"Generated preset");
             }else if(tool==Tool.Props){
-                GUILayout.Label("Furniture prefabs",EditorStyles.miniBoldLabel);
-                if(GUILayout.Button("Logical placeholder"))propPrefab=null;
-                foreach(var f in furniture)if(f!=null){
-                    var old=GUI.backgroundColor;if(f==propPrefab)GUI.backgroundColor=new Color(.45f,.8f,.65f);
-                    if(GUILayout.Button(new GUIContent(f.name,AssetPreview.GetAssetPreview(f)),GUILayout.Height(40)))propPrefab=f;GUI.backgroundColor=old;
-                }
-                if(GUILayout.Button("Create furniture folder")){WorkshopAssets.Folder(FurnitureFolder);RefreshAssets();}
-                propPrefab=(GameObject)EditorGUILayout.ObjectField("Custom prefab",propPrefab,typeof(GameObject),false);
+                DrawAssetGrid(furniture,SelectedProp!=null?SelectedProp.prefab:propPrefab,p=>{
+                    propPrefab=p;if(SelectedProp!=null){Change("Replace furniture model");SelectedProp.prefab=p;}
+                },"Logical placeholder");
+            }else if(tool==Tool.Anchor){
+                DrawAssetGrid(FindCategoryAssets(AttachmentFolder),SelectedAttachment!=null?SelectedAttachment.prefab:attachmentBrush,AssignAttachment,"Empty anchor");
             }else if(tool==Tool.Ground||tool==Tool.Floor||tool==Tool.Paint){
                 GUILayout.Label("Workshop materials",EditorStyles.miniBoldLabel);
                 if(tool==Tool.Ground&&GUILayout.Button("Use logical surface default"))groundBrush=null;
@@ -251,6 +250,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                         Texture thumb=AssetPreview.GetAssetPreview(m);
                         if(GUILayout.Button(new GUIContent(thumb!=null?thumb:Texture2D.whiteTexture,m.name),GUILayout.Width(78),GUILayout.Height(45))){
                             if(tool==Tool.Ground)groundBrush=m;else if(tool==Tool.Floor)floorBrush=m;else brush=m;
+                            InspectMaterial(m);
                             if(!draft.paintPalette.Contains(m)){Change("Add material to design palette");draft.paintPalette.Add(m);}
                         }GUI.backgroundColor=old;
                         GUILayout.Label(m.name,EditorStyles.wordWrappedMiniLabel,GUILayout.Width(80));EditorGUILayout.EndVertical();
@@ -283,7 +283,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         void RegisterMaterial(Material m){
             if(!draft.paintPalette.Contains(m)){Change("Add Workshop material");draft.paintPalette.Add(m);}
             if(tool==Tool.Ground)groundBrush=m;else if(tool==Tool.Floor)floorBrush=m;else brush=m;
-            Selection.activeObject=m;RefreshAssets();status="Material ready: "+m.name;
+            InspectMaterial(m);RefreshAssets();status="Material ready: "+m.name;
         }
         Material PreviewGroundMaterial(WorkshopPlotItem item){
             if(groundPreviewMaterials.TryGetValue(item.piece,out var m)&&m!=null)return m;
@@ -301,7 +301,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(p.wall!=null){var w=draft.OpeningLeader(p.wall);m=p.surface==WorkshopGeometry.Surface.Frame?(w.openingFrameMaterial!=null?w.openingFrameMaterial:draft.frame):p.surface==WorkshopGeometry.Surface.Insert?(w.openingInsertMaterial!=null?w.openingInsertMaterial:w.kind==WallKind.Window||w.openingStyle==WorkshopOpeningStyle.GlassDouble?draft.glass:draft.door):p.cap?w.cap:p.face==WallFace.A?w.faceA:w.faceB;}
             else if(p.floor!=null)m=p.floor.material??draft.floor;
             else if(p.ground!=null)m=p.ground.material;
-            if(m!=null){brush=m;status="Sampled "+m.name;}else status="This surface uses its default material.";
+            if(m!=null){brush=m;if(Array.IndexOf(materials,m)>=0)InspectMaterial(m);status="Sampled "+m.name;}else status="This surface uses its default material.";
         }
         void DrawHoverMesh(WorkshopGeometry.Pick p){
             if(p.wall==null&&p.floor==null&&p.ground==null||tool==Tool.Paint&&p.cap)return;

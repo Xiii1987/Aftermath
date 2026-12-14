@@ -25,7 +25,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             var existing=draft.anchors.Find(a=>a.x==w.x&&a.y==w.y&&a.vertical==w.vertical&&a.face==pick.face&&Mathf.Abs(a.height-AnchorHeight)<.02f);
             if(existing!=null){SelectAnchor(existing);return;}
             Change("Place wall attachment");
-            var anchor=new WorkshopAnchor{x=w.x,y=w.y,vertical=w.vertical,face=pick.face,height=AnchorHeight};
+            var anchor=new WorkshopAnchor{x=w.x,y=w.y,vertical=w.vertical,face=pick.face,height=AnchorHeight,prefab=attachmentBrush};
             draft.anchors.Add(anchor);SelectAnchor(anchor);
         }
         Vector3 ProjectPreview(Vector3 p,Rect r,Vector3 pos,Quaternion rot,float aspect,float ortho){
@@ -126,6 +126,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 EditorGUI.BeginChangeCheck();
                 string label=EditorGUILayout.TextField("Name",a.label);
                 var prefab=(GameObject)EditorGUILayout.ObjectField("Model",a.prefab,typeof(GameObject),false);
+                if(GUILayout.Button("Browse attachment assets")){tool=Tool.Anchor;threeD=true;ReleaseMaterialInspector();}
                 float along=EditorGUILayout.Slider("Along wall",a.along,0,1);
                 float h=EditorGUILayout.Slider("Height",a.height,0,draft.wallHeight);
                 var offset=EditorGUILayout.Vector3Field("Position offset",a.offset);
