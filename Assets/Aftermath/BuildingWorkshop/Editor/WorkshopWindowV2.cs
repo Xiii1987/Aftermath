@@ -132,8 +132,8 @@ namespace Aftermath.BuildingWorkshop.Editor
             DrawStoreyToolbar();
             if(threeD){
                 EditorGUILayout.BeginHorizontal();
-                if(GUILayout.Button("Game angle")){pitch=-60;yaw=-30;zoom=1;}
-                if(GUILayout.Button("Top")){pitch=0;yaw=0;zoom=1;}
+                if(GUILayout.Button("Game angle")){pitch=-60;yaw=-30;zoom=1;previewCut=0;}
+                if(GUILayout.Button("Top")){pitch=0;yaw=0;zoom=1;previewCut=0;}
                 showBoundary=GUILayout.Toggle(showBoundary,"Plot boundary",GUILayout.Width(110));
                 bool exterior=GUILayout.Toggle(showExterior,"Exterior / roofs",GUILayout.Width(125));if(exterior!=showExterior){showExterior=exterior;rebuild=true;Repaint();}
                 EditorGUILayout.EndHorizontal();
@@ -148,10 +148,11 @@ namespace Aftermath.BuildingWorkshop.Editor
             DrawRight();EditorGUILayout.EndHorizontal();
             EditorGUILayout.HelpBox(status,MessageType.None);
         }
-        int LayerRows(Rect r)=>Mathf.Max(1,Mathf.FloorToInt((r.height-38)/20));
+        int LayerRows(Rect r)=>Mathf.Max(1,Mathf.FloorToInt((r.height-38-(threeD?70:0))/20));
         Rect LayerRect(Rect r){int rows=LayerRows(r),columns=layersOpen?Mathf.CeilToInt(Layers.Length/(float)rows):1;return new Rect(r.x+6,r.y+6,126*columns,layersOpen?24+Mathf.Min(rows,Layers.Length)*20:24);}
         Rect SaveRect(Rect r)=>new Rect(r.xMax-230,r.y+6,224,28);
-        bool OverlayContains(Vector2 p,Rect r)=>LayerRect(r).Contains(p)||SaveRect(r).Contains(p);
+        Rect ClipRect(Rect r){var layers=LayerRect(r);return new Rect(layers.x,layers.yMax+4,126,66);}
+        bool OverlayContains(Vector2 p,Rect r)=>LayerRect(r).Contains(p)||SaveRect(r).Contains(p)||(threeD&&ClipRect(r).Contains(p));
         void DrawOverlays(Rect r){
             var layers=LayerRect(r);GUI.Box(layers,GUIContent.none);
             if(GUI.Button(new Rect(layers.x+3,layers.y+2,layers.width-6,20),layersOpen?"Layers  ▾":"Layers  ▸"))layersOpen=!layersOpen;
@@ -161,6 +162,14 @@ namespace Aftermath.BuildingWorkshop.Editor
                     if(tool!=t){openingChoice=0;openingWidth=openingHeight=0;openingSill=-1;openingPrefab=null;}
                     tool=t;if(showExterior){showExterior=false;rebuild=true;}if(t==Tool.Paint)threeD=true;else if(t!=Tool.Select&&t!=Tool.Door&&t!=Tool.Window&&t!=Tool.Erase)threeD=false;if(t==Tool.Ground||t==Tool.Props)plotBrush=null;Repaint();
                 }GUI.backgroundColor=old;
+            }
+            if(threeD){
+                var clip=ClipRect(r);GUI.Box(clip,GUIContent.none);
+                GUI.Label(new Rect(clip.x+5,clip.y+2,116,18),previewCut<=0?"Clipping: Auto":$"Clipping: {previewCut:0.0} m",EditorStyles.miniLabel);
+                float cut=GUI.HorizontalSlider(new Rect(clip.x+8,clip.y+23,110,16),previewCut,0,6);
+                cut=Mathf.Round(cut*10f)/10f;
+                if(!Mathf.Approximately(cut,previewCut)){previewCut=cut;Repaint();}
+                if(GUI.Button(new Rect(clip.x+3,clip.y+41,120,20),"Reset / Focus")){previewCut=0;zoom=1;Repaint();}
             }
             var save=SaveRect(r);GUI.Box(save,GUIContent.none);
             GUI.Label(new Rect(save.x+5,save.y+4,60,20),dirty?"Unsaved":"Saved",EditorStyles.miniLabel);

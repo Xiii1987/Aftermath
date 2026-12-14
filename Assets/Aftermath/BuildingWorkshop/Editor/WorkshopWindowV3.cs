@@ -7,6 +7,61 @@ namespace Aftermath.BuildingWorkshop.Editor
     {
         [SerializeField] WallFace selectedFace;
         [SerializeField] bool showExterior;
+        [SerializeField] float previewCut;
+
+        // The near plane is based on projected preview bounds, independent of zoom.
+        // A positive cut moves the plane inward from the frontmost visible bounds.
+        float ConfigurePreviewClipping(Vector3 center,Quaternion rotation,float extent){
+            Vector3 forward=rotation*Vector3.forward;
+            float min=float.PositiveInfinity,max=float.NegativeInfinity;
+            void Include(Bounds bounds,Matrix4x4 matrix){
+                Vector3 c=matrix.MultiplyPoint3x4(bounds.center)-center;
+                Vector3 e=bounds.extents;
+                float depth=Vector3.Dot(c,forward);
+                float radius=Mathf.Abs(Vector3.Dot(matrix.MultiplyVector(Vector3.right*e.x),forward))
+                            +Mathf.Abs(Vector3.Dot(matrix.MultiplyVector(Vector3.up*e.y),forward))
+                            +Mathf.Abs(Vector3.Dot(matrix.MultiplyVector(Vector3.forward*e.z),forward));
+                min=Mathf.Min(min,depth-radius);max=Mathf.Max(max,depth+radius);
+            }
+            void Part(WorkshopGeometry.Part part,Matrix4x4 offset){
+                if(part!=null&&part.mesh!=null&&part.mesh.vertexCount>0)Include(part.mesh.bounds,offset*part.matrix);
+            }
+            void Model(GameObject prefab,Matrix4x4 matrix){
+                var root=prefab.transform;
+                foreach(var mf in prefab.GetComponentsInChildren<MeshFilter>(true)){
+                    if(mf.sharedMesh==null||mf.GetComponent<MeshRenderer>()==null)continue;
+                    Include(mf.sharedMesh.bounds,matrix*root.worldToLocalMatrix*mf.transform.localToWorldMatrix);
+                }
+            }
+            void Geo(WorkshopGeometry.Result geo,Matrix4x4 offset){
+                Part(geo.shell,offset);Part(geo.ground,offset);
+                foreach(var part in geo.inserts)Part(part,offset);
+                foreach(var custom in geo.customs){
+                    var scale=custom.prefab.transform.localScale;scale.z*=custom.depthScale;
+                    Model(custom.prefab,offset*Matrix4x4.TRS(custom.position,custom.rotation,scale));
+                }
+            }
+            Matrix4x4 Offset(int level)=>Matrix4x4.Translate(Vector3.back*((level-draft.activeStorey)*draft.wallHeight));
+            Geo(geometry,Matrix4x4.identity);
+            foreach(var item in otherStoreys)Geo(item.geo,Offset(item.level));
+            foreach(var item in previewRoofs)Part(item.part,Offset(item.level));
+            // Include the plot and a conservative clearance for decorative furniture.
+            if(draft.activeStorey==0){
+                Include(new Bounds(new Vector3(draft.width*.5f,draft.depth*.5f,-draft.wallHeight*.5f),new Vector3(draft.width,draft.depth,draft.wallHeight)),Matrix4x4.identity);
+                foreach(var item in draft.plotItems){
+                    if(item==null||item.prefab==null)continue;
+                    var matrix=Matrix4x4.TRS(new Vector3(item.x+.5f,item.y+.5f,-.005f),
+                        Quaternion.Euler(0,0,-90*item.rotation)*Quaternion.Inverse(Aftermath.Prototype.WorldPlane.GridRotation),item.prefab.transform.localScale);
+                    Model(item.prefab,matrix);
+                }
+            }
+            if(float.IsInfinity(min)||float.IsInfinity(max)){min=-extent;max=extent;}
+            float distance=Mathf.Max(10,extent*2,-min+2);
+            float near=previewCut<=0?.01f:Mathf.Max(.01f,distance+min+previewCut-.025f);
+            preview.camera.farClipPlane=Mathf.Max(500,near+10,distance+max+10);
+            preview.camera.nearClipPlane=near;
+            return distance;
+        }
         readonly System.Collections.Generic.List<(int level,WorkshopGeometry.Result geo)> otherStoreys=new System.Collections.Generic.List<(int,WorkshopGeometry.Result)>();
         readonly System.Collections.Generic.List<(int level,WorkshopGeometry.Part part)> previewRoofs=new System.Collections.Generic.List<(int,WorkshopGeometry.Part)>();
         static bool UpperTool(Tool t)=>t==Tool.Exterior||t==Tool.Party||t==Tool.Floor||t==Tool.Window||t==Tool.Door||t==Tool.Select||t==Tool.Erase||t==Tool.Paint;
@@ -14,14 +69,14 @@ namespace Aftermath.BuildingWorkshop.Editor
             EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);
             GUILayout.Label("Storeys",EditorStyles.miniLabel,GUILayout.Width(48));
             for(int i=0;i<draft.StoreyCount;i++)if(GUILayout.Toggle(draft.activeStorey==i,i==0?"Ground":i==1?"First":i==2?"Second":"Level "+i,EditorStyles.toolbarButton)&&draft.activeStorey!=i){
-                draft.activeStorey=i;ClearSelection();showExterior=false;rebuild=true;if(!UpperTool(tool)&&i>0)tool=Tool.Select;Repaint();
+                draft.activeStorey=i;ClearSelection();showExterior=false;previewCut=0;rebuild=true;if(!UpperTool(tool)&&i>0)tool=Tool.Select;Repaint();
             }
             using(new EditorGUI.DisabledScope(draft.StoreyCount>=4||draft.FloorsAt(draft.StoreyCount-1).Count==0)){
-                if(GUILayout.Button("+ Storey",EditorStyles.toolbarButton)){Change("Add upper storey");draft.AddStorey();draft.activeStorey=draft.StoreyCount-1;ClearSelection();showExterior=false;tool=Tool.Exterior;threeD=false;GUIUtility.ExitGUI();}
+                if(GUILayout.Button("+ Storey",EditorStyles.toolbarButton)){Change("Add upper storey");draft.AddStorey();draft.activeStorey=draft.StoreyCount-1;ClearSelection();showExterior=false;previewCut=0;tool=Tool.Exterior;threeD=false;GUIUtility.ExitGUI();}
             }
             using(new EditorGUI.DisabledScope(draft.activeStorey==0||draft.activeStorey!=draft.StoreyCount-1)){
                 if(GUILayout.Button("Remove top",EditorStyles.toolbarButton)&&EditorUtility.DisplayDialog("Remove upper storey","Remove the top storey and its exterior?","Remove","Cancel")){
-                    Change("Remove upper storey");draft.upperStoreys.RemoveAt(draft.upperStoreys.Count-1);draft.activeStorey--;ClearSelection();GUIUtility.ExitGUI();
+                    Change("Remove upper storey");draft.upperStoreys.RemoveAt(draft.upperStoreys.Count-1);draft.activeStorey--;previewCut=0;ClearSelection();GUIUtility.ExitGUI();
                 }
             }
             GUILayout.FlexibleSpace();EditorGUILayout.EndHorizontal();
