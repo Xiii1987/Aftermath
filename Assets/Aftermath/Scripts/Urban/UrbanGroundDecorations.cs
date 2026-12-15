@@ -14,14 +14,15 @@ namespace Aftermath.Prototype
         public struct Stats { public int plants,dirtPatches,transitionCells,meshBatches; }
         public struct Placement { public Texture2D texture; public Vector2 center,size; public float angle; public Color tint; public bool garden,dirt; public int category; }
         // 0 = excluded, 1 = unclaimed grass, 2 = authored grass, 3 = hard surface.
-        static byte[] Mask(UrbanChunk c,UrbanSurfaceLibrary lib)
+        static byte[] Mask(UrbanChunk c,UrbanSurfaceLibrary lib,bool plotGrass=false)
         {
             var mask=new byte[UrbanChunk.Count];
             for(int i=0;i<mask.Length;i++){
                 if(c.floor[i]||c.roof[i]||c.wall[i]!=UrbanWall.None||c.wallPieces[i]!=null||c.navigation[i]==Tile.Wall||c.navigation[i]==Tile.Door||c.navigation[i]==Tile.Divider||c.navigation[i]==Tile.Floor){mask[i]=3;continue;}
                 if(c.surface[i]==UrbanSurface.FrontagePaving){mask[i]=3;continue;}
                 if(c.roadOverlap[i]||c.navigation[i]==Tile.Road||c.surface[i]==UrbanSurface.Pavement||c.navigation[i]==Tile.Pavement){mask[i]=3;continue;}
-                if(c.authoredGround[i]){mask[i]=3;continue;}
+                if(c.authoredGround[i]&&!plotGrass){mask[i]=3;continue;}
+                if(plotGrass&&c.surfaceOverrides[i]!=null){mask[i]=(byte)(lib.AllowsVegetation(c.surfaceOverrides[i])&&c.propPieces[i]==null?2:3);continue;}
                 var piece=c.groundPieces[i];
                 if(piece!=null){var mapped=lib.ForPiece(piece);if(mapped!=null&&lib.AllowsVegetation(mapped))mask[i]=(byte)(c.propPieces[i]==null?2:0);else if(mapped!=null)mask[i]=3;continue;}
                 if(c.surface[i]==UrbanSurface.Yard||c.surface[i]==UrbanSurface.Path){var style=c.surface[i]==UrbanSurface.Yard?lib.concrete:lib.pavement;mask[i]=(byte)(lib.AllowsVegetation(style)&&c.propPieces[i]==null?2:3);continue;}
@@ -39,7 +40,7 @@ namespace Aftermath.Prototype
         static Vector2 Extents(Vector2 size,float angle){float a=angle*Mathf.Deg2Rad,s=Mathf.Abs(Mathf.Sin(a)),c=Mathf.Abs(Mathf.Cos(a));return new Vector2(c*size.x+s*size.y,s*size.x+c*size.y)*.5f;}
         // Conservative footprint test; extra quarter tile keeps sprites off bevelled road corners.
         static bool Fits(byte[] mask,Vector2 p,Vector2 ext,byte type){ext+=Vector2.one*.26f;int x0=Mathf.FloorToInt(p.x-ext.x),x1=Mathf.FloorToInt(p.x+ext.x),y0=Mathf.FloorToInt(p.y-ext.y),y1=Mathf.FloorToInt(p.y+ext.y);if(!In(x0,y0)||!In(x1,y1))return false;for(int y=y0;y<=y1;y++)for(int x=x0;x<=x1;x++)if(mask[y*N+x]!=type)return false;return true;}
-        public static bool IsAllowed(UrbanChunk c,UrbanSurfaceLibrary lib,Placement p)=>Fits(Mask(c,lib),p.center,Extents(p.size,p.angle),(byte)(p.garden?2:1));
+        public static bool IsAllowed(UrbanChunk c,UrbanSurfaceLibrary lib,Placement p)=>Fits(Mask(c,lib,p.garden&&(p.category==3||p.category==4)),p.center,Extents(p.size,p.angle),(byte)(p.garden?2:1));
         // Broad phase: store each plant in every occupied 2-metre bucket. Same exact
         // rectangle test as before, but no scan of every plant in a 250m chunk.
         sealed class PlantIndex {
@@ -51,16 +52,20 @@ namespace Aftermath.Prototype
         }
         public static List<Placement> Plan(UrbanChunk c,UrbanSurfaceLibrary lib)
         {
-            var result=new List<Placement>();var cfg=lib==null?null:lib.decorations;if(cfg==null||!cfg.enableDecorations)return result;var mask=Mask(c,lib);var plants=new PlantIndex();
+            var result=new List<Placement>();var cfg=lib==null?null:lib.decorations;if(cfg==null||!cfg.enableDecorations)return result;var mask=Mask(c,lib);var plotMask=Mask(c,lib,true);var plants=new PlantIndex();
+            // Separate passes and overlap indices preserve the original world scatter.
+            for(int pass=0;pass<2;pass++){
+            if(pass==1){mask=plotMask;plants=new PlantIndex();}
             var categories=new[]{cfg.dirtPatches,cfg.largeBushes,cfg.smallBushes,cfg.longGrass,cfg.shortGrass,cfg.weeds};
             for(int k=0;k<categories.Length;k++){
+                if(pass==1&&k!=3&&k!=4)continue;
                 var cat=categories[k];if(cat==null||!cat.enabled||cat.density<=0||cat.textures==null)continue;
                 var textures=new List<Texture2D>();foreach(var t in cat.textures)if(t!=null&&!textures.Contains(t))textures.Add(t);if(textures.Count==0)continue;
                 var weights=new float[textures.Count];var sizes=new float[textures.Count];float totalWeight=0;bool uniform=true;
                 for(int i=0;i<textures.Count;i++){var variant=cat.variants==null?null:Array.Find(cat.variants,v=>v!=null&&v.texture==textures[i]);weights[i]=variant==null?1:Mathf.Max(0,variant.weight);sizes[i]=variant==null?1:Mathf.Max(.05f,variant.sizeMultiplier);totalWeight+=weights[i];if(weights[i]!=1)uniform=false;}if(totalWeight<=0)continue;
                 bool grass=k>=3; bool dense=grass&&cfg.denseGrass; int attempts=dense?Mathf.Clamp(cfg.grassAttempts,1,12):1;
                 for(int y=0;y<N;y++)for(int x=0;x<N;x++){
-                    byte type=mask[y*N+x];if(type!=1&&(type!=2||!cfg.decorateGardenGrass))continue;
+                    byte type=mask[y*N+x];if(pass==0){if(type!=1&&(type!=2||!cfg.decorateGardenGrass||k==1||k==2||k==3||k==4))continue;}else if(type!=2)continue;
                     int wx=unchecked(x+c.coordinate.x*N),wy=unchecked(y+c.coordinate.y*N);
                     for(int attempt=0;attempt<attempts;attempt++){
                     int salt=1000+k*31+attempt*1009;
@@ -77,6 +82,7 @@ namespace Aftermath.Prototype
                     var placed=new Placement{texture=tex,center=p,size=size,angle=angle,tint=cat.tint,garden=type==2,dirt=k==0,category=k};result.Add(placed);if(!dense||cfg.grassOverlap<1f)plants.Add(placed);
                     }
                 }
+            }
             }
             return result;
         }
@@ -183,7 +189,7 @@ namespace Aftermath.Prototype
         public static Stats Build(UrbanChunk c,UrbanSurfaceLibrary lib,Transform parent,List<Object> owned,float viewYaw=AftermathCamera.DefaultYaw,float viewPitch=AftermathCamera.DefaultPitch)
         {
             var stats=new Stats();if(lib==null||lib.decorations==null)return stats;var shader=Shader.Find("Aftermath/Urban Surface Unlit");if(shader==null||!shader.isSupported){Debug.LogWarning("Aftermath: ground decoration shader unavailable; skipping decoration visuals.");return stats;}var mat=new Material(shader){name="Ground decoration base"};owned.Add(mat);
-            using(UrbanGenerationProfile.Measure("Dirt transition sampling and meshes"))stats.transitionCells=Transitions(c,lib,parent,mat,owned,ref stats);var batches=new Dictionary<(Texture2D,int),Batch>();var cameraRotation=Quaternion.Euler(viewPitch,viewYaw,0);var inverse=Quaternion.Inverse(WorldPlane.GridRotation);var billboardRight=inverse*(cameraRotation*Vector3.right);var billboardUp=inverse*(cameraRotation*Vector3.up);using(UrbanGenerationProfile.Measure("Vegetation scatter and batch assembly"))foreach(var p in Plan(c,lib)){int order=p.garden?(p.dirt?-13:-12):(p.dirt?-18:-17);var key=(p.texture,order);if(!batches.TryGetValue(key,out var batch)){batch=new Batch();batches.Add(key,batch);}batch.Add(p,billboardRight,billboardUp);if(p.dirt)stats.dirtPatches++;else stats.plants++;}
+            using(UrbanGenerationProfile.Measure("Dirt transition sampling and meshes"))stats.transitionCells=Transitions(c,lib,parent,mat,owned,ref stats);var batches=new Dictionary<(Texture2D,int),Batch>();var cameraRotation=Quaternion.Euler(viewPitch,viewYaw,0);var inverse=Quaternion.Inverse(WorldPlane.GridRotation);var billboardRight=inverse*(cameraRotation*Vector3.right);var billboardUp=inverse*(cameraRotation*Vector3.up);using(UrbanGenerationProfile.Measure("Vegetation scatter and batch assembly"))foreach(var p in Plan(c,lib)){int order=p.dirt?(p.garden?-13:-18):-11;var key=(p.texture,order);if(!batches.TryGetValue(key,out var batch)){batch=new Batch();batches.Add(key,batch);}batch.Add(p,billboardRight,billboardUp);if(p.dirt)stats.dirtPatches++;else stats.plants++;}
             using(UrbanGenerationProfile.Measure("Upload vegetation meshes"))foreach(var kv in batches)if(kv.Value.Render("Ground detail / "+kv.Key.Item1.name+" / "+kv.Key.Item2,parent,kv.Key.Item2,mat,kv.Key.Item1,owned))stats.meshBatches++;return stats;
         }
     }
