@@ -72,7 +72,12 @@ namespace Aftermath.BuildingWorkshop.Editor
                 for(int i=0;i<planes.Length;i++){
                     var poly=new List<Vector2>(polygon);
                     for(int j=0;j<planes.Length&&poly.Count>0;j++)if(i!=j)poly=Clip(poly,planes[i],planes[j]);
-                    for(int j=1;j+1<poly.Count;j++)Tri(P(poly[0]),P(poly[j]),P(poly[j+1]),Vector3.back,roof,poly[0],poly[j],poly[j+1]);
+                    Vector2 RoofUV(Vector2 p){
+                        var n=planes[i].n;
+                        Vector2 raw=n.sqrMagnitude<.5f?p:new Vector2(n.y!=0?p.x:p.y,planes[i].At(p)*Mathf.Sqrt(1+slope*slope));
+                        return Vector2.Scale(raw,data.roofUVScale)+data.roofUVOffset;
+                    }
+                    for(int j=1;j+1<poly.Count;j++)Tri(P(poly[0]),P(poly[j]),P(poly[j+1]),Vector3.back,roof,RoofUV(poly[0]),RoofUV(poly[j]),RoofUV(poly[j+1]));
                 }
                 // Close exposed roof ends and flat fascia. Gable ends need a
                 // midpoint to meet the ridge; avoid a single flat chord.

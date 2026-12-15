@@ -102,9 +102,13 @@ namespace Aftermath.BuildingWorkshop.Editor
             var type=(WorkshopRoofType)EditorGUILayout.EnumPopup("Roof type",draft.roofEnabled?draft.RoofType:WorkshopRoofType.None);
             EditorGUILayout.LabelField("Roof surface",draft.roofMaterial!=null?draft.roofMaterial.name:"Default");if(GUILayout.Button("Browse roof surfaces"))roofPalette=1;
             EditorGUILayout.LabelField("Roof wall",draft.RoofWallMaterial!=null?draft.RoofWallMaterial.name:"Default");if(GUILayout.Button("Browse roof wall materials"))roofPalette=2;
+            var uvScale=EditorGUILayout.Vector2Field("Roof UV tiling",draft.RoofUVScale);
+            uvScale=new Vector2(Mathf.Max(.01f,uvScale.x),Mathf.Max(.01f,uvScale.y));
+            var uvOffset=EditorGUILayout.Vector2Field("Roof UV offset",draft.RoofUVOffset);
+            EditorGUILayout.HelpBox("1 x 1 repeats the texture once per metre along the roof surface.",MessageType.None);
             float angle=draft.RoofPitch;if(type!=WorkshopRoofType.None&&type!=WorkshopRoofType.Flat)angle=EditorGUILayout.Slider("Roof pitch",angle,5,60);
             if(EditorGUI.EndChangeCheck()){
-                Change("Edit storey roof");draft.RoofType=type;draft.roofEnabled=type!=WorkshopRoofType.None;draft.RoofPitch=angle;
+                Change("Edit storey roof");draft.RoofType=type;draft.roofEnabled=type!=WorkshopRoofType.None;draft.RoofPitch=angle;draft.RoofUVScale=uvScale;draft.RoofUVOffset=uvOffset;
             }
             if(GUILayout.Button(showExterior?"Hide roof":"Show roof")){threeD=true;SetRoofPreview(!showExterior);}
             if(showExterior)EditorGUILayout.HelpBox("Exterior preview shows all storeys and roofs. Hide roof to edit the active storey.",MessageType.Info);

@@ -169,6 +169,18 @@ namespace Aftermath.BuildingWorkshop.Editor
                 foreach(var type in new[]{WorkshopRoofType.Flat,WorkshopRoofType.Hipped,WorkshopRoofType.GabledTerrace,WorkshopRoofType.MonoPitch}){
                     d.RoofType=type;using(var roof=WorkshopRoof.Build(d,0)){
                         MeshCheck(roof.mesh);var bounds=roof.mesh.bounds;
+                        var v=roof.mesh.vertices;var uv=roof.mesh.uv;var tris=roof.mesh.GetTriangles(0);
+                        for(int k=0;k<tris.Length;k+=3)for(int e=0;e<3;e++){
+                            int a=tris[k+e],b=tris[k+(e+1)%3];
+                            Near(Vector3.Distance(v[a],v[b]),Vector2.Distance(uv[a],uv[b]),"Roof UV surface distance");
+                        }
+                        d.RoofUVScale=new Vector2(2,3);d.RoofUVOffset=new Vector2(.25f,.5f);
+                        using(var adjusted=WorkshopRoof.Build(d,0)){
+                            var changed=adjusted.mesh.uv;
+                            foreach(int a in tris){Near(changed[a].x,uv[a].x*2+.25f,"Roof UV scale X");Near(changed[a].y,uv[a].y*3+.5f,"Roof UV scale Y");}
+                            foreach(int a in roof.mesh.GetTriangles(1))Near(Vector2.Distance(changed[a],uv[a]),0,"Gable UV changed");
+                        }
+                        d.RoofUVScale=Vector2.one;d.RoofUVOffset=Vector2.zero;
                         Near(bounds.min.x,WorkshopGeometry.BoundaryClearance,"Roof exceeds plot boundary");Near(bounds.max.x,4+d.exteriorThickness*.5f,"Roof east fascia inset");Near(bounds.min.y,1-d.exteriorThickness*.5f,"Roof south fascia inset");Near(bounds.max.y,5+d.exteriorThickness*.5f,"Roof north fascia inset");
                     }
                 }

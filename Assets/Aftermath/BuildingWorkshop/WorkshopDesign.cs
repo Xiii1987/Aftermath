@@ -69,6 +69,7 @@ namespace Aftermath.BuildingWorkshop
         public bool roofEnabled=true;
         public WorkshopRoofType roofType=WorkshopRoofType.Flat;
         public Material roofMaterial,roofWallMaterial;
+        public Vector2 roofUVScale=Vector2.one,roofUVOffset=Vector2.zero;
         public List<Vector2Int> roofExcluded=new List<Vector2Int>();
         public float roofPitch=35;
         public List<WorkshopAnchor> anchors=new List<WorkshopAnchor>();
@@ -113,7 +114,7 @@ namespace Aftermath.BuildingWorkshop
             var level=new WorkshopStorey();foreach(var f in FloorsAt(StoreyCount-1))if(f!=null)level.floors.Add(new WorkshopFloor{x=f.x,y=f.y});
             upperStoreys.Add(level);return level;
         }
-        public WorkshopStorey Snapshot(int level)=>level==0?new WorkshopStorey{walls=groundWalls,floors=groundFloors,anchors=groundAnchors,plotItems=groundPlotItems,renderFloor=true,roofEnabled=groundRoofEnabled,roofType=groundRoofType,roofMaterial=groundRoofMaterial,roofWallMaterial=groundRoofWallMaterial,roofExcluded=groundRoofExcluded,roofPitch=groundRoofPitch}:upperStoreys[level-1];
+        public WorkshopStorey Snapshot(int level)=>level==0?new WorkshopStorey{walls=groundWalls,floors=groundFloors,anchors=groundAnchors,plotItems=groundPlotItems,renderFloor=true,roofEnabled=groundRoofEnabled,roofType=groundRoofType,roofMaterial=groundRoofMaterial,roofWallMaterial=groundRoofWallMaterial,roofExcluded=groundRoofExcluded,roofPitch=groundRoofPitch,roofUVScale=groundRoofUVScale,roofUVOffset=groundRoofUVOffset}:upperStoreys[level-1];
         public int entranceX,entranceY;
         public bool entranceVertical;
         public WallFace entranceOutside=WallFace.A;
@@ -135,6 +136,9 @@ namespace Aftermath.BuildingWorkshop
         public Material RoofWallMaterial{get=>Active!=null?Active.roofWallMaterial:groundRoofWallMaterial;set{if(Active!=null)Active.roofWallMaterial=value;else groundRoofWallMaterial=value;}}
         public WorkshopRoofType groundRoofType=WorkshopRoofType.Flat;
         public float groundRoofPitch=35;
+        [SerializeField] Vector2 groundRoofUVScale=Vector2.one,groundRoofUVOffset=Vector2.zero;
+        public Vector2 RoofUVScale{get=>Active?.roofUVScale??groundRoofUVScale;set{if(Active!=null)Active.roofUVScale=value;else groundRoofUVScale=value;}}
+        public Vector2 RoofUVOffset{get=>Active?.roofUVOffset??groundRoofUVOffset;set{if(Active!=null)Active.roofUVOffset=value;else groundRoofUVOffset=value;}}
         public bool roofEnabled{get=>Active?.roofEnabled??groundRoofEnabled;set{if(Active!=null)Active.roofEnabled=value;else groundRoofEnabled=value;}}
         public Material roofMaterial{get=>Active!=null?Active.roofMaterial:groundRoofMaterial;set{if(Active!=null)Active.roofMaterial=value;else groundRoofMaterial=value;}}
         public List<Vector2Int> roofExcluded{get=>Active?.roofExcluded??groundRoofExcluded;set{if(Active!=null)Active.roofExcluded=value;else groundRoofExcluded=value;}}
