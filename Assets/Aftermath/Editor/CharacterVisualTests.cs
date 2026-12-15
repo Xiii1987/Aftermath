@@ -85,6 +85,19 @@ namespace Aftermath.Prototype
                     Check(directions[col].idle==sprites[col],"Idle mapped incorrectly");
                     for(int row=0;row<3;row++)Check(directions[col].walk[row]==sprites[(row+1)*8+col],"Walk mapped incorrectly");
                 }
+                var second=new Sprite[32];
+                for(int row=0;row<4;row++)for(int col=0;col<8;col++){
+                    second[row*8+col]=Sprite.Create(texture,new Rect(col*10,(3-row)*10,10,10),new Vector2(.5f,0),10,0,SpriteMeshType.FullRect);
+                    owned.Add(second[row*8+col]);
+                }
+                Check(CharacterProfileBuilder.TryCombine(shuffled,second,directions,out var eight,out error),error);
+                for(int col=0;col<8;col++){
+                    Check(eight[col].idle==sprites[col]&&eight[col].walk.Length==8,"Combined profile lost idle or walk count");
+                    for(int row=0;row<4;row++){
+                        Check(eight[col].walk[row]==sprites[row*8+col],"Sheet A phase order incorrect");
+                        Check(eight[col].walk[row+4]==second[row*8+col],"Sheet B phase order incorrect");
+                    }
+                }
                 var profile=ScriptableObject.CreateInstance<CharacterVisualProfile>();owned.Add(profile);profile.directions=directions;
                 Check(profile.IsComplete,"Valid profile rejected");
 
@@ -113,6 +126,15 @@ namespace Aftermath.Prototype
                 animator.SetDebugMode(false);Check(!marker.enabled&&renderer.enabled,"Artwork toggle failed");
                 agent.SetActive(false);agent.SetActive(true);animator.ResetForSpawn(7,0);
                 Check(animator.Facing==7&&!animator.Moving&&animator.FrameIndex==0&&renderer.sprite==sprites[7],"Pooled visual retained previous state");
+                profile.directions=eight;profile.distanceDrivenWalk=true;profile.walkCycleDistance=2f;
+                animator.Configure(profile,camera,renderer,marker);
+                animator.ResetForSpawn(0,0);
+                for(int k=1;k<=8;k++){
+                    animator.Tick(-forward30*.25f,.1f,0);
+                    Check(animator.FrameIndex==k%8,"Eight-frame distance cycle failed at phase "+k);
+                    Check(renderer.sprite==eight[0].walk[k%8],"Eight-frame sprite selection failed");
+                }
+                animator.Tick(Vector2.zero,.1f,0);Check(renderer.sprite==eight[0].idle,"Eight-frame idle lost");
                 animator.Configure(null,camera,renderer,marker);
                 Check(!animator.HasArtwork&&marker.enabled&&!renderer.enabled,"Missing profile fallback failed");
                 Debug.Log("Aftermath character visual checks passed: grid mapping, eight directions, hysteresis, walk/idle, pause, debug, pool reset, upright billboard, spacing and colony spawn buffer.");

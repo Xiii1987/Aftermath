@@ -64,7 +64,8 @@ namespace Aftermath.Prototype
             direction=facing;
             if(moving){
                 int count=profile.FrameCount(direction);
-                phase=Mathf.Repeat(phase+dt*Mathf.Max(.1f,profile.walkFramesPerSecond),count);
+                float advance=profile.distanceDrivenWalk?displacement.magnitude*count/Mathf.Max(.1f,profile.walkCycleDistance):dt*Mathf.Max(.1f,profile.walkFramesPerSecond);
+                phase=Mathf.Repeat(phase+advance,count);
                 frame=Mathf.FloorToInt(phase);
             }else frame=0;
             RefreshSprite();
