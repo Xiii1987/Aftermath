@@ -12,21 +12,33 @@ namespace Aftermath.Prototype
         const string Path=Folder+"/AftermathZombie01.asset";
 
         [MenuItem(Menu,false,20)]
-        static void Build()
+        static void Build()=>BuildProfile(Path,"Zombie 01",false);
+
+        [MenuItem("Aftermath/Characters/Create Male Survivor Profile from Selected Sheet",false,22)]
+        static void BuildMale()=>BuildProfile(Folder+"/AftermathSurvivorMale.asset","Male Survivor",true);
+
+        [MenuItem("Aftermath/Characters/Create Female Survivor Profile from Selected Sheet",false,23)]
+        static void BuildFemale()=>BuildProfile(Folder+"/AftermathSurvivorFemale.asset","Female Survivor",true);
+
+        static void BuildProfile(string outputPath,string label,bool survivor)
         {
             string path=AssetDatabase.GetAssetPath(Selection.activeObject);
-            if(string.IsNullOrEmpty(path)){EditorUtility.DisplayDialog("Zombie profile","Select your imported 8-column, 4-row sprite sheet in the Project window.","OK");return;}
+            if(string.IsNullOrEmpty(path)){EditorUtility.DisplayDialog(label+" profile","Select your imported 8-column, 4-row sprite sheet in the Project window.","OK");return;}
             var sprites=AssetDatabase.LoadAllAssetsAtPath(path).OfType<Sprite>().ToArray();
-            if(!TryMap(sprites,out var directions,out var error)){EditorUtility.DisplayDialog("Zombie profile",error,"OK");return;}
-            var existing=AssetDatabase.LoadAssetAtPath<CharacterVisualProfile>(Path);
-            if(existing!=null&&!EditorUtility.DisplayDialog("Replace sprite assignments?","Update the eight directions in the existing Zombie 01 profile? Your scale and other settings will be preserved.","Update","Cancel"))return;
+            if(!TryMap(sprites,out var directions,out var error)){EditorUtility.DisplayDialog(label+" profile",error,"OK");return;}
+            var existing=AssetDatabase.LoadAssetAtPath<CharacterVisualProfile>(outputPath);
+            if(existing!=null&&!EditorUtility.DisplayDialog("Replace sprite assignments?","Update the eight directions in the existing "+label+" profile? Your scale and other settings will be preserved.","Update","Cancel"))return;
             if(!AssetDatabase.IsValidFolder(Folder))AssetDatabase.CreateFolder("Assets/Aftermath","Resources");
             var profile=existing!=null?existing:ScriptableObject.CreateInstance<CharacterVisualProfile>();
-            Undo.RecordObject(profile,"Assign zombie sprites");
+            Undo.RecordObject(profile,"Assign "+label+" sprites");
             profile.directions=directions;
-            if(existing==null)AssetDatabase.CreateAsset(profile,Path);
+            if(existing==null){
+                if(survivor){profile.displayName=label;profile.spriteHeight=1.65f;profile.walkFramesPerSecond=10f;profile.footHeightOffset=.002f;
+                    profile.useSpritePivots=false;profile.footAnchor=new Vector2(.5f,.035f);}
+                AssetDatabase.CreateAsset(profile,outputPath);
+            }
             EditorUtility.SetDirty(profile);AssetDatabase.SaveAssets();Selection.activeObject=profile;EditorGUIUtility.PingObject(profile);
-            Debug.Log("Aftermath: Zombie 01 profile ready. The game automatically loads it at startup; no scene changes required.",profile);
+            Debug.Log("Aftermath: "+label+" profile ready. The game automatically loads it at startup; no scene changes required.",profile);
         }
         // The user's current sheet is 8 columns x 4 rows. Sort by rect centres,
         // never by importer-generated names (which can be lexicographically wrong).

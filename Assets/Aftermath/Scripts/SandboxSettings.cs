@@ -51,7 +51,18 @@ namespace Aftermath.Prototype
         [Min(0)] public int threatCost=65;
         [Min(.2f)] public float repathInterval=.75f;
         public bool randomizeNamesEachRun=true;
-        public string[] firstNames={"Oliver","George","Harry","Jack","Noah","Thomas","Charlie","Alfie","Arthur","Daniel","Adam","Ben","Liam","Samuel","Molly","Emily","Amelia","Grace","Ellie","Chloe","Hannah","Sophie","Jessica","Megan","Lucy","Sarah","Beth","Holly","Aisha","Priya","Niamh","Jamie"};
+        [HideInInspector] public string[] firstNames={"Oliver","George","Harry","Jack","Noah","Thomas","Charlie","Alfie","Arthur","Daniel","Adam","Ben","Liam","Samuel","Molly","Emily","Amelia","Grace","Ellie","Chloe","Hannah","Sophie","Jessica","Megan","Lucy","Sarah","Beth","Holly","Aisha","Priya","Niamh","Jamie"};
+        public string[] maleFirstNames={"Oliver","George","Harry","Jack","Noah","Thomas","Charlie","Alfie","Arthur","Daniel","Adam","Ben","Liam","Samuel","Jamie"};
+        public string[] femaleFirstNames={"Molly","Emily","Amelia","Grace","Ellie","Chloe","Hannah","Sophie","Jessica","Megan","Lucy","Sarah","Beth","Holly","Aisha","Priya","Niamh"};
+        public string[] FirstNamesFor(SurvivorGender gender)=>gender==SurvivorGender.Female?femaleFirstNames:maleFirstNames;
+        public SurvivorGender InferLegacyGender(string name,int id){
+            // Old saves did not store gender. Retain their names and infer where possible.
+            string first=(name??"").Trim().Split(' ')[0];
+            bool male=maleFirstNames!=null&&Array.Exists(maleFirstNames,n=>string.Equals(n,first,StringComparison.OrdinalIgnoreCase));
+            bool female=femaleFirstNames!=null&&Array.Exists(femaleFirstNames,n=>string.Equals(n,first,StringComparison.OrdinalIgnoreCase));
+            if(male!=female)return female?SurvivorGender.Female:SurvivorGender.Male;
+            return (id&1)==0?SurvivorGender.Male:SurvivorGender.Female;
+        }
         public string[] surnames={"Smith","Jones","Taylor","Brown","Williams","Evans","Wilson","Clarke","Whitehouse","Palmer","Turner","Hughes","Walker","Green","Davies","Patel","Khan","Shaw","Price","Bennett","Harris","Morris","Cooper","Wright","Wood","Hall","Roberts","Reed"};
         [Header("Per-building loot tables")]
         public LootTable[] lootTables = DefaultTables();

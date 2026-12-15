@@ -19,9 +19,17 @@ namespace Aftermath.Prototype
         public GameObject Marker(string name,Vector2 position,Color color,float size){var g=new GameObject(name);g.transform.SetParent(root,false);g.transform.position=WorldPlane.ToWorld(position,WorldPlane.MarkerHeight);g.transform.rotation=WorldPlane.GridRotation;g.transform.localScale=new Vector3(size,size,1);var s=g.AddComponent<SpriteRenderer>();s.sprite=palette.marker;s.sharedMaterial=palette.material;s.color=color;s.sortingOrder=10;return g;}
         public GameObject ZombieView(Vector2 position,CharacterVisualProfile profile,Camera camera)
         {
-            var marker=Marker("Zombie debug marker",position,new Color(.83f,.24f,.22f),.55f);
+            return CharacterView("Zombie",position,new Color(.83f,.24f,.22f),.55f,profile,camera);
+        }
+        public GameObject SurvivorView(SurvivorState state,CharacterVisualProfile profile,Camera camera)
+        {
+            return CharacterView(state.name,state.position,new Color(.24f,.79f,.97f),.64f,profile,camera);
+        }
+        GameObject CharacterView(string name,Vector2 position,Color markerColor,float markerSize,CharacterVisualProfile profile,Camera camera)
+        {
+            var marker=Marker(name,position,markerColor,markerSize);
             if(profile==null||!profile.IsComplete||camera==null)return marker;
-            var actor=new GameObject("Zombie");actor.transform.SetParent(root,false);
+            var actor=new GameObject(name);actor.transform.SetParent(root,false);
             actor.transform.position=WorldPlane.ToWorld(position,WorldPlane.MarkerHeight);
             marker.transform.SetParent(actor.transform,true);
             var child=new GameObject("Character Visual");child.transform.SetParent(actor.transform,false);
