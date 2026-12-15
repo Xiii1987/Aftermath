@@ -7,6 +7,9 @@ namespace Aftermath.Prototype
     public sealed class UrbanSurfaceLibrary : ScriptableObject
     {
         public UrbanSurfaceDefinition grass,asphalt,pavement,kerb,concrete,soil;
+        public UrbanSurfaceDefinition[] additionalSurfaces;
+        // Old libraries retain their original grass-only eligibility until explicitly configured.
+        public bool AllowsVegetation(UrbanSurfaceDefinition surface)=>surface!=null&&(surface.vegetationConfigured?surface.allowVegetation:surface==grass);
         public UrbanDecorationLibrary decorations;
         [Header("V1.5 directional kerbs and smooth roads")]
         public Texture2D kerbTop,kerbFace;

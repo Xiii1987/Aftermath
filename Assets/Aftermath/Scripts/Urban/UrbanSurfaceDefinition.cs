@@ -5,6 +5,8 @@ namespace Aftermath.Prototype
     public sealed class UrbanSurfaceDefinition : ScriptableObject
     {
         public Texture2D texture;
+        public bool allowVegetation;
+        [HideInInspector] public bool vegetationConfigured;
         [Tooltip("Optional equally weighted alternate square textures for grass / plot tiles. Ignored for road meshes.")]
         public Texture2D[] tileVariants;
         [Tooltip("Multiplier applied to artwork. Leave white for original colours.")]

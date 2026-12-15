@@ -22,11 +22,11 @@ namespace Aftermath.Prototype
                 if(c.roadOverlap[i]||c.navigation[i]==Tile.Road||c.surface[i]==UrbanSurface.Pavement||c.navigation[i]==Tile.Pavement){mask[i]=3;continue;}
                 if(c.authoredGround[i]){mask[i]=3;continue;}
                 var piece=c.groundPieces[i];
-                if(piece!=null){var mapped=lib.ForPiece(piece);if(mapped!=null&&mapped==lib.grass)mask[i]=(byte)(c.propPieces[i]==null?2:0);else if(mapped!=null)mask[i]=3;continue;}
-                if(c.surface[i]==UrbanSurface.Yard||c.surface[i]==UrbanSurface.Path){mask[i]=3;continue;}
+                if(piece!=null){var mapped=lib.ForPiece(piece);if(mapped!=null&&lib.AllowsVegetation(mapped))mask[i]=(byte)(c.propPieces[i]==null?2:0);else if(mapped!=null)mask[i]=3;continue;}
+                if(c.surface[i]==UrbanSurface.Yard||c.surface[i]==UrbanSurface.Path){var style=c.surface[i]==UrbanSurface.Yard?lib.concrete:lib.pavement;mask[i]=(byte)(lib.AllowsVegetation(style)&&c.propPieces[i]==null?2:3);continue;}
                 if(c.propPieces[i]!=null)continue;
-                if(c.plotIds[i]>=0){if(c.surface[i]==UrbanSurface.Garden)mask[i]=2;continue;}
-                if(c.surface[i]==UrbanSurface.None&&c.navigation[i]==Tile.Grass)mask[i]=1;
+                if(c.plotIds[i]>=0){if(c.surface[i]==UrbanSurface.Garden)mask[i]=(byte)(lib.grass==null||lib.AllowsVegetation(lib.grass)?2:3);continue;}
+                if(c.surface[i]==UrbanSurface.None&&c.navigation[i]==Tile.Grass)mask[i]=(byte)(lib.grass==null||lib.AllowsVegetation(lib.grass)?1:3);
             }
             return mask;
         }

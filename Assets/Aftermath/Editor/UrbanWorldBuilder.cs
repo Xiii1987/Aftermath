@@ -33,6 +33,7 @@ namespace Aftermath.Prototype.Editor
         void OnEnable(){try{Ensure();}catch(Exception ex){status=ex.Message;Debug.LogException(ex);}}
         void OnDisable(){if(profileEditor!=null)DestroyImmediate(profileEditor);if(buildRoutine!=null)FinishBuild("Generation interrupted. Regenerate the baseline.");}
         [SerializeField] int section;
+        [SerializeField] bool buildingCatalogueOpen,roadMarkingsOpen;
         static readonly string[] Sections={"World","Roads","Zoning","Buildings","Surfaces","Vegetation","Preview","Diagnostics"};
         void Fields(params string[] names){
             var so=new SerializedObject(profile);so.Update();foreach(var name in names){var p=so.FindProperty(name);if(p!=null)EditorGUILayout.PropertyField(p,true);}so.ApplyModifiedProperties();
@@ -57,16 +58,34 @@ namespace Aftermath.Prototype.Editor
                         int seed=EditorGUILayout.DelayedIntField("Seed",preset.seed);if(seed!=preset.seed){Undo.RecordObject(preset,"Change world seed");preset.seed=seed;EditorUtility.SetDirty(preset);}
                         Fields("palette");EditorGUILayout.HelpBox("Generate once here. Play reuses the saved scene and layout. Seed/profile edits only change the next generation.",MessageType.Info);break;
                     case 1:
-                        Fields("automaticRoadSpacing","horizontalRoadSpacing","verticalRoadSpacing","horizontalRoadCount","verticalRoadCount","roadSpacingVariation","culDeSacChance","rearAlleyWidth","edgeJitter","roadBend","accessStreetChance","curveSmoothing","junctionRounding","roadPavementWidth","minorRoadWidth","mainRoadWidth");
+                        EditorGUILayout.LabelField("Network spacing",EditorStyles.boldLabel);
+                        Fields("automaticRoadSpacing","horizontalRoadSpacing","verticalRoadSpacing","horizontalRoadCount","verticalRoadCount","roadSpacingVariation","edgeJitter");
+                        UrbanInspectorVisuals.RoadNetwork(profile);
+                        EditorGUILayout.LabelField("Local connections",EditorStyles.boldLabel);
+                        Fields("culDeSacChance","rearAlleyWidth","accessStreetChance");
+                        UrbanInspectorVisuals.RoadConnections(profile);
+                        EditorGUILayout.LabelField("Road shape",EditorStyles.boldLabel);
+                        Fields("roadBend","curveSmoothing","junctionRounding");
+                        UrbanInspectorVisuals.RoadShape(profile);
+                        EditorGUILayout.LabelField("Cross section",EditorStyles.boldLabel);
+                        Fields("roadPavementWidth","minorRoadWidth","mainRoadWidth");
+                        UrbanInspectorVisuals.RoadWidths(profile);
+                        UrbanSurfaceEditor.DrawRoadSettings(profile.surfaceLibrary,ref roadMarkingsOpen);
                         EditorGUILayout.LabelField($"Through roads: {UrbanChunkGenerator.RoadCount(profile,true)} horizontal / {UrbanChunkGenerator.RoadCount(profile,false)} vertical");
                         UrbanRoadDecalEditor.Draw(profile.surfaceLibrary,ref roadDecalsOpen,ref roadDecalsFolder);break;
-                    case 2:Fields("enableZoning","residentialZoneWeight","commercialZoneWeight","industrialZoneWeight","greenZoneWeight","industrialClustering","residentialCornerShopChance","lowDensityResidentialChance");break;
+                    case 2:
+                        Fields("enableZoning","residentialZoneWeight","commercialZoneWeight","industrialZoneWeight","greenZoneWeight");
+                        UrbanInspectorVisuals.ZoneWeights(profile);
+                        Fields("industrialClustering","residentialCornerShopChance","lowDensityResidentialChance");
+                        UrbanInspectorVisuals.ZoneLayout(profile);break;
                     case 3:
                         Fields("maximumPlotDepth","plotFillPercent","terraceRowChance");
+                        UrbanInspectorVisuals.Plots(profile);
                         EditorGUILayout.LabelField("Published templates: "+(profile.templates==null?0:profile.templates.Length));
                         EditorGUILayout.HelpBox("The published library is refreshed automatically on Generate.",MessageType.Info);
                         if(GUILayout.Button("Open Building Workshop"))WorkshopWindow.Open();
-                        DrawBuildingCatalogue();Fields("buildings");break;
+                        buildingCatalogueOpen=EditorGUILayout.Foldout(buildingCatalogueOpen,"Published building catalogue",true,EditorStyles.foldoutHeader);
+                        if(buildingCatalogueOpen){DrawBuildingCatalogue();Fields("buildings");}break;
                     case 4:UrbanSurfaceEditor.Draw(profile,ref surfaceOpen,ref markingAdvanced);break;
                     case 5:UrbanDecorationEditor.Draw(profile.surfaceLibrary,ref decorationOpen,ref decorationFolder);break;
                     case 6:
@@ -92,7 +111,7 @@ namespace Aftermath.Prototype.Editor
                 for(int j=0;j<columns&&i<profile.templates.Length;j++,i++){
                     var t=profile.templates[i];if(t==null)continue;
                     EditorGUILayout.BeginVertical(GUILayout.Width(92));
-                    var image=t.visualPrefab==null?null:AssetPreview.GetAssetPreview(t.visualPrefab);
+                    var image=t.visualPrefab==null?null:AssetPreview.GetAssetPreview(t.visualPrefab);if(image==null&&t.visualPrefab!=null)Repaint();
                     if(GUILayout.Button(image==null?new GUIContent(t.displayName):new GUIContent(image,t.displayName),GUILayout.Width(88),GUILayout.Height(64)))Selection.activeObject=t;
                     GUILayout.Label(t.displayName,EditorStyles.wordWrappedMiniLabel,GUILayout.Width(88));EditorGUILayout.EndVertical();
                 }
