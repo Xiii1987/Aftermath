@@ -290,6 +290,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             materialScroll=EditorGUILayout.BeginScrollView(materialScroll,GUILayout.ExpandWidth(true));
             if(tool==Tool.Roof){
                 DrawAssetGrid(materials,RoofPaletteMaterial(),AssignRoofPaletteMaterial,"Default");
+                using(new EditorGUI.DisabledScope(RoofPaletteMaterial()==null))if(GUILayout.Button("Edit selected roof material"))InspectMaterial(RoofPaletteMaterial());
             }else if(tool==Tool.Door||tool==Tool.Window){
                 DrawOpeningCatalogue();
             }else if(tool==Tool.SurfaceMask){
@@ -313,6 +314,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 },null);
                 EditorGUILayout.BeginHorizontal();
                 if(GUILayout.Button("New material"))CreatePaintMaterial();
+                if(GUILayout.Button("Brick lab"))WorkshopBrickLab.Open(RegisterMaterial);
                 if(GUILayout.Button("Import selected material"))ImportPaintMaterial(Selection.activeObject as Material);
                 EditorGUILayout.EndHorizontal();
             }else GUILayout.Label("Switch to Painting for surface materials.",EditorStyles.wordWrappedMiniLabel);

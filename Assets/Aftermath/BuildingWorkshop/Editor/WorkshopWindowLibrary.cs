@@ -73,6 +73,37 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(materialEditor!=null)DestroyImmediate(materialEditor);
             materialEditor=null;inspectedMaterial=null;
         }
+        bool wallDetailOpen=true;
+        void DrawWallDetailSettings(){
+            EditorGUILayout.Space();
+            wallDetailOpen=EditorGUILayout.Foldout(wallDetailOpen,"ARCHITECTURAL WALL DETAILING",true);
+            if(!wallDetailOpen)return;
+            var settings=draft.WallDetail.Copy();
+            EditorGUI.BeginChangeCheck();
+            settings.corners=EditorGUILayout.Toggle("Corner trim",settings.corners);
+            if(settings.corners){
+                settings.cornerWidth=EditorGUILayout.Slider("Corner width (m)",settings.cornerWidth,.06f,.45f);
+                settings.cornerMaterial=WorkshopMaterialField("Corner material",settings.cornerMaterial);
+            }
+            if(draft.activeStorey==0){
+                settings.plinth=EditorGUILayout.Toggle("Base plinth",settings.plinth);
+                if(settings.plinth){
+                    settings.plinthHeight=EditorGUILayout.Slider("Plinth height (m)",settings.plinthHeight,.03f,.5f);
+                    settings.plinthMaterial=WorkshopMaterialField("Plinth material",settings.plinthMaterial);
+                }
+            }
+            if(draft.activeStorey+1<draft.StoreyCount){
+                settings.stringCourse=EditorGUILayout.Toggle("Storey band",settings.stringCourse);
+                if(settings.stringCourse){
+                    settings.courseHeight=EditorGUILayout.Slider("Band height (m)",settings.courseHeight,.03f,.4f);
+                    settings.courseMaterial=WorkshopMaterialField("Band material",settings.courseMaterial);
+                }
+            }
+            settings.projection=EditorGUILayout.Slider("Projection (m)",settings.projection,.003f,.12f);
+            if(EditorGUI.EndChangeCheck()){Change("Edit wall detailing");draft.WallDetail=settings;}
+            EditorGUILayout.HelpBox("Exposed footprint corners only. Party walls and opening clearances are preserved. Trim uses shared materials and bakes into the shell.",MessageType.None);
+            if(GUILayout.Button("Procedural brick lab"))WorkshopBrickLab.Open(RegisterMaterial);
+        }
         bool DrawMaterialInspector(){
             if(inspectedMaterial==null||materialEditor==null)return false;
             if(GUILayout.Button("Building / selection properties")){ReleaseMaterialInspector();return true;}
@@ -81,10 +112,12 @@ namespace Aftermath.BuildingWorkshop.Editor
             EditorGUILayout.HelpBox("Shared material: edits update every building using this asset. Per-wall UV overrides are separate.",MessageType.Info);
             var shader=(Shader)EditorGUILayout.ObjectField("Shader",inspectedMaterial.shader,typeof(Shader),false);
             if(shader!=null&&shader!=inspectedMaterial.shader){
-                Undo.RecordObject(inspectedMaterial,"Change Workshop shader");inspectedMaterial.shader=shader;EditorUtility.SetDirty(inspectedMaterial);rebuild=true;
+                materialEditor.SetShader(shader);EditorUtility.SetDirty(inspectedMaterial);rebuild=true;
                 var m=inspectedMaterial;ReleaseMaterialInspector();InspectMaterial(m);
             }
-            EditorGUI.BeginChangeCheck();materialEditor.OnInspectorGUI();
+            // OnInspectorGUI depends on the normal Inspector's expanded state.
+            // Draw the actual ShaderGUI even in a custom EditorWindow.
+            EditorGUI.BeginChangeCheck();materialEditor.PropertiesGUI();
             if(EditorGUI.EndChangeCheck()){EditorUtility.SetDirty(inspectedMaterial);rebuild=true;Repaint();}
             if(GUILayout.Button("Save material"))AssetDatabase.SaveAssets();
             return true;

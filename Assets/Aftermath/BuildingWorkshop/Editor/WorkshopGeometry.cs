@@ -38,14 +38,14 @@ namespace Aftermath.BuildingWorkshop.Editor
             readonly List<Material> materials=new List<Material>(); readonly List<List<int>> indices=new List<List<int>>();
             readonly List<Triangle> picks; readonly Material fallback;
             internal Builder(Material fallback,List<Triangle> picks=null){this.fallback=fallback;this.picks=picks;}
-            internal void Quad(Vector3 a,Vector3 b,Vector3 c,Vector3 d,Vector3 normal,Material material,Pick pick,Func<Vector3,Vector2> map)
+            internal void Quad(Vector3 a,Vector3 b,Vector3 c,Vector3 d,Vector3 normal,Material material,Pick pick,Func<Vector3,Vector2> map,bool pickable=true)
             {
                 if(Vector3.Cross(b-a,c-a).sqrMagnitude<1e-12f)return;
                 if(Vector3.Dot(Vector3.Cross(b-a,c-a),normal)<0){var t=b;b=d;d=t;}
                 material=material!=null?material:fallback;int sub=materials.IndexOf(material);if(sub<0){sub=materials.Count;materials.Add(material);indices.Add(new List<int>());}
                 int i=vertices.Count;foreach(var p in new[]{a,b,c,d}){vertices.Add(p);normals.Add(normal);var tex=map(p);if(pick.wall!=null&&pick.surface==Surface.Shell&&!pick.cap){var scale=pick.wall.uvScale==Vector2.zero?Vector2.one:pick.wall.uvScale;tex=Vector2.Scale(tex,scale)+pick.wall.uvOffset;}uv.Add(tex);}
                 indices[sub].AddRange(new[]{i,i+1,i+2,i,i+2,i+3});
-                if(picks!=null){picks.Add(new Triangle{a=a,b=b,c=c,pick=pick});picks.Add(new Triangle{a=a,b=c,c=d,pick=pick});}
+                if(picks!=null&&pickable){picks.Add(new Triangle{a=a,b=b,c=c,pick=pick});picks.Add(new Triangle{a=a,b=c,c=d,pick=pick});}
             }
             internal Part Finish(string name){var m=new Mesh{name=name,indexFormat=vertices.Count>65535?IndexFormat.UInt32:IndexFormat.UInt16};m.SetVertices(vertices);m.SetNormals(normals);m.SetUVs(0,uv);m.subMeshCount=indices.Count;for(int i=0;i<indices.Count;i++)m.SetTriangles(indices[i],i,false);m.RecalculateBounds();if(vertices.Count>0)m.RecalculateTangents();return new Part{name=name,mesh=m,materials=materials.ToArray()};}
         }
@@ -229,6 +229,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(doubleDoor){float mid=(left+right)*.5f;Leaf(left,mid-.006f,left,"_LeftLeaf");Leaf(mid+.006f,right,right,"_RightLeaf");}
                 else Leaf(left,right,w.kind==WallKind.Door?left:(left+right)*.5f,glass?"_Glass":"_Leaf");
             }
+            BuildWallDetails(d,b,holesByLine);
             result.shell=b.Finish("Combined shell");
             // Only explicitly painted ground is baked; unpainted ground uses the
             // world surface library. The editor may supply a preview fallback.
@@ -260,6 +261,105 @@ namespace Aftermath.BuildingWorkshop.Editor
             AddEditorObjectPicks(d,result);
             return result;
             }catch{result.Dispose();throw;}
+        }
+        // Decorative geometry shares the shell material buckets and is excluded
+        // from logical placement/raycast data. Coordinates remain pre-BoundaryFit.
+        static void BuildWallDetails(WorkshopDesign d,Builder b,Dictionary<(bool vertical,int line),List<(float l,float r,float low,float high)>> holes){
+            var settings=d.WallDetail;
+            if(!settings.corners&&!settings.plinth&&!settings.stringCourse)return;
+            var cells=new HashSet<Vector2Int>();
+            foreach(var f in d.floors)if(f!=null)cells.Add(new Vector2Int(f.x,f.y));
+            if(cells.Count==0)return;
+            var walls=new Dictionary<Vector3Int,WorkshopWall>();
+            foreach(var w in d.walls)if(w!=null)walls[new Vector3Int(w.x,w.y,w.vertical?1:0)]=w;
+            bool Outside(WorkshopWall w,out Vector3 normal){
+                bool a=cells.Contains(w.Start),z=cells.Contains(w.Start-(w.vertical?Vector2Int.right:Vector2Int.up));
+                normal=Normal(w)*(w.vertical?(a?1:-1):(a?-1:1));
+                return w.exterior&&!w.partyWall&&a!=z;
+            }
+            // Fit preserves a tiny physical gap even at plot edges. Limit
+            // outward protrusion there; never extend into a neighbouring plot.
+            float Projection(WorkshopWall w,Vector3 n){
+                bool boundary=w.vertical?(w.x==0&&n.x<0||w.x==d.width&&n.x>0):(w.y==0&&n.y<0||w.y==d.depth&&n.y>0);
+                return boundary?Mathf.Min(.002f,Mathf.Clamp(settings.projection,.003f,.12f)):Mathf.Clamp(settings.projection,.003f,.12f);
+            }
+            WorkshopWall Get(int x,int y,bool vertical){walls.TryGetValue(new Vector3Int(x,y,vertical?1:0),out var w);return w;}
+            bool Corner(Vector2Int p,out WorkshopWall h,out WorkshopWall v){
+                h=null;v=null;
+                bool sw=cells.Contains(p+new Vector2Int(-1,-1)),se=cells.Contains(p+new Vector2Int(0,-1)),nw=cells.Contains(p+new Vector2Int(-1,0)),ne=cells.Contains(p);
+                if((sw?1:0)+(se?1:0)+(nw?1:0)+(ne?1:0)!=1)return false;
+                h=Get(p.x-(sw||nw?1:0),p.y,false);v=Get(p.x,p.y-(sw||se?1:0),true);
+                return h!=null&&v!=null&&Outside(h,out _)&&Outside(v,out _);
+            }
+            float Extension(WorkshopWall w,Vector2Int p,bool outer){
+                if(!Corner(p,out var h,out var v))return 0;
+                var other=w.vertical?h:v;
+                Outside(other,out var normal);
+                return d.Thickness(other)*.5f+(outer?Projection(other,normal):0);
+            }
+            float H=d.wallHeight;
+            float plinth=d.activeStorey==0&&settings.plinth?Mathf.Clamp(settings.plinthHeight,.03f,H*.35f):0;
+            float course=settings.stringCourse&&d.activeStorey+1<d.StoreyCount?Mathf.Clamp(settings.courseHeight,.03f,H*.25f):0;
+            float wing=Mathf.Clamp(settings.cornerWidth,.06f,.45f);
+            // Subtract all aligned opening intervals intersecting the detail's
+            // vertical range, including openings shifted into adjacent cells.
+            List<Vector2> Solid(WorkshopWall w,float start,float end,float low,float high){
+                var result=new List<Vector2>{new Vector2(start,end)};
+                if(!holes.TryGetValue((w.vertical,w.vertical?w.x:w.y),out var line))return result;
+                float origin=WorkshopOpenings.Along(w);
+                foreach(var hole in line){
+                    if(hole.high<=low+.0001f||hole.low>=high-.0001f)continue;
+                    float l=hole.l-origin,r=hole.r-origin;
+                    for(int i=result.Count-1;i>=0;i--){
+                        var span=result[i];if(r<=span.x||l>=span.y)continue;
+                        result.RemoveAt(i);if(l>span.x+.0001f)result.Add(new Vector2(span.x,Mathf.Min(l,span.y)));
+                        if(r<span.y-.0001f)result.Add(new Vector2(Mathf.Max(r,span.x),span.y));
+                    }
+                }return result;
+            }
+            void StripDetail(WorkshopWall w,float start,float end,float low,float high,Material material,bool joinStart,bool joinEnd,bool cornerUV){
+                if(end-start<.0001f||high-low<.0001f||!Outside(w,out var n))return;
+                float half=d.Thickness(w)*.5f,depth=Projection(w,n);
+                var origin=new Vector3(w.x,w.y,0);var dir=Direction(w);
+                float a=start-(joinStart?Extension(w,w.Start,true):0),c=end+(joinEnd?Extension(w,w.End,true):0);
+                float ai=start-(joinStart?Extension(w,w.Start,false):0),ci=end+(joinEnd?Extension(w,w.End,false):0);
+                Vector3 P(float t,float side,float z)=>origin+dir*t+n*side+Vector3.back*z;
+                Vector2 UV(Vector3 p){
+                    float u=Vector3.Dot(p-origin,dir);
+                    if(cornerUV){float endpoint=joinStart?a:c;u=w.vertical?Mathf.Abs(u-endpoint):-Mathf.Abs(u-endpoint);}
+                    else u=Vector3.Dot(p,dir);
+                    return new Vector2(u,-p.z/WorkshopDesign.StandardStoreyHeight);
+                }
+                var a0=P(a,half+depth,low);var a1=P(a,half+depth,high);var c0=P(c,half+depth,low);var c1=P(c,half+depth,high);
+                var ia0=P(ai,half,low);var ia1=P(ai,half,high);var ic0=P(ci,half,low);var ic1=P(ci,half,high);
+                b.Quad(a0,c0,c1,a1,n,material,default,UV,false);
+                b.Quad(ia1,a1,c1,ic1,Vector3.back,material,default,p=>new Vector2(Vector3.Dot(p,dir),Vector3.Dot(p,n)),false);
+                b.Quad(ia0,ic0,c0,a0,Vector3.forward,material,default,p=>new Vector2(Vector3.Dot(p,dir),Vector3.Dot(p,n)),false);
+                if(!joinStart)b.Quad(ia0,a0,a1,ia1,-dir,material,default,p=>new Vector2(Vector3.Dot(p,n),-p.z/WorkshopDesign.StandardStoreyHeight),false);
+                if(!joinEnd)b.Quad(c0,ic0,ic1,c1,dir,material,default,p=>new Vector2(Vector3.Dot(p,n),-p.z/WorkshopDesign.StandardStoreyHeight),false);
+            }
+            foreach(var w in d.walls){
+                if(w==null||!Outside(w,out _))continue;
+                void Band(float low,float high,Material m){
+                    if(high-low<.0001f)return;
+                    foreach(var span in Solid(w,0,1,low,high)){
+                        bool j0=span.x<.0001f&&Corner(w.Start,out _,out _),j1=span.y>.9999f&&Corner(w.End,out _,out _);
+                        StripDetail(w,span.x,span.y,low,high,m??d.cap??d.brick,j0,j1,false);
+                    }
+                }
+                Band(0,plinth,settings.plinthMaterial);Band(H-course,H,settings.courseMaterial);
+                if(!settings.corners)continue;
+                void CornerWing(bool start){
+                    var p=start?w.Start:w.End;
+                    if(!Corner(p,out _,out _))return;
+                    float a=start?0:1-wing,c=start?wing:1;
+                    // Skip a corner wing if an opening occupies any of it.
+                    var solid=Solid(w,a,c,plinth,H-course);
+                    if(solid.Count!=1||solid[0].x>a+.0001f||solid[0].y<c-.0001f)return;
+                    StripDetail(w,a,c,plinth,H-course,settings.cornerMaterial??d.cap??d.brick,start,!start,true);
+                }
+                CornerWing(true);CornerWing(false);
+            }
         }
         internal static Vector3 SafeScale(Vector3 scale)=>scale==Vector3.zero?Vector3.one:scale;
         internal static Vector3 PropPosition(WorkshopPlotItem p)=>new Vector3(p.x+.5f,p.y+.5f,-.005f)+p.offset;

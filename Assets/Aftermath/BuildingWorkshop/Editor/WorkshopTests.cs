@@ -215,6 +215,32 @@ namespace Aftermath.BuildingWorkshop.Editor
                 d.activeStorey=0;Check(d.RoofDetail.ridge,"Ground detail lost");
             }finally{Object.DestroyImmediate(d);}
         }
+        static void WallDetailRegression(Material material,Material trim){
+            var d=ScriptableObject.CreateInstance<WorkshopDesign>();
+            try{
+                d.width=6;d.depth=6;d.brick=d.plaster=d.cap=d.floor=d.frame=d.door=d.glass=material;
+                for(int x=1;x<5;x++)for(int y=1;y<5;y++)d.floors.Add(new WorkshopFloor{x=x,y=y});
+                for(int i=1;i<5;i++){
+                    d.walls.Add(new WorkshopWall{x=i,y=1,kind=i==2?WallKind.Door:WallKind.Solid});
+                    d.walls.Add(new WorkshopWall{x=i,y=5});
+                    d.walls.Add(new WorkshopWall{x=1,y=i,vertical=true,partyWall=true});
+                    d.walls.Add(new WorkshopWall{x=5,y=i,vertical=true});
+                }
+                int original,picks;using(var g=WorkshopGeometry.Build(d,material)){original=g.shell.mesh.vertexCount;picks=g.picks.Count;}
+                d.WallDetail=new WorkshopWallDetail{corners=true,plinth=true,cornerMaterial=trim,plinthMaterial=trim};
+                using(var g=WorkshopGeometry.Build(d,material)){
+                    MeshCheck(g.shell.mesh);Check(g.shell.mesh.vertexCount>original,"Wall detail absent");Check(g.picks.Count==picks,"Wall details changed logical picks");
+                    int sub=Array.IndexOf(g.shell.materials,trim);Check(sub>=0,"Trim material absent");
+                    foreach(int i in g.shell.mesh.GetTriangles(sub)){
+                        var p=g.shell.mesh.vertices[i];Check(p.x>0&&p.x<d.width&&p.y>0&&p.y<d.depth,"Trim exceeds plot");
+                        Check(p.x>1.09f||p.y<1.11f||p.y>4.89f,"Party wall trim emitted");
+                    }
+                    Check(!g.Raycast(new Ray(new Vector3(2.5f,0,-.08f),Vector3.up),out var hit)||hit.wall==null||hit.surface!=WorkshopGeometry.Surface.Shell||hit.wall.y>1,"Plinth blocks doorway");
+                }
+                d.AddStorey();d.activeStorey=1;Check(!d.WallDetail.corners,"Wall detail leaked between storeys");
+                d.activeStorey=0;Check(d.WallDetail.corners,"Ground wall detail lost");
+            }finally{Object.DestroyImmediate(d);}
+        }
         public static void Run(){var d=ScriptableObject.CreateInstance<WorkshopDesign>();Material a=null,b=null;try{
             var shader=Shader.Find("Universal Render Pipeline/Unlit")??Shader.Find("Unlit/Color");Check(shader!=null,"Default shader unavailable");a=new Material(shader);b=new Material(shader);d.brick=a;d.plaster=b;d.cap=b;d.floor=a;d.frame=b;d.door=a;d.glass=a;
             var w=new WorkshopWall{x=1,y=1,faceA=a,faceB=b};d.walls.Add(w);Check(WorkshopAssets.Validate(d)==null,"Valid design rejected");
@@ -230,7 +256,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             using(var geo=WorkshopGeometry.Build(d,b)){MeshCheck(geo.shell.mesh);Check(geo.Raycast(new Ray(new Vector3(2,1,-4),Vector3.forward),out _),"T-junction has no cap");Check(geo.Raycast(new Ray(new Vector3(1.5f,1.5f,-4),Vector3.forward),out var hit)&&hit.floor!=null,"Floor picking");}
             var anchor=WorkshopGeometry.AnchorPosition(d,w,WallFace.A,.5f,1.2f);Near(anchor.x,1.5f,"Anchor along wall");Near(anchor.z,-1.2f,"Anchor height axis");Check(anchor.y>1.1f,"Anchor outside wall face");
             d.walls.Add(new WorkshopWall{x=1,y=1});Check(WorkshopAssets.Validate(d)!=null,"Duplicate edge not rejected");
-            BoundaryRegression(a);OpeningRegression(a);CustomOpeningRegression(a);AlignmentRegression(a);StoreyRegression(a);WorkshopV31Regression(a);RoofFitRegression(a);RoofDetailRegression(a,b);
+            BoundaryRegression(a);OpeningRegression(a);CustomOpeningRegression(a);AlignmentRegression(a);StoreyRegression(a);WorkshopV31Regression(a);RoofFitRegression(a);RoofDetailRegression(a,b);WallDetailRegression(a,b);WorkshopBrickLab.CheckGenerator();
             const string msg="Geometry checks passed: multi-segment openings, double leaves, paint picking, adjacent plot clearance, party-wall rules, fitted door/window inserts, thin walls, normals/UVs, material buckets, face picking, open doors/windows, separate inserts, T-junction, floors, anchor orientation and duplicate-edge validation. Inspect the example and bake in Unity for visual/asset verification.";Debug.Log(msg);EditorUtility.DisplayDialog("Building Workshop checks",msg,"OK");
         }catch(Exception ex){Debug.LogException(ex);EditorUtility.DisplayDialog("Building Workshop checks",ex.Message,"OK");}finally{Object.DestroyImmediate(d);if(a!=null)Object.DestroyImmediate(a);if(b!=null)Object.DestroyImmediate(b);}}
     }
