@@ -39,8 +39,8 @@ namespace Aftermath.Prototype
         static float HardDistance(byte[] mask,Vector2 p,float limit){float best=limit*limit;int x0=Mathf.Max(0,Mathf.FloorToInt(p.x-limit)),x1=Mathf.Min(N-1,Mathf.FloorToInt(p.x+limit));int y0=Mathf.Max(0,Mathf.FloorToInt(p.y-limit)),y1=Mathf.Min(N-1,Mathf.FloorToInt(p.y+limit));for(int y=y0;y<=y1;y++)for(int x=x0;x<=x1;x++){if(mask[y*N+x]!=3)continue;float dx=Mathf.Max(0,Mathf.Max(x-p.x,p.x-x-1)),dy=Mathf.Max(0,Mathf.Max(y-p.y,p.y-y-1));best=Mathf.Min(best,dx*dx+dy*dy);}return Mathf.Sqrt(best);}
         static Vector2 Extents(Vector2 size,float angle){float a=angle*Mathf.Deg2Rad,s=Mathf.Abs(Mathf.Sin(a)),c=Mathf.Abs(Mathf.Cos(a));return new Vector2(c*size.x+s*size.y,s*size.x+c*size.y)*.5f;}
         // Conservative footprint test; extra quarter tile keeps sprites off bevelled road corners.
-        static bool Fits(byte[] mask,Vector2 p,Vector2 ext,byte type){ext+=Vector2.one*.26f;int x0=Mathf.FloorToInt(p.x-ext.x),x1=Mathf.FloorToInt(p.x+ext.x),y0=Mathf.FloorToInt(p.y-ext.y),y1=Mathf.FloorToInt(p.y+ext.y);if(!In(x0,y0)||!In(x1,y1))return false;for(int y=y0;y<=y1;y++)for(int x=x0;x<=x1;x++)if(mask[y*N+x]!=type)return false;return true;}
-        public static bool IsAllowed(UrbanChunk c,UrbanSurfaceLibrary lib,Placement p)=>Fits(Mask(c,lib,p.garden&&(p.category==3||p.category==4)),p.center,Extents(p.size,p.angle),(byte)(p.garden?2:1));
+        static bool Fits(byte[] mask,Vector2 p,Vector2 ext,byte type,bool joinGrass=false){ext+=Vector2.one*.26f;int x0=Mathf.FloorToInt(p.x-ext.x),x1=Mathf.FloorToInt(p.x+ext.x),y0=Mathf.FloorToInt(p.y-ext.y),y1=Mathf.FloorToInt(p.y+ext.y);if(!In(x0,y0)||!In(x1,y1))return false;for(int y=y0;y<=y1;y++)for(int x=x0;x<=x1;x++)if(mask[y*N+x]!=type&&!(joinGrass&&(mask[y*N+x]==1||mask[y*N+x]==2)))return false;return true;}
+        public static bool IsAllowed(UrbanChunk c,UrbanSurfaceLibrary lib,Placement p)=>Fits(Mask(c,lib,p.category==3||p.category==4),p.center,Extents(p.size,p.angle),(byte)(p.garden?2:1),p.category==3||p.category==4);
         // Broad phase: store each plant in every occupied 2-metre bucket. Same exact
         // rectangle test as before, but no scan of every plant in a 250m chunk.
         sealed class PlantIndex {
@@ -73,11 +73,13 @@ namespace Aftermath.Prototype
                     var p=new Vector2(x+.5f+(Rand(c.seed,wx,wy,salt+1)-.5f)*spread,y+.5f+(Rand(c.seed,wx,wy,salt+2)-.5f)*spread);
                     float noise=Noise(c,p,Mathf.Max(.05f,cfg.clusterSize),44);float cluster=Mathf.Lerp(1,Mathf.SmoothStep(.08f,1.8f,Mathf.InverseLerp(.22f,.78f,noise)),Mathf.Clamp01(cfg.clustering));
                     if(dense)cluster=Mathf.Lerp(1,Mathf.SmoothStep(.45f,2.4f,Mathf.InverseLerp(.2f,.8f,noise)),cfg.grassClusterStrength);
+                    bool joinGrass=k==3||k==4;
                     float edge=1-Mathf.Clamp01(HardDistance(mask,p,3)/3);float chance=Mathf.Clamp01(cat.density*cluster*Mathf.Lerp(1, .65f+edge*2.2f,Mathf.Clamp01(cat.edgeBias)));
                     if(dense&&k==4)chance=Mathf.Max(chance,cfg.grassCoverageFloor);
                     if(Rand(c.seed,wx,wy,salt)>=chance)continue;
                     int chosen=(int)(Hash(c.seed,wx,wy,salt+3)%(uint)textures.Count);if(!uniform){float pick=Rand(c.seed,wx,wy,salt+3)*totalWeight;chosen=0;for(int i=0;i<weights.Length;i++){if(weights[i]<=0)continue;chosen=i;pick-=weights[i];if(pick<0)break;}}var tex=textures[chosen];float lo=Mathf.Max(.1f,Mathf.Min(cat.minScale,cat.maxScale)),hi=Mathf.Max(lo,Mathf.Max(cat.minScale,cat.maxScale));float width=Mathf.Max(.05f,cat.width)*Mathf.Lerp(lo,hi,Rand(c.seed,wx,wy,salt+4))*sizes[chosen];var size=new Vector2(width,width*tex.height/(float)tex.width);float angle=cat.randomRotation?Rand(c.seed,wx,wy,salt+5)*360:0;var ext=Extents(size,angle);
-                    if(!Fits(mask,p,ext,type))continue;
+                    // Grass may overlap the property boundary, but never hard surfaces.
+                    if(!Fits(joinGrass?plotMask:mask,p,ext,type,joinGrass))continue;
                     if(k!=0&&(!dense||Rand(c.seed,wx,wy,salt+6)>=cfg.grassOverlap)&&plants.Overlap(p,ext,Mathf.Clamp(cfg.plantClearance,0,.5f)))continue;
                     var placed=new Placement{texture=tex,center=p,size=size,angle=angle,tint=cat.tint,garden=type==2,dirt=k==0,category=k};result.Add(placed);if(!dense||cfg.grassOverlap<1f)plants.Add(placed);
                     }
