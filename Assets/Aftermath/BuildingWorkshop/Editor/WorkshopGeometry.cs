@@ -24,7 +24,9 @@ namespace Aftermath.BuildingWorkshop.Editor
             internal bool Raycast(Ray ray,out Pick pick)=>Raycast(ray,out pick,out _);
             internal bool Raycast(Ray ray,out Pick pick,out float best){best=float.PositiveInfinity;pick=default;bool hit=false;foreach(var t in picks){if(t.Hit(ray,out float d)&&d<best){best=d;pick=t.pick;hit=true;}}if(hit&&pick.wall!=null&&pick.surface!=Surface.Shell)pick.face=Vector3.Dot(ray.direction,Normal(pick.wall))<0?WallFace.A:WallFace.B;return hit;}
         }
-        internal struct Custom {internal GameObject prefab; internal Vector3 position; internal Quaternion rotation; internal string name; internal float depthScale;internal WorkshopWall wall;}
+        internal struct Custom {internal GameObject prefab; internal Vector3 position; internal Quaternion rotation; internal string name; internal float depthScale;internal WorkshopWall wall;
+            internal Matrix4x4 Matrix=>Matrix4x4.TRS(position,rotation,new Vector3(1,1,depthScale))*Matrix4x4.Rotate(Quaternion.Euler(wall.openingRotation))*Matrix4x4.Scale(prefab.transform.localScale);
+        }
         internal struct Triangle
         {
             internal Vector3 a,b,c; internal Pick pick;
@@ -107,11 +109,16 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(bottom)b.Quad(p(t0,-half,h0),p(t1,-half,h0),p(t1,half,h0),p(t0,half,h0),Vector3.forward,cap,SurfacePick(WallFace.A,true),HorizontalUV);
         }
         sealed class Node {internal readonly List<WorkshopWall> edges=new List<WorkshopWall>();internal float half;}
+        static bool StraightJoin(WorkshopDesign d,Vector2Int pos,Node n){
+            if(n.edges.Count!=2)return false;
+            var a=n.edges[0];var b=n.edges[1];
+            return a.vertical==b.vertical&&(a.Start==pos)!=(b.Start==pos)&&Mathf.Approximately(d.Thickness(a),d.Thickness(b));
+        }
         // Junction is a single square core, with only the uncovered side intervals
         // emitted. This avoids coplanar faces and holes when thicknesses differ.
         static void Junction(Builder b,WorkshopDesign d,Vector2Int pos,Node node)
         {
-            if(node.edges.Count<2)return;float h=node.half,H=d.wallHeight;var c=new Vector3(pos.x,pos.y,0);Vector3 Q(float x,float y,float z)=>c+new Vector3(x,y,-z);
+            if(node.edges.Count<2||StraightJoin(d,pos,node))return;float h=node.half,H=d.wallHeight;var c=new Vector3(pos.x,pos.y,0);Vector3 Q(float x,float y,float z)=>c+new Vector3(x,y,-z);
             var first=node.edges[0];var cap=Cap(d,first);
             b.Quad(Q(-h,-h,H),Q(h,-h,H),Q(h,h,H),Q(-h,h,H),Vector3.back,cap,P(first,WallFace.A,true),HorizontalUV);
             b.Quad(Q(-h,-h,0),Q(h,-h,0),Q(h,h,0),Q(-h,h,0),Vector3.forward,cap,P(first,WallFace.A,true),HorizontalUV);
@@ -126,7 +133,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(attached==null)Side(-h,h);else{Side(-h,-inner);Side(inner,h);}
             }
         }
-        internal static void Opening(WorkshopDesign d,WorkshopWall w,float start,float end,out float l,out float r,out float low,out float high){float span=d.Span(w),mid=span*.5f;float width=w.openingWidth>0?w.openingWidth:w.kind==WallKind.Door?d.doorWidth:d.windowWidth;width=Mathf.Clamp(width,.1f,Mathf.Max(.1f,2*Mathf.Min(mid-start,end-mid)-.002f));l=mid-width*.5f;r=mid+width*.5f;low=w.kind==WallKind.Door?0:Mathf.Clamp((w.openingWidth>0||w.openingHeight>0)&&w.openingSill>=0?w.openingSill:d.windowSill,.05f,d.wallHeight-.2f);high=Mathf.Clamp(low+(w.openingHeight>0?w.openingHeight:w.kind==WallKind.Door?d.doorHeight:d.windowHeight),low+.1f,d.wallHeight-.05f);}
+        internal static void Opening(WorkshopDesign d,WorkshopWall w,float start,float end,out float l,out float r,out float low,out float high){float span=d.Span(w),mid=span*.5f;float width=w.openingWidth>0?w.openingWidth:w.kind==WallKind.Door?d.doorWidth:d.windowWidth;width=Mathf.Clamp(width,.1f,Mathf.Max(.1f,2*Mathf.Min(mid-start,end-mid)));l=mid-width*.5f;r=mid+width*.5f;low=w.kind==WallKind.Door?0:Mathf.Clamp((w.openingWidth>0||w.openingHeight>0)&&w.openingSill>=0?w.openingSill:d.windowSill,0,d.wallHeight-.15f);high=Mathf.Clamp(low+(w.openingHeight>0?w.openingHeight:w.kind==WallKind.Door?d.doorHeight:d.windowHeight),low+.1f,d.wallHeight-.05f);}
         internal static Result Build(WorkshopDesign d,Material fallback,Func<WorkshopPlotItem,Material> groundPreview=null)
         {
             var result=new Result();try{
@@ -136,7 +143,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             foreach(var w in d.walls){if(w.openingOffset>0)continue;Add(w.Start,w);Add(End(w),w);}
             if(d.RenderFloor)foreach(var f in d.floors){float x=f.x,y=f.y;const float z=.001f;b.Quad(new Vector3(x,y,z),new Vector3(x+1,y,z),new Vector3(x+1,y+1,z),new Vector3(x,y+1,z),Vector3.back,f.material!=null?f.material:d.floor,new Pick{floor=f},HorizontalUV);}
             foreach(var kv in nodes)Junction(b,d,kv.Key,kv.Value);
-            foreach(var w in d.walls){if(w.openingOffset>0)continue;var n0=nodes[w.Start];var n1=nodes[End(w)];bool open0=n0.edges.Count==1,open1=n1.edges.Count==1;float s=open0?0:n0.half,e=open1?d.Span(w):d.Span(w)-n1.half;float h=d.Thickness(w)*.5f,H=d.wallHeight;var a=Face(d,w,WallFace.A);var other=Face(d,w,WallFace.B);var cap=Cap(d,w);
+            foreach(var w in d.walls){if(w.openingOffset>0)continue;var n0=nodes[w.Start];var n1=nodes[End(w)];bool open0=n0.edges.Count==1,open1=n1.edges.Count==1;float s=open0||StraightJoin(d,w.Start,n0)?0:n0.half,e=open1||StraightJoin(d,End(w),n1)?d.Span(w):d.Span(w)-n1.half;float h=d.Thickness(w)*.5f,H=d.wallHeight;var a=Face(d,w,WallFace.A);var other=Face(d,w,WallFace.B);var cap=Cap(d,w);
                 if(w.kind==WallKind.Solid){Strip(b,w,s,e,h,0,H,a,other,cap,open0,open1,true,true);continue;}
                 Opening(d,w,s,e,out float l,out float r,out float low,out float high);
                 // jambs are continuous; sill/lintel only emit faces facing the opening.
@@ -145,7 +152,17 @@ namespace Aftermath.BuildingWorkshop.Editor
                 Strip(b,w,l,r,h,0,low,a,other,cap,false,false,true,true);
                 Strip(b,w,l,r,h,high,H,a,other,cap,false,false,true,true);
                 // jamb reveals, just the open vertical interval.
-                foreach(float t in new[]{l,r}){var dir=Direction(w)*(t==l?1:-1);b.Quad(Point(w,t,-h,low),Point(w,t,h,low),Point(w,t,h,high),Point(w,t,-h,high),dir,cap,P(w,WallFace.A,true),q=>new Vector2(Vector3.Dot(q,Normal(w)),-q.z));}
+                foreach(float t in new[]{l,r}){
+                    bool left=t==l;var node=left?n0:n1;var pos=left?w.Start:End(w);
+                    if((left?Mathf.Abs(l-s):Mathf.Abs(r-e))<.0001f&&(left?open0:open1))continue;
+                    if((left?Mathf.Abs(l):Mathf.Abs(r-d.Span(w)))<.0001f&&StraightJoin(d,pos,node)){
+                        var neighbor=node.edges[0]==w?node.edges[1]:node.edges[0];
+                        if(neighbor.kind!=WallKind.Solid){
+                            Opening(d,neighbor,0,d.Span(neighbor),out float nl,out float nr,out float nlow,out float nhigh);
+                            if((neighbor.Start==pos?nl<.0001f:nr>d.Span(neighbor)-.0001f)&&Mathf.Abs(low-nlow)<.0001f&&Mathf.Abs(high-nhigh)<.0001f)continue;
+                        }
+                    }
+                    var dir=Direction(w)*(t==l?1:-1);b.Quad(Point(w,t,-h,low),Point(w,t,h,low),Point(w,t,h,high),Point(w,t,-h,high),dir,cap,P(w,WallFace.A,true),q=>new Vector2(Vector3.Dot(q,Normal(w)),-q.z));}
                 string label=w.kind+"_"+w.x+"_"+w.y+(w.vertical?"_V":"_H");
                 if(w.insertPrefab!=null){result.customs.Add(new Custom{prefab=w.insertPrefab,wall=w,name=label,position=Point(w,d.Span(w)*.5f,0,low),rotation=Orientation(w,WallFace.A)});continue;}
                 float frame=Mathf.Min(.045f,(r-l)*.18f);float depth=Mathf.Min(h,.055f);
@@ -248,8 +265,8 @@ namespace Aftermath.BuildingWorkshop.Editor
             }
         }
         static void AddCustomPicks(Result result,Custom item){
-            var root=item.prefab.transform;var scale=root.localScale;scale.z*=item.depthScale;
-            var transform=Matrix4x4.TRS(item.position,item.rotation,scale);
+            var root=item.prefab.transform;
+            var transform=item.Matrix;
             var pick=new Pick{wall=item.wall,surface=Surface.Insert};
             foreach(var mf in item.prefab.GetComponentsInChildren<MeshFilter>(true)){
                 var mesh=mf.sharedMesh;if(mesh==null||mf.GetComponent<MeshRenderer>()==null)continue;

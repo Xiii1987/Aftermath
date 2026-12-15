@@ -62,10 +62,11 @@ namespace Aftermath.BuildingWorkshop.Editor
         void DrawSelectedOpening(WorkshopWall w){
             WorkshopGeometry.Opening(draft,w,0,draft.Span(w),out float l,out float r,out float low,out float high);
             EditorGUI.BeginChangeCheck();
-            float width=EditorGUILayout.Slider("Opening width",r-l,.1f,draft.Span(w)-.1f);
-            float sill=w.kind==WallKind.Door?0:EditorGUILayout.Slider("Sill",low,.05f,draft.wallHeight-.2f);
+            float width=EditorGUILayout.Slider("Opening width",r-l,.1f,WorkshopOpenings.AvailableWidth(draft,w,draft.Span(w)));
+            float sill=w.kind==WallKind.Door?0:EditorGUILayout.Slider("Sill",low,0,draft.wallHeight-.15f);
             float height=EditorGUILayout.Slider("Opening height",high-low,.1f,Mathf.Max(.1f,draft.wallHeight-sill-.05f));
-            if(EditorGUI.EndChangeCheck()){Change("Resize opening");w.openingWidth=width;w.openingHeight=height;w.openingSill=sill;}
+            var rotation=w.insertPrefab!=null?EditorGUILayout.Vector3Field("Model rotation offset",w.openingRotation):w.openingRotation;
+            if(EditorGUI.EndChangeCheck()){Change("Resize opening");w.openingWidth=width;w.openingHeight=height;w.openingSill=sill;w.openingRotation=rotation;}
             if(GUILayout.Button("Restore solid wall")){Change("Remove opening");WorkshopOpenings.Clear(draft,w);}
         }
         void DrawAttachments(int level,Matrix4x4 offset){

@@ -71,6 +71,27 @@ namespace Aftermath.BuildingWorkshop.Editor
                 Check(WorkshopAssets.Validate(d)!=null,"Opening across junction accepted");
             }finally{Object.DestroyImmediate(piece);Object.DestroyImmediate(d);}
         }
+        static void CustomOpeningRegression(Material material){
+            var d=ScriptableObject.CreateInstance<WorkshopDesign>();
+            try{
+                d.width=8;d.depth=6;d.brick=d.plaster=d.cap=d.floor=d.frame=d.door=d.glass=material;
+                for(int i=1;i<7;i++)d.walls.Add(new WorkshopWall{x=i,y=2});
+                var preset=new WorkshopOpenings.Preset("Full width",2,2.2f,0,2){rotation=new Vector3(90,0,0)};
+                var a=WorkshopOpenings.Apply(d,d.FindWall(2,2,false),WallKind.Window,preset);
+                var b=WorkshopOpenings.Apply(d,d.FindWall(4,2,false),WallKind.Window,preset);
+                WorkshopGeometry.Opening(d,a,0,2,out float l,out float r,out float low,out float high);
+                Check(Mathf.Abs(l)<.0001f&&Mathf.Abs(r-2)<.0001f&&Mathf.Abs(low)<.0001f&&Mathf.Abs(high-2.2f)<.0001f,"Full-width zero sill opening changed");
+                Check(a.openingRotation==preset.rotation&&b.openingRotation==preset.rotation,"Rotation correction lost");
+                using(var geo=WorkshopGeometry.Build(d,material)){
+                    MeshCheck(geo.shell.mesh);
+                    Check(!geo.Raycast(new Ray(new Vector3(3.99f,0,-1),Vector3.up),out var hit)||hit.surface==WorkshopGeometry.Surface.Frame||hit.surface==WorkshopGeometry.Surface.Insert,"Brick pillar remained at adjoining shopfront");
+                }
+                WorkshopOpenings.Clear(d,a);WorkshopOpenings.Clear(d,b);
+                d.walls.Add(new WorkshopWall{x=2,y=2,vertical=true});
+                Check(WorkshopOpenings.CanPlace(d,d.FindWall(2,2,false),2,2)!=null,"Full-width opening accepted at perpendicular junction");
+                Check(WorkshopOpenings.CanPlace(d,d.FindWall(2,2,false),2,1.4f)==null,"Partial-width opening rejected at endpoint junction");
+            }finally{Object.DestroyImmediate(d);}
+        }
         static void StoreyRegression(Material material){
             var d=ScriptableObject.CreateInstance<WorkshopDesign>();
             try{
@@ -146,7 +167,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             using(var geo=WorkshopGeometry.Build(d,b)){MeshCheck(geo.shell.mesh);Check(geo.Raycast(new Ray(new Vector3(2,1,-4),Vector3.forward),out _),"T-junction has no cap");Check(geo.Raycast(new Ray(new Vector3(1.5f,1.5f,-4),Vector3.forward),out var hit)&&hit.floor!=null,"Floor picking");}
             var anchor=WorkshopGeometry.AnchorPosition(d,w,WallFace.A,.5f,1.2f);Near(anchor.x,1.5f,"Anchor along wall");Near(anchor.z,-1.2f,"Anchor height axis");Check(anchor.y>1.1f,"Anchor outside wall face");
             d.walls.Add(new WorkshopWall{x=1,y=1});Check(WorkshopAssets.Validate(d)!=null,"Duplicate edge not rejected");
-            BoundaryRegression(a);OpeningRegression(a);StoreyRegression(a);WorkshopV31Regression(a);RoofFitRegression(a);
+            BoundaryRegression(a);OpeningRegression(a);CustomOpeningRegression(a);StoreyRegression(a);WorkshopV31Regression(a);RoofFitRegression(a);
             const string msg="Geometry checks passed: multi-segment openings, double leaves, paint picking, adjacent plot clearance, party-wall rules, fitted door/window inserts, thin walls, normals/UVs, material buckets, face picking, open doors/windows, separate inserts, T-junction, floors, anchor orientation and duplicate-edge validation. Inspect the example and bake in Unity for visual/asset verification.";Debug.Log(msg);EditorUtility.DisplayDialog("Building Workshop checks",msg,"OK");
         }catch(Exception ex){Debug.LogException(ex);EditorUtility.DisplayDialog("Building Workshop checks",ex.Message,"OK");}finally{Object.DestroyImmediate(d);if(a!=null)Object.DestroyImmediate(a);if(b!=null)Object.DestroyImmediate(b);}}
     }

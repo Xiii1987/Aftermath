@@ -67,13 +67,21 @@ namespace Aftermath.BuildingWorkshop.Editor
                 records?.Add(new WorkshopBuilding.Attachment{label=a.label,type=a.type,point=point});
             }
         }
+        static void BakeCustomOpening(Scene scene,Transform parent,WorkshopGeometry.Custom p){
+            var point=Child(scene,parent,p.name).transform;
+            point.localPosition=p.position;point.localRotation=p.rotation;point.localScale=new Vector3(1,1,p.depthScale);
+            var obj=PrefabUtility.InstantiatePrefab(p.prefab,scene) as GameObject;
+            if(obj==null)throw new InvalidOperationException("Unable to instantiate "+p.prefab.name);
+            obj.transform.SetParent(point,false);obj.transform.localPosition=Vector3.zero;
+            obj.transform.localRotation=Quaternion.Euler(p.wall.openingRotation);obj.transform.localScale=p.prefab.transform.localScale;
+        }
         static GameObject BakeGround(WorkshopDesign d,string destination){string error=Validate(d);if(error!=null)throw new InvalidOperationException(error);if(d.walls.Count+d.floors.Count==0)throw new InvalidOperationException("Draw at least one wall or floor before baking.");destination=destination??Root+"/Prefabs";Folder(destination);string path=AssetDatabase.GenerateUniqueAssetPath(destination+"/"+Safe(d.buildingName)+".prefab");string meshPath=System.IO.Path.ChangeExtension(path,"asset").Replace('\\','/');if(AssetDatabase.LoadMainAssetAtPath(meshPath)!=null||System.IO.File.Exists(meshPath))meshPath=AssetDatabase.GenerateUniqueAssetPath(meshPath);
             Scene scene=EditorSceneManager.NewPreviewScene();GameObject root=null;bool madeMesh=false,madePrefab=false;try{using(var geo=WorkshopGeometry.Build(d,d.plaster)){
                 root=new GameObject(d.buildingName);SceneManager.MoveGameObjectToScene(root,scene);var meta=root.AddComponent<WorkshopBuilding>();meta.plotSize=new Vector2Int(d.width,d.depth);meta.geometryVersion=WorkshopGeometry.GeometryVersion;
                 var shell=Object.Instantiate(geo.shell.mesh);shell.name="Static shell";AssetDatabase.CreateAsset(shell,meshPath);madeMesh=true;var shellGo=Child(scene,root.transform,"Static shell");SetPart(shellGo,geo.shell,shell);// Selection is mathematical and editor-only; never bake a shell collider.
                 if(geo.ground!=null&&geo.ground.mesh.vertexCount>0){var gm=Object.Instantiate(geo.ground.mesh);gm.name="Authored ground";AssetDatabase.AddObjectToAsset(gm,meshPath);SetPart(Child(scene,root.transform,"Authored ground"),geo.ground,gm);}
                 var inserts=Child(scene,root.transform,"Doors and windows");foreach(var p in geo.inserts){var mesh=Object.Instantiate(p.mesh);mesh.name=p.name;AssetDatabase.AddObjectToAsset(mesh,meshPath);SetPart(Child(scene,inserts.transform,p.name),p,mesh);}
-                foreach(var p in geo.customs){var obj=PrefabUtility.InstantiatePrefab(p.prefab,scene) as GameObject;if(obj==null)throw new InvalidOperationException("Unable to instantiate "+p.prefab.name);obj.name=p.name;obj.transform.SetParent(inserts.transform,false);obj.transform.localPosition=p.position;obj.transform.localRotation=p.rotation;var scale=obj.transform.localScale;scale.z*=p.depthScale;obj.transform.localScale=scale;}
+                foreach(var p in geo.customs)BakeCustomOpening(scene,inserts.transform,p);
                 var propCells=new List<Vector2Int>();
                 if(d.plotItems!=null)foreach(var p in d.plotItems){
                     if(p.piece.layer!=Aftermath.Buildings.BuildingLayer.Props||p.prefab==null)continue;
@@ -102,12 +110,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                             using(var upper=WorkshopGeometry.Build(d,d.plaster)){
                                 PersistPart(storey.transform,upper.shell);
                                 foreach(var part in upper.inserts)PersistPart(storey.transform,part);
-                                foreach(var custom in upper.customs){
-                                    var obj=PrefabUtility.InstantiatePrefab(custom.prefab,scene) as GameObject;
-                                    if(obj==null)throw new InvalidOperationException("Unable to instantiate upper opening.");
-                                    obj.name=custom.name;obj.transform.SetParent(storey.transform,false);obj.transform.localPosition=custom.position;obj.transform.localRotation=custom.rotation;
-                                    var scale=obj.transform.localScale;scale.z*=custom.depthScale;obj.transform.localScale=scale;
-                                }
+                                foreach(var custom in upper.customs)BakeCustomOpening(scene,storey.transform,custom);
                             }
                         }
                         if(level>0)BakeAttachments(d,scene,storey.transform,null);

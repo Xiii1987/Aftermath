@@ -49,8 +49,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 Part(geo.shell,offset);Part(geo.ground,offset);
                 foreach(var part in geo.inserts)Part(part,offset);
                 foreach(var custom in geo.customs){
-                    var scale=custom.prefab.transform.localScale;scale.z*=custom.depthScale;
-                    Model(custom.prefab,offset*Matrix4x4.TRS(custom.position,custom.rotation,scale));
+                    Model(custom.prefab,offset*custom.Matrix);
                 }
             }
             Matrix4x4 Offset(int level)=>Matrix4x4.Translate(Vector3.back*((level-draft.activeStorey)*draft.wallHeight));
@@ -160,8 +159,8 @@ namespace Aftermath.BuildingWorkshop.Editor
                 var offset=Offset(item.level);DrawAttachments(item.level,offset);Draw(item.geo.shell,offset);Draw(item.geo.ground,offset);
                 foreach(var part in item.geo.inserts)Draw(part,offset);
                 foreach(var custom in item.geo.customs){
-                    var root=custom.prefab.transform;var scale=root.localScale;scale.z*=custom.depthScale;
-                    var matrix=offset*Matrix4x4.TRS(custom.position,custom.rotation,scale);
+                    var root=custom.prefab.transform;
+                    var matrix=offset*custom.Matrix;
                     foreach(var mf in custom.prefab.GetComponentsInChildren<MeshFilter>(true)){
                         var mr=mf.GetComponent<MeshRenderer>();if(mf.sharedMesh==null||mr==null)continue;
                         var local=root.worldToLocalMatrix*mf.transform.localToWorldMatrix;var mats=mr.sharedMaterials;
@@ -173,12 +172,12 @@ namespace Aftermath.BuildingWorkshop.Editor
         }
 
 
-        WorkshopWall OpeningStart(WorkshopWall clicked,int span){
+        WorkshopWall OpeningStart(WorkshopWall clicked,int span,float width=0){
             if(clicked==null||clicked.kind!=WallKind.Solid)return clicked;
             WorkshopWall best=null;float score=float.PositiveInfinity;
             for(int i=0;i<span;i++){
                 var w=draft.FindWall(clicked.x-(clicked.vertical?0:i),clicked.y-(clicked.vertical?i:0),clicked.vertical);
-                if(WorkshopOpenings.CanPlace(draft,w,span)!=null)continue;
+                if(WorkshopOpenings.CanPlace(draft,w,span,width)!=null)continue;
                 float s=Mathf.Abs(i-(span-1)*.5f);if(s<score){best=w;score=s;}
             }return best??clicked;
         }
@@ -192,7 +191,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             }
             if(!HasOpeningSelection){status="Select an opening from the catalogue first.";return;}
             var preset=CurrentOpening();
-            w=OpeningStart(w,preset.span);var error=WorkshopOpenings.CanPlace(draft,w,preset.span);
+            w=OpeningStart(w,preset.span,preset.width);var error=WorkshopOpenings.CanPlace(draft,w,preset.span,preset.width);
             if(error!=null){status=error;return;}
             Change("Place 3D opening");
             var leader=WorkshopOpenings.Apply(draft,w,tool==Tool.Door?WallKind.Door:WallKind.Window,preset);
@@ -241,9 +240,9 @@ namespace Aftermath.BuildingWorkshop.Editor
                             OpeningOverlay(w,hover.face,l,rr,low,high,new Color(1,.35f,.3f,.95f));
                         }
                     }else if((tool==Tool.Door||tool==Tool.Window)&&HasOpeningSelection){
-                        var preset=CurrentOpening();var target=OpeningStart(hover.wall,preset.span);
-                        var error=WorkshopOpenings.CanPlace(draft,target,preset.span);
-                        float width=Mathf.Min(preset.span-.1f,preset.width),low=tool==Tool.Door?0:preset.sill,high=Mathf.Min(draft.wallHeight-.05f,low+preset.height);
+                        var preset=CurrentOpening();var target=OpeningStart(hover.wall,preset.span,preset.width);
+                        var error=WorkshopOpenings.CanPlace(draft,target,preset.span,preset.width);
+                        float width=Mathf.Min(preset.span,preset.width),low=tool==Tool.Door?0:preset.sill,high=Mathf.Min(draft.wallHeight-.05f,low+preset.height);
                         OpeningOverlay(target,hover.face,(preset.span-width)*.5f,(preset.span+width)*.5f,low,high,error==null?new Color(.35f,.95f,.72f,.95f):new Color(1,.35f,.3f,.95f));
                     }else Brackets(w,hover.face,new Color(1,1,1,.85f));
                 }

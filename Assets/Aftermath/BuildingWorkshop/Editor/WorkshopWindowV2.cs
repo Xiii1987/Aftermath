@@ -37,7 +37,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         }
         [SerializeField] float planZoom=1;
         [SerializeField] Vector2 planPan;
-        void ResetV2(){planZoom=1;planPan=Vector2.zero;replaceAttachment=replaceFurniture=false;ReleaseMaterialInspector();roofPalette=0;attachmentBrush=null;groundBrush=floorBrush=null;plotBrush=floorPieceBrush=null;openingChoice=-1;openingWidth=openingHeight=0;openingSill=-1;openingPrefab=null;ReleaseV2Preview();}
+        void ResetV2(){planZoom=1;planPan=Vector2.zero;replaceAttachment=replaceFurniture=false;ReleaseMaterialInspector();roofPalette=0;attachmentBrush=null;groundBrush=floorBrush=null;plotBrush=floorPieceBrush=null;openingChoice=-1;openingWidth=openingHeight=0;openingSill=-1;openingTileSpan=1;openingRotation=Vector3.zero;openingPrefab=null;ReleaseV2Preview();}
         void ReleaseV2Preview(){ReleaseMaterialInspector();ReleaseCataloguePreviews();
             foreach(var m in groundPreviewMaterials.Values)if(m!=null)DestroyImmediate(m);groundPreviewMaterials.Clear();
             if(hoverMaterial!=null)DestroyImmediate(hoverMaterial);if(propPreviewMaterial!=null)DestroyImmediate(propPreviewMaterial);
@@ -162,7 +162,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         bool OverlayContains(Vector2 p,Rect r)=>LayerRect(r).Contains(p)||SaveRect(r).Contains(p)||ControlRect(r).Contains(p);
         void SwitchTool(Tool t){
             if(tool!=t){
-                openingChoice=-1;openingWidth=openingHeight=0;openingSill=-1;openingPrefab=null;
+                openingChoice=-1;openingWidth=openingHeight=0;openingSill=-1;openingTileSpan=1;openingRotation=Vector3.zero;openingPrefab=null;
                 attachmentBrush=null;propPrefab=null;replaceAttachment=replaceFurniture=false;ClearSelection();
                 if(t==Tool.Ground||t==Tool.Props)plotBrush=null;
             }
@@ -222,7 +222,12 @@ namespace Aftermath.BuildingWorkshop.Editor
         WorkshopOpenings.Preset CurrentOpening(){
             var options=tool==Tool.Door?WorkshopOpenings.Doors:WorkshopOpenings.Windows;
             var p=options[Mathf.Clamp(openingChoice,0,options.Length-1)];
-            if(openingWidth>0)p.width=openingWidth;if(openingHeight>0)p.height=openingHeight;if(openingSill>=0)p.sill=openingSill;
+            if(openingPrefab!=null)p.style=WorkshopOpeningStyle.Plain;
+            p.span=Mathf.Clamp(openingTileSpan,1,Mathf.Max(draft.width,draft.depth));
+            p.width=Mathf.Clamp(openingWidth>0?openingWidth:p.width,.1f,p.span);
+            p.sill=tool==Tool.Door?0:Mathf.Clamp(openingSill>=0?openingSill:p.sill,0,draft.wallHeight-.15f);
+            p.height=Mathf.Clamp(openingHeight>0?openingHeight:p.height,.1f,draft.wallHeight-p.sill-.05f);
+            p.rotation=openingPrefab!=null?openingRotation:Vector3.zero;
             return p;
         }
         void DrawPalette(){

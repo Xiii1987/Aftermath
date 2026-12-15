@@ -13,29 +13,40 @@ namespace Aftermath.BuildingWorkshop.Editor
         Object catalogueViewerAsset;
         UnityEditor.Editor catalogueViewer;
         bool cataloguePreviewPending;
-        bool HasOpeningSelection=>openingChoice>=0;
+        bool HasOpeningSelection=>openingPrefab!=null||openingChoice>=0;
+        [SerializeField] int openingTileSpan=1;
+        [SerializeField] Vector3 openingRotation;
         WorkshopOpenings.Preset[] OpeningPresets=>tool==Tool.Door?WorkshopOpenings.Doors:WorkshopOpenings.Windows;
         void ChooseOpeningPreset(int index){
-            openingChoice=index;openingPrefab=null;openingWidth=openingHeight=0;openingSill=-1;
+            openingChoice=index;openingPrefab=null;var p=OpeningPresets[index];openingWidth=p.width;openingHeight=p.height;openingSill=p.sill;openingTileSpan=p.span;openingRotation=Vector3.zero;
             status="Selected "+OpeningPresets[index].name;Repaint();
         }
         void ChooseOpeningModel(GameObject asset){
             if(asset==null)return;
-            openingChoice=0;openingPrefab=asset;openingWidth=openingHeight=0;openingSill=-1;
-            status="Selected "+asset.name+". Set an opening size to fit the model.";Repaint();
+            openingChoice=-1;openingPrefab=asset;
+            var saved=WorkshopOpeningAssetSettings.Load(asset);var p=OpeningPresets[0];
+            openingWidth=saved!=null?saved.width:p.width;openingHeight=saved!=null?saved.height:p.height;
+            openingSill=saved!=null?saved.sill:p.sill;openingTileSpan=saved!=null?saved.span:p.span;
+            openingRotation=saved!=null?saved.rotation:Vector3.zero;
+            status="Selected "+asset.name+". Configure and save its opening settings.";Repaint();
         }
         void DrawOpeningSettings(){
             if(!HasOpeningSelection){GUILayout.Label("Choose a door or window from the catalogue.",EditorStyles.wordWrappedMiniLabel);return;}
             GUILayout.Label(openingPrefab!=null?openingPrefab.name:OpeningPresets[openingChoice].name,EditorStyles.boldLabel);
-            if(openingPrefab!=null){
-                int chosen=EditorGUILayout.Popup("Opening size",openingChoice,Array.ConvertAll(OpeningPresets,p=>p.name));
-                if(chosen!=openingChoice){openingChoice=chosen;openingWidth=openingHeight=0;openingSill=-1;}
-            }
             var preset=CurrentOpening();
-            openingWidth=Mathf.Clamp(EditorGUILayout.FloatField("Width (m)",preset.width),.2f,preset.span-.1f);
-            if(tool==Tool.Window)openingSill=Mathf.Clamp(EditorGUILayout.FloatField("Sill (m)",preset.sill),.05f,draft.wallHeight-.2f);
-            openingHeight=Mathf.Clamp(EditorGUILayout.FloatField("Height (m)",preset.height),.1f,Mathf.Max(.1f,draft.wallHeight-(tool==Tool.Window?openingSill:0)-.05f));
-            GUILayout.Label("Spans "+preset.span+" tile(s). Existing openings must be erased first.",EditorStyles.wordWrappedMiniLabel);
+            openingTileSpan=Mathf.Clamp(EditorGUILayout.IntField("Tile span",preset.span),1,Mathf.Max(draft.width,draft.depth));
+            openingWidth=Mathf.Clamp(EditorGUILayout.DelayedFloatField("Width (m)",openingWidth>0?openingWidth:preset.width),.1f,openingTileSpan);
+            openingSill=tool==Tool.Door?0:Mathf.Clamp(EditorGUILayout.DelayedFloatField("Sill (m)",preset.sill),0,draft.wallHeight-.15f);
+            openingHeight=Mathf.Clamp(EditorGUILayout.DelayedFloatField("Height (m)",openingHeight>0?openingHeight:preset.height),.1f,Mathf.Max(.1f,draft.wallHeight-openingSill-.05f));
+            if(openingPrefab!=null){
+                openingRotation=EditorGUILayout.Vector3Field("Model rotation offset",openingRotation);
+                GUILayout.Label("Rotation is local to the opening. For a flat model try X = 90 or -90.",EditorStyles.wordWrappedMiniLabel);
+                if(GUILayout.Button("Save asset settings")){
+                    WorkshopOpeningAssetSettings.Save(openingPrefab,CurrentOpening());
+                    status="Saved opening settings for "+openingPrefab.name;
+                }
+            }
+            GUILayout.Label("Width cuts the hole; span reserves wall tiles. Corners and junctions require clearance.",EditorStyles.wordWrappedMiniLabel);
             if(GUILayout.Button("Clear selection")){openingChoice=-1;openingPrefab=null;}
         }
         void ChooseFurnitureModel(GameObject asset){
