@@ -38,7 +38,24 @@ namespace Aftermath.Prototype.Editor
                 Check(frontage.surface[lawn]==UrbanSurface.Garden&&frontage.surface[UrbanChunk.I(fp.At(0,0))]==UrbanSurface.Yard,"Private surfaces changed");
                 Check(fg.Distance(new Vector2(12,20.5f))==roadBefore,"Connection modified asphalt");
                 Check(frontage.navigation[UrbanChunk.I(fp.At(0,0)-fp.away)]==Tile.Pavement,"Connection is not walkable");
+                Check(frontage.surface[UrbanChunk.I(fp.At(5,0)+fp.right-fp.away)]==UrbanSurface.FrontagePaving,"Diagonal shop corner left unpaved");
                 Check(UrbanSurfaceConnections.Apply(frontage,lib)==0,"Surface connection pass is not idempotent");
+                // A two-tile gap: first cell is beyond the physical pavement,
+                // second touches it. The intervening grass must be converted.
+                var gap=new UrbanChunk(9,Vector2Int.zero);
+                gap.roads.Add(new UrbanRoad(new[]{new Vector2Int(0,19),new Vector2Int(UrbanChunk.Size-1,19)},1));
+                var gg=UrbanRoadGeometry.For(gap);gg.Rasterize(gap);
+                var gp=new UrbanPlot{id=0,front=new Vector2Int(70,24),away=Vector2Int.up,right=Vector2Int.right,width=4,depth=4};gap.plots.Add(gp);
+                for(int yy=0;yy<gp.depth;yy++)for(int xx=0;xx<gp.width;xx++){int i=UrbanChunk.I(gp.At(xx,yy));gap.plotIds[i]=0;gap.surface[i]=UrbanSurface.Yard;gap.navigation[i]=Tile.Garden;}
+                // A blocked destination must prevent converting the intervening tile.
+                gap.plotIds[UrbanChunk.I(gp.At(1,0)-gp.away*2)]=1;
+                gap.surface[UrbanChunk.I(gp.At(2,0))]=UrbanSurface.Garden;
+                UrbanSurfaceConnections.Apply(gap,lib);
+                Check(gap.surface[UrbanChunk.I(gp.At(0,0)-gp.away)]==UrbanSurface.FrontagePaving&&gap.surface[UrbanChunk.I(gp.At(0,0)-gp.away*2)]==UrbanSurface.FrontagePaving,"Two-tile pavement gap not fully connected");
+                Check(gap.surface[UrbanChunk.I(gp.At(1,0)-gp.away)]!=UrbanSurface.FrontagePaving,"Connection crossed blocked destination");
+                Check(gap.surface[UrbanChunk.I(gp.At(2,0)-gp.away)]!=UrbanSurface.FrontagePaving,"Two-tile connection paved lawn");
+                Check(gap.surface[UrbanChunk.I(gp.At(0,3)+gp.away)]!=UrbanSurface.FrontagePaving,"Connection reached beyond nearby street");
+                Check(UrbanSurfaceConnections.Apply(gap,lib)==0,"Two-tile connection is not idempotent");
                 var connectionRoot=new GameObject("Connection mesh regression");
                 try{UrbanRoadVisuals.Build(frontage,lib,connectionRoot.transform,material,owned);foreach(var mf in connectionRoot.GetComponentsInChildren<MeshFilter>())Check(!mf.name.Contains("apron"),"Legacy apron mesh was generated");}
                 finally{Object.DestroyImmediate(connectionRoot);}
