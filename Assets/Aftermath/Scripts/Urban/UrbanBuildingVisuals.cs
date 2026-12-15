@@ -81,6 +81,21 @@ namespace Aftermath.Prototype
             }
         }
 
+        // Bind existing baked objects, including Workshop upper storeys and roofs.
+        public UrbanBuildingVisuals(UrbanChunk chunk,Transform grid){
+            owned=new List<Object>();spawned=new bool[chunk.plots.Count];
+            var container=grid.Find("3D buildings");if(container==null)throw new System.InvalidOperationException("Baked building hierarchy missing.");
+            root=container.gameObject;
+            foreach(Transform child in container){
+                int space=child.name.IndexOf(' ');
+                if(space<=0||!int.TryParse(child.name.Substring(0,space),out int id)||id<0||id>=spawned.Length)continue;
+                if(spawned[id])throw new System.InvalidOperationException("Duplicate baked building "+id);
+                spawned[id]=true;Count++;
+                var meta=child.GetComponent<WorkshopBuilding>();var roof=meta!=null&&meta.roof!=null&&meta.roof!=child.gameObject?meta.roof:child.Find("Roof (shared visual)")?.gameObject;
+                if(roof!=null)roofs.Add(roof);
+            }
+            roofVisible=false;
+        }
         GameObject MakeRoof(BuildingTemplate t,Transform parent)
         {
             if(!roofMeshes.TryGetValue(t,out var mesh)){

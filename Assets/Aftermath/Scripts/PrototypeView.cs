@@ -10,6 +10,12 @@ namespace Aftermath.Prototype
         public PrototypeView(Town town,Transform root,UrbanWorldProfile profile=null,float viewYaw=AftermathCamera.DefaultYaw,float viewPitch=AftermathCamera.DefaultPitch){this.root=root;palette=profile!=null&&profile.palette!=null&&profile.palette.Complete?profile.palette:UrbanTilePalette.Runtime(owned);urban=new UrbanTileView(town,root,palette,false,false,profile==null?null:profile.surfaceLibrary,owned,viewYaw,viewPitch);
             foreach(var b in town.buildings){if(urban.HasModel(b.id))continue;var p=Town.Center(b.Interior);MakeDecor(b.colony?"Colony store":"Furniture / loot point",p+new Vector2(.2f,.2f),b.colony?new Color(.3f,.86f,.87f):new Color(.70f,.55f,.32f),new Vector2(.60f,.60f));
                 if((profile==null||profile.templates==null||profile.templates.Length==0)&&(b.kind==BuildingKind.House||b.colony)){Vector2Int bed=b.Interior;float far=-1;for(int y=b.y;y<b.y+b.h;y++)for(int x=b.x;x<b.x+b.w;x++){var q=new Vector2Int(x,y);if(town.BuildingAt(q)!=b||town.tiles[Town.Index(x,y)]!=Tile.Floor)continue;float distance=(q-b.Interior).sqrMagnitude;if(distance>far){far=distance;bed=q;}}MakeDecor("Bed (placeholder)",Town.Center(bed),new Color(.38f,.55f,.68f),new Vector2(.7f,.92f));}}}
+        // Bind to persisted tilemaps and models; never construct terrain in Play mode.
+        public PrototypeView(Town town,Transform root,UrbanTilePalette palette,UrbanSurfaceLibrary library,Transform baked){
+            this.root=root;this.palette=palette;
+            if(palette==null||!palette.Complete)throw new System.InvalidOperationException("Baked palette is missing.");
+            urban=new UrbanTileView(town,baked,palette,library,owned);
+        }
         public GameObject Marker(string name,Vector2 position,Color color,float size){var g=new GameObject(name);g.transform.SetParent(root,false);g.transform.position=WorldPlane.ToWorld(position,WorldPlane.MarkerHeight);g.transform.rotation=WorldPlane.GridRotation;g.transform.localScale=new Vector3(size,size,1);var s=g.AddComponent<SpriteRenderer>();s.sprite=palette.marker;s.sharedMaterial=palette.material;s.color=color;s.sortingOrder=10;return g;}
         public GameObject ZombieView(Vector2 position,CharacterVisualProfile profile,Camera camera)
         {

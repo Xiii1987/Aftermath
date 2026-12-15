@@ -6,10 +6,16 @@ namespace Aftermath.Prototype
     [CreateAssetMenu(menuName="Aftermath/Urban/Ground Decoration Library",fileName="GroundDecorations")]
     public sealed class UrbanDecorationLibrary : ScriptableObject
     {
+        [Serializable] public sealed class Variant {
+            public Texture2D texture;
+            [Min(0)] public float weight=1;
+            [Min(.05f)] public float sizeMultiplier=1;
+        }
         [Serializable] public sealed class Category
         {
             public bool enabled=true;
             public Texture2D[] textures=new Texture2D[0];
+            public Variant[] variants=new Variant[0];
             [Range(0,1),Tooltip("Chance per eligible one-metre tile before clustering and clearance checks.")] public float density=.1f;
             [Min(.05f),Tooltip("Width of the artwork in world units before random scale. Height follows image aspect.")] public float width=.6f;
             [Min(.1f)] public float minScale=.8f,maxScale=1.2f;

@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -54,6 +55,8 @@ namespace Aftermath.Prototype
             for(int k=0;k<categories.Length;k++){
                 var cat=categories[k];if(cat==null||!cat.enabled||cat.density<=0||cat.textures==null)continue;
                 var textures=new List<Texture2D>();foreach(var t in cat.textures)if(t!=null&&!textures.Contains(t))textures.Add(t);if(textures.Count==0)continue;
+                var weights=new float[textures.Count];var sizes=new float[textures.Count];float totalWeight=0;bool uniform=true;
+                for(int i=0;i<textures.Count;i++){var variant=cat.variants==null?null:Array.Find(cat.variants,v=>v!=null&&v.texture==textures[i]);weights[i]=variant==null?1:Mathf.Max(0,variant.weight);sizes[i]=variant==null?1:Mathf.Max(.05f,variant.sizeMultiplier);totalWeight+=weights[i];if(weights[i]!=1)uniform=false;}if(totalWeight<=0)continue;
                 bool grass=k>=3; bool dense=grass&&cfg.denseGrass; int attempts=dense?Mathf.Clamp(cfg.grassAttempts,1,12):1;
                 for(int y=0;y<N;y++)for(int x=0;x<N;x++){
                     byte type=mask[y*N+x];if(type!=1&&(type!=2||!cfg.decorateGardenGrass))continue;
@@ -67,7 +70,7 @@ namespace Aftermath.Prototype
                     float edge=1-Mathf.Clamp01(HardDistance(mask,p,3)/3);float chance=Mathf.Clamp01(cat.density*cluster*Mathf.Lerp(1, .65f+edge*2.2f,Mathf.Clamp01(cat.edgeBias)));
                     if(dense&&k==4)chance=Mathf.Max(chance,cfg.grassCoverageFloor);
                     if(Rand(c.seed,wx,wy,salt)>=chance)continue;
-                    var tex=textures[(int)(Hash(c.seed,wx,wy,salt+3)%(uint)textures.Count)];float lo=Mathf.Max(.1f,Mathf.Min(cat.minScale,cat.maxScale)),hi=Mathf.Max(lo,Mathf.Max(cat.minScale,cat.maxScale));float width=Mathf.Max(.05f,cat.width)*Mathf.Lerp(lo,hi,Rand(c.seed,wx,wy,salt+4));var size=new Vector2(width,width*tex.height/(float)tex.width);float angle=cat.randomRotation?Rand(c.seed,wx,wy,salt+5)*360:0;var ext=Extents(size,angle);
+                    int chosen=(int)(Hash(c.seed,wx,wy,salt+3)%(uint)textures.Count);if(!uniform){float pick=Rand(c.seed,wx,wy,salt+3)*totalWeight;chosen=0;for(int i=0;i<weights.Length;i++){if(weights[i]<=0)continue;chosen=i;pick-=weights[i];if(pick<0)break;}}var tex=textures[chosen];float lo=Mathf.Max(.1f,Mathf.Min(cat.minScale,cat.maxScale)),hi=Mathf.Max(lo,Mathf.Max(cat.minScale,cat.maxScale));float width=Mathf.Max(.05f,cat.width)*Mathf.Lerp(lo,hi,Rand(c.seed,wx,wy,salt+4))*sizes[chosen];var size=new Vector2(width,width*tex.height/(float)tex.width);float angle=cat.randomRotation?Rand(c.seed,wx,wy,salt+5)*360:0;var ext=Extents(size,angle);
                     if(!Fits(mask,p,ext,type))continue;
                     if(k!=0&&(!dense||Rand(c.seed,wx,wy,salt+6)>=cfg.grassOverlap)&&plants.Overlap(p,ext,Mathf.Clamp(cfg.plantClearance,0,.5f)))continue;
                     var placed=new Placement{texture=tex,center=p,size=size,angle=angle,tint=cat.tint,garden=type==2,dirt=k==0,category=k};result.Add(placed);if(!dense||cfg.grassOverlap<1f)plants.Add(placed);

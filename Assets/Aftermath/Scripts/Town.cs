@@ -50,7 +50,11 @@ namespace Aftermath.Prototype
         public static Town Generate(SandboxSettings s,int seed,UrbanWorldProfile profile=null)
         {
             var source=new UrbanChunkSource(seed,profile);source.TryGenerate(Vector2Int.zero,out UrbanChunk geometry);
-            var t=new Town(geometry);var rng=new System.Random(seed);
+            return FromGeometry(s,geometry);
+        }
+        public static Town FromGeometry(SandboxSettings s,UrbanChunk geometry){
+            if(geometry==null)throw new ArgumentNullException(nameof(geometry));
+            var t=new Town(geometry);var rng=new System.Random(geometry.seed);
             for(int i=0;i<RegionCols*RegionRows;i++)t.regions.Add(new RegionState{id=i,zombies=s.zombiesPerRegion==0?0:rng.Next(Mathf.Max(1,s.zombiesPerRegion/2),Mathf.Max(2,s.zombiesPerRegion*2+1)),survivors=rng.Next(0,6),wildlife=rng.Next(3,14),factionStock=rng.Next(8,25),vegetation=s.initialVegetation,power=s.initialPower,water=s.initialWater});
             foreach(var p in geometry.plots)t.buildings.Add(new BuildingState{id=p.id,x=p.min.x,y=p.min.y,w=p.max.x-p.min.x+1,h=p.max.y-p.min.y+1,doorX=p.door.x,doorY=p.door.y,interiorX=p.interior.x,interiorY=p.interior.y,exitX=p.exit.x,exitY=p.exit.y,region=RegionAt(p.interior.x,p.interior.y),kind=p.kind,condition=s.initialCondition,lootPotential=s.initialLoot});
             if(t.buildings.Count==0)throw new InvalidOperationException("No valid road-connected plots. Increase plot fill or use smaller building definitions.");

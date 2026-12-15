@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Collections;
 using System.Collections.Generic;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -13,11 +14,11 @@ namespace Aftermath.Prototype.Editor
     public sealed class UrbanWorldBuilder : EditorWindow
     {
         const string Folder="Assets/Aftermath/UrbanData", ProfilePath=Folder+"/UrbanWorldProfile.asset", BuildingPath=Folder+"/PlaceholderBuilding.asset", PalettePath=Folder+"/UrbanTilePalette.asset", ScenePath="Assets/Aftermath/Scenes/AftermathUrbanDemo.unity", PresetPath="Assets/Aftermath/Resources/AftermathDefault.asset";
-        UrbanWorldProfile profile;SandboxSettings preset;UnityEditor.Editor profileEditor;Vector2 scroll;bool roofs,plots,logical;[SerializeField] bool advancedOpen=true,diagnosticsOpen=false;[SerializeField] bool surfaceOpen=true,markingAdvanced,decorationOpen=true;[SerializeField] DefaultAsset decorationFolder;string status="Ready";
+        UrbanWorldProfile profile;SandboxSettings preset;UnityEditor.Editor profileEditor;Vector2 scroll;bool roofs=true,plots,logical;[SerializeField] bool advancedOpen=true,diagnosticsOpen=false;[SerializeField] bool surfaceOpen=true,markingAdvanced,decorationOpen=true;[SerializeField] DefaultAsset decorationFolder;string status="Ready";
         [MenuItem("Aftermath/World Builder",false,4)] static void Open(){var w=GetWindow<UrbanWorldBuilder>("World Builder");w.minSize=new Vector2(360,440);}
-        public static void OpenDemo(){if(EditorApplication.isPlayingOrWillChangePlaymode)return;if(AssetDatabase.LoadAssetAtPath<SceneAsset>(ScenePath)==null){var w=GetWindow<UrbanWorldBuilder>("World Builder");w.Build(false);return;}if(EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())EditorSceneManager.OpenScene(ScenePath);}
+        public static void OpenDemo(){if(EditorApplication.isPlayingOrWillChangePlaymode)return;if(AssetDatabase.LoadAssetAtPath<SceneAsset>(ScenePath)==null){GetWindow<UrbanWorldBuilder>("World Builder");Debug.LogWarning("Generate the baseline in World Builder first.");return;}if(EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())EditorSceneManager.OpenScene(ScenePath);}
         public static void PlayDemo(){PlayWithPreset(null);}
-        public static void PlayWithPreset(SandboxSettings selected){if(EditorApplication.isPlayingOrWillChangePlaymode)return;var w=GetWindow<UrbanWorldBuilder>("World Builder");if(selected!=null)w.preset=selected;w.Build(true);}
+        public static void PlayWithPreset(SandboxSettings selected){if(EditorApplication.isPlayingOrWillChangePlaymode)return;var w=GetWindow<UrbanWorldBuilder>("World Builder");if(selected!=null)w.preset=selected;var game=FindFirstObjectByType<AftermathGame>();if(game==null||game.bakedChunk==null||game.editorPreview==null){Debug.LogWarning("Open and generate the baked baseline in World Builder first.");return;}if(selected!=null){game.preset=selected;EditorSceneManager.MarkSceneDirty(game.gameObject.scene);}EditorApplication.isPlaying=true;}
         static void FolderIfNeeded(string path){if(AssetDatabase.IsValidFolder(path))return;string parent=Path.GetDirectoryName(path).Replace('\\','/');FolderIfNeeded(parent);AssetDatabase.CreateFolder(parent,Path.GetFileName(path));}
         static T Asset<T>(string path) where T:ScriptableObject{var a=AssetDatabase.LoadAssetAtPath<T>(path);if(a!=null)return a;a=CreateInstance<T>();AssetDatabase.CreateAsset(a,path);return a;}
         static UrbanTilePalette Palette(){var p=AssetDatabase.LoadAssetAtPath<UrbanTilePalette>(PalettePath);if(p!=null&&p.Complete)return p;
@@ -30,52 +31,92 @@ namespace Aftermath.Prototype.Editor
         // Existing profiles retain their authored values, even if the old migration flag is absent.
         static void UpgradeScale(UrbanWorldProfile p){if(p.scaleDefaultsApplied)return;Undo.RecordObject(p,"Retain existing world profile");p.scaleDefaultsApplied=true;EditorUtility.SetDirty(p);}
         void OnEnable(){try{Ensure();}catch(Exception ex){status=ex.Message;Debug.LogException(ex);}}
-        void OnDisable(){if(profileEditor!=null)DestroyImmediate(profileEditor);}
-        void OnGUI(){EditorGUILayout.LabelField("AFTERMATH / URBAN WORLD",EditorStyles.boldLabel);EditorGUILayout.HelpBox("One 250 × 250 metre chunk. Preview is saved in AftermathUrbanDemo. Play uses the same seed and profile; neighbouring chunk data is prepared but live streaming is disabled.",MessageType.Info);
-            using(new EditorGUI.DisabledScope(EditorApplication.isPlayingOrWillChangePlaymode)){
+        void OnDisable(){if(profileEditor!=null)DestroyImmediate(profileEditor);if(buildRoutine!=null)FinishBuild("Generation interrupted. Regenerate the baseline.");}
+        [SerializeField] int section;
+        static readonly string[] Sections={"World","Roads","Zoning","Buildings","Surfaces","Vegetation","Preview","Diagnostics"};
+        void Fields(params string[] names){
+            var so=new SerializedObject(profile);so.Update();foreach(var name in names){var p=so.FindProperty(name);if(p!=null)EditorGUILayout.PropertyField(p,true);}so.ApplyModifiedProperties();
+        }
+        void OnGUI(){
+            EditorGUILayout.LabelField("AFTERMATH / WORLD BUILDER",EditorStyles.boldLabel);
+            EditorGUILayout.LabelField("Baseline chunk  •  "+UrbanChunk.Size+" × "+UrbanChunk.Size+" m",EditorStyles.miniLabel);
+            using(new EditorGUI.DisabledScope(EditorApplication.isPlayingOrWillChangePlaymode||buildRoutine!=null)){
                 if(profile==null||preset==null){if(GUILayout.Button("Create default assets"))Ensure();return;}
-                scroll=EditorGUILayout.BeginScrollView(scroll);
-                var next=(UrbanWorldProfile)EditorGUILayout.ObjectField("World profile",profile,typeof(UrbanWorldProfile),false);if(next!=null&&next!=profile){profile=next;UpgradeScale(profile);UrbanSurfaceEditor.Ensure(profile);if(profileEditor!=null)DestroyImmediate(profileEditor);profileEditor=null;}
-                var nextPreset=(SandboxSettings)EditorGUILayout.ObjectField("Sandbox preset",preset,typeof(SandboxSettings),false);if(nextPreset!=null)preset=nextPreset;
-                int seed=EditorGUILayout.IntField("Seed (sandbox preset)",preset.seed);if(seed!=preset.seed){Undo.RecordObject(preset,"Change world seed");preset.seed=seed;EditorUtility.SetDirty(preset);}
-                EditorGUILayout.Space();EditorGUILayout.LabelField("Preview",EditorStyles.boldLabel);roofs=EditorGUILayout.Toggle("Preview roofs",roofs);plots=EditorGUILayout.Toggle("Preview plot boundaries",plots);logical=EditorGUILayout.Toggle("Logical navigation overlay",logical);
-                EditorGUILayout.Space();
-                EditorGUILayout.BeginHorizontal();if(GUILayout.Button("Generate / refresh demo"))Build(false);if(GUILayout.Button("Generate and Play"))Build(true);EditorGUILayout.EndHorizontal();
-                if(GUILayout.Button("Open existing demo"))OpenDemo();
-                if(GUILayout.Button("Preview zones only"))UrbanZonePreview.Open(profile,preset.seed);
-                EditorGUILayout.Space();EditorGUILayout.LabelField("Building library",EditorStyles.boldLabel);
-                int valid=0;if(profile.templates!=null)foreach(var t in profile.templates)if(t!=null&&t.placementWeight>0&&UrbanBuildingVisuals.ValidPrefab(t))valid++;
-                EditorGUILayout.LabelField("Published 3D templates: "+valid);
-                if(GUILayout.Button("Open Building Workshop"))WorkshopWindow.Open();
-                if(GUILayout.Button("Refresh building library"))RefreshLibrary(false);
-                if(GUILayout.Button("Create / link 3D starter library"))RefreshLibrary(true);
-                EditorGUILayout.LabelField(status,EditorStyles.wordWrappedLabel);
-                EditorGUILayout.LabelField($"Through roads: {UrbanChunkGenerator.RoadCount(profile,true)} horizontal / {UrbanChunkGenerator.RoadCount(profile,false)} vertical");
-                EditorGUILayout.Space();advancedOpen=EditorGUILayout.Foldout(advancedOpen,"Advanced generation settings",true);
-                if(advancedOpen){
-                    if(profileEditor==null)profileEditor=UnityEditor.Editor.CreateEditor(profile);if(profileEditor!=null)profileEditor.OnInspectorGUI();
-                    EditorGUILayout.Space(8);UrbanSurfaceEditor.Draw(profile,ref surfaceOpen,ref markingAdvanced);
-                    EditorGUILayout.Space(8);UrbanDecorationEditor.Draw(profile.surfaceLibrary,ref decorationOpen,ref decorationFolder);
-                    UrbanRoadDecalEditor.Draw(profile.surfaceLibrary,ref roadDecalsOpen,ref roadDecalsFolder);
+                section=Mathf.Clamp(section,0,Sections.Length-1);
+                EditorGUILayout.BeginHorizontal();
+                EditorGUILayout.BeginVertical(GUILayout.Width(105));
+                for(int i=0;i<Sections.Length;i++){var color=GUI.backgroundColor;if(section==i)GUI.backgroundColor=new Color(.48f,.72f,.52f);if(GUILayout.Button(Sections[i],GUILayout.Height(28))){section=i;scroll=Vector2.zero;}GUI.backgroundColor=color;}
+                EditorGUILayout.EndVertical();
+                scroll=EditorGUILayout.BeginScrollView(scroll,GUILayout.ExpandHeight(true));
+                EditorGUILayout.LabelField(Sections[section],EditorStyles.boldLabel);
+                switch(section){
+                    case 0:
+                        var next=(UrbanWorldProfile)EditorGUILayout.ObjectField("World profile",profile,typeof(UrbanWorldProfile),false);
+                        if(next!=null&&next!=profile){profile=next;UpgradeScale(profile);UrbanSurfaceEditor.Ensure(profile);if(profileEditor!=null)DestroyImmediate(profileEditor);profileEditor=null;}
+                        var nextPreset=(SandboxSettings)EditorGUILayout.ObjectField("Sandbox preset",preset,typeof(SandboxSettings),false);if(nextPreset!=null)preset=nextPreset;
+                        int seed=EditorGUILayout.DelayedIntField("Seed",preset.seed);if(seed!=preset.seed){Undo.RecordObject(preset,"Change world seed");preset.seed=seed;EditorUtility.SetDirty(preset);}
+                        Fields("palette");EditorGUILayout.HelpBox("Generate once here. Play reuses the saved scene and layout. Seed/profile edits only change the next generation.",MessageType.Info);break;
+                    case 1:
+                        Fields("automaticRoadSpacing","horizontalRoadSpacing","verticalRoadSpacing","horizontalRoadCount","verticalRoadCount","roadSpacingVariation","culDeSacChance","rearAlleyWidth","edgeJitter","roadBend","accessStreetChance","curveSmoothing","junctionRounding","roadPavementWidth","minorRoadWidth","mainRoadWidth");
+                        EditorGUILayout.LabelField($"Through roads: {UrbanChunkGenerator.RoadCount(profile,true)} horizontal / {UrbanChunkGenerator.RoadCount(profile,false)} vertical");
+                        UrbanRoadDecalEditor.Draw(profile.surfaceLibrary,ref roadDecalsOpen,ref roadDecalsFolder);break;
+                    case 2:Fields("enableZoning","residentialZoneWeight","commercialZoneWeight","industrialZoneWeight","greenZoneWeight","industrialClustering","residentialCornerShopChance","lowDensityResidentialChance");break;
+                    case 3:
+                        Fields("maximumPlotDepth","plotFillPercent","terraceRowChance");
+                        EditorGUILayout.LabelField("Published templates: "+(profile.templates==null?0:profile.templates.Length));
+                        EditorGUILayout.HelpBox("The published library is refreshed automatically on Generate.",MessageType.Info);
+                        if(GUILayout.Button("Open Building Workshop"))WorkshopWindow.Open();
+                        DrawBuildingCatalogue();Fields("buildings");break;
+                    case 4:UrbanSurfaceEditor.Draw(profile,ref surfaceOpen,ref markingAdvanced);break;
+                    case 5:UrbanDecorationEditor.Draw(profile.surfaceLibrary,ref decorationOpen,ref decorationFolder);break;
+                    case 6:
+                        roofs=EditorGUILayout.Toggle("Preview roofs",roofs);plots=EditorGUILayout.Toggle("Plot boundaries",plots);logical=EditorGUILayout.Toggle("Logical navigation overlay",logical);
+                        EditorGUILayout.HelpBox("Preview settings apply on Generate. Play shows full buildings and roofs.",MessageType.Info);break;
+                    case 7:DrawDiagnostics();break;
                 }
-                EditorGUILayout.Space();diagnosticsOpen=EditorGUILayout.Foldout(diagnosticsOpen,"Diagnostics and profiling",true);
-                if(diagnosticsOpen){
-                    profileGeneration=EditorGUILayout.Toggle("Profile generation",profileGeneration);
-                    using(new EditorGUI.DisabledScope(!File.Exists(UrbanGenerationProfile.ReportPath))){
-                        EditorGUILayout.BeginHorizontal();
-                        if(GUILayout.Button("Copy last generation report"))EditorGUIUtility.systemCopyBuffer=File.ReadAllText(UrbanGenerationProfile.ReportPath);
-                        if(GUILayout.Button("Show report file"))EditorUtility.RevealInFinder(UrbanGenerationProfile.ReportPath);
-                        EditorGUILayout.EndHorizontal();
-                    }
-                    if(GUILayout.Button("Run building pipeline checks"))WorkshopPipelineTests.Run(profile,preset);
-                    if(GUILayout.Button("Run zoning checks"))UrbanZonePreview.RunChecks(profile,preset.seed);
-                    if(GUILayout.Button("Run Workshop geometry checks"))WorkshopTests.Run();
-                    if(GUILayout.Button("Run generator tests"))UrbanGeneratorTests.Run(profile);
-                    if(GUILayout.Button("Run surface / marking tests"))UrbanSurfaceTests.Run();
-                    if(GUILayout.Button("Run decoration tests"))UrbanDecorationTests.Run();
-                    if(GUILayout.Button("Run distance / optimization tests"))UrbanDistanceTests.Run();
+                EditorGUILayout.EndScrollView();EditorGUILayout.EndHorizontal();
+            }
+            EditorGUILayout.Space();
+            EditorGUILayout.LabelField(status,EditorStyles.wordWrappedMiniLabel);
+            var bar=GUILayoutUtility.GetRect(20,20,GUILayout.ExpandWidth(true));EditorGUI.ProgressBar(bar,progress,progressLabel);
+            using(new EditorGUI.DisabledScope(EditorApplication.isPlayingOrWillChangePlaymode||buildRoutine!=null||profile==null||preset==null)){
+                var color=GUI.backgroundColor;GUI.backgroundColor=new Color(.40f,.85f,.43f);
+                if(GUILayout.Button("GENERATE",GUILayout.Height(38)))Build(false);GUI.backgroundColor=color;
+            }
+        }
+        void DrawBuildingCatalogue(){
+            if(profile.templates==null)return;
+            int columns=Mathf.Max(1,Mathf.FloorToInt((position.width-140)/100));
+            for(int i=0;i<profile.templates.Length;){
+                EditorGUILayout.BeginHorizontal();
+                for(int j=0;j<columns&&i<profile.templates.Length;j++,i++){
+                    var t=profile.templates[i];if(t==null)continue;
+                    EditorGUILayout.BeginVertical(GUILayout.Width(92));
+                    var image=t.visualPrefab==null?null:AssetPreview.GetAssetPreview(t.visualPrefab);
+                    if(GUILayout.Button(image==null?new GUIContent(t.displayName):new GUIContent(image,t.displayName),GUILayout.Width(88),GUILayout.Height(64)))Selection.activeObject=t;
+                    GUILayout.Label(t.displayName,EditorStyles.wordWrappedMiniLabel,GUILayout.Width(88));EditorGUILayout.EndVertical();
                 }
-                EditorGUILayout.EndScrollView();
+                GUILayout.FlexibleSpace();EditorGUILayout.EndHorizontal();
+            }
+        }
+        void DrawDiagnostics(){
+            profileGeneration=EditorGUILayout.Toggle("Profile generation",profileGeneration);
+            using(new EditorGUI.DisabledScope(!File.Exists(UrbanGenerationProfile.ReportPath))){
+                EditorGUILayout.BeginHorizontal();
+                if(GUILayout.Button("Copy last generation report"))EditorGUIUtility.systemCopyBuffer=File.ReadAllText(UrbanGenerationProfile.ReportPath);
+                if(GUILayout.Button("Show report file"))EditorUtility.RevealInFinder(UrbanGenerationProfile.ReportPath);
+                EditorGUILayout.EndHorizontal();
+            }
+            if(GUILayout.Button("Run building pipeline checks"))WorkshopPipelineTests.Run(profile,preset);
+            if(GUILayout.Button("Run zoning checks"))UrbanZonePreview.RunChecks(profile,preset.seed);
+            if(GUILayout.Button("Run Workshop geometry checks"))WorkshopTests.Run();
+            if(GUILayout.Button("Run generator tests"))UrbanGeneratorTests.Run(profile);
+            if(GUILayout.Button("Run surface / marking tests"))UrbanSurfaceTests.Run();
+            if(GUILayout.Button("Run decoration tests"))UrbanDecorationTests.Run();
+            if(GUILayout.Button("Run distance / optimization tests"))UrbanDistanceTests.Run();
+            if(GUILayout.Button("Validate baked baseline")){
+                try{var game=FindFirstObjectByType<AftermathGame>();if(game==null||game.bakedChunk==null||game.editorPreview==null)throw new InvalidOperationException("No baked baseline.");var chunk=game.bakedChunk.Restore();status="Baked baseline verified: "+chunk.plots.Count+" plots, hash "+chunk.LayoutHash();}
+                catch(Exception ex){status=ex.Message;}
             }
         }
         [SerializeField] bool roadDecalsOpen=true;
@@ -108,20 +149,79 @@ namespace Aftermath.Prototype.Editor
             if(count==0)throw new InvalidOperationException("No enabled 3D building templates. Refresh the Workshop library.");
         }
         [SerializeField] bool profileGeneration=true;
-        void Build(bool play){if(EditorApplication.isPlayingOrWillChangePlaymode)return;
-            UrbanGenerationProfile timing=null;bool completed=false;
+        IEnumerator buildRoutine;
+        UrbanGenerationProfile timing;
+        float progress;
+        string progressLabel="Ready";
+        bool buildSucceeded,requestedPlay;
+        void Stage(float value,string label){progress=value;progressLabel=label;Repaint();}
+        void Build(bool play){
+            if(EditorApplication.isPlayingOrWillChangePlaymode||buildRoutine!=null)return;
+            requestedPlay=play;buildSucceeded=false;status="Preparing baseline...";
+            buildRoutine=BuildStages();Stage(0,"Preparing");EditorApplication.update+=AdvanceBuild;
+        }
+        void AdvanceBuild(){
+            if(buildRoutine==null)return;
+            if(EditorApplication.isPlayingOrWillChangePlaymode){FinishBuild("Generation interrupted by Play.");return;}
+            try{if(!buildRoutine.MoveNext())FinishBuild(buildSucceeded?null:"Generation cancelled.");}
+            catch(Exception ex){Debug.LogException(ex);FinishBuild("Generation failed: "+ex.Message);}
+        }
+        void FinishBuild(string error){
+            EditorApplication.update-=AdvanceBuild;
+            var routine=buildRoutine;buildRoutine=null;(routine as IDisposable)?.Dispose();
+            if(error!=null){status=error;Stage(0,"Stopped");}
+            else Stage(1,"Baseline baked");
+            timing?.Complete(status);timing?.Dispose();timing=null;
+            if(error==null&&requestedPlay)EditorApplication.isPlaying=true;
+            Repaint();
+        }
+        IEnumerator BuildStages(){
+            if(profileGeneration)timing=new UrbanGenerationProfile($"Seed: {preset.seed} | Chunk: {UrbanChunk.Size} x {UrbanChunk.Size} | Unity: {Application.unityVersion}");
+            Stage(.03f,"Refresh building library");yield return null;
+            using(UrbanGenerationProfile.Measure("Asset preparation and library refresh")){Ensure();SyncLibrary();ValidateLibrary();UrbanSurfaceEditor.MapStarterPieces(profile.surfaceLibrary);if(profile.palette==null||!profile.palette.Complete){profile.palette=Palette();EditorUtility.SetDirty(profile);}}
+            Stage(.12f,"Prepare scene");yield return null;
+            var scene=SceneManager.GetActiveScene();
+            if(scene.path!=ScenePath||SceneManager.sceneCount!=1){
+                if(!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())yield break;
+                scene=AssetDatabase.LoadAssetAtPath<SceneAsset>(ScenePath)!=null?EditorSceneManager.OpenScene(ScenePath,OpenSceneMode.Single):EditorSceneManager.NewScene(NewSceneSetup.EmptyScene,NewSceneMode.Single);
+            }
+            Stage(.22f,"Generate town layout");yield return null;
+            Town town;using(UrbanGenerationProfile.Measure("Town data generation"))town=Town.Generate(preset,preset.seed,profile);
+            var game=FindFirstObjectByType<AftermathGame>();if(game==null)game=new GameObject("Aftermath Game").AddComponent<AftermathGame>();
+            var cameraRig=AftermathCamera.Resolve(game.gameObject,game.gameplayCamera,out bool newCameraRig);var camera=cameraRig.ViewCamera;
+            var previous=game.editorPreview;var previousBake=game.bakedChunk;string previousPreview=UrbanSurfaceEditor.PreviousPreviewPath(previous);
+            var preview=new GameObject("Baked baseline chunk");var resources=new List<UnityEngine.Object>();string previewAsset=null;
+            UrbanBakedChunk baked=null;string bakedPath=null;bool installed=false;UrbanTileView newView=null;
             try{
-                if(profileGeneration){int step=0;timing=new UrbanGenerationProfile($"Seed: { (preset==null?0:preset.seed) } | Chunk: {UrbanChunk.Size} x {UrbanChunk.Size} | Unity: {Application.unityVersion} | Preview roofs: {roofs} | Plot boundaries: {plots} | Requested play: {play}\nProfile: {AssetDatabase.GetAssetPath(profile)}\nHorizontal roads: {UrbanChunkGenerator.RoadCount(profile,true)} | Vertical roads: {UrbanChunkGenerator.RoadCount(profile,false)}",name=>EditorUtility.DisplayProgressBar("Aftermath generation profiler",name+" (stage progress is approximate)",Mathf.Min(.95f,++step/34f)));}
-                using(UrbanGenerationProfile.Measure("Asset preparation and library refresh")){Ensure();if(profile.autoDiscoverDesignerTemplates)SyncLibrary();ValidateLibrary();UrbanSurfaceEditor.MapStarterPieces(profile.surfaceLibrary);if(profile.palette==null||!profile.palette.Complete){profile.palette=Palette();EditorUtility.SetDirty(profile);}if(!profile.palette.Complete)throw new InvalidOperationException("Preview palette is incomplete.");}Town town;using(UrbanGenerationProfile.Measure("Town data generation"))town=Town.Generate(preset,preset.seed,profile);
-                var scene=SceneManager.GetActiveScene();using(UrbanGenerationProfile.Measure("Open or prepare scene")){if(scene.path!=ScenePath||SceneManager.sceneCount!=1){if(!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()){timing?.Complete("Cancelled at scene save prompt");return;}scene=AssetDatabase.LoadAssetAtPath<SceneAsset>(ScenePath)!=null?EditorSceneManager.OpenScene(ScenePath,OpenSceneMode.Single):EditorSceneManager.NewScene(NewSceneSetup.EmptyScene,NewSceneMode.Single);}}
-                var game=FindFirstObjectByType<AftermathGame>();if(game==null)game=new GameObject("Aftermath Game").AddComponent<AftermathGame>();game.preset=preset;game.urbanProfile=profile;var cameraRig=AftermathCamera.Resolve(game.gameObject,game.gameplayCamera,out bool newCameraRig);var camera=cameraRig.ViewCamera;game.gameplayCamera=camera;string previousPreview=UrbanSurfaceEditor.PreviousPreviewPath(game.editorPreview);var preview=new GameObject("Urban editor preview (hidden in Play Mode)");var previewResources=new List<UnityEngine.Object>();string previewAsset=null;UrbanTileView newView;try{using(UrbanGenerationProfile.Measure("Preview visual construction"))newView=new UrbanTileView(town,preview.transform,profile.palette,roofs,plots,profile.surfaceLibrary,previewResources,cameraRig.Yaw,cameraRig.pitch,logical);using(UrbanGenerationProfile.Measure("Persist generated preview resources"))previewAsset=UrbanSurfaceEditor.SavePreviewResources(previewResources);}catch{DestroyImmediate(preview);foreach(var resource in previewResources)if(resource!=null&&!EditorUtility.IsPersistent(resource))DestroyImmediate(resource);throw;}using(UrbanGenerationProfile.Measure("Replace old preview hierarchy")){if(game.editorPreview!=null)DestroyImmediate(game.editorPreview);game.editorPreview=preview;EditorUtility.SetDirty(game);}
+                Stage(.48f,"Build roads, buildings, roofs and vegetation");yield return null;
+                using(UrbanGenerationProfile.Measure("Preview visual construction"))newView=new UrbanTileView(town,preview.transform,profile.palette,roofs,plots,profile.surfaceLibrary,resources,cameraRig.Yaw,cameraRig.pitch,logical);
+                Stage(.77f,"Persist visual resources and logical layout");yield return null;
+                using(UrbanGenerationProfile.Measure("Persist generated preview resources"))previewAsset=UrbanSurfaceEditor.SavePreviewResources(resources);
+                baked=UrbanBakedChunk.Capture(town.Geometry,profile);baked.Restore();
+                bakedPath=AssetDatabase.GenerateUniqueAssetPath(Folder+"/BakedBaseline.asset");AssetDatabase.CreateAsset(baked,bakedPath);AssetDatabase.SaveAssets();
+                Stage(.91f,"Save baked scene");yield return null;
+                game.preset=preset;game.urbanProfile=profile;game.gameplayCamera=camera;game.editorPreview=preview;game.bakedChunk=baked;EditorUtility.SetDirty(game);
+                if(previous!=null)previous.SetActive(false);
                 cameraRig.ConfigurePreview(new Vector2(Town.Width*.5f,Town.Height*.5f),Town.Height*.55f,newCameraRig);EditorUtility.SetDirty(cameraRig);EditorUtility.SetDirty(camera);
-
-                using(UrbanGenerationProfile.Measure("Save scene")){EditorSceneManager.MarkSceneDirty(scene);if(!EditorSceneManager.SaveScene(scene,ScenePath))throw new IOException("Unable to save urban demo scene");}using(UrbanGenerationProfile.Measure("Save asset database"))AssetDatabase.SaveAssets();using(UrbanGenerationProfile.Measure("Remove old preview resources / dependency scan"))UrbanSurfaceEditor.RemoveOldPreview(previousPreview,previewAsset);status=$"Seed {town.seed}: {town.buildings.Count} buildings ({newView.ModelCount} 3D), {town.Geometry.roads.Count} road routes, {newView.Markings.junctions} junctions, {newView.Markings.approaches} give-way approaches; {newView.Markings.decals} road decals; {newView.Decorations.plants} plants, {newView.Decorations.dirtPatches} dirt patches, {newView.Decorations.transitionCells} blended cells.";
-                var sv=SceneView.lastActiveSceneView;if(sv!=null){sv.in2DMode=false;sv.orthographic=true;sv.rotation=camera.transform.rotation;sv.pivot=WorldPlane.ToWorld(cameraRig.previewTarget);sv.size=Town.Height*.75f;sv.Repaint();}Selection.activeGameObject=game.gameObject;Debug.Log("Aftermath urban preview: "+status);if(town.Geometry.blockIds!=null)status+="\n"+UrbanZoning.Summary(town.Geometry);timing?.Complete(status+" | Generated resources: "+previewResources.Count);completed=true;
-            }catch(Exception ex){status="Generation failed: "+ex.Message;timing?.Complete(status);Debug.LogException(ex);EditorUtility.ClearProgressBar();EditorUtility.DisplayDialog("World Builder",status,"OK");}
-            finally{if(timing!=null){EditorUtility.ClearProgressBar();timing.Dispose();}}
-            if(completed&&play)EditorApplication.isPlaying=true;
+                EditorSceneManager.MarkSceneDirty(scene);if(!EditorSceneManager.SaveScene(scene,ScenePath))throw new IOException("Unable to save baked baseline scene");
+                installed=true;
+                if(previous!=null)DestroyImmediate(previous);
+                EditorSceneManager.MarkSceneDirty(scene);if(!EditorSceneManager.SaveScene(scene,ScenePath))throw new IOException("Unable to save cleaned baseline scene");
+                AssetDatabase.SaveAssets();UrbanSurfaceEditor.RemoveOldPreview(previousPreview,previewAsset);
+                // Leave previous layout assets on disk: they may be referenced by another scene.
+                status=$"Seed {town.seed}: {town.buildings.Count} buildings ({newView.ModelCount} 3D), {town.Geometry.roads.Count} road routes, {newView.Markings.junctions} junctions, {newView.Decorations.plants} plants. Layout hash {baked.layoutHash}.";
+                if(town.Geometry.blockIds!=null)status+="\n"+UrbanZoning.Summary(town.Geometry);
+                var sv=SceneView.lastActiveSceneView;if(sv!=null){sv.in2DMode=false;sv.orthographic=true;sv.rotation=camera.transform.rotation;sv.pivot=WorldPlane.ToWorld(cameraRig.previewTarget);sv.size=Town.Height*.75f;sv.Repaint();}
+                Selection.activeGameObject=game.gameObject;buildSucceeded=true;Debug.Log("Aftermath baked baseline: "+status);
+            }finally{
+                if(!installed){
+                    game.editorPreview=previous;game.bakedChunk=previousBake;if(previous!=null)previous.SetActive(true);
+                    if(preview!=null)DestroyImmediate(preview);
+                    foreach(var resource in resources)if(resource!=null&&!EditorUtility.IsPersistent(resource))DestroyImmediate(resource);
+                    if(!string.IsNullOrEmpty(previewAsset))AssetDatabase.DeleteAsset(previewAsset);
+                    if(!string.IsNullOrEmpty(bakedPath))AssetDatabase.DeleteAsset(bakedPath);else if(baked!=null)DestroyImmediate(baked);
+                }
+            }
         }
         public static void Tests(){UrbanGeneratorTests.Run();}
     }

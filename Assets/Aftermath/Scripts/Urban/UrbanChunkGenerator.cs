@@ -6,12 +6,12 @@ namespace Aftermath.Prototype
 {
     public enum UrbanSurface : byte { None, Pavement, Garden, Yard, Path }
     public enum UrbanWall : byte { None, Horizontal, Vertical, Cross, DoorHorizontal, DoorVertical }
-    public sealed class UrbanRoad
+    [Serializable] public sealed class UrbanRoad
     {
-        public readonly Vector2Int[] points; public readonly int radius;
+        public Vector2Int[] points; public int radius;
         public UrbanRoad(Vector2Int[] points,int radius){this.points=points;this.radius=radius;}
     }
-    public sealed class UrbanPlot
+    [Serializable] public sealed class UrbanPlot
     {
         public int id,width,depth;public Vector2Int front,away,right,roadAccess,plotAccess,door,interior,exit,min,max;
         public BuildingKind kind;public bool paved;public string definitionName;
