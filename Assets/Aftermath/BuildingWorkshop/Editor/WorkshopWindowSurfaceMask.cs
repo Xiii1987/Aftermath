@@ -1,0 +1,91 @@
+using System.Collections.Generic;
+using UnityEditor;
+using UnityEngine;
+using Aftermath.Buildings;
+using Aftermath.Prototype;
+
+namespace Aftermath.BuildingWorkshop.Editor
+{
+    public sealed partial class WorkshopWindow
+    {
+        [SerializeField] bool showSurfaceMask=true;
+        [SerializeField] UrbanSurfaceDefinition maskBrush;
+        bool maskStroke;
+        Vector2Int lastMaskCell;
+        bool MaskVisible=>draft.activeStorey==0&&(showSurfaceMask||tool==Tool.SurfaceMask);
+        bool MaskCell(Vector2Int p)=>BuildingSurfaceMaskCell.Contains(p.x,p.y,draft.width,draft.depth);
+        void DrawMaskControls(){
+            GUILayout.Label("External surface mask",EditorStyles.boldLabel);
+            EditorGUILayout.HelpBox("Paint the striped two-tile margin. Left-drag paints; Shift-drag erases. Only painted cells are used by World Builder. Plot dimensions and prefab geometry stay unchanged.",MessageType.Info);
+            GUILayout.Label("Brush: "+(maskBrush==null?"Default pavement":maskBrush.name));
+            GUILayout.Label("Painted cells: "+(draft.surfaceMask==null?0:draft.surfaceMask.Count));
+            if(GUILayout.Button("Clear mask")&&draft.surfaceMask!=null&&draft.surfaceMask.Count>0){
+                Change("Clear external surface mask");draft.surfaceMask.Clear();
+            }
+        }
+        void DrawMaskCatalogue(){
+            GUILayout.Label("Hard ground surfaces",EditorStyles.boldLabel);
+            if(GUILayout.Button("Default pavement"))maskBrush=null;
+            var lib=surfaceLibrary;if(lib==null)return;
+            var items=new List<UrbanSurfaceDefinition>();
+            void Add(UrbanSurfaceDefinition item){if(item!=null&&item!=lib.grass&&item!=lib.soil&&item!=lib.asphalt&&item!=lib.kerb&&!lib.AllowsVegetation(item)&&!items.Contains(item))items.Add(item);}
+            Add(lib.pavement);Add(lib.concrete);
+            if(lib.additionalSurfaces!=null)foreach(var item in lib.additionalSurfaces)Add(item);
+            int columns=Mathf.Max(1,Mathf.FloorToInt((position.width-inspectorWidth)*.55f/92f));
+            for(int i=0;i<items.Count;){GUILayout.BeginHorizontal();for(int j=0;j<columns&&i<items.Count;j++,i++){
+                var item=items[i];var old=GUI.backgroundColor;if(item==maskBrush)GUI.backgroundColor=new Color(.45f,.8f,.65f);
+                GUILayout.BeginVertical(GUILayout.Width(86));if(GUILayout.Button(item.texture==null?new GUIContent(item.name):new GUIContent(item.texture,item.name),GUILayout.Width(82),GUILayout.Height(64)))maskBrush=item;
+                GUILayout.Label(item.name,EditorStyles.wordWrappedMiniLabel,GUILayout.Width(82));GUILayout.EndVertical();GUI.backgroundColor=old;
+            }GUILayout.FlexibleSpace();GUILayout.EndHorizontal();}
+            if(maskBrush!=null&&maskBrush.texture!=null){var rect=GUILayoutUtility.GetRect(100,90,GUILayout.ExpandWidth(true));if(Event.current.type==EventType.Repaint)GUI.DrawTexture(rect,maskBrush.texture,ScaleMode.ScaleToFit);}
+        }
+        void DrawMaskGrid(Rect b,float size,Rect outer){
+            int m=BuildingSurfaceMaskCell.Margin;
+            var cells=new Dictionary<Vector2Int,BuildingSurfaceMaskCell>();
+            if(draft.surfaceMask!=null)foreach(var cell in draft.surfaceMask)if(cell!=null)cells[new Vector2Int(cell.x,cell.y)]=cell;
+            var hover=GridPos(b,size,Event.current.mousePosition);var cursor=new Vector2Int(Mathf.FloorToInt(hover.x),Mathf.FloorToInt(hover.y));
+            Handles.BeginGUI();
+            var previous=Handles.color;
+            for(int y=-m;y<draft.depth+m;y++)for(int x=-m;x<draft.width+m;x++){
+                var p=new Vector2Int(x,y);if(!MaskCell(p))continue;
+                var rect=new Rect(b.x+x*size,b.yMax-(y+1)*size,size,size);if(!rect.Overlaps(outer))continue;
+                bool painted=cells.TryGetValue(p,out var cell);var style=painted?(cell.surface!=null?cell.surface:surfaceLibrary==null?null:surfaceLibrary.pavement):null;
+                var color=painted?(style==null?new Color(.56f,.55f,.51f):style.placeholder):new Color(.22f,.24f,.24f);
+                EditorGUI.DrawRect(rect,color);
+                if(painted&&style!=null&&style.texture!=null)GUI.DrawTexture(rect,style.texture,ScaleMode.StretchToFill);
+                // Clipped diagonal hatch strokes; the building grid stays plain.
+                Handles.color=new Color(.93f,.78f,.33f,painted?.16f:.10f);
+                for(float k=-.75f;k<1;k+=.25f){
+                    float ax=Mathf.Max(0,k),ay=Mathf.Max(0,-k),bx=Mathf.Min(1,k+1),by=Mathf.Min(1,1-k);
+                    Handles.DrawLine(new Vector3(rect.x+ax*size,rect.y+ay*size),new Vector3(rect.x+bx*size,rect.y+by*size));
+                }
+                Handles.color=new Color(.82f,.72f,.44f,.24f);
+                Handles.DrawLine(new Vector3(rect.x,rect.y),new Vector3(rect.xMax,rect.y));
+                Handles.DrawLine(new Vector3(rect.x,rect.y),new Vector3(rect.x,rect.yMax));
+                if(tool==Tool.SurfaceMask&&cursor==p&&!OverlayContains(Event.current.mousePosition,outer))
+                    EditorGUI.DrawRect(rect,Event.current.shift?new Color(1,.3f,.2f,.28f):new Color(.4f,.9f,.65f,.28f));
+            }
+            Handles.color=new Color(.89f,.76f,.42f,.8f);Handles.DrawAAPolyLine(2,new Vector3(b.x,b.y),new Vector3(b.xMax,b.y),new Vector3(b.xMax,b.yMax),new Vector3(b.x,b.yMax),new Vector3(b.x,b.y));
+            Handles.color=previous;Handles.EndGUI();
+        }
+        void HandleMaskInput(Rect b,float size,Rect outer,int control){
+            var ev=Event.current;var gp=GridPos(b,size,ev.mousePosition);var q=new Vector2Int(Mathf.FloorToInt(gp.x),Mathf.FloorToInt(gp.y));
+            void Paint(Vector2Int p){
+                if(!MaskCell(p))return;
+                if(draft.surfaceMask==null)draft.surfaceMask=new List<BuildingSurfaceMaskCell>();
+                draft.surfaceMask.RemoveAll(cell=>cell!=null&&cell.x==p.x&&cell.y==p.y);
+                if(!ev.shift)draft.surfaceMask.Add(new BuildingSurfaceMaskCell{x=p.x,y=p.y,surface=maskBrush});
+            }
+            if(ev.type==EventType.MouseDown&&ev.button==0&&outer.Contains(ev.mousePosition)&&!OverlayContains(ev.mousePosition,outer)&&MaskCell(q)){
+                GUI.FocusControl(null);Change("Paint external surface mask");maskStroke=true;lastMaskCell=q;GUIUtility.hotControl=control;Paint(q);ev.Use();Repaint();
+            }else if(maskStroke&&GUIUtility.hotControl==control&&ev.type==EventType.MouseDrag&&ev.button==0){
+                if(outer.Contains(ev.mousePosition)&&!OverlayContains(ev.mousePosition,outer)){
+                    // Interpolate fast drags to avoid skipped cells.
+                    int steps=Mathf.Min(200,Mathf.Max(Mathf.Abs(q.x-lastMaskCell.x),Mathf.Abs(q.y-lastMaskCell.y)));
+                    for(int i=1;i<=steps;i++){var pos=Vector2.Lerp(lastMaskCell,q,i/(float)steps);Paint(new Vector2Int(Mathf.RoundToInt(pos.x),Mathf.RoundToInt(pos.y)));}
+                    lastMaskCell=q;
+                }ev.Use();Repaint();
+            }else if(maskStroke&&GUIUtility.hotControl==control&&ev.type==EventType.MouseUp&&ev.button==0){maskStroke=false;GUIUtility.hotControl=0;ev.Use();Repaint();}
+        }
+    }
+}

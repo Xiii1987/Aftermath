@@ -25,6 +25,7 @@ namespace Aftermath.Prototype
         public readonly Vector2Int coordinate;public readonly int seed;
         public readonly Tile[] navigation=new Tile[Count];
         public readonly UrbanSurface[] surface=new UrbanSurface[Count];
+        public readonly UrbanSurfaceDefinition[] surfaceOverrides=new UrbanSurfaceDefinition[Count];
         public readonly bool[] floor=new bool[Count],roof=new bool[Count];
         public readonly UrbanWall[] wall=new UrbanWall[Count];
         public readonly bool[] authoredGround=new bool[Count];
@@ -117,7 +118,7 @@ namespace Aftermath.Prototype
                 else if(d<=c.roadGeometry.pavementWidth||(!plot&&(c.roadOverlap[i]||c.roadGeometry.CellPavementDistance(x,y)<0))){c.navigation[i]=Tile.Pavement;if(!plot)c.surface[i]=UrbanSurface.Pavement;}
                 else if(!plot){c.navigation[i]=Tile.Grass;c.surface[i]=UrbanSurface.None;}
             }
-            using(UrbanGenerationProfile.Measure("Resolve plot edge pavement tiles"))UrbanSurfaceConnections.Apply(c,library);
+            using(UrbanGenerationProfile.Measure("Apply authored external surface masks"))UrbanSurfaceConnections.Apply(c,library);
             using(UrbanGenerationProfile.Measure("Resolve plot road access"))foreach(var p in c.plots){var q=p.plotAccess;for(int k=0;k<12&&UrbanChunk.In(q);k++,q-=p.away){if(c.IsRoad(q)){p.roadAccess=q;break;}}}
         }
         // Solid placement clearance remains conservative. No plot is shifted after packing.

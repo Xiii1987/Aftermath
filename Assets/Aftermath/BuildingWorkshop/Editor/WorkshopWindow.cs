@@ -8,7 +8,7 @@ namespace Aftermath.BuildingWorkshop.Editor
 {
     public sealed partial class WorkshopWindow : EditorWindow
     {
-        enum Tool { Select, Exterior, Interior, Door, Window, Floor, Paint, Anchor, Entrance, Erase, Access, Ground, Props, Roof, Party }
+        enum Tool { Select, Exterior, Interior, Door, Window, Floor, Paint, Anchor, Entrance, Erase, Access, Ground, Props, Roof, Party, SurfaceMask }
         [SerializeField] WorkshopDesign draft,source;
         [SerializeField] Tool tool=Tool.Exterior;
         [SerializeField] bool threeD,eraseFloor,collider;
@@ -69,10 +69,10 @@ namespace Aftermath.BuildingWorkshop.Editor
             }else if(p.floor!=null){if(p.floor.material==brush)return;Change("Paint floor");p.floor.material=brush;Select(p.floor);}
             else if(p.ground!=null){if(p.ground.material==brush)return;Change("Paint ground");p.ground.material=brush;}
         }
-        void DrawPlan(Rect outer){if(outer.width<20||outer.height<20)return;EditorGUI.DrawRect(outer,new Color(.18f,.20f,.21f));HandlePlanNavigation(outer);float size=Mathf.Min((outer.width-30)/draft.width,(outer.height-30)/draft.depth)*planZoom;if(size<1)return;Rect b=new Rect(outer.center.x+planPan.x-draft.width*size*.5f,outer.center.y+planPan.y-draft.depth*size*.5f,draft.width*size,draft.depth*size);
+        void DrawPlan(Rect outer){if(outer.width<20||outer.height<20)return;EditorGUI.DrawRect(outer,new Color(.18f,.20f,.21f));HandlePlanNavigation(outer);int margin=MaskVisible?BuildingSurfaceMaskCell.Margin:0;float size=Mathf.Min((outer.width-30)/(draft.width+2*margin),(outer.height-30)/(draft.depth+2*margin))*planZoom;if(size<1)return;Rect b=new Rect(outer.center.x+planPan.x-draft.width*size*.5f,outer.center.y+planPan.y-draft.depth*size*.5f,draft.width*size,draft.depth*size);
             Rect FloorRect(int x,int y)=>new Rect(b.x+x*size,b.yMax-(y+1)*size,size,size);
             void EdgeLine(Edge e,Color c,float width,float offset=0,float from=0,float to=1){var start=PlanPos(b,size,e.x,e.y);var dir=e.vertical?Vector2.up*-1:Vector2.right;var normal=e.vertical?Vector2.left:Vector2.up*-1;Handles.color=c;Handles.DrawAAPolyLine(width,start+dir*size*from+normal*offset,start+dir*size*to+normal*offset);}
-            var ev=Event.current;if(ev.type==EventType.MouseMove||ev.type==EventType.MouseLeaveWindow)Repaint();int control=GUIUtility.GetControlID(FocusType.Passive,outer);if(ev.type==EventType.Repaint){EditorGUI.DrawRect(b,new Color(.28f,.31f,.31f));if(draft.activeStorey>0){foreach(var lower in draft.FloorsAt(draft.activeStorey-1))EditorGUI.DrawRect(FloorRect(lower.x,lower.y),new Color(.4f,.46f,.42f));}foreach(var item in draft.plotItems)if(item!=null&&item.piece!=null&&item.piece.layer==BuildingLayer.Ground)EditorGUI.DrawRect(FloorRect(item.x,item.y),item.piece.placeholderColor);foreach(var f in draft.floors)if(f!=null)EditorGUI.DrawRect(FloorRect(f.x,f.y),ColorOf(f.material!=null?f.material:draft.floor,new Color(.6f,.5f,.4f)));
+            var ev=Event.current;if(ev.type==EventType.MouseMove||ev.type==EventType.MouseLeaveWindow)Repaint();int control=GUIUtility.GetControlID(FocusType.Passive,outer);if(ev.type==EventType.Repaint){if(MaskVisible)DrawMaskGrid(b,size,outer);EditorGUI.DrawRect(b,new Color(.28f,.31f,.31f));if(draft.activeStorey>0){foreach(var lower in draft.FloorsAt(draft.activeStorey-1))EditorGUI.DrawRect(FloorRect(lower.x,lower.y),new Color(.4f,.46f,.42f));}foreach(var item in draft.plotItems)if(item!=null&&item.piece!=null&&item.piece.layer==BuildingLayer.Ground)EditorGUI.DrawRect(FloorRect(item.x,item.y),item.piece.placeholderColor);foreach(var f in draft.floors)if(f!=null)EditorGUI.DrawRect(FloorRect(f.x,f.y),ColorOf(f.material!=null?f.material:draft.floor,new Color(.6f,.5f,.4f)));
                 foreach(var item in draft.plotItems)if(item!=null&&item.piece!=null&&item.piece.layer==BuildingLayer.Props){var rr=FloorRect(item.x,item.y);rr.x+=size*.15f;rr.y+=size*.15f;rr.width*=.7f;rr.height*=.7f;EditorGUI.DrawRect(rr,item.piece.placeholderColor);if(item==SelectedProp)EditorGUI.DrawRect(new Rect(rr.x,rr.y,rr.width,3),Color.cyan);}
                 if(tool==Tool.Roof&&draft.roofEnabled)foreach(var floor in draft.floors)if(!draft.roofExcluded.Contains(new Vector2Int(floor.x,floor.y)))EditorGUI.DrawRect(FloorRect(floor.x,floor.y),new Color(.3f,.6f,.9f,.3f));
                 if(draft.activeStorey==0&&BuildingTemplate.OnFrontage(draft.roadAccessCell,draft.width,draft.depth,draft.roadFrontage)){var rr=FloorRect(draft.roadAccessCell.x,draft.roadAccessCell.y);var edgeRect=draft.roadFrontage==Frontage.South?new Rect(rr.x,rr.yMax-3,rr.width,3):draft.roadFrontage==Frontage.North?new Rect(rr.x,rr.y,rr.width,3):draft.roadFrontage==Frontage.West?new Rect(rr.x,rr.y,3,rr.height):new Rect(rr.xMax-3,rr.y,3,rr.height);EditorGUI.DrawRect(edgeRect,Color.cyan);}
@@ -104,6 +104,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 }
                 if(dragging){var p=GridPos(b,size,ev.mousePosition);if(tool==Tool.Floor||(tool==Tool.Erase&&eraseFloor)){var c=Cell(p);var a=FloorRect(Mathf.Min(c.x,dragCell.x),Mathf.Max(c.y,dragCell.y));a.width=(Mathf.Abs(c.x-dragCell.x)+1)*size;a.height=(Mathf.Abs(c.y-dragCell.y)+1)*size;EditorGUI.DrawRect(a,new Color(.3f,.9f,.85f,.3f));}else if(tool==Tool.Exterior||tool==Tool.Interior||tool==Tool.Party){foreach(var edge in Run(dragEdge,p))EdgeLine(edge,Color.cyan,4);}}
                 Handles.EndGUI();if(SelectedFloor!=null){var rr=FloorRect(selectedX,selectedY);EditorGUI.DrawRect(new Rect(rr.x,rr.y,rr.width,2),Color.cyan);}}
+            if(tool==Tool.SurfaceMask){HandleMaskInput(b,size,outer,control);return;}
             if(ev.type==EventType.MouseDown&&ev.button==0&&outer.Contains(ev.mousePosition)&&!OverlayContains(ev.mousePosition,outer)){var p=GridPos(b,size,ev.mousePosition);if(p.x<-.15f||p.y<-.15f||p.x>draft.width+.15f||p.y>draft.depth+.15f)return;GUI.FocusControl(null);dragEdge=NearestEdge(p);dragFace=dragEdge.face;dragCell=Cell(p);dragging=true;dragControl=control;GUIUtility.hotControl=control;ev.Use();Repaint();}
             else if(dragging&&GUIUtility.hotControl==dragControl&&ev.type==EventType.MouseDrag){ev.Use();Repaint();}
             else if(dragging&&GUIUtility.hotControl==dragControl&&ev.type==EventType.MouseUp&&ev.button==0){dragging=false;GUIUtility.hotControl=0;ApplyPlan(GridPos(b,size,ev.mousePosition));ev.Use();Repaint();}}
@@ -173,8 +174,9 @@ namespace Aftermath.BuildingWorkshop.Editor
                 bool CellFits(int x,int y)=>x>=0&&y>=0&&x<width&&y<depth;
                 bool clips=draft.floors.Exists(f=>f==null||!CellFits(f.x,f.y))||
                     draft.plotItems.Exists(item=>item==null||!CellFits(item.x,item.y))||
+                    (draft.surfaceMask!=null&&draft.surfaceMask.Exists(cell=>cell==null||!BuildingSurfaceMaskCell.Contains(cell.x,cell.y,width,depth)))||
                     draft.walls.Exists(w=>w==null||w.x<0||w.y<0||(w.vertical?w.x>width||w.y>=depth:w.x>=width||w.y>depth));
-                if(clips)status="Resize would remove authored walls, floors or props. Erase them first.";
+                if(clips)status="Resize would invalidate authored walls, floors, props or surface mask. Erase affected cells first.";
                 else{
                     Change("Resize plot");draft.width=width;draft.depth=depth;
                     draft.roofExcluded.RemoveAll(p=>!CellFits(p.x,p.y));

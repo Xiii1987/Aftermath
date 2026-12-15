@@ -31,13 +31,13 @@ namespace Aftermath.BuildingWorkshop.Editor
         readonly Dictionary<BuildingPiece,Material> groundPreviewMaterials=new Dictionary<BuildingPiece,Material>();
         Material hoverMaterial,propPreviewMaterial;
         Mesh hoverMesh,cubeMesh;
-        static readonly Tool[] Layers={Tool.Ground,Tool.Floor,Tool.Exterior,Tool.Interior,Tool.Party,Tool.Door,Tool.Window,Tool.Props,Tool.Access,Tool.Entrance,Tool.Anchor,Tool.Roof};
+        static readonly Tool[] Layers={Tool.Ground,Tool.SurfaceMask,Tool.Floor,Tool.Exterior,Tool.Interior,Tool.Party,Tool.Door,Tool.Window,Tool.Props,Tool.Access,Tool.Entrance,Tool.Anchor,Tool.Roof};
         static string ToolName(Tool t){
-            switch(t){case Tool.Floor:return "Floors";case Tool.Exterior:return "Exterior walls";case Tool.Interior:return "Interior walls";case Tool.Party:return "Party walls";case Tool.Props:return "Furniture";case Tool.Access:return "Road access";case Tool.Entrance:return "Entrance";case Tool.Anchor:return "Attachments";case Tool.Roof:return "Roofs";case Tool.Paint:return "Painting (3D)";default:return t.ToString();}
+            switch(t){case Tool.SurfaceMask:return "Surface mask";case Tool.Floor:return "Floors";case Tool.Exterior:return "Exterior walls";case Tool.Interior:return "Interior walls";case Tool.Party:return "Party walls";case Tool.Props:return "Furniture";case Tool.Access:return "Road access";case Tool.Entrance:return "Entrance";case Tool.Anchor:return "Attachments";case Tool.Roof:return "Roofs";case Tool.Paint:return "Painting (3D)";default:return t.ToString();}
         }
         [SerializeField] float planZoom=1;
         [SerializeField] Vector2 planPan;
-        void ResetV2(){planZoom=1;planPan=Vector2.zero;replaceAttachment=replaceFurniture=false;ReleaseMaterialInspector();roofPalette=0;attachmentBrush=null;groundBrush=floorBrush=null;plotBrush=floorPieceBrush=null;openingChoice=-1;openingWidth=openingHeight=0;openingSill=-1;openingTileSpan=1;openingRotation=Vector3.zero;openingAlignment=0;openingPrefab=null;ReleaseV2Preview();}
+        void ResetV2(){maskBrush=null;showSurfaceMask=true;maskStroke=false;planZoom=1;planPan=Vector2.zero;replaceAttachment=replaceFurniture=false;ReleaseMaterialInspector();roofPalette=0;attachmentBrush=null;groundBrush=floorBrush=null;plotBrush=floorPieceBrush=null;openingChoice=-1;openingWidth=openingHeight=0;openingSill=-1;openingTileSpan=1;openingRotation=Vector3.zero;openingAlignment=0;openingPrefab=null;ReleaseV2Preview();}
         void ReleaseV2Preview(){ReleaseMaterialInspector();ReleaseCataloguePreviews();
             foreach(var m in groundPreviewMaterials.Values)if(m!=null)DestroyImmediate(m);groundPreviewMaterials.Clear();
             if(hoverMaterial!=null)DestroyImmediate(hoverMaterial);if(propPreviewMaterial!=null)DestroyImmediate(propPreviewMaterial);
@@ -260,12 +260,15 @@ namespace Aftermath.BuildingWorkshop.Editor
             paletteScroll=EditorGUILayout.BeginScrollView(paletteScroll,GUILayout.Width(Mathf.Max(170,(position.width-inspectorWidth)*.40f)));
             if(tool==Tool.Roof){GUILayout.Label("Roof material catalogue",EditorStyles.boldLabel);roofPalette=GUILayout.Toolbar(roofPalette==2?1:0,new[]{"Roof surface","Roof wall"})+1;GUILayout.Label("Choose a material on the right. Roof type and pitch are in the inspector.",EditorStyles.wordWrappedMiniLabel);}
             else if(tool==Tool.Ground){
+                showSurfaceMask=EditorGUILayout.Toggle("Show external mask",showSurfaceMask);
                 GUILayout.Label("Logical surfaces",EditorStyles.miniBoldLabel);
                 foreach(var p in pieces)if(p!=null&&p.layer==BuildingLayer.Ground){
                     var old=GUI.backgroundColor;if(p==plotBrush)GUI.backgroundColor=new Color(.45f,.8f,.65f);
                     if(GUILayout.Button(p.Label)){plotBrush=p;groundBrush=null;}GUI.backgroundColor=old;
                 }
                 GUILayout.Label("Shift-drag to erase.",EditorStyles.miniLabel);
+            }else if(tool==Tool.SurfaceMask){
+                DrawMaskControls();
             }else if(tool==Tool.Props){
                 DrawFurnitureSettings();DrawImportControls(FurnitureFolder,"Furniture",ChooseFurnitureModel);
             }else if(tool==Tool.Door||tool==Tool.Window){
@@ -291,6 +294,8 @@ namespace Aftermath.BuildingWorkshop.Editor
                 },"Default");
             }else if(tool==Tool.Door||tool==Tool.Window){
                 DrawOpeningCatalogue();
+            }else if(tool==Tool.SurfaceMask){
+                DrawMaskCatalogue();
             }else if(tool==Tool.Props){
                 DrawFurnitureCatalogue();
             }else if(tool==Tool.Anchor){

@@ -16,6 +16,15 @@ namespace Aftermath.Buildings
         public BuildingPlacement Copy() => new BuildingPlacement { x = x, y = y, piece = piece, rotation = rotation, groundMaterial=groundMaterial };
     }
 
+    [Serializable] public sealed class BuildingSurfaceMaskCell
+    {
+        public const int Margin=2;
+        public int x,y;
+        public Aftermath.Prototype.UrbanSurfaceDefinition surface; // null = default pavement
+        public BuildingSurfaceMaskCell Copy()=>new BuildingSurfaceMaskCell{x=x,y=y,surface=surface};
+        public static bool Contains(int x,int y,int width,int height)=>x>=-Margin&&y>=-Margin&&x<width+Margin&&y<height+Margin&&(x<0||y<0||x>=width||y>=height);
+    }
+
     [CreateAssetMenu(menuName = "Aftermath/Building Template", fileName = "NewBuildingTemplate")]
     public sealed class BuildingTemplate : ScriptableObject
     {
@@ -32,6 +41,7 @@ namespace Aftermath.Buildings
         public Vector2Int accessCell = new Vector2Int(4, 0);
         public Vector2Int entranceCell = new Vector2Int(-1, -1);
         public List<BuildingPlacement> placements = new List<BuildingPlacement>();
+        public List<BuildingSurfaceMaskCell> surfaceMask=new List<BuildingSurfaceMaskCell>();
         public GameObject visualPrefab;
         [Min(.5f)] public float visualWallHeight=2.5f;
         public Material visualRoofMaterial;

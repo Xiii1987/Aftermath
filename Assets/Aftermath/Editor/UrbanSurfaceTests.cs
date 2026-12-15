@@ -18,53 +18,34 @@ namespace Aftermath.Prototype.Editor
                 var geo=UrbanRoadGeometry.For(c);
                 Check(Mathf.Abs(geo.routes[0].Half-1.5f)<.001f&&Mathf.Abs(geo.routes[1].Half-2.5f)<.001f,"Physical widths must be 3 and 5 tiles");Check(Mathf.Abs(geo.pavementWidth-1)<.001f,"Pavement width changed");
                 var tee=new UrbanChunk(1,Vector2Int.zero);tee.roads.Add(new UrbanRoad(new[]{new Vector2Int(0,50),new Vector2Int(UrbanChunk.Size-1,50)},1));tee.roads.Add(new UrbanRoad(new[]{new Vector2Int(50,0),new Vector2Int(50,50)},2));var teeGeo=UrbanRoadGeometry.For(tee);Check(UrbanRoadVisuals.InspectMarkings(tee,lib).approaches==1,"A terminating street must give way to the through road even when wider");for(int x=42;x<=58;x++)Check(Mathf.Abs(teeGeo.Distance(new Vector2(x+.5f,52f)))<.002f,"T-junction bulges into far kerb");
-                // Mixed plot edge and a second street-facing edge. Only the
-                // adjacent public tile is converted, never the plot or asphalt.
+                // Explicit mask coordinates, no automatic extension.
+                var maskTemplate=ScriptableObject.CreateInstance<Aftermath.Buildings.BuildingTemplate>();owned.Add(maskTemplate);
+                maskTemplate.width=4;maskTemplate.height=5;
+                var maskStyle=ScriptableObject.CreateInstance<UrbanSurfaceDefinition>();owned.Add(maskStyle);
                 var frontage=new UrbanChunk(8,Vector2Int.zero);
                 frontage.roads.Add(new UrbanRoad(new[]{new Vector2Int(0,20),new Vector2Int(UrbanChunk.Size-1,20)},1));
-                frontage.roads.Add(new UrbanRoad(new[]{new Vector2Int(19,0),new Vector2Int(19,UrbanChunk.Size-1)},1));
                 var fg=UrbanRoadGeometry.For(frontage);fg.Rasterize(frontage);
-                var fp=new UrbanPlot{id=0,front=new Vector2Int(10,23),away=Vector2Int.up,right=Vector2Int.right,width=6,depth=6};frontage.plots.Add(fp);
+                var fp=new UrbanPlot{id=0,front=new Vector2Int(10,24),away=Vector2Int.up,right=Vector2Int.right,width=4,depth=5,template=maskTemplate};frontage.plots.Add(fp);
                 for(int yy=0;yy<fp.depth;yy++)for(int xx=0;xx<fp.width;xx++){int i=UrbanChunk.I(fp.At(xx,yy));frontage.plotIds[i]=0;frontage.surface[i]=UrbanSurface.Yard;frontage.navigation[i]=Tile.Garden;}
-                int lawn=UrbanChunk.I(fp.At(1,0));frontage.surface[lawn]=UrbanSurface.Garden;
-                var blocked=fp.At(3,0)-fp.away;frontage.plotIds[UrbanChunk.I(blocked)]=1;
-                float roadBefore=fg.Distance(new Vector2(12,20.5f));int changed=UrbanSurfaceConnections.Apply(frontage,lib);
-                Check(changed>0,"No surface connections");
-                Check(frontage.surface[UrbanChunk.I(fp.At(0,0)-fp.away)]==UrbanSurface.FrontagePaving,"Hard frontage was not connected");
-                Check(frontage.surface[UrbanChunk.I(fp.At(1,0)-fp.away)]!=UrbanSurface.FrontagePaving,"Grass frontage was paved");
-                Check(frontage.surface[UrbanChunk.I(blocked)]!=UrbanSurface.FrontagePaving,"Neighbouring plot overwritten");
-                Check(frontage.surface[UrbanChunk.I(fp.At(5,3)+fp.right)]==UrbanSurface.FrontagePaving,"Second street-facing edge was not connected");
-                Check(frontage.surface[UrbanChunk.I(fp.At(0,5)+fp.away)]!=UrbanSurface.FrontagePaving,"Non-road-facing rear was paved");
-                Check(frontage.surface[lawn]==UrbanSurface.Garden&&frontage.surface[UrbanChunk.I(fp.At(0,0))]==UrbanSurface.Yard,"Private surfaces changed");
-                Check(fg.Distance(new Vector2(12,20.5f))==roadBefore,"Connection modified asphalt");
-                Check(frontage.navigation[UrbanChunk.I(fp.At(0,0)-fp.away)]==Tile.Pavement,"Connection is not walkable");
-                Check(frontage.surface[UrbanChunk.I(fp.At(5,0)+fp.right-fp.away)]==UrbanSurface.FrontagePaving,"Diagonal shop corner left unpaved");
-                Check(UrbanSurfaceConnections.Apply(frontage,lib)==0,"Surface connection pass is not idempotent");
-                // A two-tile gap: first cell is beyond the physical pavement,
-                // second touches it. The intervening grass must be converted.
-                var gap=new UrbanChunk(9,Vector2Int.zero);
-                gap.roads.Add(new UrbanRoad(new[]{new Vector2Int(0,19),new Vector2Int(UrbanChunk.Size-1,19)},1));
-                var gg=UrbanRoadGeometry.For(gap);gg.Rasterize(gap);
-                var gp=new UrbanPlot{id=0,front=new Vector2Int(70,24),away=Vector2Int.up,right=Vector2Int.right,width=4,depth=4};gap.plots.Add(gp);
-                for(int yy=0;yy<gp.depth;yy++)for(int xx=0;xx<gp.width;xx++){int i=UrbanChunk.I(gp.At(xx,yy));gap.plotIds[i]=0;gap.surface[i]=UrbanSurface.Yard;gap.navigation[i]=Tile.Garden;}
-                // A blocked destination must prevent converting the intervening tile.
-                gap.plotIds[UrbanChunk.I(gp.At(1,0)-gp.away*2)]=1;
-                gap.surface[UrbanChunk.I(gp.At(2,0))]=UrbanSurface.Garden;
-                UrbanSurfaceConnections.Apply(gap,lib);
-                Check(gap.surface[UrbanChunk.I(gp.At(0,0)-gp.away)]==UrbanSurface.FrontagePaving&&gap.surface[UrbanChunk.I(gp.At(0,0)-gp.away*2)]==UrbanSurface.FrontagePaving,"Two-tile pavement gap not fully connected");
-                Check(gap.surface[UrbanChunk.I(gp.At(1,0)-gp.away)]!=UrbanSurface.FrontagePaving,"Connection crossed blocked destination");
-                Check(gap.surface[UrbanChunk.I(gp.At(2,0)-gp.away)]!=UrbanSurface.FrontagePaving,"Two-tile connection paved lawn");
-                Check(gap.surface[UrbanChunk.I(gp.At(0,3)+gp.away)]!=UrbanSurface.FrontagePaving,"Connection reached beyond nearby street");
-                Check(UrbanSurfaceConnections.Apply(gap,lib)==0,"Two-tile connection is not idempotent");
-                var connectionRoot=new GameObject("Connection mesh regression");
-                try{UrbanRoadVisuals.Build(frontage,lib,connectionRoot.transform,material,owned);foreach(var mf in connectionRoot.GetComponentsInChildren<MeshFilter>())Check(!mf.name.Contains("apron"),"Legacy apron mesh was generated");}
-                finally{Object.DestroyImmediate(connectionRoot);}
+                Check(UrbanSurfaceConnections.Apply(frontage,lib)==0,"Unpainted plot generated automatic paving");
+                foreach(var q in new[]{new Vector2Int(0,-1),new Vector2Int(0,-2),new Vector2Int(-1,-1),new Vector2Int(2,-1),new Vector2Int(3,-1),new Vector2Int(1,0),new Vector2Int(0,-3)})
+                    maskTemplate.surfaceMask.Add(new Aftermath.Buildings.BuildingSurfaceMaskCell{x=q.x,y=q.y,surface=maskStyle});
+                int blocked=UrbanChunk.I(fp.At(2,-1));frontage.plotIds[blocked]=1;
+                int roadCell=UrbanChunk.I(fp.At(3,-1));frontage.navigation[roadCell]=Tile.Road;
+                Check(UrbanSurfaceConnections.Apply(frontage,lib)==3,"Unexpected mask conversion count");
+                foreach(var q in new[]{fp.At(0,-1),fp.At(0,-2),fp.At(-1,-1)}){
+                    int i=UrbanChunk.I(q);Check(frontage.surface[i]==UrbanSurface.FrontagePaving&&frontage.surfaceOverrides[i]==maskStyle&&frontage.navigation[i]==Tile.Pavement,"Mask surface or navigation lost");
+                }
+                Check(frontage.surface[UrbanChunk.I(fp.At(1,-1))]!=UrbanSurface.FrontagePaving,"Unpainted cell changed");
+                Check(frontage.surface[blocked]!=UrbanSurface.FrontagePaving&&frontage.surface[roadCell]!=UrbanSurface.FrontagePaving,"Mask overwrote protected ground");
+                Check(frontage.surface[UrbanChunk.I(fp.At(1,0))]==UrbanSurface.Yard&&frontage.surface[UrbanChunk.I(fp.At(0,-3))]!=UrbanSurface.FrontagePaving,"Mask exceeded margin");
+                Check(UrbanSurfaceConnections.Apply(frontage,lib)==0,"Mask application not idempotent");
                 var kerbRenderer=Array.Find(meshes,m=>m.name.Contains("Kerb tops")).GetComponent<MeshRenderer>();foreach(var mf in meshes){if(!mf.name.Contains("lines")&&!mf.name.Contains("approaches")&&!mf.name.Contains("triangles"))continue;Check(mf.GetComponent<MeshRenderer>().sortingOrder<kerbRenderer.sortingOrder,"Road paint draws above the kerb");foreach(var vertex in mf.sharedMesh.vertices)Check(geo.Distance(vertex)<.07f,"Marking escapes asphalt contour");}
                 Check(Mathf.Abs(geo.Distance(new Vector2(20,52f))-0)<.01f,"Straight minor-road width changed");
                 var faceMesh=Array.Find(meshes,m=>m.name.Contains("kerb faces"));Check(faceMesh!=null,"Missing directional face mesh");bool faceNorth=false,faceSouth=false;foreach(var v in faceMesh.sharedMesh.vertices){if(v.x>10&&v.x<30&&Mathf.Abs(v.y-52f)<.2f)faceNorth=true;if(v.x>10&&v.x<30&&Mathf.Abs(v.y-49f)<.2f)faceSouth=true;}Check(faceNorth&&!faceSouth,"Kerb face must be visible only on the north side of a straight horizontal road");bool faceEast=false,faceWest=false;foreach(var v in faceMesh.sharedMesh.vertices){if(v.y>10&&v.y<30&&Mathf.Abs(v.x-53f)<.31f)faceEast=true;if(v.y>10&&v.y<30&&Mathf.Abs(v.x-48f)<.31f)faceWest=true;}Check(faceEast&&!faceWest,"30-degree yaw must reveal the east-side kerb, not the west-side kerb");
                 style=ScriptableObject.CreateInstance<UrbanSurfaceDefinition>();tex=new Texture2D(32,32);lib.asphaltCracks.textures=new[]{tex};lib.asphaltCracks.density=1;var decals=UrbanRoadDecals.Plan(c,geo,lib);var again=UrbanRoadDecals.Plan(c,geo,lib);Check(decals.Count>0&&decals.Count==again.Count,"Decal placement missing or nondeterministic");for(int i=0;i<decals.Count;i++)Check(decals[i].center==again[i].center&&geo.Distance(decals[i].center)<0,"Decal center moved or left asphalt");lib.enableRoadDecals=false;Check(UrbanRoadDecals.Plan(c,geo,lib).Count==0,"Decal toggle failed");style.texture=tex;var tiles=new UrbanSurfaceTiles(null,owned);var tile=tiles.TileAt(style,1,2,3) as UnityEngine.Tilemaps.Tile;Check(tile!=null&&Mathf.Abs(tile.sprite.bounds.size.x-1)<.001f,"Terrain texture not one world tile.");Check(tiles.TileAt(style,1,2,3)==tile,"Tile cache not reused.");
                 profile=ScriptableObject.CreateInstance<UrbanWorldProfile>();preset=ScriptableObject.CreateInstance<SandboxSettings>();for(int seed=0;seed<8;seed++){var town=Town.Generate(preset,seed,profile);int h=town.LayoutHash;var first=UrbanRoadVisuals.InspectMarkings(town.Geometry,lib);var repeat=UrbanRoadVisuals.InspectMarkings(town.Geometry,lib);Check(first.junctions>=6&&first.approaches>0&&first.giveWayDashes>0&&first.singleDashes>0&&first.solidApproaches==first.approaches,"Missing generated junction markings: "+seed);Check(first.approaches==repeat.approaches&&first.giveWayDashes==repeat.giveWayDashes&&first.triangles==repeat.triangles&&town.LayoutHash==h,"Nondeterministic or mutating marking generator.");}
-                const string message="Crossroads, T junctions, equal-priority rules, marking toggles, mesh bounds, directional kerb faces, deterministic decals, tile scale, tile-based frontage connections, eight generated maps and unchanged visual-pass layout hashes passed.";Debug.Log(message);EditorUtility.DisplayDialog("Surface / Marking Tests",message,"OK");
+                const string message="Crossroads, T junctions, equal-priority rules, marking toggles, mesh bounds, directional kerb faces, deterministic decals, tile scale, authored surface masks, eight generated maps and unchanged visual-pass layout hashes passed.";Debug.Log(message);EditorUtility.DisplayDialog("Surface / Marking Tests",message,"OK");
             }catch(Exception ex){Debug.LogException(ex);EditorUtility.DisplayDialog("Surface / Marking Tests",ex.Message,"OK");}finally{if(root!=null)Object.DestroyImmediate(root);for(int i=owned.Count-1;i>=0;i--)if(owned[i]!=null)Object.DestroyImmediate(owned[i]);foreach(var item in new Object[]{lib,material,style,tex,profile,preset})if(item!=null)Object.DestroyImmediate(item);}}
     }
 }

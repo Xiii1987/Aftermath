@@ -11,6 +11,7 @@ namespace Aftermath.Prototype
         public UrbanSurfaceLibrary surfaceLibrary;
         [SerializeField] Tile[] navigation;
         [SerializeField] UrbanSurface[] surface;
+        [SerializeField] UrbanSurfaceDefinition[] surfaceOverrides;
         [SerializeField] bool[] floor;
         [SerializeField] bool[] roof;
         [SerializeField] UrbanWall[] wall;
@@ -31,6 +32,7 @@ namespace Aftermath.Prototype
             var data=CreateInstance<UrbanBakedChunk>();data.seed=source.seed;data.layoutHash=source.LayoutHash();data.palette=profile.palette;data.surfaceLibrary=profile.surfaceLibrary;
             data.navigation=(Tile[])source.navigation.Clone();
             data.surface=(UrbanSurface[])source.surface.Clone();
+            data.surfaceOverrides=(UrbanSurfaceDefinition[])source.surfaceOverrides.Clone();
             data.floor=(bool[])source.floor.Clone();
             data.roof=(bool[])source.roof.Clone();
             data.wall=(UrbanWall[])source.wall.Clone();
@@ -53,6 +55,8 @@ namespace Aftermath.Prototype
             var chunk=new UrbanChunk(seed,Vector2Int.zero);
             Copy(navigation,chunk.navigation);
             Copy(surface,chunk.surface);
+            // Older baseline snapshots have no explicit surface overrides.
+            if(surfaceOverrides!=null&&surfaceOverrides.Length>0)Copy(surfaceOverrides,chunk.surfaceOverrides);
             Copy(floor,chunk.floor);
             Copy(roof,chunk.roof);
             Copy(wall,chunk.wall);

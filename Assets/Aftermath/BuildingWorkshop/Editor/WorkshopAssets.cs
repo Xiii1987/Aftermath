@@ -17,6 +17,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         internal static void Defaults(WorkshopDesign d){d.brick=MaterialAsset("Brick placeholder",new Color(.50f,.26f,.17f));d.plaster=MaterialAsset("Plaster placeholder",new Color(.79f,.76f,.65f));d.cap=GenericCap();d.floor=MaterialAsset("Floor placeholder",new Color(.63f,.48f,.32f));d.frame=MaterialAsset("Frame placeholder",new Color(.85f,.82f,.72f));d.door=MaterialAsset("Door placeholder",new Color(.30f,.38f,.27f));d.glass=MaterialAsset("Glass placeholder",new Color(.37f,.60f,.67f));d.paintPalette=new List<Material>{d.brick,d.plaster,d.cap,d.floor,d.frame,d.door,d.glass,MaterialAsset("Kitchen placeholder",new Color(.57f,.68f,.67f)),MaterialAsset("Carpet placeholder",new Color(.42f,.47f,.32f))};AssetDatabase.SaveAssets();}
         internal static string Validate(WorkshopDesign d){
             if(d==null)return "No design.";
+            var maskCells=new HashSet<Vector2Int>();if(d.surfaceMask!=null)foreach(var cell in d.surfaceMask){if(cell==null||!Aftermath.Buildings.BuildingSurfaceMaskCell.Contains(cell.x,cell.y,d.width,d.depth)||!maskCells.Add(new Vector2Int(cell.x,cell.y)))return "Invalid or duplicate external surface mask cell."; }
             int previous=d.activeStorey;
             try{
                 for(int i=0;i<d.StoreyCount;i++){

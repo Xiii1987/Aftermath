@@ -33,6 +33,10 @@ namespace Aftermath.BuildingWorkshop.Editor
                             var actual=pos+rot*new Vector3(x+.5f,y+.5f,0);
                             Check(Vector2.Distance(expected,(Vector2)actual)<.001f,"Prefab centre shifted: "+frontage+" / "+away);
                         }
+                        foreach(var outside in new[]{new Vector2Int(-2,-1),new Vector2Int(t.width+1,t.height),new Vector2Int(0,-2)}){
+                            var actual=pos+rot*new Vector3(outside.x+.5f,outside.y+.5f,0);
+                            Check(Vector2.Distance(Town.Center(UrbanSurfaceConnections.WorldCell(p,t,outside.x,outside.y)),(Vector2)actual)<.001f,"External mask rotation shifted");
+                        }
                         Check(Vector3.Distance(WorldPlane.GridRotation*(rot*Vector3.back),Vector3.up)<.001f,"Height axis is wrong");
                     }
                 }
@@ -51,7 +55,9 @@ namespace Aftermath.BuildingWorkshop.Editor
                 }
                 for(int y=1;y<6;y++){d.walls.Add(new WorkshopWall{x=1,y=y,vertical=true});d.walls.Add(new WorkshopWall{x=5,y=y,vertical=true});}
                 d.hasEntrance=true;d.entranceX=2;d.entranceY=1;d.entranceOutside=WallFace.B;
+                d.surfaceMask.Add(new BuildingSurfaceMaskCell{x=2,y=-1});
                 t=WorkshopWorldLibrary.CreateDraft(d);
+                Check(t.width==d.width&&t.height==d.depth&&t.surfaceMask.Count==1&&t.surfaceMask[0].y==-1,"Mask changed plot dimensions or was lost during publishing");
                 Check(DesignerPlotPacker.IsSpawnable(t),"Generated Workshop logical layout is not spawnable");
                 Check(t.entranceCell==new Vector2Int(2,1)&&t.accessCell==new Vector2Int(2,0),"Entrance / access export shifted");
                 Check(t.IsWalkable(2,1)&&!t.IsWalkable(1,1)&&t.IsWalkable(2,2),"Door, wall or interior exported incorrectly");

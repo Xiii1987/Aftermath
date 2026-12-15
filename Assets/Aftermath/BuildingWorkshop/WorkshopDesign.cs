@@ -126,6 +126,7 @@ namespace Aftermath.BuildingWorkshop
         public bool allowRearExpansion,allowSideExpansion;
         [Range(0,40)] public int extraRearTiles,extraSideTiles;
         public BuildingPiece expansionGround;
+        public List<BuildingSurfaceMaskCell> surfaceMask=new List<BuildingSurfaceMaskCell>();
         [FormerlySerializedAs("roofEnabled"),SerializeField] bool groundRoofEnabled=true;
         [FormerlySerializedAs("roofMaterial"),SerializeField] Material groundRoofMaterial;
         [FormerlySerializedAs("roofExcluded"),SerializeField] List<Vector2Int> groundRoofExcluded=new List<Vector2Int>();
