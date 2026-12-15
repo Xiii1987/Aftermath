@@ -91,7 +91,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 case Tool.Door:case Tool.Window:return openingPrefab;
                 case Tool.Props:return propPrefab;
                 case Tool.Anchor:return attachmentBrush;
-                case Tool.Roof:return roofPalette==2?draft.RoofWallMaterial:draft.roofMaterial;
+                case Tool.Roof:return RoofPaletteMaterial();
                 case Tool.Ground:return groundBrush;
                 case Tool.Floor:return floorBrush;
                 case Tool.Paint:return brush;

@@ -60,6 +60,16 @@ namespace Aftermath.BuildingWorkshop
         public Vector3 visualScale=Vector3.one;
     }
     public enum WorkshopRoofType { Flat, Hipped, GabledTerrace, MonoPitch, None }
+    public enum WorkshopRoofEdgeStyle { None, Fascia, Flashing, Parapet }
+    [Serializable] public sealed class WorkshopRoofDetail
+    {
+        public WorkshopRoofEdgeStyle edgeStyle;
+        public bool ridge, gutter;
+        public float overhang;
+        public float edgeWidth=.12f,edgeHeight=.15f,ridgeWidth=.25f,ridgeHeight=.08f,gutterWidth=.12f,gutterDepth=.08f;
+        public Material edgeMaterial,ridgeMaterial,gutterMaterial;
+        public WorkshopRoofDetail Copy()=>(WorkshopRoofDetail)MemberwiseClone();
+    }
     [Serializable] public sealed class WorkshopStorey
     {
         public List<WorkshopWall> walls=new List<WorkshopWall>();
@@ -72,6 +82,7 @@ namespace Aftermath.BuildingWorkshop
         public Vector2 roofUVScale=Vector2.one,roofUVOffset=Vector2.zero;
         public List<Vector2Int> roofExcluded=new List<Vector2Int>();
         public float roofPitch=35;
+        public WorkshopRoofDetail roofDetail=new WorkshopRoofDetail();
         public List<WorkshopAnchor> anchors=new List<WorkshopAnchor>();
         public List<WorkshopPlotItem> plotItems=new List<WorkshopPlotItem>();
     }
@@ -114,7 +125,7 @@ namespace Aftermath.BuildingWorkshop
             var level=new WorkshopStorey();foreach(var f in FloorsAt(StoreyCount-1))if(f!=null)level.floors.Add(new WorkshopFloor{x=f.x,y=f.y});
             upperStoreys.Add(level);return level;
         }
-        public WorkshopStorey Snapshot(int level)=>level==0?new WorkshopStorey{walls=groundWalls,floors=groundFloors,anchors=groundAnchors,plotItems=groundPlotItems,renderFloor=true,roofEnabled=groundRoofEnabled,roofType=groundRoofType,roofMaterial=groundRoofMaterial,roofWallMaterial=groundRoofWallMaterial,roofExcluded=groundRoofExcluded,roofPitch=groundRoofPitch,roofUVScale=groundRoofUVScale,roofUVOffset=groundRoofUVOffset}:upperStoreys[level-1];
+        public WorkshopStorey Snapshot(int level)=>level==0?new WorkshopStorey{walls=groundWalls,floors=groundFloors,anchors=groundAnchors,plotItems=groundPlotItems,renderFloor=true,roofEnabled=groundRoofEnabled,roofType=groundRoofType,roofMaterial=groundRoofMaterial,roofWallMaterial=groundRoofWallMaterial,roofExcluded=groundRoofExcluded,roofPitch=groundRoofPitch,roofUVScale=groundRoofUVScale,roofUVOffset=groundRoofUVOffset,roofDetail=groundRoofDetail}:upperStoreys[level-1];
         public int entranceX,entranceY;
         public bool entranceVertical;
         public WallFace entranceOutside=WallFace.A;
@@ -136,6 +147,11 @@ namespace Aftermath.BuildingWorkshop
         public Material RoofWallMaterial{get=>Active!=null?Active.roofWallMaterial:groundRoofWallMaterial;set{if(Active!=null)Active.roofWallMaterial=value;else groundRoofWallMaterial=value;}}
         public WorkshopRoofType groundRoofType=WorkshopRoofType.Flat;
         public float groundRoofPitch=35;
+        [SerializeField] WorkshopRoofDetail groundRoofDetail=new WorkshopRoofDetail();
+        public WorkshopRoofDetail RoofDetail{
+            get=> (Active!=null?Active.roofDetail:groundRoofDetail)??new WorkshopRoofDetail();
+            set{if(Active!=null)Active.roofDetail=value;else groundRoofDetail=value;}
+        }
         [SerializeField] Vector2 groundRoofUVScale=Vector2.one,groundRoofUVOffset=Vector2.zero;
         public Vector2 RoofUVScale{get=>Active?.roofUVScale??groundRoofUVScale;set{if(Active!=null)Active.roofUVScale=value;else groundRoofUVScale=value;}}
         public Vector2 RoofUVOffset{get=>Active?.roofUVOffset??groundRoofUVOffset;set{if(Active!=null)Active.roofUVOffset=value;else groundRoofUVOffset=value;}}

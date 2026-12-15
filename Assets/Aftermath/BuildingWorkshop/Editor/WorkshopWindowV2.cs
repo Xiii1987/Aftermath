@@ -258,7 +258,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             EditorGUILayout.BeginHorizontal();GUILayout.Label(roofPalette!=0?"Roof — material library":ToolName(tool)+" — tools & assets",EditorStyles.boldLabel);GUILayout.FlexibleSpace();if(GUILayout.Button("Refresh assets"))RefreshAssets();EditorGUILayout.EndHorizontal();
             EditorGUILayout.BeginHorizontal();
             paletteScroll=EditorGUILayout.BeginScrollView(paletteScroll,GUILayout.Width(Mathf.Max(170,(position.width-inspectorWidth)*.40f)));
-            if(tool==Tool.Roof){GUILayout.Label("Roof material catalogue",EditorStyles.boldLabel);roofPalette=GUILayout.Toolbar(roofPalette==2?1:0,new[]{"Roof surface","Roof wall"})+1;GUILayout.Label("Choose a material on the right. Roof type and pitch are in the inspector.",EditorStyles.wordWrappedMiniLabel);}
+            if(tool==Tool.Roof){GUILayout.Label("Roof material catalogue",EditorStyles.boldLabel);roofPalette=EditorGUILayout.Popup(Mathf.Clamp(roofPalette-1,0,4),new[]{"Roof surface","Roof wall","Edge trim","Ridge / hip","Gutter"})+1;GUILayout.Label("Choose a material on the right. Roof type and pitch are in the inspector.",EditorStyles.wordWrappedMiniLabel);}
             else if(tool==Tool.Ground){
                 showSurfaceMask=EditorGUILayout.Toggle("Show external mask",showSurfaceMask);
                 GUILayout.Label("Logical surfaces",EditorStyles.miniBoldLabel);
@@ -289,9 +289,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             EditorGUILayout.EndScrollView();
             materialScroll=EditorGUILayout.BeginScrollView(materialScroll,GUILayout.ExpandWidth(true));
             if(tool==Tool.Roof){
-                DrawAssetGrid(materials,roofPalette==1?draft.roofMaterial:draft.RoofWallMaterial,m=>{
-                    Change("Assign roof material");if(roofPalette==1)draft.roofMaterial=m;else draft.RoofWallMaterial=m;
-                },"Default");
+                DrawAssetGrid(materials,RoofPaletteMaterial(),AssignRoofPaletteMaterial,"Default");
             }else if(tool==Tool.Door||tool==Tool.Window){
                 DrawOpeningCatalogue();
             }else if(tool==Tool.SurfaceMask){

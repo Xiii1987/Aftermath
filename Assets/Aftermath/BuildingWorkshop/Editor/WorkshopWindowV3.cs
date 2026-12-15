@@ -92,6 +92,45 @@ namespace Aftermath.BuildingWorkshop.Editor
             }
             GUILayout.FlexibleSpace();EditorGUILayout.EndHorizontal();
         }
+        Material RoofPaletteMaterial(){
+            var detail=draft.RoofDetail;
+            switch(roofPalette){case 2:return draft.RoofWallMaterial;case 3:return detail.edgeMaterial;case 4:return detail.ridgeMaterial;case 5:return detail.gutterMaterial;default:return draft.roofMaterial;}
+        }
+        void AssignRoofPaletteMaterial(Material material){
+            Change("Assign roof material");
+            if(roofPalette==2)draft.RoofWallMaterial=material;
+            else if(roofPalette>=3){var detail=draft.RoofDetail.Copy();if(roofPalette==3)detail.edgeMaterial=material;else if(roofPalette==4)detail.ridgeMaterial=material;else detail.gutterMaterial=material;draft.RoofDetail=detail;}
+            else draft.roofMaterial=material;
+        }
+        void DrawRoofDetailSettings(){
+            EditorGUILayout.Space();EditorGUILayout.LabelField("ROOF DETAILING",EditorStyles.boldLabel);
+            var detail=draft.RoofDetail.Copy();EditorGUI.BeginChangeCheck();
+            detail.overhang=EditorGUILayout.Slider("Overhang (m)",detail.overhang,0,.5f);
+            detail.edgeStyle=(WorkshopRoofEdgeStyle)EditorGUILayout.EnumPopup("Edge profile",detail.edgeStyle);
+            if(detail.edgeStyle!=WorkshopRoofEdgeStyle.None){
+                detail.edgeWidth=EditorGUILayout.Slider("Edge width (m)",detail.edgeWidth,.02f,.5f);
+                detail.edgeHeight=EditorGUILayout.Slider("Edge height (m)",detail.edgeHeight,.02f,.8f);
+                EditorGUILayout.LabelField("Edge material",detail.edgeMaterial!=null?detail.edgeMaterial.name:"Default");if(GUILayout.Button("Browse edge materials"))roofPalette=3;
+            }
+            if(draft.RoofType==WorkshopRoofType.GabledTerrace||draft.RoofType==WorkshopRoofType.Hipped){
+                detail.ridge=EditorGUILayout.Toggle("Ridge / hip capping",detail.ridge);
+                if(detail.ridge){
+                    detail.ridgeWidth=EditorGUILayout.Slider("Ridge width (m)",detail.ridgeWidth,.05f,.8f);
+                    detail.ridgeHeight=EditorGUILayout.Slider("Ridge height (m)",detail.ridgeHeight,.02f,.4f);
+                    EditorGUILayout.LabelField("Ridge material",detail.ridgeMaterial!=null?detail.ridgeMaterial.name:"Default");if(GUILayout.Button("Browse ridge materials"))roofPalette=4;
+                }
+            }
+            if(draft.RoofType!=WorkshopRoofType.Flat){
+                detail.gutter=EditorGUILayout.Toggle("Eave gutters",detail.gutter);
+                if(detail.gutter){
+                    detail.gutterWidth=EditorGUILayout.Slider("Gutter width (m)",detail.gutterWidth,.04f,.4f);
+                    detail.gutterDepth=EditorGUILayout.Slider("Gutter depth (m)",detail.gutterDepth,.03f,.3f);
+                    EditorGUILayout.LabelField("Gutter material",detail.gutterMaterial!=null?detail.gutterMaterial.name:"Default");if(GUILayout.Button("Browse gutter materials"))roofPalette=5;
+                }
+            }
+            if(EditorGUI.EndChangeCheck()){Change("Edit roof detailing");draft.RoofDetail=detail;}
+            EditorGUILayout.HelpBox("Details bake with this storey's roof. Overhang is limited by plot clearance; only complete exposed non-party-wall runs receive trim.",MessageType.None);
+        }
         void DrawRoofSettings(){
             EditorGUILayout.Space();EditorGUILayout.LabelField("ROOFS",EditorStyles.boldLabel);
             var levels=new string[draft.StoreyCount];for(int i=0;i<levels.Length;i++)levels[i]=i==0?"Ground":i==1?"First":"Level "+i;
@@ -110,6 +149,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(EditorGUI.EndChangeCheck()){
                 Change("Edit storey roof");draft.RoofType=type;draft.roofEnabled=type!=WorkshopRoofType.None;draft.RoofPitch=angle;draft.RoofUVScale=uvScale;draft.RoofUVOffset=uvOffset;
             }
+            if(type!=WorkshopRoofType.None)DrawRoofDetailSettings();
             if(GUILayout.Button(showExterior?"Hide roof":"Show roof")){threeD=true;SetRoofPreview(!showExterior);}
             if(showExterior)EditorGUILayout.HelpBox("Exterior preview shows all storeys and roofs. Hide roof to edit the active storey.",MessageType.Info);
         }
