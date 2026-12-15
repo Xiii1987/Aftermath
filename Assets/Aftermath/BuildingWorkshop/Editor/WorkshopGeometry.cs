@@ -153,9 +153,9 @@ namespace Aftermath.BuildingWorkshop.Editor
                 Strip(b,w,l,r,h,high,H,a,other,cap,false,false,true,true);
                 // jamb reveals, just the open vertical interval.
                 foreach(float t in new[]{l,r}){
-                    bool left=t==l;var node=left?n0:n1;var pos=left?w.Start:End(w);
-                    if((left?Mathf.Abs(l-s):Mathf.Abs(r-e))<.0001f&&(left?open0:open1))continue;
-                    if((left?Mathf.Abs(l):Mathf.Abs(r-d.Span(w)))<.0001f&&StraightJoin(d,pos,node)){
+                    bool isLeftJamb=t==l;var node=isLeftJamb?n0:n1;var pos=isLeftJamb?w.Start:End(w);
+                    if((isLeftJamb?Mathf.Abs(l-s):Mathf.Abs(r-e))<.0001f&&(isLeftJamb?open0:open1))continue;
+                    if((isLeftJamb?Mathf.Abs(l):Mathf.Abs(r-d.Span(w)))<.0001f&&StraightJoin(d,pos,node)){
                         var neighbor=node.edges[0]==w?node.edges[1]:node.edges[0];
                         if(neighbor.kind!=WallKind.Solid){
                             Opening(d,neighbor,0,d.Span(neighbor),out float nl,out float nr,out float nlow,out float nhigh);
