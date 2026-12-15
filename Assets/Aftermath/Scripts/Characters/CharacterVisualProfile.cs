@@ -16,10 +16,6 @@ namespace Aftermath.Prototype
         public string displayName = "Zombie 01";
         [Min(.1f)] public float spriteHeight = 1.65f; // height of the reference sprite rectangle in world units
         [Min(.1f)] public float walkFramesPerSecond = 6f;
-        [Tooltip("Advance the walk cycle by actual ground distance instead of time. Off by default for legacy profiles.")]
-        public bool distanceDrivenWalk;
-        [Tooltip("Metres travelled during one complete left/right stride cycle.")]
-        [Min(.1f)] public float walkCycleDistance=1.5f;
         [Min(0f)] public float movementThreshold = .025f;
         [Tooltip("Use the foot pivots authored in Unity's Sprite Editor. Disable for a shared normalized anchor.")]
         public bool useSpritePivots = true;
