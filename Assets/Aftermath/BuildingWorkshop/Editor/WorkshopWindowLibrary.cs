@@ -54,9 +54,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                     T asset=first==1&&i==0?null:assets[i-first];string label=asset==null?defaultLabel:asset.name;
                     EditorGUILayout.BeginVertical(GUILayout.Width(88));
                     var old=GUI.backgroundColor;if(asset==selected)GUI.backgroundColor=new Color(.45f,.8f,.65f);
-                    Texture thumbnail=asset==null?null:AssetPreview.GetAssetPreview(asset);
-                    if(thumbnail==null&&asset!=null){thumbnail=AssetPreview.GetMiniThumbnail(asset);if(AssetPreview.IsLoadingAssetPreview(asset.GetEntityId()))Repaint();}
-                    if(GUILayout.Button(thumbnail!=null?new GUIContent(thumbnail,label):new GUIContent(asset==null?"Default":"Preview",label),GUILayout.Width(84),GUILayout.Height(58)))choose(asset);
+                    if(GUILayout.Button(AssetTileContent(asset,label),GUILayout.Width(84),GUILayout.Height(58)))choose(asset);
                     GUI.backgroundColor=old;GUILayout.Label(label,EditorStyles.wordWrappedMiniLabel,GUILayout.Width(84));EditorGUILayout.EndVertical();
                 }
                 GUILayout.FlexibleSpace();EditorGUILayout.EndHorizontal();

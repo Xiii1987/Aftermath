@@ -49,7 +49,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             var list=new List<T>();foreach(var guid in guids){var asset=AssetDatabase.LoadAssetAtPath<T>(AssetDatabase.GUIDToAssetPath(guid));if(asset!=null)list.Add(asset);}
             list.Sort((a,b)=>string.Compare(a.name,b.name,StringComparison.OrdinalIgnoreCase));return list.ToArray();
         }
-        void RefreshAssets(){ClearCategoryCache();
+        void RefreshAssets(){ClearCategoryCache();ReleaseCataloguePreviews();
             designs=FindAssets<WorkshopDesign>("t:WorkshopDesign");
             pieces=FindAssets<BuildingPiece>("t:BuildingPiece");
             materials=FindAssets<Material>("t:Material",MaterialFolder);
@@ -254,6 +254,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             else if(tool==Tool.Entrance)GUILayout.Label("Select the exterior face of a door.",EditorStyles.wordWrappedMiniLabel);
             else if(tool==Tool.Floor){GUILayout.Label("Logical floor pieces",EditorStyles.miniBoldLabel);if(GUILayout.Button("Category default"))floorPieceBrush=null;foreach(var p in pieces)if(p!=null&&p.layer==BuildingLayer.Floor){var old=GUI.backgroundColor;if(p==floorPieceBrush)GUI.backgroundColor=new Color(.45f,.8f,.65f);if(GUILayout.Button(p.Label))floorPieceBrush=p;GUI.backgroundColor=old;}GUILayout.Label(draft.activeStorey>0?"Edit the supported upper footprint; visible floor is optional.":"Drag a rectangle of floor cells.",EditorStyles.wordWrappedMiniLabel);}
             else GUILayout.Label("Draw or select grid edges. Materials are applied in Painting mode.",EditorStyles.wordWrappedMiniLabel);
+            DrawCatalogueAssetViewer(SelectedCatalogueAsset());
             EditorGUILayout.EndScrollView();
             materialScroll=EditorGUILayout.BeginScrollView(materialScroll,GUILayout.ExpandWidth(true));
             if(tool==Tool.Roof){
@@ -273,22 +274,12 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(tool==Tool.Ground&&GUILayout.Button("Use logical surface default"))groundBrush=null;
                 if(tool==Tool.Floor&&GUILayout.Button("Use floor default"))floorBrush=null;
                 Material selected=tool==Tool.Ground?groundBrush:tool==Tool.Floor?floorBrush:brush;
-                int columns=Mathf.Max(1,Mathf.FloorToInt((position.width-inspectorWidth)*.55f/90));
-                for(int i=0;i<materials.Length;){
-                    EditorGUILayout.BeginHorizontal();
-                    for(int j=0;j<columns&&i<materials.Length;j++,i++){
-                        var m=materials[i];if(m==null)continue;
-                        EditorGUILayout.BeginVertical(GUILayout.Width(82));
-                        var old=GUI.backgroundColor;if(m==selected)GUI.backgroundColor=new Color(.45f,.8f,.65f);
-                        Texture thumb=AssetPreview.GetAssetPreview(m);
-                        if(GUILayout.Button(new GUIContent(thumb!=null?thumb:Texture2D.whiteTexture,m.name),GUILayout.Width(78),GUILayout.Height(45))){
-                            if(tool==Tool.Ground)groundBrush=m;else if(tool==Tool.Floor)floorBrush=m;else brush=m;
-                            InspectMaterial(m);
-                            if(!draft.paintPalette.Contains(m)){Change("Add material to design palette");draft.paintPalette.Add(m);}
-                        }GUI.backgroundColor=old;
-                        GUILayout.Label(m.name,EditorStyles.wordWrappedMiniLabel,GUILayout.Width(80));EditorGUILayout.EndVertical();
-                    }GUILayout.FlexibleSpace();EditorGUILayout.EndHorizontal();
-                }
+                DrawAssetGrid(materials,selected,m=>{
+                    if(m==null)return;
+                    if(tool==Tool.Ground)groundBrush=m;else if(tool==Tool.Floor)floorBrush=m;else brush=m;
+                    InspectMaterial(m);
+                    if(!draft.paintPalette.Contains(m)){Change("Add material to design palette");draft.paintPalette.Add(m);}
+                },null);
                 EditorGUILayout.BeginHorizontal();
                 if(GUILayout.Button("New material"))CreatePaintMaterial();
                 if(GUILayout.Button("Import selected material"))ImportPaintMaterial(Selection.activeObject as Material);
