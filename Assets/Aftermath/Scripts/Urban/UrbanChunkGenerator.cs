@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace Aftermath.Prototype
 {
-    public enum UrbanSurface : byte { None, Pavement, Garden, Yard, Path }
+    public enum UrbanSurface : byte { None, Pavement, Garden, Yard, Path, FrontagePaving }
     public enum UrbanWall : byte { None, Horizontal, Vertical, Cross, DoorHorizontal, DoorVertical }
     [Serializable] public sealed class UrbanRoad
     {
@@ -100,7 +100,7 @@ namespace Aftermath.Prototype
                 using(UrbanGenerationProfile.Measure("Detect and allocate town zones"))UrbanZoning.Plan(c,profile);
             if(zonesOnly)return c;
             if(profile!=null&&profile.templates!=null&&profile.templates.Length>0){
-                using(UrbanGenerationProfile.Measure("Designer plot packing"))DesignerPlotPacker.Pack(c,profile.templates,random,Mathf.Clamp(profile.maximumPlotDepth,8,40),Mathf.Clamp(profile.plotFillPercent,0,100),Mathf.Clamp(profile.rearAlleyWidth,0,2),Mathf.Clamp(profile.terraceRowChance,0,100));FinalizeRoads(c);using(UrbanGenerationProfile.Measure("Rear alleys"))DesignerPlotPacker.PaintRearAlleys(c,Mathf.Clamp(profile.rearAlleyWidth,0,2));return c;
+                using(UrbanGenerationProfile.Measure("Designer plot packing"))DesignerPlotPacker.Pack(c,profile.templates,random,Mathf.Clamp(profile.maximumPlotDepth,8,40),Mathf.Clamp(profile.plotFillPercent,0,100),Mathf.Clamp(profile.rearAlleyWidth,0,2),Mathf.Clamp(profile.terraceRowChance,0,100));FinalizeRoads(c,profile==null?null:profile.surfaceLibrary);using(UrbanGenerationProfile.Measure("Rear alleys"))DesignerPlotPacker.PaintRearAlleys(c,Mathf.Clamp(profile.rearAlleyWidth,0,2));return c;
             }
             UrbanBuildingDefinition temp=null;var defs=new List<UrbanBuildingDefinition>();
             try{
@@ -108,16 +108,16 @@ namespace Aftermath.Prototype
                 else {temp=UrbanBuildingDefinition.Default();temp.name="Placeholder building";defs.Add(temp);}
                 using(UrbanGenerationProfile.Measure("Fallback plot packing"))Pack(c,defs,random,profile==null?40:Mathf.Clamp(profile.maximumPlotDepth,8,40),profile==null?100:Mathf.Clamp(profile.plotFillPercent,0,100));
             }finally{if(temp!=null){if(Application.isPlaying)UnityEngine.Object.Destroy(temp);else UnityEngine.Object.DestroyImmediate(temp);}}
-            FinalizeRoads(c);return c;
+            FinalizeRoads(c,profile==null?null:profile.surfaceLibrary);return c;
         }
-        static void FinalizeRoads(UrbanChunk c){
-            using(UrbanGenerationProfile.Measure("Build full-width frontage aprons"))c.roadGeometry.BuildFrontages(c);
+        static void FinalizeRoads(UrbanChunk c,UrbanSurfaceLibrary library){
             using(UrbanGenerationProfile.Measure("Finalize navigation and plot surfaces"))for(int y=0;y<N;y++)for(int x=0;x<N;x++){int i=y*N+x;bool plot=c.plotIds[i]>=0;float d=c.roadGeometry.CellDistance(x,y);
                 if(c.floor[i]||c.wall[i]!=UrbanWall.None||c.propPieces[i]!=null||c.navigation[i]==Tile.Wall||c.navigation[i]==Tile.Door)continue;
                 if(d<=.0001f){c.navigation[i]=Tile.Road;if(!plot)c.surface[i]=UrbanSurface.None;}
                 else if(d<=c.roadGeometry.pavementWidth||(!plot&&(c.roadOverlap[i]||c.roadGeometry.CellPavementDistance(x,y)<0))){c.navigation[i]=Tile.Pavement;if(!plot)c.surface[i]=UrbanSurface.Pavement;}
                 else if(!plot){c.navigation[i]=Tile.Grass;c.surface[i]=UrbanSurface.None;}
             }
+            using(UrbanGenerationProfile.Measure("Resolve plot edge pavement tiles"))UrbanSurfaceConnections.Apply(c,library);
             using(UrbanGenerationProfile.Measure("Resolve plot road access"))foreach(var p in c.plots){var q=p.plotAccess;for(int k=0;k<12&&UrbanChunk.In(q);k++,q-=p.away){if(c.IsRoad(q)){p.roadAccess=q;break;}}}
         }
         // Solid placement clearance remains conservative. No plot is shifted after packing.

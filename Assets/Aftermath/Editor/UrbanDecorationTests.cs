@@ -20,7 +20,7 @@ namespace Aftermath.Prototype.Editor
                 string name=garden?"Garden dirt transitions":"Ground dirt transitions";
                 foreach(var mf in root.GetComponentsInChildren<MeshFilter>()){
                     if(mf.name!=name)continue;var mesh=mf.sharedMesh;var vertices=mesh.vertices;var colors=mesh.colors32;
-                    Check(mf.GetComponent<MeshRenderer>().sortingOrder<-6,"Dirt must be beneath public pavement and aprons");
+                    Check(mf.GetComponent<MeshRenderer>().sortingOrder<-6,"Dirt must be beneath public pavement");
                     for(int i=0;i<vertices.Length;i++){
                         var v=vertices[i];var k=new Vector2Int(Mathf.RoundToInt(v.x*4),Mathf.RoundToInt(v.y*4));
                         if(samples.TryGetValue(k,out byte a))Check(a==colors[i].a,"Mismatched alpha on adjacent transition cells");
@@ -39,13 +39,15 @@ namespace Aftermath.Prototype.Editor
                 c.roads.Add(new UrbanRoad(new[]{new Vector2Int(0,20),new Vector2Int(25,20),new Vector2Int(40,22),new Vector2Int(60,22),new Vector2Int(UrbanChunk.Size-1,20)},1));
                 c.roads.Add(new UrbanRoad(new[]{new Vector2Int(50,0),new Vector2Int(50,UrbanChunk.Size-1)},2));
                 var geo=UrbanRoadGeometry.For(c);geo.Rasterize(c);
-                // A full-width apron extending beyond the spline pavement.
-                geo.frontages.Add(new UrbanRoadGeometry.FrontageApron{plotId=0,min=new Vector2(10,22.6f),max=new Vector2(16,25)});
+                // Explicit hard ground tiles are not mere road reservations.
+                for(int y=23;y<25;y++)for(int x=10;x<16;x++){int i=y*UrbanChunk.Size+x;c.surface[i]=UrbanSurface.FrontagePaving;c.navigation[i]=Tile.Pavement;}
+                int shopCell=25*UrbanChunk.Size+12;c.surface[shopCell]=UrbanSurface.Yard;c.plotIds[shopCell]=0;c.navigation[shopCell]=Tile.Garden;
                 int gardenCell=25*UrbanChunk.Size+13;c.plotIds[gardenCell]=0;c.surface[gardenCell]=UrbanSurface.Garden;c.navigation[gardenCell]=Tile.Garden;
                 int h=c.LayoutHash();var before=TransitionSamples(c,lib,owned);Check(c.LayoutHash()==h,"Transition rendering modified layout");
-                Check(At(before,12.25f,25.25f)>0,"Missing dirt at outer apron edge");
-                Check(At(before,16.25f,24.5f)>0,"Missing dirt on apron side");
-                Check(At(TransitionSamples(c,lib,owned,true),13.25f,25.25f)>0,"Missing garden dirt at apron");
+                Check(At(before,11.25f,25.25f)>0,"Missing dirt at outer connection edge");
+                Check(At(before,12.25f,24.75f)==0&&At(before,12.25f,25.25f)==0,"Dirt rendered between hard surfaces");
+                Check(At(before,16.25f,24.5f)>0,"Missing dirt on connection side");
+                Check(At(TransitionSamples(c,lib,owned,true),13.25f,25.25f)>0,"Missing garden dirt at connection");
                 cfg.blendGardenEdges=false;Check(At(TransitionSamples(c,lib,owned,true),13.25f,25.25f)==0,"Garden edge toggle ignored");cfg.blendGardenEdges=true;
                 // All four rounded corners: every quarter-grid sample just outside
                 // the final pavement contour should carry a nonzero blend.
@@ -64,7 +66,7 @@ namespace Aftermath.Prototype.Editor
                     int i=y*UrbanChunk.Size+x;c.navigation[i]=Tile.Pavement;c.surface[i]=UrbanSurface.Pavement;c.roadOverlap[i]=true;
                 }
                 for(int x=10;x<=16;x++)for(int y=22;y<=26;y++){
-                    int i=y*UrbanChunk.Size+x;if(i==gardenCell)continue;c.navigation[i]=Tile.Pavement;c.surface[i]=UrbanSurface.Pavement;c.roadOverlap[i]=true;
+                    int i=y*UrbanChunk.Size+x;if(i==gardenCell||i==shopCell||c.surface[i]==UrbanSurface.FrontagePaving)continue;c.navigation[i]=Tile.Pavement;c.surface[i]=UrbanSurface.Pavement;c.roadOverlap[i]=true;
                 }
                 c.navigation[75*UrbanChunk.Size+75]=Tile.Pavement;c.roadOverlap[75*UrbanChunk.Size+75]=true;
                 var after=TransitionSamples(c,lib,owned);Check(before.Count==after.Count,"Reservation flags changed dirt mesh size");
@@ -82,7 +84,7 @@ namespace Aftermath.Prototype.Editor
             Check(baseBlend&&gardenBlend,"Expected both base and garden transitions");Check(billboards&&flatDetails,"Expected angled bushes/weeds and flat ground details in the existing batches");Check(c.LayoutHash()==hash,"Visual generation mutated the world layout");
             ContinuousTransitionRegression(lib,owned);
             cfg.enableTransitions=false;cfg.enableDecorations=false;var off=UrbanGroundDecorations.Build(c,lib,root.transform,owned);Check(off.meshBatches==0&&off.transitionCells==0&&off.plants==0,"Visual toggles failed");
-            string message=$"Determinism, footprint clearance, aspect ratio, garden opt-in, alpha mesh bounds, toggles, unchanged layout, all four rounded corners, full-width aprons and reservation-independent dirt passed. Fixture: {stats.plants} plants, {stats.dirtPatches} dirt patches, {stats.transitionCells} transition cells, {stats.meshBatches} mesh batches.";Debug.Log(message);UnityEditor.EditorUtility.DisplayDialog("Ground decoration tests",message,"OK");
+            string message=$"Determinism, footprint clearance, aspect ratio, garden opt-in, alpha mesh bounds, toggles, unchanged layout, all four rounded corners, tile surface connections and reservation-independent dirt passed. Fixture: {stats.plants} plants, {stats.dirtPatches} dirt patches, {stats.transitionCells} transition cells, {stats.meshBatches} mesh batches.";Debug.Log(message);UnityEditor.EditorUtility.DisplayDialog("Ground decoration tests",message,"OK");
         }catch(Exception ex){Debug.LogException(ex);UnityEditor.EditorUtility.DisplayDialog("Ground decoration tests",ex.Message,"OK");}finally{if(root!=null)Object.DestroyImmediate(root);for(int i=owned.Count-1;i>=0;i--)if(owned[i]!=null)Object.DestroyImmediate(owned[i]);Object.DestroyImmediate(tex);Object.DestroyImmediate(cfg);Object.DestroyImmediate(lib);}}
     }
 }

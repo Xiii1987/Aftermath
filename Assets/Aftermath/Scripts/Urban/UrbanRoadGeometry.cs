@@ -100,8 +100,7 @@ namespace Aftermath.Prototype
         // round (or protrude into) the opposite edge of its through street.
         readonly float[] centerDistances=new float[N*N];
         readonly bool[] centerKnown=new bool[N*N];
-        // Base road geometry becomes immutable after construction. The apron pass
-        // never changes it, so raster, clearance and visual consumers share exact values.
+        // Road geometry is immutable after construction; raster and visual consumers share exact distances.
         public float CellDistance(int x,int y){if(x<0||y<0||x>=N||y>=N)return Distance(new Vector2(x+.5f,y+.5f));int i=y*N+x;if(!centerKnown[i]){centerDistances[i]=Distance(new Vector2(x+.5f,y+.5f));centerKnown[i]=true;}return centerDistances[i];}
         const int QuarterStride=N*4+1;
         float[] quarterDistances;
@@ -114,61 +113,16 @@ namespace Aftermath.Prototype
             if(quarterDistances==null){quarterDistances=new float[QuarterStride*QuarterStride];quarterKnown=new bool[quarterDistances.Length];}
             int i=y*QuarterStride+x;if(!quarterKnown[i]){quarterDistances[i]=Distance(new Vector2(x*.25f,y*.25f));quarterKnown[i]=true;}return quarterDistances[i];
         }
-        public float QuarterPavementDistance(int x,int y)=>UnionWithAprons(new Vector2(x*.25f,y*.25f),QuarterDistance(x,y)-pavementWidth);
+        public float QuarterPavementDistance(int x,int y)=>QuarterDistance(x,y)-pavementWidth;
         public void ReleaseVisualSamples(){quarterDistances=null;quarterKnown=null;}
         public float Distance(Vector2 p){float d=1000,second=1000;Route nearest=null,next=null;foreach(var r in routes){if(r.LowerBound(p)>Mathf.Min(second,d+rounding))continue;float b=r.Distance(p);if(b<d){second=d;next=nearest;d=b;nearest=r;}else if(b<second){second=b;next=r;}}
             if(rounding<=.001f||next==null||nearest.CapDistance(p)>0||next.CapDistance(p)>0)return d;
             float h=Mathf.Max(rounding-(second-d),0)/rounding;return d-h*h*rounding*.25f;
         }
-        // A rectangular public pavement apron bridges the curved pavement to the exact
-        // straight plot edge. It never changes asphalt, kerbs, authored plot cells or road reservations.
-        public struct FrontageApron {
-            public int plotId; public Vector2 min,max;
-            public float SignedDistance(Vector2 p){var d=new Vector2(Mathf.Max(min.x-p.x,p.x-max.x),Mathf.Max(min.y-p.y,p.y-max.y));return new Vector2(Mathf.Max(0,d.x),Mathf.Max(0,d.y)).magnitude+Mathf.Min(0,Mathf.Max(d.x,d.y));}
-        }
-        public readonly List<FrontageApron> frontages=new List<FrontageApron>();
-        BoundsTree apronTree;
-        int indexedApronCount=-1;
-        void EnsureApronTree(){if(apronTree!=null&&indexedApronCount==frontages.Count)return;var boxes=new BoundsTree.Box[frontages.Count];for(int i=0;i<boxes.Length;i++)boxes[i]=new BoundsTree.Box(frontages[i].min,frontages[i].max);apronTree=new BoundsTree(boxes,true);indexedApronCount=frontages.Count;}
-        void SearchAprons(int index,Vector2 p,ref float d){var n=apronTree.nodes[index];if(n.box.SignedLower(p)>d+.0001f)return;if(n.left<0){for(int i=n.first;i<n.first+n.count;i++){var a=frontages[apronTree.order[i]];float x=Mathf.Max(a.min.x-p.x,p.x-a.max.x),y=Mathf.Max(a.min.y-p.y,p.y-a.max.y);if(Mathf.Max(x,y)>d)continue;d=Mathf.Min(d,a.SignedDistance(p));}return;}int l=n.left,r=n.right;if(apronTree.nodes[r].box.SignedLower(p)<apronTree.nodes[l].box.SignedLower(p)){l=n.right;r=n.left;}SearchAprons(l,p,ref d);SearchAprons(r,p,ref d);}
-        float UnionWithAprons(Vector2 p,float d){if(frontages.Count==0)return d;EnsureApronTree();SearchAprons(0,p,ref d);return d;}
-        public float CellPavementDistance(int x,int y)=>UnionWithAprons(new Vector2(x+.5f,y+.5f),CellDistance(x,y)-pavementWidth);
-        // Sample all along the frontage, not just the access marker. Extend into
-        // existing pavement by a little so mesh interpolation cannot leave cracks.
-        // Because the base road renders above the apron, the join is invisible.
-        public void BuildFrontages(UrbanChunk c){
-            frontages.Clear();apronTree=null;indexedApronCount=-1;
-            foreach(var plot in c.plots){
-                if(plot.width<=0)continue;
-                Vector2 away=plot.away,right=plot.right;
-                Vector2 a=(Vector2)plot.front+Vector2.one*.5f-away*.5f-right*.5f;
-                Vector2 b=a+right*plot.width;
-                float depth=0; bool valid=true;
-                int samples=plot.width*8;
-                float inset=Mathf.Min(.12f,pavementWidth*.2f);
-                for(int i=0;i<=samples;i++){
-                    var p=Vector2.Lerp(a,b,i/(float)samples);
-                    float t=0;
-                    while(t<2.5f&&Distance(p-away*t)>pavementWidth-inset)t+=.05f;
-                    if(t>=2.5f&&Distance(p-away*t)>pavementWidth-inset){valid=false;break;}
-                    depth=Mathf.Max(depth,t);
-                }
-                if(!valid||depth<=.001f)continue;
-                // All apron area must be outside private plots and clear of structures.
-                // The base raster already reserves the adjacent row; check any deeper cells too.
-                var lo=Vector2.Max(Vector2.zero,Vector2.Min(Vector2.Min(a,b),Vector2.Min(a-away*depth,b-away*depth)));
-                var hi=Vector2.Min(Vector2.one*N,Vector2.Max(Vector2.Max(a,b),Vector2.Max(a-away*depth,b-away*depth)));
-                if(hi.x-lo.x<.001f||hi.y-lo.y<.001f)continue;
-                for(int y=Mathf.FloorToInt(lo.y+.0001f);y<Mathf.CeilToInt(hi.y-.0001f)&&valid;y++)
-                    for(int x=Mathf.FloorToInt(lo.x+.0001f);x<Mathf.CeilToInt(hi.x-.0001f);x++){
-                        int j=y*N+x;if(c.plotIds[j]>=0||c.floor[j]||c.wall[j]!=UrbanWall.None||c.propPieces[j]!=null){valid=false;break;}
-                    }
-                if(valid)frontages.Add(new FrontageApron{plotId=plot.id,min=lo,max=hi});
-            }
-        }
-        // Negative inside either the spline pavement or a frontage apron. Asphalt
-        // distance remains separate for markings, kerbs and road priority.
-        public float PavementDistance(Vector2 p)=>UnionWithAprons(p,Distance(p)-pavementWidth);
+        // Continuous road pavement only. Tile-based frontage connections are
+        // stored on UrbanChunk and never modify the road distance field.
+        public float CellPavementDistance(int x,int y)=>CellDistance(x,y)-pavementWidth;
+        public float PavementDistance(Vector2 p)=>Distance(p)-pavementWidth;
         // Conservative whole-cell overlap for plot solids and decorative exclusions.
         public bool TouchesPavement(Vector2Int cell){var p=(Vector2)cell+Vector2.one*.5f;float d=CellDistance(cell.x,cell.y)-pavementWidth;if(d<.49f)return true;if(d>.71f)return false;for(int x=-1;x<=1;x++)for(int y=-1;y<=1;y++)if(Distance(p+new Vector2(x*.499f,y*.499f))<pavementWidth-.001f)return true;return false;}
         public void Rasterize(UrbanChunk c){for(int y=0;y<N;y++)for(int x=0;x<N;x++){int i=y*N+x;var p=new Vector2(x+.5f,y+.5f);float d=CellDistance(x,y);if(d<=.0001f){c.navigation[i]=Tile.Road;continue;} // A reserved pavement cell may extend slightly beyond the visual pavement, but never into buildings.

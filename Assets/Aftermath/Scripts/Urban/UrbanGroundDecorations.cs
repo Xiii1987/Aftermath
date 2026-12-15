@@ -19,6 +19,7 @@ namespace Aftermath.Prototype
             var mask=new byte[UrbanChunk.Count];
             for(int i=0;i<mask.Length;i++){
                 if(c.floor[i]||c.roof[i]||c.wall[i]!=UrbanWall.None||c.wallPieces[i]!=null||c.navigation[i]==Tile.Wall||c.navigation[i]==Tile.Door||c.navigation[i]==Tile.Divider||c.navigation[i]==Tile.Floor){mask[i]=3;continue;}
+                if(c.surface[i]==UrbanSurface.FrontagePaving){mask[i]=3;continue;}
                 if(c.roadOverlap[i]||c.navigation[i]==Tile.Road||c.surface[i]==UrbanSurface.Pavement||c.navigation[i]==Tile.Pavement){mask[i]=3;continue;}
                 if(c.authoredGround[i]){mask[i]=3;continue;}
                 var piece=c.groundPieces[i];
@@ -106,7 +107,7 @@ namespace Aftermath.Prototype
         }
         // Unlike the placement mask, this describes the visible ground underneath the
         // continuous road meshes. A reserved/navigation pavement cell is NOT necessarily
-        // paved over its entire square. Road/kerb/apron meshes occlude our small underlap.
+        // paved over its entire square. Road and kerb meshes occlude our small underlap.
         static byte[] TransitionMask(UrbanChunk c,UrbanSurfaceLibrary lib,bool meshRoads)
         {
             if(!meshRoads)return Mask(c,lib); // legacy grid-only fixtures
@@ -114,6 +115,7 @@ namespace Aftermath.Prototype
             for(int i=0;i<mask.Length;i++){
                 if(c.floor[i]||c.roof[i]||c.wall[i]!=UrbanWall.None||c.wallPieces[i]!=null||c.navigation[i]==Tile.Wall||c.navigation[i]==Tile.Door||c.navigation[i]==Tile.Divider||c.navigation[i]==Tile.Floor){mask[i]=3;continue;}
                 if(c.propPieces[i]!=null)continue;
+                if(c.surface[i]==UrbanSurface.FrontagePaving){mask[i]=3;continue;}
                 // UrbanTileView draws no plot surface tile for None/Pavement. The grass
                 // base remains visible wherever the continuous pavement doesn't cover it.
                 if(c.surface[i]==UrbanSurface.None||c.surface[i]==UrbanSurface.Pavement){mask[i]=1;continue;}
@@ -130,7 +132,7 @@ namespace Aftermath.Prototype
             float width=Mathf.Clamp(cfg.edgeWidth,.1f,1.5f);float n=Noise(c,p,.72f,84);
             float w=width*Mathf.Lerp(1,Mathf.Lerp(.32f,1.65f,n),Mathf.Clamp01(cfg.edgeRoughness));
             float dist=HardDistance(mask,p,w);
-            // Union of the rounded spline pavement and all full-width frontage aprons.
+            // Rounded spline pavement plus hard ground tiles from the final surface mask.
             // Ignore the raster reservation completely; it is for navigation/plot safety.
             // Keep full alpha immediately under the pavement lip: the higher opaque
             // pavement mesh clips the transition exactly to its actual rendered boundary.
