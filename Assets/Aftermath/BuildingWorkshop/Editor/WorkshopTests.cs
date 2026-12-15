@@ -241,6 +241,33 @@ namespace Aftermath.BuildingWorkshop.Editor
                 d.activeStorey=0;Check(d.WallDetail.corners,"Ground wall detail lost");
             }finally{Object.DestroyImmediate(d);}
         }
+        static void MonoPitchCornerRegression(Material material,Material trim){
+            var d=ScriptableObject.CreateInstance<WorkshopDesign>();
+            try{
+                d.width=8;d.depth=8;d.brick=d.plaster=d.cap=d.floor=material;
+                for(int x=1;x<5;x++)for(int y=1;y<5;y++)d.floors.Add(new WorkshopFloor{x=x,y=y});
+                for(int i=1;i<5;i++){
+                    d.walls.Add(new WorkshopWall{x=i,y=1});
+                    d.walls.Add(new WorkshopWall{x=i,y=5});
+                    d.walls.Add(new WorkshopWall{x=1,y=i,vertical=true,partyWall=true});
+                    d.walls.Add(new WorkshopWall{x=5,y=i,vertical=true});
+                }
+                d.RoofType=WorkshopRoofType.MonoPitch;d.roadFrontage=Aftermath.Buildings.Frontage.South;
+                d.WallDetail=new WorkshopWallDetail{corners=true,cornerWidth=.15f,cornerMaterial=trim};
+                using(var roof=WorkshopRoof.Build(d,0)){
+                    MeshCheck(roof.mesh);
+                    int sub=Array.IndexOf(roof.materials,trim);Check(sub>=0,"Mono pitch corner extension missing");
+                    var vertices=roof.mesh.vertices;float highest=d.wallHeight;
+                    foreach(int index in roof.mesh.GetTriangles(sub)){
+                        var p=vertices[index];Check(p.x>4.7f&&p.x<d.width&&p.y>0&&p.y<d.depth,"Party wall or out-of-bounds corner extension");
+                        highest=Mathf.Max(highest,-p.z);
+                    }
+                    Check(highest>d.wallHeight+.5f,"Corner extension did not reach high roof edge");
+                }
+                d.RoofType=WorkshopRoofType.Flat;
+                using(var roof=WorkshopRoof.Build(d,0))Check(Array.IndexOf(roof.materials,trim)<0,"Flat roof has mono pitch extension");
+            }finally{Object.DestroyImmediate(d);}
+        }
         public static void Run(){var d=ScriptableObject.CreateInstance<WorkshopDesign>();Material a=null,b=null;try{
             var shader=Shader.Find("Universal Render Pipeline/Unlit")??Shader.Find("Unlit/Color");Check(shader!=null,"Default shader unavailable");a=new Material(shader);b=new Material(shader);d.brick=a;d.plaster=b;d.cap=b;d.floor=a;d.frame=b;d.door=a;d.glass=a;
             var w=new WorkshopWall{x=1,y=1,faceA=a,faceB=b};d.walls.Add(w);Check(WorkshopAssets.Validate(d)==null,"Valid design rejected");
@@ -256,7 +283,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             using(var geo=WorkshopGeometry.Build(d,b)){MeshCheck(geo.shell.mesh);Check(geo.Raycast(new Ray(new Vector3(2,1,-4),Vector3.forward),out _),"T-junction has no cap");Check(geo.Raycast(new Ray(new Vector3(1.5f,1.5f,-4),Vector3.forward),out var hit)&&hit.floor!=null,"Floor picking");}
             var anchor=WorkshopGeometry.AnchorPosition(d,w,WallFace.A,.5f,1.2f);Near(anchor.x,1.5f,"Anchor along wall");Near(anchor.z,-1.2f,"Anchor height axis");Check(anchor.y>1.1f,"Anchor outside wall face");
             d.walls.Add(new WorkshopWall{x=1,y=1});Check(WorkshopAssets.Validate(d)!=null,"Duplicate edge not rejected");
-            BoundaryRegression(a);OpeningRegression(a);CustomOpeningRegression(a);AlignmentRegression(a);StoreyRegression(a);WorkshopV31Regression(a);RoofFitRegression(a);RoofDetailRegression(a,b);WallDetailRegression(a,b);WorkshopBrickLab.CheckGenerator();
+            BoundaryRegression(a);OpeningRegression(a);CustomOpeningRegression(a);AlignmentRegression(a);StoreyRegression(a);WorkshopV31Regression(a);RoofFitRegression(a);RoofDetailRegression(a,b);WallDetailRegression(a,b);WorkshopBrickLab.CheckGenerator();MonoPitchCornerRegression(a,b);
             const string msg="Geometry checks passed: multi-segment openings, double leaves, paint picking, adjacent plot clearance, party-wall rules, fitted door/window inserts, thin walls, normals/UVs, material buckets, face picking, open doors/windows, separate inserts, T-junction, floors, anchor orientation and duplicate-edge validation. Inspect the example and bake in Unity for visual/asset verification.";Debug.Log(msg);EditorUtility.DisplayDialog("Building Workshop checks",msg,"OK");
         }catch(Exception ex){Debug.LogException(ex);EditorUtility.DisplayDialog("Building Workshop checks",ex.Message,"OK");}finally{Object.DestroyImmediate(d);if(a!=null)Object.DestroyImmediate(a);if(b!=null)Object.DestroyImmediate(b);}}
     }

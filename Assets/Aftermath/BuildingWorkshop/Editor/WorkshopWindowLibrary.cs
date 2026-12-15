@@ -104,6 +104,80 @@ namespace Aftermath.BuildingWorkshop.Editor
             EditorGUILayout.HelpBox("Exposed footprint corners only. Party walls and opening clearances are preserved. Trim uses shared materials and bakes into the shell.",MessageType.None);
             if(GUILayout.Button("Procedural brick lab"))WorkshopBrickLab.Open(RegisterMaterial);
         }
+        // Draw shader properties directly rather than depending on the
+        // MaterialEditor Inspector layout/expanded state in a custom window.
+        // Use its ShaderGUI only for material validation (keywords, passes, queue).
+        void DrawEmbeddedMaterialProperties(Material m){
+            var shader=m.shader;
+            if(shader==null)return;
+            bool changed=false;
+            void Edit(){Undo.RecordObject(m,"Edit Workshop material");changed=true;}
+            var rendered=new System.Collections.Generic.HashSet<string>();
+            void Choice(string name,string label,string[] labels,int[] values){
+                if(!m.HasProperty(name))return;
+                rendered.Add(name);
+                int before=(int)m.GetFloat(name),index=System.Array.IndexOf(values,before);
+                EditorGUI.BeginChangeCheck();
+                int next=EditorGUILayout.Popup(label,Mathf.Max(0,index),labels);
+                if(EditorGUI.EndChangeCheck()){Edit();m.SetFloat(name,values[next]);}
+            }
+            void Toggle(string name,string label){
+                if(!m.HasProperty(name))return;
+                rendered.Add(name);
+                bool before=m.GetFloat(name)>.5f;
+                bool next=EditorGUILayout.Toggle(label,before);
+                if(next!=before){Edit();m.SetFloat(name,next?1:0);}
+            }
+            if(shader.name.StartsWith("Universal Render Pipeline/",System.StringComparison.Ordinal)){
+                EditorGUILayout.Space();EditorGUILayout.LabelField("Surface options",EditorStyles.boldLabel);
+                Choice("_Surface","Surface type",new[]{"Opaque","Transparent"},new[]{0,1});
+                if(m.HasProperty("_Surface")&&m.GetFloat("_Surface")>.5f)Choice("_Blend","Blending",new[]{"Alpha","Premultiply","Additive","Multiply"},new[]{0,1,2,3});
+                else rendered.Add("_Blend");
+                Choice("_Cull","Render face",new[]{"Front","Back","Both"},new[]{2,1,0});
+                Toggle("_AlphaClip","Alpha clipping");
+                Toggle("_ReceiveShadows","Receive shadows");
+                Choice("_WorkflowMode","Workflow",new[]{"Metallic","Specular"},new[]{1,0});
+                Choice("_SmoothnessTextureChannel","Smoothness source",new[]{"Metallic / specular alpha","Albedo alpha"},new[]{0,1});
+            }
+            EditorGUILayout.Space();EditorGUILayout.LabelField("Shader properties",EditorStyles.boldLabel);
+            int count=shader.GetPropertyCount();
+            for(int i=0;i<count;i++){
+                string name=shader.GetPropertyName(i),label=shader.GetPropertyDescription(i);
+                var flags=shader.GetPropertyFlags(i);
+                if(rendered.Contains(name)||(flags&(UnityEngine.Rendering.ShaderPropertyFlags.HideInInspector|UnityEngine.Rendering.ShaderPropertyFlags.PerRendererData))!=0||!m.HasProperty(name))continue;
+                var type=shader.GetPropertyType(i);
+                if(type==UnityEngine.Rendering.ShaderPropertyType.Texture){
+                    EditorGUI.BeginChangeCheck();
+                    var texture=(Texture)EditorGUILayout.ObjectField(label,m.GetTexture(name),typeof(Texture),false);
+                    if(EditorGUI.EndChangeCheck()){Edit();m.SetTexture(name,texture);}
+                    if((flags&UnityEngine.Rendering.ShaderPropertyFlags.NoScaleOffset)==0){
+                        EditorGUI.indentLevel++;
+                        EditorGUI.BeginChangeCheck();var scale=EditorGUILayout.Vector2Field("Tiling",m.GetTextureScale(name));var offset=EditorGUILayout.Vector2Field("Offset",m.GetTextureOffset(name));
+                        if(EditorGUI.EndChangeCheck()){Edit();m.SetTextureScale(name,scale);m.SetTextureOffset(name,offset);}
+                        EditorGUI.indentLevel--;
+                    }
+                }else if(type==UnityEngine.Rendering.ShaderPropertyType.Color){
+                    EditorGUI.BeginChangeCheck();var value=EditorGUILayout.ColorField(new GUIContent(label),m.GetColor(name),true,true,(flags&UnityEngine.Rendering.ShaderPropertyFlags.HDR)!=0);
+                    if(EditorGUI.EndChangeCheck()){Edit();m.SetColor(name,value);}
+                }else if(type==UnityEngine.Rendering.ShaderPropertyType.Vector){
+                    EditorGUI.BeginChangeCheck();var value=EditorGUILayout.Vector4Field(label,m.GetVector(name));
+                    if(EditorGUI.EndChangeCheck()){Edit();m.SetVector(name,value);}
+                }else if(type==UnityEngine.Rendering.ShaderPropertyType.Range){
+                    var range=shader.GetPropertyRangeLimits(i);EditorGUI.BeginChangeCheck();float value=EditorGUILayout.Slider(label,m.GetFloat(name),range.x,range.y);
+                    if(EditorGUI.EndChangeCheck()){Edit();m.SetFloat(name,value);}
+                }else if(type==UnityEngine.Rendering.ShaderPropertyType.Int){
+                    EditorGUI.BeginChangeCheck();int value=EditorGUILayout.IntField(label,m.GetInteger(name));
+                    if(EditorGUI.EndChangeCheck()){Edit();m.SetInteger(name,value);}
+                }else if(type==UnityEngine.Rendering.ShaderPropertyType.Float){
+                    EditorGUI.BeginChangeCheck();float value=EditorGUILayout.FloatField(label,m.GetFloat(name));
+                    if(EditorGUI.EndChangeCheck()){Edit();m.SetFloat(name,value);}
+                }
+            }
+            if(changed){
+                materialEditor.customShaderGUI?.ValidateMaterial(m);
+                EditorUtility.SetDirty(m);rebuild=true;Repaint();
+            }
+        }
         bool DrawMaterialInspector(){
             if(inspectedMaterial==null||materialEditor==null)return false;
             if(GUILayout.Button("Building / selection properties")){ReleaseMaterialInspector();return true;}
@@ -115,10 +189,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 materialEditor.SetShader(shader);EditorUtility.SetDirty(inspectedMaterial);rebuild=true;
                 var m=inspectedMaterial;ReleaseMaterialInspector();InspectMaterial(m);
             }
-            // OnInspectorGUI depends on the normal Inspector's expanded state.
-            // Draw the actual ShaderGUI even in a custom EditorWindow.
-            EditorGUI.BeginChangeCheck();materialEditor.PropertiesGUI();
-            if(EditorGUI.EndChangeCheck()){EditorUtility.SetDirty(inspectedMaterial);rebuild=true;Repaint();}
+            DrawEmbeddedMaterialProperties(inspectedMaterial);
             if(GUILayout.Button("Save material"))AssetDatabase.SaveAssets();
             return true;
         }

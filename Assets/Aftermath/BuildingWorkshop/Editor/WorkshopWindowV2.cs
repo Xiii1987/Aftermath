@@ -31,7 +31,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         readonly Dictionary<BuildingPiece,Material> groundPreviewMaterials=new Dictionary<BuildingPiece,Material>();
         Material hoverMaterial,propPreviewMaterial;
         Mesh hoverMesh,cubeMesh;
-        static readonly Tool[] Layers={Tool.Ground,Tool.SurfaceMask,Tool.Floor,Tool.Exterior,Tool.Interior,Tool.Party,Tool.Door,Tool.Window,Tool.Props,Tool.Access,Tool.Entrance,Tool.Anchor,Tool.Roof};
+        static readonly Tool[] Layers={Tool.Ground,Tool.SurfaceMask,Tool.Floor,Tool.Exterior,Tool.Interior,Tool.Party,Tool.Door,Tool.Window,Tool.Props,Tool.Access,Tool.Entrance,Tool.Anchor,Tool.Roof,Tool.Select};
         static string ToolName(Tool t){
             switch(t){case Tool.SurfaceMask:return "Surface mask";case Tool.Floor:return "Floors";case Tool.Exterior:return "Exterior walls";case Tool.Interior:return "Interior walls";case Tool.Party:return "Party walls";case Tool.Props:return "Furniture";case Tool.Access:return "Road access";case Tool.Entrance:return "Entrance";case Tool.Anchor:return "Attachments";case Tool.Roof:return "Roofs";case Tool.Paint:return "Painting (3D)";default:return t.ToString();}
         }
@@ -187,8 +187,13 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(GUI.Button(new Rect(layers.x+3,layers.y+2,layers.width-6,20),layersOpen?"Layers  ▾":"Layers  ▸"))layersOpen=!layersOpen;
             if(layersOpen)for(int i=0;i<Layers.Length;i++){
                 var t=Layers[i];var old=GUI.backgroundColor;if(t==tool)GUI.backgroundColor=new Color(.45f,.8f,.65f);
-                bool clicked;using(new EditorGUI.DisabledScope(draft.activeStorey>0&&!UpperTool(t)))clicked=GUI.Button(new Rect(layers.x+3+(i/LayerRows(r))*126,layers.y+24+(i%LayerRows(r))*20,120,19),ToolName(t));
-                if(clicked)SwitchTool(t);GUI.backgroundColor=old;
+                bool clicked;using(new EditorGUI.DisabledScope(draft.activeStorey>0&&!UpperTool(t)))clicked=GUI.Button(new Rect(layers.x+3+(i/LayerRows(r))*126,layers.y+24+(i%LayerRows(r))*20,120,19),t==Tool.Select?"Building properties":ToolName(t));
+                if(clicked){
+                    if(t==Tool.Select){
+                        bool exterior=showExterior;SwitchTool(Tool.Select);ClearSelection();
+                        if(exterior)SetRoofPreview(true);
+                    }else SwitchTool(t);
+                }GUI.backgroundColor=old;
             }
             var controls=ControlRect(r);GUI.Box(controls,GUIContent.none);
             bool compact=CompactControls(r);
