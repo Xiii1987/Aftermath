@@ -172,12 +172,12 @@ namespace Aftermath.BuildingWorkshop.Editor
         }
 
 
-        WorkshopWall OpeningStart(WorkshopWall clicked,int span,float width=0){
+        WorkshopWall OpeningStart(WorkshopWall clicked,int span,float width=0,float alignment=0){
             if(clicked==null||clicked.kind!=WallKind.Solid)return clicked;
             WorkshopWall best=null;float score=float.PositiveInfinity;
             for(int i=0;i<span;i++){
                 var w=draft.FindWall(clicked.x-(clicked.vertical?0:i),clicked.y-(clicked.vertical?i:0),clicked.vertical);
-                if(WorkshopOpenings.CanPlace(draft,w,span,width)!=null)continue;
+                if(WorkshopOpenings.CanPlace(draft,w,span,width,alignment)!=null)continue;
                 float s=Mathf.Abs(i-(span-1)*.5f);if(s<score){best=w;score=s;}
             }return best??clicked;
         }
@@ -190,8 +190,8 @@ namespace Aftermath.BuildingWorkshop.Editor
                 Change("Remove opening");WorkshopOpenings.Clear(draft,w);Select(w);selectedFace=pick.face;return;
             }
             if(!HasOpeningSelection){status="Select an opening from the catalogue first.";return;}
-            var preset=CurrentOpening();
-            w=OpeningStart(w,preset.span,preset.width);var error=WorkshopOpenings.CanPlace(draft,w,preset.span,preset.width);
+            var preset=CurrentOpening(pick.face);
+            w=OpeningStart(w,preset.span,preset.width,preset.alignment);var error=WorkshopOpenings.CanPlace(draft,w,preset.span,preset.width,preset.alignment);
             if(error!=null){status=error;return;}
             Change("Place 3D opening");
             var leader=WorkshopOpenings.Apply(draft,w,tool==Tool.Door?WallKind.Door:WallKind.Window,preset);
@@ -240,10 +240,10 @@ namespace Aftermath.BuildingWorkshop.Editor
                             OpeningOverlay(w,hover.face,l,rr,low,high,new Color(1,.35f,.3f,.95f));
                         }
                     }else if((tool==Tool.Door||tool==Tool.Window)&&HasOpeningSelection){
-                        var preset=CurrentOpening();var target=OpeningStart(hover.wall,preset.span,preset.width);
-                        var error=WorkshopOpenings.CanPlace(draft,target,preset.span,preset.width);
+                        var preset=CurrentOpening(hover.face);var target=OpeningStart(hover.wall,preset.span,preset.width,preset.alignment);
+                        var error=WorkshopOpenings.CanPlace(draft,target,preset.span,preset.width,preset.alignment);
                         float width=Mathf.Min(preset.span,preset.width),low=tool==Tool.Door?0:preset.sill,high=Mathf.Min(draft.wallHeight-.05f,low+preset.height);
-                        OpeningOverlay(target,hover.face,(preset.span-width)*.5f,(preset.span+width)*.5f,low,high,error==null?new Color(.35f,.95f,.72f,.95f):new Color(1,.35f,.3f,.95f));
+                        OpeningOverlay(target,hover.face,(preset.span-width)*.5f+preset.alignment,(preset.span+width)*.5f+preset.alignment,low,high,error==null?new Color(.35f,.95f,.72f,.95f):new Color(1,.35f,.3f,.95f));
                     }else Brackets(w,hover.face,new Color(1,1,1,.85f));
                 }
             }finally{Handles.EndGUI();}

@@ -133,7 +133,50 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(attached==null)Side(-h,h);else{Side(-h,-inner);Side(inner,h);}
             }
         }
-        internal static void Opening(WorkshopDesign d,WorkshopWall w,float start,float end,out float l,out float r,out float low,out float high){float span=d.Span(w),mid=span*.5f;float width=w.openingWidth>0?w.openingWidth:w.kind==WallKind.Door?d.doorWidth:d.windowWidth;width=Mathf.Clamp(width,.1f,Mathf.Max(.1f,2*Mathf.Min(mid-start,end-mid)));l=mid-width*.5f;r=mid+width*.5f;low=w.kind==WallKind.Door?0:Mathf.Clamp((w.openingWidth>0||w.openingHeight>0)&&w.openingSill>=0?w.openingSill:d.windowSill,0,d.wallHeight-.15f);high=Mathf.Clamp(low+(w.openingHeight>0?w.openingHeight:w.kind==WallKind.Door?d.doorHeight:d.windowHeight),low+.1f,d.wallHeight-.05f);}
+        internal static void Opening(WorkshopDesign d,WorkshopWall w,float start,float end,out float l,out float r,out float low,out float high){float span=d.Span(w),mid=span*.5f+w.openingAlignment;float width=w.openingWidth>0?w.openingWidth:w.kind==WallKind.Door?d.doorWidth:d.windowWidth;WorkshopOpenings.RunLimits(d,w,(int)span,out float min,out float max);width=Mathf.Clamp(width,.1f,Mathf.Max(.1f,2*Mathf.Min(mid-min,max-mid)));l=mid-width*.5f;r=mid+width*.5f;low=w.kind==WallKind.Door?0:Mathf.Clamp((w.openingWidth>0||w.openingHeight>0)&&w.openingSill>=0?w.openingSill:d.windowSill,0,d.wallHeight-.15f);high=Mathf.Clamp(low+(w.openingHeight>0?w.openingHeight:w.kind==WallKind.Door?d.doorHeight:d.windowHeight),low+.1f,d.wallHeight-.05f);}
+        // Cut the union of the actual openings from each wall strip. The logical
+        // reservation stays on the grid, but a shifted hole may span adjoining strips.
+        static void CutStrip(Builder b,WorkshopWall w,float start,float end,float half,float height,Material a,Material other,Material cap,bool openStart,bool openEnd,bool straightStart,bool straightEnd,List<(float l,float r,float low,float high)> holes){
+            float origin=WorkshopOpenings.Along(w);
+            var cuts=new List<float>{start,end};
+            foreach(var hole in holes){
+                float l=hole.l-origin,r=hole.r-origin;
+                if(l>start+.0001f&&l<end-.0001f)cuts.Add(l);
+                if(r>start+.0001f&&r<end-.0001f)cuts.Add(r);
+            }
+            cuts.Sort();
+            List<(float low,float high)> SolidAt(float t){
+                var solids=new List<(float low,float high)>();var active=new List<(float low,float high)>();
+                foreach(var hole in holes)if(origin+t>hole.l&&origin+t<hole.r)active.Add((hole.low,hole.high));
+                active.Sort((x,y)=>x.low.CompareTo(y.low));float cursor=0;
+                foreach(var hole in active){if(hole.low>cursor+.0001f)solids.Add((cursor,hole.low));cursor=Mathf.Max(cursor,hole.high);}
+                if(height>cursor+.0001f)solids.Add((cursor,height));return solids;
+            }
+            void Reveal(float t,float low,float high,bool atStart,List<(float low,float high)> neighbor){
+                void Emit(float lo,float hi){
+                    if(hi-lo<.0001f)return;var normal=Direction(w)*(atStart?-1:1);
+                    b.Quad(Point(w,t,-half,lo),Point(w,t,half,lo),Point(w,t,half,hi),Point(w,t,-half,hi),normal,cap,P(w,WallFace.A,true),q=>new Vector2(Vector3.Dot(q,Normal(w)),-q.z));
+                }
+                float cursor=low;
+                foreach(var segment in neighbor){
+                    if(segment.high<=cursor)continue;if(segment.low>=high)break;
+                    Emit(cursor,Mathf.Min(high,segment.low));cursor=Mathf.Max(cursor,segment.high);if(cursor>=high)return;
+                }
+                Emit(cursor,high);
+            }
+            for(int i=0;i+1<cuts.Count;i++){
+                float l=cuts[i],r=cuts[i+1];if(r-l<.0001f)continue;
+                var solid=SolidAt((l+r)*.5f);
+                bool first=Mathf.Abs(l-start)<.0001f,last=Mathf.Abs(r-end)<.0001f;
+                var before=first&&openStart?new List<(float low,float high)>():SolidAt(l-.00005f);
+                var after=last&&openEnd?new List<(float low,float high)>():SolidAt(r+.00005f);
+                foreach(var section in solid){
+                    Strip(b,w,l,r,half,section.low,section.high,a,other,cap,false,false,true,true);
+                    if(!first||openStart||straightStart)Reveal(l,section.low,section.high,true,before);
+                    if(!last||openEnd||straightEnd)Reveal(r,section.low,section.high,false,after);
+                }
+            }
+        }
         internal static Result Build(WorkshopDesign d,Material fallback,Func<WorkshopPlotItem,Material> groundPreview=null)
         {
             var result=new Result();try{
@@ -143,28 +186,22 @@ namespace Aftermath.BuildingWorkshop.Editor
             foreach(var w in d.walls){if(w.openingOffset>0)continue;Add(w.Start,w);Add(End(w),w);}
             if(d.RenderFloor)foreach(var f in d.floors){float x=f.x,y=f.y;const float z=.001f;b.Quad(new Vector3(x,y,z),new Vector3(x+1,y,z),new Vector3(x+1,y+1,z),new Vector3(x,y+1,z),Vector3.back,f.material!=null?f.material:d.floor,new Pick{floor=f},HorizontalUV);}
             foreach(var kv in nodes)Junction(b,d,kv.Key,kv.Value);
+            var holesByLine=new Dictionary<(bool vertical,int line),List<(float l,float r,float low,float high)>>();
+            (bool vertical,int line) Key(WorkshopWall w)=>(w.vertical,w.vertical?w.x:w.y);
+            foreach(var w in d.walls){
+                if(w.kind==WallKind.Solid||w.openingOffset>0)continue;
+                Opening(d,w,0,d.Span(w),out float l,out float r,out float low,out float high);
+                if(!holesByLine.TryGetValue(Key(w),out var holes)){holes=new List<(float l,float r,float low,float high)>();holesByLine.Add(Key(w),holes);}
+                float origin=WorkshopOpenings.Along(w);holes.Add((origin+l,origin+r,low,high));
+            }
             foreach(var w in d.walls){if(w.openingOffset>0)continue;var n0=nodes[w.Start];var n1=nodes[End(w)];bool open0=n0.edges.Count==1,open1=n1.edges.Count==1;float s=open0||StraightJoin(d,w.Start,n0)?0:n0.half,e=open1||StraightJoin(d,End(w),n1)?d.Span(w):d.Span(w)-n1.half;float h=d.Thickness(w)*.5f,H=d.wallHeight;var a=Face(d,w,WallFace.A);var other=Face(d,w,WallFace.B);var cap=Cap(d,w);
-                if(w.kind==WallKind.Solid){Strip(b,w,s,e,h,0,H,a,other,cap,open0,open1,true,true);continue;}
+                if(holesByLine.TryGetValue(Key(w),out var lineHoles))
+                    CutStrip(b,w,s,e,h,H,a,other,cap,open0,open1,StraightJoin(d,w.Start,n0),StraightJoin(d,End(w),n1),lineHoles);
+                else Strip(b,w,s,e,h,0,H,a,other,cap,open0,open1,true,true);
+                if(w.kind==WallKind.Solid)continue;
                 Opening(d,w,s,e,out float l,out float r,out float low,out float high);
-                // jambs are continuous; sill/lintel only emit faces facing the opening.
-                Strip(b,w,s,l,h,0,H,a,other,cap,open0,false,true,true);
-                Strip(b,w,r,e,h,0,H,a,other,cap,false,open1,true,true);
-                Strip(b,w,l,r,h,0,low,a,other,cap,false,false,true,true);
-                Strip(b,w,l,r,h,high,H,a,other,cap,false,false,true,true);
-                // jamb reveals, just the open vertical interval.
-                foreach(float t in new[]{l,r}){
-                    bool isLeftJamb=t==l;var node=isLeftJamb?n0:n1;var pos=isLeftJamb?w.Start:End(w);
-                    if((isLeftJamb?Mathf.Abs(l-s):Mathf.Abs(r-e))<.0001f&&(isLeftJamb?open0:open1))continue;
-                    if((isLeftJamb?Mathf.Abs(l):Mathf.Abs(r-d.Span(w)))<.0001f&&StraightJoin(d,pos,node)){
-                        var neighbor=node.edges[0]==w?node.edges[1]:node.edges[0];
-                        if(neighbor.kind!=WallKind.Solid){
-                            Opening(d,neighbor,0,d.Span(neighbor),out float nl,out float nr,out float nlow,out float nhigh);
-                            if((neighbor.Start==pos?nl<.0001f:nr>d.Span(neighbor)-.0001f)&&Mathf.Abs(low-nlow)<.0001f&&Mathf.Abs(high-nhigh)<.0001f)continue;
-                        }
-                    }
-                    var dir=Direction(w)*(t==l?1:-1);b.Quad(Point(w,t,-h,low),Point(w,t,h,low),Point(w,t,h,high),Point(w,t,-h,high),dir,cap,P(w,WallFace.A,true),q=>new Vector2(Vector3.Dot(q,Normal(w)),-q.z));}
                 string label=w.kind+"_"+w.x+"_"+w.y+(w.vertical?"_V":"_H");
-                if(w.insertPrefab!=null){result.customs.Add(new Custom{prefab=w.insertPrefab,wall=w,name=label,position=Point(w,d.Span(w)*.5f,0,low),rotation=Orientation(w,WallFace.A)});continue;}
+                if(w.insertPrefab!=null){result.customs.Add(new Custom{prefab=w.insertPrefab,wall=w,name=label,position=Point(w,(l+r)*.5f,0,low),rotation=Orientation(w,WallFace.A)});continue;}
                 float frame=Mathf.Min(.045f,(r-l)*.18f);float depth=Mathf.Min(h,.055f);
                 // Default frame is part of the static shell. Its own cap/side material is uniform.
                 var frameMat=w.openingFrameMaterial!=null?w.openingFrameMaterial:d.frame;

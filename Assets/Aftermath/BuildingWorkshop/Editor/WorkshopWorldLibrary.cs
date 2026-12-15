@@ -31,7 +31,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 Add(d.width);Add(d.depth);Add(d.hasEntrance?1:0);Add(d.entranceX);Add(d.entranceY);Add(d.entranceVertical?1:0);Add((int)d.entranceOutside);
                 Add(d.roofEnabled?1:0);
                 foreach(var f in d.floors){Add(f.x);Add(f.y);if(f.piece!=null){Add(12345);foreach(char c in AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(f.piece)))Add(c);}}
-                foreach(var w in d.walls){Add(w.x);Add(w.y);Add(w.vertical?1:0);Add((int)w.kind);Add(w.exterior?1:0);}
+                foreach(var w in d.walls){Add(w.x);Add(w.y);Add(w.vertical?1:0);Add((int)w.kind);Add(w.exterior?1:0);if(w.openingOffset==0&&!Mathf.Approximately(w.openingAlignment,0)){Add(7341);Add(Mathf.RoundToInt(w.openingAlignment*10));}}
                 if(d.roofExcluded!=null)foreach(var p in d.roofExcluded){Add(p.x);Add(p.y);}
                 if(d.plotItems!=null)foreach(var p in d.plotItems){
                     if(p==null){Add(-1);continue;}Add(p.x);Add(p.y);Add(p.rotation);

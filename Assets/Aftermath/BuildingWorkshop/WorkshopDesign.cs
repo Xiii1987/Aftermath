@@ -21,6 +21,7 @@ namespace Aftermath.BuildingWorkshop
         public GameObject insertPrefab; // optional: local X width, Y up, +Z towards A
         public float openingWidth, openingHeight, openingSill=-1; // zero width/height retain legacy defaults
         public Vector3 openingRotation;
+        [Range(-1,1)] public float openingAlignment; // metres along the canonical wall direction
         public int openingSpan=1; // leader; continuation cells have span zero and a positive offset
         public int openingOffset;
         public WorkshopOpeningStyle openingStyle;

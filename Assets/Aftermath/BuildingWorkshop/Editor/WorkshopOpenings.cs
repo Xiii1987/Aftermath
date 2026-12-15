@@ -5,8 +5,8 @@ namespace Aftermath.BuildingWorkshop.Editor
     internal static class WorkshopOpenings
     {
         internal struct Preset {
-            internal string name;internal float width,height,sill;internal int span;internal WorkshopOpeningStyle style;internal Vector3 rotation;
-            internal Preset(string name,float width,float height,float sill,int span=1,WorkshopOpeningStyle style=WorkshopOpeningStyle.Plain){this.name=name;this.width=width;this.height=height;this.sill=sill;this.span=span;this.style=style;rotation=Vector3.zero;}
+            internal string name;internal float width,height,sill;internal int span;internal WorkshopOpeningStyle style;internal Vector3 rotation;internal float alignment;
+            internal Preset(string name,float width,float height,float sill,int span=1,WorkshopOpeningStyle style=WorkshopOpeningStyle.Plain){this.name=name;this.width=width;this.height=height;this.sill=sill;this.span=span;this.style=style;rotation=Vector3.zero;alignment=0;}
         }
         internal static readonly Preset[] Windows={
             new Preset("Standard residential",.7f,1.2f,.9f),new Preset("Small bathroom",.45f,.5f,1.5f),
@@ -19,7 +19,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             int x=w.x+(w.vertical?0:offset),y=w.y+(w.vertical?offset:0);
             return w.vertical?d.FindWall(x,y,false)!=null||d.FindWall(x-1,y,false)!=null:d.FindWall(x,y,true)!=null||d.FindWall(x,y-1,true)!=null;
         }
-        internal static string CanPlace(WorkshopDesign d,WorkshopWall w,int span,float width=0){
+        internal static string CanPlace(WorkshopDesign d,WorkshopWall w,int span,float width=0,float alignment=0){
             if(w==null||w.partyWall)return "Choose a non-party wall.";
             if(span<1||span>Mathf.Max(d.width,d.depth))return "Invalid opening span.";
             if(w.kind!=WallKind.Solid||w.openingOffset!=0)return "Opening overlaps an existing door or window. Erase it first.";
@@ -29,7 +29,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(q.kind!=WallKind.Solid||q.openingOffset!=0)return "Opening overlaps an existing door or window. Erase it first.";
                 if(i>0&&Junction(d,w,i))return "Opening cannot cross a wall junction.";
             }
-            if(width>0&&width>AvailableWidth(d,w,span)+.0001f)return "Opening is too wide for a corner, junction or change in wall thickness.";
+            if(width>0){var error=CanPosition(d,w,span,width,alignment);if(error!=null)return error;}
             return null;
         }
         internal static float AvailableWidth(WorkshopDesign d,WorkshopWall w,int span){
@@ -48,23 +48,73 @@ namespace Aftermath.BuildingWorkshop.Editor
             }
             return Mathf.Max(.1f,span-2*Mathf.Max(Reserve(0,-1),Reserve(span,span)));
         }
+        internal static int Along(WorkshopWall w)=>w.vertical?w.y:w.x;
+        internal static bool SameLine(WorkshopWall a,WorkshopWall b)=>a.vertical==b.vertical&&(a.vertical?a.x==b.x:a.y==b.y);
+        // Continuous wall bounds relative to the reserved slot. Borrowing part of
+        // a neighbouring solid tile is allowed, but not crossing a junction.
+        internal static void RunLimits(WorkshopDesign d,WorkshopWall w,int span,out float min,out float max){
+            bool Compatible(WorkshopWall q)=>q!=null&&!q.partyWall&&q.exterior==w.exterior;
+            int first=0,last=span;
+            while(!Junction(d,w,first)&&Compatible(At(d,w,first-1)))first--;
+            while(!Junction(d,w,last)&&Compatible(At(d,w,last)))last++;
+            float Clearance(int edge,int outside){
+                var q=At(d,w,outside);
+                int x=w.x+(w.vertical?0:edge),y=w.y+(w.vertical?edge:0);
+                var a=w.vertical?d.FindWall(x,y,false):d.FindWall(x,y,true);
+                var b=w.vertical?d.FindWall(x-1,y,false):d.FindWall(x,y-1,true);
+                float h=d.Thickness(w)*.5f;
+                if(q!=null)h=Mathf.Max(h,d.Thickness(q)*.5f);
+                if(a!=null)h=Mathf.Max(h,d.Thickness(a)*.5f);
+                if(b!=null)h=Mathf.Max(h,d.Thickness(b)*.5f);
+                return a!=null||b!=null||q!=null&&!Mathf.Approximately(d.Thickness(q),d.Thickness(w))?h:0;
+            }
+            min=first+Clearance(first,first-1);max=last-Clearance(last,last);
+        }
+        internal static string CanPosition(WorkshopDesign d,WorkshopWall w,int span,float width,float alignment){
+            if(w==null||float.IsNaN(alignment)||float.IsInfinity(alignment)||Mathf.Abs(alignment)>1.0001f||
+               float.IsNaN(width)||float.IsInfinity(width)||width<.1f||width>span+.0001f)return "Invalid opening width or alignment.";
+            RunLimits(d,w,span,out float min,out float max);
+            float mid=span*.5f+alignment,l=mid-width*.5f,r=mid+width*.5f;
+            if(l<min-.0001f||r>max+.0001f)return "Opening overlaps a corner, wall end or incompatible wall. Adjust alignment.";
+            foreach(var other in d.walls){
+                if(other==null||other==w||other.kind==WallKind.Solid||other.openingOffset>0||!SameLine(w,other))continue;
+                WorkshopGeometry.Opening(d,other,0,d.Span(other),out float a,out float b,out _,out _);
+                float offset=Along(other)-Along(w);
+                if(l<b+offset-.0001f&&r>a+offset+.0001f)return "Opening overlaps a neighbouring door or window.";
+            }
+            return null;
+        }
+        internal static WorkshopWall OpeningAt(WorkshopDesign d,WorkshopWall edge,float along){
+            if(edge==null)return null;
+            foreach(var w in d.walls){
+                if(w==null||w.kind==WallKind.Solid||w.openingOffset>0||!SameLine(edge,w))continue;
+                WorkshopGeometry.Opening(d,w,0,d.Span(w),out float l,out float r,out _,out _);
+                float t=along-Along(w);if(t>=l&&t<r)return w;
+            }
+            return null;
+        }
+        internal static void SetAlignment(WorkshopDesign d,WorkshopWall w,float alignment){
+            for(int i=0;i<d.Span(w);i++){var q=At(d,w,i);if(q!=null)q.openingAlignment=alignment;}
+        }
         internal static void Clear(WorkshopDesign d,WorkshopWall w){
             w=d.OpeningLeader(w);if(w==null)return;int span=d.Span(w);
-            for(int i=0;i<span;i++){var q=At(d,w,i);if(q==null)continue;q.kind=WallKind.Solid;q.openingSpan=1;q.openingOffset=0;q.openingWidth=q.openingHeight=0;q.openingSill=-1;q.insertPrefab=null;q.openingRotation=Vector3.zero;q.openingStyle=WorkshopOpeningStyle.Plain;q.openingFrameMaterial=q.openingInsertMaterial=null;}
+            for(int i=0;i<span;i++){var q=At(d,w,i);if(q==null)continue;q.kind=WallKind.Solid;q.openingSpan=1;q.openingOffset=0;q.openingWidth=q.openingHeight=0;q.openingSill=-1;q.insertPrefab=null;q.openingRotation=Vector3.zero;q.openingAlignment=0;q.openingStyle=WorkshopOpeningStyle.Plain;q.openingFrameMaterial=q.openingInsertMaterial=null;}
             if(d.IsEntrance(w))d.hasEntrance=false;
         }
         internal static WorkshopWall Apply(WorkshopDesign d,WorkshopWall w,WallKind kind,Preset p){
-            var error=CanPlace(d,w,p.span,p.width);if(error!=null)throw new InvalidOperationException(error);
+            var error=CanPlace(d,w,p.span,p.width,p.alignment);if(error!=null)throw new InvalidOperationException(error);
             for(int i=0;i<p.span;i++){
-                var q=At(d,w,i);q.kind=kind;q.openingOffset=i;q.openingSpan=i==0?p.span:0;q.openingWidth=p.width;q.openingHeight=p.height;q.openingSill=p.sill;q.openingStyle=p.style;q.openingRotation=p.rotation;
+                var q=At(d,w,i);q.kind=kind;q.openingOffset=i;q.openingSpan=i==0?p.span:0;q.openingWidth=p.width;q.openingHeight=p.height;q.openingSill=p.sill;q.openingStyle=p.style;q.openingRotation=p.rotation;q.openingAlignment=p.alignment;
             }
             return w;
         }
         internal static string Validate(WorkshopDesign d){
             foreach(var w in d.walls){
-                if(w.openingOffset<0||float.IsNaN(w.openingWidth)||float.IsInfinity(w.openingWidth)||float.IsNaN(w.openingHeight)||float.IsInfinity(w.openingHeight)||float.IsNaN(w.openingSill)||float.IsInfinity(w.openingSill))return "Invalid opening dimensions.";
+                if(w.openingOffset<0||float.IsNaN(w.openingAlignment)||float.IsInfinity(w.openingAlignment)||Mathf.Abs(w.openingAlignment)>1.0001f||float.IsNaN(w.openingWidth)||float.IsInfinity(w.openingWidth)||float.IsNaN(w.openingHeight)||float.IsInfinity(w.openingHeight)||float.IsNaN(w.openingSill)||float.IsInfinity(w.openingSill))return "Invalid opening dimensions.";
                 if(w.openingOffset>0){var leader=d.OpeningLeader(w);if(leader==null||leader.openingOffset!=0||d.Span(leader)<=w.openingOffset||leader.kind!=w.kind)return "Orphaned opening segment.";continue;}
-                int span=d.Span(w);if(span==1)continue;
+                int span=d.Span(w);
+                if(w.kind!=WallKind.Solid&&Mathf.Abs(w.openingAlignment)>.0001f){var error=CanPosition(d,w,span,w.openingWidth,w.openingAlignment);if(error!=null)return error;}
+                if(span==1)continue;
                 if(w.kind==WallKind.Solid||span>Mathf.Max(d.width,d.depth)||w.partyWall)return "Invalid multi-segment opening.";
                 for(int i=1;i<span;i++){var q=At(d,w,i);if(q==null||q.openingOffset!=i||q.kind!=w.kind||q.partyWall||q.exterior!=w.exterior||Junction(d,w,i))return "Opening crosses an incompatible wall or junction.";}
             }

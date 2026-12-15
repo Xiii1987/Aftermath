@@ -37,7 +37,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         }
         [SerializeField] float planZoom=1;
         [SerializeField] Vector2 planPan;
-        void ResetV2(){planZoom=1;planPan=Vector2.zero;replaceAttachment=replaceFurniture=false;ReleaseMaterialInspector();roofPalette=0;attachmentBrush=null;groundBrush=floorBrush=null;plotBrush=floorPieceBrush=null;openingChoice=-1;openingWidth=openingHeight=0;openingSill=-1;openingTileSpan=1;openingRotation=Vector3.zero;openingPrefab=null;ReleaseV2Preview();}
+        void ResetV2(){planZoom=1;planPan=Vector2.zero;replaceAttachment=replaceFurniture=false;ReleaseMaterialInspector();roofPalette=0;attachmentBrush=null;groundBrush=floorBrush=null;plotBrush=floorPieceBrush=null;openingChoice=-1;openingWidth=openingHeight=0;openingSill=-1;openingTileSpan=1;openingRotation=Vector3.zero;openingAlignment=0;openingPrefab=null;ReleaseV2Preview();}
         void ReleaseV2Preview(){ReleaseMaterialInspector();ReleaseCataloguePreviews();
             foreach(var m in groundPreviewMaterials.Values)if(m!=null)DestroyImmediate(m);groundPreviewMaterials.Clear();
             if(hoverMaterial!=null)DestroyImmediate(hoverMaterial);if(propPreviewMaterial!=null)DestroyImmediate(propPreviewMaterial);
@@ -158,11 +158,17 @@ namespace Aftermath.BuildingWorkshop.Editor
         }
         int LayerRows(Rect r)=>Mathf.Max(1,Mathf.FloorToInt((ControlRect(r).y-r.y-34)/20));
         Rect LayerRect(Rect r){int rows=LayerRows(r),columns=layersOpen?Mathf.CeilToInt(Layers.Length/(float)rows):1;return new Rect(r.x+6,r.y+6,126*columns,layersOpen?24+Mathf.Min(rows,Layers.Length)*20:24);}
-        Rect SaveRect(Rect r)=>new Rect(r.xMax-230,r.y+6,224,threeD?54:28);
+        [SerializeField] float openingAlignment;
+        bool AlignmentBrush=>(tool==Tool.Door||tool==Tool.Window)&&HasOpeningSelection;
+        bool AlignmentSelection=>tool==Tool.Select&&SelectedWall!=null&&SelectedWall.kind!=WallKind.Solid;
+        bool ShowAlignment=>AlignmentBrush||AlignmentSelection;
+        // From the viewed face, the canonical direction reverses on face A.
+        static float FaceAlignment(float offset,WallFace face)=>face==WallFace.A?-offset:offset;
+        Rect SaveRect(Rect r)=>new Rect(r.xMax-230,r.y+6,224,(threeD?54:28)+(ShowAlignment?42:0));
         bool OverlayContains(Vector2 p,Rect r)=>LayerRect(r).Contains(p)||SaveRect(r).Contains(p)||ControlRect(r).Contains(p);
         void SwitchTool(Tool t){
             if(tool!=t){
-                openingChoice=-1;openingWidth=openingHeight=0;openingSill=-1;openingTileSpan=1;openingRotation=Vector3.zero;openingPrefab=null;
+                openingChoice=-1;openingWidth=openingHeight=0;openingSill=-1;openingTileSpan=1;openingRotation=Vector3.zero;openingAlignment=0;openingPrefab=null;
                 attachmentBrush=null;propPrefab=null;replaceAttachment=replaceFurniture=false;ClearSelection();
                 if(t==Tool.Ground||t==Tool.Props)plotBrush=null;
             }
@@ -209,6 +215,22 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(GUI.Button(new Rect(save.x+65,save.y+3,58,22),"Save")){SaveDraft();GUIUtility.ExitGUI();}
             if(GUI.Button(new Rect(save.x+126,save.y+3,95,22),"Bake / Publish")){Bake();GUIUtility.ExitGUI();}
             if(threeD&&GUI.Button(new Rect(save.x+65,save.y+29,156,22),showExterior?"Hide roof":"Show roof"))SetRoofPreview(!showExterior);
+            if(ShowAlignment){
+                float y=save.y+(threeD?55:29);
+                var wall=AlignmentSelection?SelectedWall:null;
+                float value=wall==null?openingAlignment:FaceAlignment(wall.openingAlignment,selectedFace);
+                GUI.Label(new Rect(save.x+5,y,214,16),$"Opening alignment: {value:+0.0;-0.0;0.0} m",EditorStyles.miniLabel);
+                float next=Mathf.Round(GUI.HorizontalSlider(new Rect(save.x+8,y+18,208,16),value,-1,1)*10f)/10f;
+                if(!Mathf.Approximately(next,value)){
+                    if(wall==null){openingAlignment=next;Repaint();}
+                    else{
+                        float canonical=FaceAlignment(next,selectedFace);
+                        var error=WorkshopOpenings.CanPosition(draft,wall,draft.Span(wall),wall.openingWidth>0?wall.openingWidth:wall.kind==WallKind.Door?draft.doorWidth:draft.windowWidth,canonical);
+                        if(error!=null){status=error;Repaint();}
+                        else{Change("Align opening");WorkshopOpenings.SetAlignment(draft,wall,canonical);status="Opening alignment updated.";Repaint();}
+                    }
+                }
+            }
         }
         void HandlePlanNavigation(Rect view){
             var ev=Event.current;
@@ -219,7 +241,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 ev.Use();Repaint();
             }else if(ev.type==EventType.MouseDrag&&ev.button==2){planPan+=ev.delta;ev.Use();Repaint();}
         }
-        WorkshopOpenings.Preset CurrentOpening(){
+        WorkshopOpenings.Preset CurrentOpening(WallFace face=WallFace.B){
             var options=tool==Tool.Door?WorkshopOpenings.Doors:WorkshopOpenings.Windows;
             var p=options[Mathf.Clamp(openingChoice,0,options.Length-1)];
             if(openingPrefab!=null)p.style=WorkshopOpeningStyle.Plain;
@@ -228,6 +250,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             p.sill=tool==Tool.Door?0:Mathf.Clamp(openingSill>=0?openingSill:p.sill,0,draft.wallHeight-.15f);
             p.height=Mathf.Clamp(openingHeight>0?openingHeight:p.height,.1f,draft.wallHeight-p.sill-.05f);
             p.rotation=openingPrefab!=null?openingRotation:Vector3.zero;
+            p.alignment=FaceAlignment(openingAlignment,face);
             return p;
         }
         void DrawPalette(){

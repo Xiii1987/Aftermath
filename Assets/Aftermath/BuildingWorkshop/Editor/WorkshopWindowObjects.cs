@@ -53,7 +53,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             Vector3 target;
             if(SelectedAttachment!=null)target=WorkshopGeometry.AttachmentPosition(draft,SelectedAttachment);
             else if(SelectedProp!=null)target=WorkshopGeometry.PropPosition(SelectedProp)+Vector3.back*WorkshopGeometry.PropHeight(SelectedProp)*.5f;
-            else if(SelectedWall!=null)target=WorkshopGeometry.FittedPoint(draft,SelectedWall,draft.Span(SelectedWall)*.5f,0,draft.wallHeight*.5f);
+            else if(SelectedWall!=null)target=WorkshopGeometry.FittedPoint(draft,SelectedWall,draft.Span(SelectedWall)*.5f+SelectedWall.openingAlignment,0,draft.wallHeight*.5f);
             else if(SelectedFloor!=null)target=new Vector3(SelectedFloor.x+.5f,SelectedFloor.y+.5f,0);
             else {previewPan=Vector3.zero;zoom=1;previewCut=0;Repaint();return;}
             var center=new Vector3(draft.width*.5f,draft.depth*.5f,draft.wallHeight*(draft.activeStorey-(draft.StoreyCount-1)*.5f)-draft.wallHeight*.3f);
@@ -62,11 +62,11 @@ namespace Aftermath.BuildingWorkshop.Editor
         void DrawSelectedOpening(WorkshopWall w){
             WorkshopGeometry.Opening(draft,w,0,draft.Span(w),out float l,out float r,out float low,out float high);
             EditorGUI.BeginChangeCheck();
-            float width=EditorGUILayout.Slider("Opening width",r-l,.1f,WorkshopOpenings.AvailableWidth(draft,w,draft.Span(w)));
+            float width=EditorGUILayout.Slider("Opening width",r-l,.1f,draft.Span(w));
             float sill=w.kind==WallKind.Door?0:EditorGUILayout.Slider("Sill",low,0,draft.wallHeight-.15f);
             float height=EditorGUILayout.Slider("Opening height",high-low,.1f,Mathf.Max(.1f,draft.wallHeight-sill-.05f));
             var rotation=w.insertPrefab!=null?EditorGUILayout.Vector3Field("Model rotation offset",w.openingRotation):w.openingRotation;
-            if(EditorGUI.EndChangeCheck()){Change("Resize opening");w.openingWidth=width;w.openingHeight=height;w.openingSill=sill;w.openingRotation=rotation;}
+            if(EditorGUI.EndChangeCheck()){var error=WorkshopOpenings.CanPosition(draft,w,draft.Span(w),width,w.openingAlignment);if(error!=null){status=error;return;}Change("Resize opening");w.openingWidth=width;w.openingHeight=height;w.openingSill=sill;w.openingRotation=rotation;}
             if(GUILayout.Button("Restore solid wall")){Change("Remove opening");WorkshopOpenings.Clear(draft,w);}
         }
         void DrawAttachments(int level,Matrix4x4 offset){
