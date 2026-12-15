@@ -40,7 +40,7 @@ namespace Aftermath.Prototype
         static Vector2 Extents(Vector2 size,float angle){float a=angle*Mathf.Deg2Rad,s=Mathf.Abs(Mathf.Sin(a)),c=Mathf.Abs(Mathf.Cos(a));return new Vector2(c*size.x+s*size.y,s*size.x+c*size.y)*.5f;}
         // Conservative footprint test; extra quarter tile keeps sprites off bevelled road corners.
         static bool Fits(byte[] mask,Vector2 p,Vector2 ext,byte type,bool joinGrass=false){ext+=Vector2.one*.26f;int x0=Mathf.FloorToInt(p.x-ext.x),x1=Mathf.FloorToInt(p.x+ext.x),y0=Mathf.FloorToInt(p.y-ext.y),y1=Mathf.FloorToInt(p.y+ext.y);if(!In(x0,y0)||!In(x1,y1))return false;for(int y=y0;y<=y1;y++)for(int x=x0;x<=x1;x++)if(mask[y*N+x]!=type&&!(joinGrass&&(mask[y*N+x]==1||mask[y*N+x]==2)))return false;return true;}
-        public static bool IsAllowed(UrbanChunk c,UrbanSurfaceLibrary lib,Placement p)=>Fits(Mask(c,lib,p.category==3||p.category==4),p.center,Extents(p.size,p.angle),(byte)(p.garden?2:1),p.category==3||p.category==4);
+        public static bool IsAllowed(UrbanChunk c,UrbanSurfaceLibrary lib,Placement p)=>Fits(Mask(c,lib,p.category>=3&&p.category<=5),p.center,Extents(p.size,p.angle),(byte)(p.garden?2:1),p.category>=3&&p.category<=5);
         // Broad phase: store each plant in every occupied 2-metre bucket. Same exact
         // rectangle test as before, but no scan of every plant in a 250m chunk.
         sealed class PlantIndex {
@@ -58,14 +58,14 @@ namespace Aftermath.Prototype
             if(pass==1){mask=plotMask;plants=new PlantIndex();}
             var categories=new[]{cfg.dirtPatches,cfg.largeBushes,cfg.smallBushes,cfg.longGrass,cfg.shortGrass,cfg.weeds};
             for(int k=0;k<categories.Length;k++){
-                if(pass==1&&k!=3&&k!=4)continue;
+                if(pass==1&&(k<3||k>5))continue;
                 var cat=categories[k];if(cat==null||!cat.enabled||cat.density<=0||cat.textures==null)continue;
                 var textures=new List<Texture2D>();foreach(var t in cat.textures)if(t!=null&&!textures.Contains(t))textures.Add(t);if(textures.Count==0)continue;
                 var weights=new float[textures.Count];var sizes=new float[textures.Count];float totalWeight=0;bool uniform=true;
                 for(int i=0;i<textures.Count;i++){var variant=cat.variants==null?null:Array.Find(cat.variants,v=>v!=null&&v.texture==textures[i]);weights[i]=variant==null?1:Mathf.Max(0,variant.weight);sizes[i]=variant==null?1:Mathf.Max(.05f,variant.sizeMultiplier);totalWeight+=weights[i];if(weights[i]!=1)uniform=false;}if(totalWeight<=0)continue;
                 bool grass=k>=3; bool dense=grass&&cfg.denseGrass; int attempts=dense?Mathf.Clamp(cfg.grassAttempts,1,12):1;
                 for(int y=0;y<N;y++)for(int x=0;x<N;x++){
-                    byte type=mask[y*N+x];if(pass==0){if(type!=1&&(type!=2||!cfg.decorateGardenGrass||k==1||k==2||k==3||k==4))continue;}else if(type!=2)continue;
+                    byte type=mask[y*N+x];if(pass==0){if(type!=1&&(type!=2||!cfg.decorateGardenGrass||k==1||k==2||k==3||k==4||k==5))continue;}else if(type!=2)continue;
                     int wx=unchecked(x+c.coordinate.x*N),wy=unchecked(y+c.coordinate.y*N);
                     for(int attempt=0;attempt<attempts;attempt++){
                     int salt=1000+k*31+attempt*1009;
@@ -73,7 +73,7 @@ namespace Aftermath.Prototype
                     var p=new Vector2(x+.5f+(Rand(c.seed,wx,wy,salt+1)-.5f)*spread,y+.5f+(Rand(c.seed,wx,wy,salt+2)-.5f)*spread);
                     float noise=Noise(c,p,Mathf.Max(.05f,cfg.clusterSize),44);float cluster=Mathf.Lerp(1,Mathf.SmoothStep(.08f,1.8f,Mathf.InverseLerp(.22f,.78f,noise)),Mathf.Clamp01(cfg.clustering));
                     if(dense)cluster=Mathf.Lerp(1,Mathf.SmoothStep(.45f,2.4f,Mathf.InverseLerp(.2f,.8f,noise)),cfg.grassClusterStrength);
-                    bool joinGrass=k==3||k==4;
+                    bool joinGrass=k>=3&&k<=5;
                     float edge=1-Mathf.Clamp01(HardDistance(mask,p,3)/3);float chance=Mathf.Clamp01(cat.density*cluster*Mathf.Lerp(1, .65f+edge*2.2f,Mathf.Clamp01(cat.edgeBias)));
                     if(dense&&k==4)chance=Mathf.Max(chance,cfg.grassCoverageFloor);
                     if(Rand(c.seed,wx,wy,salt)>=chance)continue;
