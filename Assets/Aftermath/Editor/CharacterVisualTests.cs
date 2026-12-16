@@ -72,7 +72,11 @@ namespace Aftermath.Prototype
                 var humanoid=actor.AddComponent<CharacterHumanoidAnimator>();
                 Check(!humanoid.Configure(null,null,marker,1f,0f,0f,2.15f),"Missing humanoid assets accepted");
                 Check(!humanoid.HasArtwork&&marker.enabled,"Missing humanoid assets hid the marker");
-                humanoid.ResetForSpawn(1,0f);
+                humanoid.SetDebugMode(true);
+                Check(marker.enabled,"Humanoid debug mode hid fallback marker");
+                humanoid.SetDebugMode(false);
+                Check(marker.enabled,"Disabling humanoid debug mode hid fallback marker");
+                humanoid.ResetForSpawn(1,0f,true);
                 humanoid.Tick(Vector2.one,.1f,0f);
                 humanoid.SetPlaybackRate(0f);
             }finally{Object.DestroyImmediate(actor);}

@@ -16,6 +16,9 @@ namespace Aftermath.Prototype
 
         Animator animator;
         Transform pivot;
+        SpriteRenderer debugMarker;
+        Renderer[] modelRenderers;
+        bool[] originalForceRenderingOff;
         float speed, facing, yawOffset, footOffset, jogReferenceSpeed;
         public bool HasArtwork => animator != null;
         public float MovementSpeed => speed;
@@ -24,6 +27,8 @@ namespace Aftermath.Prototype
             SpriteRenderer marker, float modelScale, float modelYawOffset, float footHeightOffset,
             float referenceJogSpeed)
         {
+            debugMarker=marker;
+            if(debugMarker!=null)debugMarker.enabled=true;
             if(modelPrefab==null || controller==null || marker==null)return false;
             yawOffset=modelYawOffset;
             footOffset=footHeightOffset;
@@ -57,30 +62,47 @@ namespace Aftermath.Prototype
 
             animator=candidate;
             animator.updateMode=AnimatorUpdateMode.UnscaledTime;
-            animator.cullingMode=AnimatorCullingMode.AlwaysAnimate; // baseline for the first 3D test
-            marker.enabled=false;
+            animator.cullingMode=AnimatorCullingMode.AlwaysAnimate;
+            modelRenderers=model.GetComponentsInChildren<Renderer>(true);
+            originalForceRenderingOff=new bool[modelRenderers.Length];
+            for(int i=0;i<modelRenderers.Length;i++)originalForceRenderingOff[i]=modelRenderers[i].forceRenderingOff;
+            SetDebugMode(false);
             ResetForSpawn(0,transform.position.y-WorldPlane.MarkerHeight);
             return true;
         }
 
         bool Reject(GameObject visual,string reason)
         {
-            Debug.LogWarning("Aftermath: female humanoid fallback to marker. "+reason,this);
+            Debug.LogWarning("Aftermath: "+gameObject.name+" humanoid fallback to marker. "+reason,this);
             visual.SetActive(false);
             if(Application.isPlaying)Destroy(visual);else DestroyImmediate(visual);
             pivot=null;
             return false;
         }
 
-        public void ResetForSpawn(int id,float groundHeight)
+        public void SetDebugMode(bool show)
+        {
+            if(debugMarker!=null)debugMarker.enabled=show||!HasArtwork;
+            // Keep the Animator active, so debug mode does not disrupt simulation-driven
+            // locomotion or lose its state. Hide only the model's rendered geometry.
+            if(modelRenderers==null)return;
+            for(int i=0;i<modelRenderers.Length;i++)
+                if(modelRenderers[i]!=null)modelRenderers[i].forceRenderingOff=show||originalForceRenderingOff[i];
+        }
+
+        public void ResetForSpawn(int id,float groundHeight,bool recycled=false)
         {
             if(!HasArtwork)return;
             // Cosmetic variation must not consume simulation RNG.
             facing=(id&int.MaxValue)%8*45f;
             speed=0f;
+            // Pooled zombies must start at the default locomotion state, not resume
+            // the previous occupant's pose or animation phase.
+            if(recycled)animator.Rebind();
             animator.SetFloat(SpeedHash,0f);
             animator.speed=1f;
             ApplyPose(groundHeight);
+            if(recycled&&Application.isPlaying)animator.Update(0f);
         }
 
         public void Tick(Vector2 displacement,float dt,float groundHeight)

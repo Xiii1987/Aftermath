@@ -18,7 +18,7 @@ namespace Aftermath.Prototype
     }
     public sealed class ZombieActor
     {
-        public Vector2 position;public GameObject view;public CharacterSpriteAnimator visual;public readonly List<Vector2> path=new List<Vector2>();public int next,region,id;public float think,attack;public float health=100;public float memory,stalled;public Vector2 lastSeen;public Vector2Int routeGoal;public bool hasRouteGoal;
+        public Vector2 position;public GameObject view;public CharacterSpriteAnimator visual;public CharacterHumanoidAnimator humanoid;public readonly List<Vector2> path=new List<Vector2>();public int next,region,id;public float think,attack;public float health=100;public float memory,stalled;public Vector2 lastSeen;public Vector2Int routeGoal;public bool hasRouteGoal;
     }
     // Individual needs are here, never in the world simulation.
     public sealed class LocalActors
@@ -30,7 +30,7 @@ namespace Aftermath.Prototype
         public readonly List<SurvivorActor> survivors=new List<SurvivorActor>(); public readonly List<ZombieActor> zombies=new List<ZombieActor>();
         static readonly float[] AvoidanceAngles={0,35,-35,70,-70,110,-110,180};
         readonly HashSet<string> usedNames=new HashSet<string>();readonly System.Random nameRng;int nextZombieId;
-        float reconcile;
+        float reconcile,humanoidPlaybackRate=1f;
         public LocalActors(Town town,WorldSimulation sim,Navigation nav,Func<string,Vector2,Color,float,GameObject> make,Action<GameObject> release,Func<Vector2,GameObject> makeZombie=null,Func<SurvivorState,GameObject> makeSurvivor=null){this.makeZombie=makeZombie;this.makeSurvivor=makeSurvivor;this.town=town;zombieSpacing=new ZombieSpacing(WalkSegment);this.sim=sim;this.nav=nav;settings=sim.settings;this.make=make;this.release=release;rng=new System.Random(town.seed^71357);nameRng=settings.randomizeNamesEachRun?new System.Random():new System.Random(town.seed^96713);sim.ActiveZombieCount=CountRegion;}
         public void Start(List<SurvivorState> saved=null){if(saved!=null){foreach(var s in saved){s.activity=s.health<=0?Activity.Dead:Activity.Idle;s.targetBuilding=-1;Add(s);}return;}var b=town.Colony;b.stock[(int)Resource.Food]=18;b.stock[(int)Resource.Water]=20;b.stock[(int)Resource.Medicine]=5;b.stock[(int)Resource.Materials]=12;
             var spawn=new List<Vector2Int>();for(int y=b.y;y<b.y+b.h;y++)for(int x=b.x;x<b.x+b.w;x++){var p=new Vector2Int(x,y);if(town.BuildingAt(p)==b&&town.tiles[Town.Index(x,y)]==Tile.Floor)spawn.Add(p);}if(spawn.Count==0)spawn.Add(b.Interior);
@@ -82,8 +82,11 @@ namespace Aftermath.Prototype
         public void SetHumanoidPlaybackRate(float rate)
         {
             // Called every rendered frame including pause, unlike movement substeps.
+            humanoidPlaybackRate=rate;
             foreach(var a in survivors)
                 if(a.state.health>0&&a.humanoid!=null)a.humanoid.SetPlaybackRate(rate);
+            foreach(var z in zombies)
+                if(z.humanoid!=null)z.humanoid.SetPlaybackRate(rate);
         }
         // Conservative grid traversal: crossing a diagonal corner requires both adjacent cells.
         // Actors must not use separation/steering to slip through an obstacle.
@@ -283,11 +286,35 @@ namespace Aftermath.Prototype
             for(int i=0;i<count;i++)town.regions[candidates[i%n]].zombies++;
             sim.dirty=true;
         }
-        bool SpawnZombie(int region){if(!ChooseZombieSpawn(region,out var p))return false;var z=new ZombieActor{id=nextZombieId++,position=Town.Center(p),region=Town.RegionAt(Town.Center(p)),think=(float)rng.NextDouble()*2};if(zombiePool.Count>0){z.view=zombiePool.Pop();z.view.SetActive(true);z.view.transform.position=WorldPlane.ToWorld(z.position,WorldPlane.MarkerHeight);}else z.view=makeZombie!=null?makeZombie(z.position):make("Zombie",z.position,new Color(.83f,.24f,.22f),.55f);z.visual=z.view.GetComponent<CharacterSpriteAnimator>();if(z.visual!=null){z.visual.ResetForSpawn(z.id,ActorSurfaceHeight(z.position));z.visual.SetDebugMode(zombieMarkers);}zombies.Add(z);return true;}
+        bool SpawnZombie(int region)
+        {
+            if(!ChooseZombieSpawn(region,out var p))return false;
+            var z=new ZombieActor{id=nextZombieId++,position=Town.Center(p),region=Town.RegionAt(Town.Center(p)),think=(float)rng.NextDouble()*2};
+            bool recycled=zombiePool.Count>0;
+            if(recycled){
+                z.view=zombiePool.Pop();
+                z.view.transform.position=WorldPlane.ToWorld(z.position,WorldPlane.MarkerHeight);
+                z.view.SetActive(true);
+            }else z.view=makeZombie!=null?makeZombie(z.position):make("Zombie",z.position,new Color(.83f,.24f,.22f),.55f);
+            z.visual=z.view.GetComponent<CharacterSpriteAnimator>();
+            z.humanoid=z.view.GetComponent<CharacterHumanoidAnimator>();
+            float surface=ActorSurfaceHeight(z.position);
+            if(z.visual!=null){z.visual.ResetForSpawn(z.id,surface);z.visual.SetDebugMode(zombieMarkers);}
+            else if(z.humanoid!=null){
+                z.humanoid.ResetForSpawn(z.id,surface,recycled);
+                z.humanoid.SetDebugMode(zombieMarkers);
+                z.humanoid.SetPlaybackRate(humanoidPlaybackRate);
+            }
+            zombies.Add(z);
+            return true;
+        }
         public void SetZombieMarkers(bool show)
         {
             zombieMarkers=show;
-            foreach(var z in zombies)if(z.visual!=null)z.visual.SetDebugMode(show);
+            foreach(var z in zombies){
+                if(z.visual!=null)z.visual.SetDebugMode(show);
+                else if(z.humanoid!=null)z.humanoid.SetDebugMode(show);
+            }
         }
         float ActorSurfaceHeight(Vector2 position)
         {
@@ -359,6 +386,7 @@ namespace Aftermath.Prototype
                 int newRegion=Town.RegionAt(z.position);if(newRegion!=z.region){town.regions[z.region].zombies=Mathf.Max(0,town.regions[z.region].zombies-1);town.regions[newRegion].zombies++;z.region=newRegion;}
                 z.view.transform.position=WorldPlane.ToWorld(z.position,WorldPlane.MarkerHeight);
                 if(z.visual!=null)z.visual.Tick(z.position-before,dt,ActorSurfaceHeight(z.position));
+                else if(z.humanoid!=null)z.humanoid.Tick(z.position-before,dt,ActorSurfaceHeight(z.position));
             }
         }
         public List<SurvivorState> Snapshot(){var result=new List<SurvivorState>();foreach(var a in survivors)result.Add(a.state);return result;}

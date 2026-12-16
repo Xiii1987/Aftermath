@@ -25,15 +25,27 @@ namespace Aftermath.Prototype
         {
             return CharacterView(state.name,state.position,new Color(.24f,.79f,.97f),.64f,profile,camera);
         }
-        // Female survivors use the 3D branch exclusively. Missing/invalid assets
+        // All runtime actors use the same 3D visual pipeline. Missing/invalid assets
         // leave a debug marker rather than silently spawning the old 2D character.
         public GameObject SurvivorHumanoidView(SurvivorState state,GameObject model,RuntimeAnimatorController controller,
             float modelScale,float yawOffset,float footOffset,float jogReferenceSpeed)
         {
-            var marker=Marker(state.name,state.position,new Color(.24f,.79f,.97f),.64f);
+            return HumanoidView(state.name,state.position,new Color(.24f,.79f,.97f),.64f,model,controller,
+                modelScale,yawOffset,footOffset,jogReferenceSpeed);
+        }
+        public GameObject ZombieHumanoidView(Vector2 position,GameObject model,RuntimeAnimatorController controller,
+            float modelScale,float yawOffset,float footOffset,float referenceSpeed)
+        {
+            return HumanoidView("Zombie",position,new Color(.83f,.24f,.22f),.55f,model,controller,
+                modelScale,yawOffset,footOffset,referenceSpeed);
+        }
+        GameObject HumanoidView(string name,Vector2 position,Color markerColor,float markerSize,GameObject model,
+            RuntimeAnimatorController controller,float modelScale,float yawOffset,float footOffset,float jogReferenceSpeed)
+        {
+            var marker=Marker(name,position,markerColor,markerSize);
             if(model==null||controller==null)return marker;
-            var actor=new GameObject(state.name);actor.transform.SetParent(root,false);
-            actor.transform.position=WorldPlane.ToWorld(state.position,WorldPlane.MarkerHeight);
+            var actor=new GameObject(name);actor.transform.SetParent(root,false);
+            actor.transform.position=WorldPlane.ToWorld(position,WorldPlane.MarkerHeight);
             marker.transform.SetParent(actor.transform,true);
             var humanoid=actor.AddComponent<CharacterHumanoidAnimator>();
             humanoid.Configure(model,controller,marker.GetComponent<SpriteRenderer>(),modelScale,yawOffset,footOffset,jogReferenceSpeed);
