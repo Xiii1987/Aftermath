@@ -1,0 +1,46 @@
+Shader "Aftermath/Stylise/World" {
+ Properties {
+ [MainTexture] _BaseMap("Albedo",2D)="white"{}
+ [MainColor] _BaseColor("Tint",Color)=(1,1,1,1)
+ _BumpMap("Normal",2D)="bump"{}
+ _BumpScale("Normal strength",Range(0,2))=1
+ _ShadeWeight("Directional shading",Range(0,1))=1
+ _Cutoff("Alpha cutoff",Range(0,1))=.5
+ [Toggle(_ALPHATEST_ON)] _AlphaClip("Alpha clip",Float)=0
+ [Enum(UnityEngine.Rendering.CullMode)] _Cull("Cull",Float)=2
+ [Enum(UnityEngine.Rendering.BlendMode)] _SrcBlend("Source blend",Float)=1
+ [Enum(UnityEngine.Rendering.BlendMode)] _DstBlend("Destination blend",Float)=0
+ [Toggle] _ZWrite("Depth write",Float)=1
+ }
+ SubShader {
+ Tags { "RenderPipeline"="UniversalPipeline" "RenderType"="Opaque" "Queue"="Geometry" }
+ Pass {
+ Tags { "LightMode"="UniversalForwardOnly" }
+ Cull [_Cull] Blend [_SrcBlend] [_DstBlend] ZWrite [_ZWrite]
+ HLSLPROGRAM
+ #pragma vertex vert
+ #pragma fragment frag
+ #pragma shader_feature_local_fragment _ALPHATEST_ON
+ #pragma multi_compile_instancing
+ #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+ #include "StyliseCommon.hlsl"
+ TEXTURE2D(_BaseMap); SAMPLER(sampler_BaseMap);
+ TEXTURE2D(_BumpMap); SAMPLER(sampler_BumpMap);
+ CBUFFER_START(UnityPerMaterial)
+ float4 _BaseMap_ST, _BaseColor;
+ float _BumpScale,_ShadeWeight,_Cutoff,_AlphaClip,_Cull,_SrcBlend,_DstBlend,_ZWrite;
+ CBUFFER_END
+ struct A { float4 positionOS:POSITION; float3 normalOS:NORMAL; float4 tangentOS:TANGENT; float2 uv:TEXCOORD0; UNITY_VERTEX_INPUT_INSTANCE_ID };
+ struct V { float4 positionCS:SV_POSITION; float2 uv:TEXCOORD0; float3 n:TEXCOORD1; float4 t:TEXCOORD2; UNITY_VERTEX_OUTPUT_STEREO };
+ V vert(A a) { V o=(V)0; UNITY_SETUP_INSTANCE_ID(a); UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o); o.positionCS=TransformObjectToHClip(a.positionOS.xyz); o.uv=TRANSFORM_TEX(a.uv,_BaseMap); o.n=TransformObjectToWorldNormal(a.normalOS); o.t=float4(TransformObjectToWorldDir(a.tangentOS.xyz),a.tangentOS.w*GetOddNegativeScale()); return o; }
+ half4 frag(V i):SV_Target { half4 c=SAMPLE_TEXTURE2D(_BaseMap,sampler_BaseMap,i.uv)*_BaseColor;
+ #ifdef _ALPHATEST_ON
+ clip(c.a-_Cutoff);
+ #endif
+ float3 n=normalize(i.n); float3 t=i.t.xyz;
+ if(dot(t,t)>.01 && abs(i.t.w)>.01) { t=normalize(t-n*dot(t,n)); float3 b=cross(n,t)*i.t.w; float3 m=UnpackNormalScale(SAMPLE_TEXTURE2D(_BumpMap,sampler_BumpMap,i.uv),_BumpScale); n=normalize(t*m.x+b*m.y+n*m.z); }
+ return half4(AMGrade(c.rgb,n,_ShadeWeight),c.a); }
+ ENDHLSL
+ }
+ }
+}
