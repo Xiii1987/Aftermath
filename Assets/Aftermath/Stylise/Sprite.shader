@@ -6,9 +6,11 @@ Shader "Aftermath/Stylise/Sprite" {
  Tags { "LightMode"="UniversalForward" }
  Cull Off ZWrite Off Blend SrcAlpha OneMinusSrcAlpha
  HLSLPROGRAM
+ #pragma target 3.0
  #pragma vertex vert
  #pragma fragment frag
  #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+ #define AM_URP_TEXTURES 1
  #include "StyliseCommon.hlsl"
  TEXTURE2D(_MainTex); SAMPLER(sampler_MainTex);
  CBUFFER_START(UnityPerMaterial)
@@ -16,9 +18,9 @@ Shader "Aftermath/Stylise/Sprite" {
  CBUFFER_END
  float4 _RendererColor, _Flip;
  struct A { float4 p:POSITION; float2 uv:TEXCOORD0; float4 color:COLOR; };
- struct V { float4 p:SV_POSITION; float2 uv:TEXCOORD0; float4 color:COLOR; };
- V vert(A a) { V o; a.p.xy *= _Flip.xy; o.p=TransformObjectToHClip(a.p.xyz); o.uv=a.uv; o.color=a.color*_Color*_RendererColor; return o; }
- half4 frag(V i):SV_Target { half4 c=SAMPLE_TEXTURE2D(_MainTex,sampler_MainTex,i.uv)*i.color; return half4(AMGrade(c.rgb,float3(0,1,0),0),c.a); }
+ struct V { float4 p:SV_POSITION; float2 uv:TEXCOORD0; float4 color:COLOR; float3 world:TEXCOORD1; };
+ V vert(A a) { V o; a.p.xy *= _Flip.xy; o.p=TransformObjectToHClip(a.p.xyz); o.world=TransformObjectToWorld(a.p.xyz); o.uv=a.uv; o.color=a.color*_Color*_RendererColor; return o; }
+ half4 frag(V i):SV_Target { half4 c=SAMPLE_TEXTURE2D(_MainTex,sampler_MainTex,i.uv)*i.color; return half4(AMGrade(c.rgb,float3(0,1,0),0,i.world,i.p.xy,0),c.a); }
  ENDHLSL
  }
  }

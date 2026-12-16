@@ -67,20 +67,22 @@ namespace Aftermath.Prototype
             float minute = overrideTime ? previewHour * 60 : sim.minute;
             float t = Mathf.Repeat(minute,1440)/1440f;
             float weather = 1;
+            float rain = 0, clouds = .35f;
             if (affectWeather && sim != null)
                 switch(sim.weather)
                 {
-                    case WeatherKind.Cloudy: case WeatherKind.Fog: weather = cloudyMultiplier; break;
-                    case WeatherKind.Rain: case WeatherKind.Snow: weather = rainMultiplier; break;
-                    case WeatherKind.Storm: weather = stormMultiplier; break;
+                    case WeatherKind.Cloudy: weather = cloudyMultiplier; clouds = 1; break;
+                    case WeatherKind.Fog: weather = cloudyMultiplier; clouds = .4f; break;
+                    case WeatherKind.Rain: weather = rainMultiplier; rain = .65f; clouds = 1; break;
+                    case WeatherKind.Snow: weather = rainMultiplier; clouds = 1; break;
+                    case WeatherKind.Storm: weather = stormMultiplier; rain = 1; clouds = 1; break;
                 }
             float brightness = Mathf.Max(0,worldBrightness.Evaluate(t))*Mathf.Lerp(.45f,1f,weather);
-            Color tint = stylise.globalTint * worldTint.Evaluate(t) * brightness;
             float elevation = Mathf.Sin((t-.25f)*Mathf.PI*2);
             Vector3 direction = -(Quaternion.Euler(Mathf.Max(5,elevation*65),sunAzimuth+(t-.5f)*180,0)*Vector3.forward);
-            stylise.Apply();
-            Shader.SetGlobalColor("_AM_GlobalTint",tint);
-            Shader.SetGlobalVector("_AM_LightDirection",new Vector4(direction.x,direction.y,direction.z,0));
+            float daylight = Mathf.SmoothStep(0,1,Mathf.Clamp01((elevation+.08f)*2));
+            stylise.ApplyFrame(worldTint.Evaluate(t),brightness,direction,daylight,
+                overrideTime ? stylise.previewRain : rain,clouds);
         }
         void OnDisable() { if (stylise && stylise.isActiveAndEnabled) stylise.Apply(); }
     }

@@ -18,11 +18,13 @@ Shader "Aftermath/Stylise/World" {
  Tags { "LightMode"="UniversalForwardOnly" }
  Cull [_Cull] Blend [_SrcBlend] [_DstBlend] ZWrite [_ZWrite]
  HLSLPROGRAM
+ #pragma target 3.0
  #pragma vertex vert
  #pragma fragment frag
  #pragma shader_feature_local_fragment _ALPHATEST_ON
  #pragma multi_compile_instancing
  #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+ #define AM_URP_TEXTURES 1
  #include "StyliseCommon.hlsl"
  TEXTURE2D(_BaseMap); SAMPLER(sampler_BaseMap);
  TEXTURE2D(_BumpMap); SAMPLER(sampler_BumpMap);
@@ -31,15 +33,15 @@ Shader "Aftermath/Stylise/World" {
  float _BumpScale,_ShadeWeight,_Cutoff,_AlphaClip,_Cull,_SrcBlend,_DstBlend,_ZWrite;
  CBUFFER_END
  struct A { float4 positionOS:POSITION; float3 normalOS:NORMAL; float4 tangentOS:TANGENT; float2 uv:TEXCOORD0; UNITY_VERTEX_INPUT_INSTANCE_ID };
- struct V { float4 positionCS:SV_POSITION; float2 uv:TEXCOORD0; float3 n:TEXCOORD1; float4 t:TEXCOORD2; UNITY_VERTEX_OUTPUT_STEREO };
- V vert(A a) { V o=(V)0; UNITY_SETUP_INSTANCE_ID(a); UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o); o.positionCS=TransformObjectToHClip(a.positionOS.xyz); o.uv=TRANSFORM_TEX(a.uv,_BaseMap); o.n=TransformObjectToWorldNormal(a.normalOS); o.t=float4(TransformObjectToWorldDir(a.tangentOS.xyz),a.tangentOS.w*GetOddNegativeScale()); return o; }
+ struct V { float4 positionCS:SV_POSITION; float2 uv:TEXCOORD0; float3 n:TEXCOORD1; float4 t:TEXCOORD2; float3 world:TEXCOORD3; UNITY_VERTEX_OUTPUT_STEREO };
+ V vert(A a) { V o=(V)0; UNITY_SETUP_INSTANCE_ID(a); UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o); o.positionCS=TransformObjectToHClip(a.positionOS.xyz); o.world=TransformObjectToWorld(a.positionOS.xyz); o.uv=TRANSFORM_TEX(a.uv,_BaseMap); o.n=TransformObjectToWorldNormal(a.normalOS); o.t=float4(TransformObjectToWorldDir(a.tangentOS.xyz),a.tangentOS.w*GetOddNegativeScale()); return o; }
  half4 frag(V i):SV_Target { half4 c=SAMPLE_TEXTURE2D(_BaseMap,sampler_BaseMap,i.uv)*_BaseColor;
  #ifdef _ALPHATEST_ON
  clip(c.a-_Cutoff);
  #endif
- float3 n=normalize(i.n); float3 t=i.t.xyz;
+ float3 geom=normalize(i.n+float3(0,.000001,0)); float3 n=geom; float3 t=i.t.xyz;
  if(dot(t,t)>.01 && abs(i.t.w)>.01) { t=normalize(t-n*dot(t,n)); float3 b=cross(n,t)*i.t.w; float3 m=UnpackNormalScale(SAMPLE_TEXTURE2D(_BumpMap,sampler_BumpMap,i.uv),_BumpScale); n=normalize(t*m.x+b*m.y+n*m.z); }
- return half4(AMGrade(c.rgb,n,_ShadeWeight),c.a); }
+ return half4(AMGrade(c.rgb,n,_ShadeWeight,i.world,i.positionCS.xy,1-abs(dot(geom,GetWorldSpaceNormalizeViewDir(i.world)))),c.a); }
  ENDHLSL
  }
  }

@@ -7,13 +7,13 @@ Shader "Aftermath/Urban Surface Unlit"
     sampler2D _MainTex;
     fixed4 _Color;
     struct appdata { float4 vertex : POSITION; float2 uv : TEXCOORD0; fixed4 color : COLOR; };
-    struct v2f { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; fixed4 color : COLOR; };
-    v2f vert(appdata v) { v2f o; o.pos=UnityObjectToClipPos(v.vertex); o.uv=v.uv; o.color=v.color*_Color; return o; }
+    struct v2f { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; fixed4 color : COLOR; float3 world : TEXCOORD1; };
+    v2f vert(appdata v) { v2f o; o.pos=UnityObjectToClipPos(v.vertex); o.world=mul(unity_ObjectToWorld,v.vertex).xyz; o.uv=v.uv; o.color=v.color*_Color; return o; }
     fixed4 frag(v2f i) : SV_Target
     {
         float4 c = tex2D(_MainTex,i.uv)*i.color;
         // Generated surfaces have no reliable normals; preserve their authored shading.
-        return float4(AMGrade(c.rgb,float3(0,1,0),0),c.a);
+        return float4(AMGrade(c.rgb,float3(0,1,0),0,i.world,i.pos.xy,0),c.a);
     }
     ENDCG
     SubShader
@@ -25,6 +25,7 @@ Shader "Aftermath/Urban Surface Unlit"
             Name "URP2D"
             Tags { "LightMode"="Universal2D" }
             CGPROGRAM
+            #pragma target 3.0
             #pragma vertex vert
             #pragma fragment frag
             ENDCG
@@ -34,6 +35,7 @@ Shader "Aftermath/Urban Surface Unlit"
             Name "URPForward"
             Tags { "LightMode"="UniversalForward" }
             CGPROGRAM
+            #pragma target 3.0
             #pragma vertex vert
             #pragma fragment frag
             ENDCG
@@ -46,6 +48,7 @@ Shader "Aftermath/Urban Surface Unlit"
         Pass
         {
             CGPROGRAM
+            #pragma target 3.0
             #pragma vertex vert
             #pragma fragment frag
             ENDCG
