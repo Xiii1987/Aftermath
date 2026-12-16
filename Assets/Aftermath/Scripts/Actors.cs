@@ -13,7 +13,7 @@ namespace Aftermath.Prototype
     }
     public sealed class SurvivorActor
     {
-        public SurvivorState state;public GameObject view;public CharacterSpriteAnimator visual;public readonly List<Vector2> path=new List<Vector2>();public int next;public float think,work,attack,repath;public bool defensive;public int[] danger;public bool manual,arrived;public float stalled;
+        public SurvivorState state;public GameObject view;public CharacterSpriteAnimator visual;public CharacterHumanoidAnimator humanoid;public readonly List<Vector2> path=new List<Vector2>();public int next;public float think,work,attack,repath;public bool defensive;public int[] danger;public bool manual,arrived;public float stalled;
         public SurvivorActor(SurvivorState s){state=s;}
     }
     public sealed class ZombieActor
@@ -37,7 +37,7 @@ namespace Aftermath.Prototype
             for(int i=0;i<Mathf.Clamp(settings.survivors,1,12);i++){var p=spawn[i%spawn.Count];var gender=nameRng.Next(2)==0?SurvivorGender.Male:SurvivorGender.Female;Add(new SurvivorState{id=i,gender=gender,name=RandomName(i,gender),position=Town.Center(p),hunger=16+i*3,thirst=22+i*2,fatigue=10+i*2,rate=.85f+(float)rng.NextDouble()*.3f});}}
         string RandomName(int id,SurvivorGender gender){var first=settings.FirstNamesFor(gender);var last=settings.surnames;for(int i=0;i<40;i++){string f=first!=null&&first.Length>0?first[nameRng.Next(first.Length)]:null;if(string.IsNullOrWhiteSpace(f))continue;string l=last!=null&&last.Length>0?last[nameRng.Next(last.Length)]:"";string name=(f+" "+l).Trim();if(!string.IsNullOrEmpty(name)&&usedNames.Add(name))return name;}string fallback=gender==SurvivorGender.Female?"Emily":"George";if(first!=null)foreach(var candidate in first)if(!string.IsNullOrWhiteSpace(candidate)){fallback=candidate;break;}
             string unique;int suffix=id+1;do{unique=fallback+" "+suffix++;}while(!usedNames.Add(unique));return unique;}
-        void Add(SurvivorState s){if(s.gender!=SurvivorGender.Male&&s.gender!=SurvivorGender.Female)s.gender=settings.InferLegacyGender(s.name,s.id);usedNames.Add(s.name);var a=new SurvivorActor(s);a.view=makeSurvivor!=null?makeSurvivor(s):make(s.name,s.position,new Color(.24f,.79f,.97f),.64f);a.visual=a.view.GetComponent<CharacterSpriteAnimator>();if(a.visual!=null)a.visual.ResetForSpawn(s.id,ActorSurfaceHeight(s.position));if(s.health<=0)a.view.SetActive(false);a.think=(float)rng.NextDouble();survivors.Add(a);}
+        void Add(SurvivorState s){if(s.gender!=SurvivorGender.Male&&s.gender!=SurvivorGender.Female)s.gender=settings.InferLegacyGender(s.name,s.id);usedNames.Add(s.name);var a=new SurvivorActor(s);a.view=makeSurvivor!=null?makeSurvivor(s):make(s.name,s.position,new Color(.24f,.79f,.97f),.64f);a.visual=a.view.GetComponent<CharacterSpriteAnimator>();a.humanoid=a.view.GetComponent<CharacterHumanoidAnimator>();if(a.visual!=null)a.visual.ResetForSpawn(s.id,ActorSurfaceHeight(s.position));if(a.humanoid!=null)a.humanoid.ResetForSpawn(s.id,ActorSurfaceHeight(s.position));if(s.health<=0)a.view.SetActive(false);a.think=(float)rng.NextDouble();survivors.Add(a);}
         public void Minute(){foreach(var a in survivors){var s=a.state;if(s.health<=0)continue;s.hunger=Mathf.Clamp(s.hunger+settings.hungerPerHour*s.rate/60,0,100);s.thirst=Mathf.Clamp(s.thirst+settings.thirstPerHour*s.rate/60,0,100);s.fatigue=Mathf.Clamp(s.fatigue+settings.fatiguePerHour*s.rate/60,0,100);if(s.activity==Activity.Rest&&a.arrived)s.fatigue=Mathf.Max(0,s.fatigue-1.6f);
                 if(s.hunger>=99||s.thirst>=99)s.health-=.12f;var b=town.BuildingAt(Town.Cell(s.position));if(b!=null&&b.fire>.1f)s.health-=b.fire*.8f;if(s.health<80&&s.activity==Activity.Rest&&a.arrived&&town.Colony.stock[(int)Resource.Medicine]>0&&sim.minute%30==0){town.Colony.stock[(int)Resource.Medicine]--;s.health=Mathf.Min(100,s.health+12);}
                 if(s.health<=0)Die(a);}}
@@ -72,10 +72,19 @@ namespace Aftermath.Prototype
                         if(a.think<=0){a.think=.65f+(float)rng.NextDouble()*.35f;if(s.automatic&&!a.manual)Decide(a);}
                     }
                     a.view.transform.position=WorldPlane.ToWorld(s.position,WorldPlane.MarkerHeight);
-                    if(a.visual!=null&&s.health>0)a.visual.Tick(s.position-before,step,ActorSurfaceHeight(s.position));
+                    if(s.health>0){
+                        if(a.visual!=null)a.visual.Tick(s.position-before,step,ActorSurfaceHeight(s.position));
+                        else if(a.humanoid!=null)a.humanoid.Tick(s.position-before,step,ActorSurfaceHeight(s.position));
+                    }
                 }
                 reconcile-=step;if(reconcile<=0){reconcile=1.2f;Reconcile(camera);}UpdateZombies(step);
             }}
+        public void SetHumanoidPlaybackRate(float rate)
+        {
+            // Called every rendered frame including pause, unlike movement substeps.
+            foreach(var a in survivors)
+                if(a.state.health>0&&a.humanoid!=null)a.humanoid.SetPlaybackRate(rate);
+        }
         // Conservative grid traversal: crossing a diagonal corner requires both adjacent cells.
         // Actors must not use separation/steering to slip through an obstacle.
         bool Visible(Vector2 a,Vector2 b){

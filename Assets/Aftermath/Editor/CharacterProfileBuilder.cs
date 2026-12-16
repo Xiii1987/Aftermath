@@ -17,9 +17,6 @@ namespace Aftermath.Prototype
         [MenuItem("Aftermath/Characters/Create Male Survivor Profile from Selected Sheet",false,22)]
         static void BuildMale()=>BuildProfile(Folder+"/AftermathSurvivorMale.asset","Male Survivor",true);
 
-        [MenuItem("Aftermath/Characters/Create Female Survivor Profile from Selected Sheet",false,23)]
-        static void BuildFemale()=>BuildProfile(Folder+"/AftermathSurvivorFemale.asset","Female Survivor",true);
-
         static void BuildProfile(string outputPath,string label,bool survivor)
         {
             string path=AssetDatabase.GetAssetPath(Selection.activeObject);

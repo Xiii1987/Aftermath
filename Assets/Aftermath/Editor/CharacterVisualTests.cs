@@ -52,6 +52,32 @@ namespace Aftermath.Prototype
             Check(a.position.x<=1f,"Steering crossed a wall");
         }
 
+        static void CheckHumanoid()
+        {
+            Check(Mathf.Abs(CharacterHumanoidAnimator.MeasuredSpeed(new Vector2(.21f,0f),.2f)-1.05f)<.0001f,"Humanoid speed is not measured in m/s");
+            Check(CharacterHumanoidAnimator.MeasuredSpeed(new Vector2(.001f,0f),.2f)==0f,"Humanoid idle dead zone failed");
+            Check(CharacterHumanoidAnimator.MeasuredSpeed(Vector2.one,0f)==0f,"Humanoid zero-dt speed failed");
+            Check(Mathf.Abs(CharacterHumanoidAnimator.FacingYaw(Vector2.right)-90f)<.0001f,"Humanoid +X facing failed");
+            Check(Mathf.Abs(CharacterHumanoidAnimator.FacingYaw(Vector2.up))<.0001f,"Humanoid +Z facing failed");
+            var smooth=CharacterHumanoidAnimator.SmoothSpeed(0f,2.15f,.1f);
+            Check(smooth>0f&&smooth<2.15f,"Humanoid speed did not blend");
+            Check(CharacterHumanoidAnimator.SmoothSpeed(.01f,0f,.1f)==0f,"Humanoid idle did not settle");
+            Check(CharacterHumanoidAnimator.SmoothSpeed(1.05f,0f,0f)==1.05f,"Humanoid pause changed speed");
+            Check(CharacterHumanoidAnimator.PlaybackRate(0f,3.8f,2.15f)==0f,"Paused humanoid still animates");
+            Check(CharacterHumanoidAnimator.PlaybackRate(3f,1.05f,2.15f)==3f,"Humanoid fast forward mismatch");
+            Check(Mathf.Abs(CharacterHumanoidAnimator.PlaybackRate(1f,3.8f,2.15f)-3.8f/2.15f)<.0001f,"Humanoid jog cadence mismatch");
+            var actor=new GameObject("Humanoid fallback test");
+            try{
+                var marker=actor.AddComponent<SpriteRenderer>();
+                var humanoid=actor.AddComponent<CharacterHumanoidAnimator>();
+                Check(!humanoid.Configure(null,null,marker,1f,0f,0f,2.15f),"Missing humanoid assets accepted");
+                Check(!humanoid.HasArtwork&&marker.enabled,"Missing humanoid assets hid the marker");
+                humanoid.ResetForSpawn(1,0f);
+                humanoid.Tick(Vector2.one,.1f,0f);
+                humanoid.SetPlaybackRate(0f);
+            }finally{Object.DestroyImmediate(actor);}
+        }
+
         [MenuItem("Aftermath/Characters/Run Visual Checks",false,21)]
         static void Run()
         {
@@ -102,6 +128,7 @@ namespace Aftermath.Prototype
                 Check(Mathf.Abs(visual.transform.localScale.y*Mathf.Cos(30*Mathf.Deg2Rad)-profile.Scale)<.0001f,"Projected height changed");
                 Check(Mathf.Abs(visual.transform.position.y-(-.2f+profile.footHeightOffset))<.0001f,"Foot anchor moved");
                 CheckSpacing();
+                CheckHumanoid();
                 var forward30=WorldPlane.Forward(30);
                 animator.Tick(-forward30*.5f,.2f,-.2f);
                 Check(animator.Moving&&animator.Facing==0&&animator.FrameIndex==1&&renderer.sprite==sprites[16],"Walking frame incorrect");
@@ -115,7 +142,7 @@ namespace Aftermath.Prototype
                 Check(animator.Facing==7&&!animator.Moving&&animator.FrameIndex==0&&renderer.sprite==sprites[7],"Pooled visual retained previous state");
                 animator.Configure(null,camera,renderer,marker);
                 Check(!animator.HasArtwork&&marker.enabled&&!renderer.enabled,"Missing profile fallback failed");
-                Debug.Log("Aftermath character visual checks passed: grid mapping, eight directions, hysteresis, walk/idle, pause, debug, pool reset, upright billboard, spacing and colony spawn buffer.");
+                Debug.Log("Aftermath character visual checks passed: grid mapping, eight directions, hysteresis, walk/idle, pause, debug, pool reset, upright billboard, spacing, colony spawn buffer, humanoid speed, facing, pause, cadence and missing-model fallback.");
             }finally{for(int i=owned.Count-1;i>=0;i--)if(owned[i]!=null)Object.DestroyImmediate(owned[i]);}
         }
     }

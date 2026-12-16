@@ -21,8 +21,19 @@ namespace Aftermath.Prototype
         public Camera gameplayCamera;
         [Header("Character visuals")]
         public CharacterVisualProfile zombieProfile;
-        public CharacterVisualProfile maleSurvivorProfile,femaleSurvivorProfile;
+        public CharacterVisualProfile maleSurvivorProfile;
         public bool showZombieMarkers;
+        [Header("Female survivor (3D)")]
+        [Tooltip("Assign the imported Danni FBX or a visual prefab with a valid Humanoid Avatar.")]
+        public GameObject femaleSurvivorModel;
+        [Tooltip("Assign AC_Humanoid (1D Locomotion blend tree, Float Speed in m/s).")]
+        public RuntimeAnimatorController humanoidController;
+        [Min(.01f)] public float femaleModelScale=1f;
+        [Tooltip("Rotate the model if its forward axis does not match Unity +Z.")]
+        public float femaleModelYawOffset;
+        public float femaleFootHeightOffset=.002f;
+        [Tooltip("Speed of the final motion in the blend tree. Above it, playback cadence increases.")]
+        [Min(.1f)] public float femaleJogReferenceSpeed=2.15f;
         Town town;WorldSimulation sim;Navigation nav;LocalActors actors;PrototypeView view;SandboxSettings settings;
         Camera cam;AftermathCamera cameraRig;GameObject worldRoot;SurvivorActor selected;BuildingState selectedBuilding;
         Vector2 cameraTarget { get=>cameraRig.Target; set=>cameraRig.Focus(value); }
@@ -38,10 +49,16 @@ namespace Aftermath.Prototype
         void NewWorld(int seed,SavedTown saved){if(bakedChunk==null||editorPreview==null||seed!=bakedChunk.seed)throw new InvalidDataException("Generate the requested baseline in World Builder first.");var nextTown=Town.FromGeometry(settings,bakedChunk.Restore());ready=false;selected=null;selectedBuilding=null;if(view!=null)view.Dispose();if(worldRoot!=null){worldRoot.SetActive(false);Destroy(worldRoot);}worldRoot=new GameObject("Aftermath runtime actors");worldRoot.transform.SetParent(transform,false);settings.seed=seed;town=nextTown;sim=new WorldSimulation(town,settings);
             if(saved!=null){if(saved.buildings==null||saved.regions==null||saved.survivors==null||saved.buildings.Count!=town.buildings.Count||saved.regions.Count!=town.regions.Count)throw new InvalidDataException("Save map does not match generated town.");for(int i=0;i<town.buildings.Count;i++)town.buildings[i]=saved.buildings[i];for(int i=0;i<town.regions.Count;i++)town.regions[i]=saved.regions[i];sim.minute=saved.minute;sim.weather=saved.weather;sim.temperature=saved.temperature;sim.rain=saved.rain;sim.wind=saved.wind;}
             nav=new Navigation(town);editorPreview.SetActive(true);view=new PrototypeView(town,worldRoot.transform,bakedChunk.palette,bakedChunk.surfaceLibrary,editorPreview.transform);var profile=zombieProfile!=null?zombieProfile:Resources.Load<CharacterVisualProfile>("AftermathZombie01");if(profile!=null&&!profile.IsComplete)Debug.LogWarning("Aftermath: incomplete zombie visual profile; using debug markers.",profile);var male=maleSurvivorProfile!=null?maleSurvivorProfile:Resources.Load<CharacterVisualProfile>("AftermathSurvivorMale");
-            var female=femaleSurvivorProfile!=null?femaleSurvivorProfile:Resources.Load<CharacterVisualProfile>("AftermathSurvivorFemale");
-            if(male==null||!male.IsComplete||female==null||!female.IsComplete)Debug.LogWarning("Aftermath: survivor visual profiles missing or incomplete. Create both profiles from selected sheets in Aftermath/Characters; missing artwork uses markers.",this);
-            actors=new LocalActors(town,sim,nav,view.Marker,g=>Destroy(g),p=>view.ZombieView(p,profile,cam),s=>view.SurvivorView(s,s.gender==SurvivorGender.Female?female:male,cam));actors.SetZombieMarkers(showZombieMarkers);actors.Start(saved?.survivors);cameraRig.Begin(Town.Center(town.Colony.Interior),new Vector2(Town.Width,Town.Height));actors.Reconcile(cameraTarget);selected=actors.survivors.Count>0?actors.survivors[0]:null;minuteAccumulator=0;paintTimer=0;ready=true;sim.dirty=true;status=saved==null?"Town ready. Click a survivor or a building.":"Save loaded; active routes reconstructed.";Resize();}
-        void Update(){if(!ready)return;if(Screen.width!=lastWidth||Screen.height!=lastHeight)Resize();float real=Mathf.Min(Time.unscaledDeltaTime,.1f);cameraRig.Tick(real,!sandboxTab&&GUIUtility.keyboardControl==0,mapRect);if(speed>0){minuteAccumulator+=real*speed*1440/(Mathf.Max(1,settings.realMinutesPerDay)*60);int budget=90;while(minuteAccumulator>=1&&budget-->0){sim.Step();actors.Minute();minuteAccumulator-=1;}actors.Update(real*speed,cameraTarget);sim.ProcessRequests();}paintTimer-=real;if(sim.dirty&&paintTimer<=0){view.Paint();sim.dirty=false;paintTimer=.6f;} }
+            if(male==null||!male.IsComplete)Debug.LogWarning("Aftermath: male survivor sprite profile missing or incomplete; using markers.",this);
+            if(femaleSurvivorModel==null||humanoidController==null)Debug.LogWarning("Aftermath: assign Female Survivor Model and Humanoid Controller on Aftermath Game; female survivors will use markers until configured.",this);
+            actors=new LocalActors(town,sim,nav,view.Marker,g=>Destroy(g),p=>view.ZombieView(p,profile,cam),
+                s=>s.gender==SurvivorGender.Female
+                    ?view.SurvivorHumanoidView(s,femaleSurvivorModel,humanoidController,femaleModelScale,femaleModelYawOffset,femaleFootHeightOffset,femaleJogReferenceSpeed)
+                    :view.SurvivorView(s,male,cam));actors.SetZombieMarkers(showZombieMarkers);actors.Start(saved?.survivors);cameraRig.Begin(Town.Center(town.Colony.Interior),new Vector2(Town.Width,Town.Height));actors.Reconcile(cameraTarget);selected=actors.survivors.Count>0?actors.survivors[0]:null;minuteAccumulator=0;paintTimer=0;ready=true;sim.dirty=true;status=saved==null?"Town ready. Click a survivor or a building.":"Save loaded; active routes reconstructed.";Resize();}
+        void Update(){if(!ready)return;if(Screen.width!=lastWidth||Screen.height!=lastHeight)Resize();float real=Mathf.Min(Time.unscaledDeltaTime,.1f);cameraRig.Tick(real,!sandboxTab&&GUIUtility.keyboardControl==0,mapRect);if(speed>0){minuteAccumulator+=real*speed*1440/(Mathf.Max(1,settings.realMinutesPerDay)*60);int budget=90;while(minuteAccumulator>=1&&budget-->0){sim.Step();actors.Minute();minuteAccumulator-=1;}actors.Update(real*speed,cameraTarget);sim.ProcessRequests();}
+            // Match Mecanim playback to the same capped unscaled clock as LocalActors.
+            actors.SetHumanoidPlaybackRate(Time.unscaledDeltaTime>0f?speed*real/Time.unscaledDeltaTime:0f);
+            paintTimer-=real;if(sim.dirty&&paintTimer<=0){view.Paint();sim.dirty=false;paintTimer=.6f;} }
         void Resize(){lastWidth=Screen.width;lastHeight=Screen.height;float side=SidebarWidth;float bottom=BottomHeight;mapRect=new Rect(0,46,Mathf.Max(1,Screen.width-side),Mathf.Max(1,Screen.height-46-bottom));cam.rect=new Rect(0,bottom/Screen.height,mapRect.width/Screen.width,mapRect.height/Screen.height);}
         float SidebarWidth=>Mathf.Clamp(Screen.width*.29f,260,355);float BottomHeight=>Mathf.Clamp(Screen.height*.19f,90,140);
         void Styles(){if(header!=null)return;header=new GUIStyle(GUI.skin.label){fontSize=17,fontStyle=FontStyle.Bold,normal={textColor=new Color(.8f,.94f,.95f)}};small=new GUIStyle(GUI.skin.label){fontSize=11,wordWrap=true,normal={textColor=new Color(.72f,.77f,.78f)}};box=new GUIStyle(GUI.skin.box){padding=new RectOffset(8,8,6,6)};button=new GUIStyle(GUI.skin.button){fontSize=12};barLabel=new GUIStyle(GUI.skin.label){fontSize=11,alignment=TextAnchor.MiddleCenter,normal={textColor=Color.white}};}
