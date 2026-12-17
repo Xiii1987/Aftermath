@@ -268,6 +268,116 @@ namespace Aftermath.BuildingWorkshop.Editor
                 using(var roof=WorkshopRoof.Build(d,0))Check(Array.IndexOf(roof.materials,trim)<0,"Flat roof has mono pitch extension");
             }finally{Object.DestroyImmediate(d);}
         }
+        static void FasciaProfileRegression(Material material,Material trim){
+            var d=ScriptableObject.CreateInstance<WorkshopDesign>();var soffit=new Material(material);
+            try{
+                d.width=8;d.depth=8;d.brick=d.plaster=d.cap=d.floor=material;
+                for(int x=1;x<5;x++)for(int y=1;y<5;y++)d.floors.Add(new WorkshopFloor{x=x,y=y});
+                for(int i=1;i<5;i++){
+                    d.walls.Add(new WorkshopWall{x=i,y=1});d.walls.Add(new WorkshopWall{x=i,y=5});
+                    d.walls.Add(new WorkshopWall{x=1,y=i,vertical=true});d.walls.Add(new WorkshopWall{x=5,y=i,vertical=true});
+                }
+                d.roadFrontage=Aftermath.Buildings.Frontage.South;
+                var styles=new[]{WorkshopRoofEdgeStyle.Fascia,WorkshopRoofEdgeStyle.SteppedFascia,WorkshopRoofEdgeStyle.BevelledFascia,WorkshopRoofEdgeStyle.MouldedFascia,WorkshopRoofEdgeStyle.FasciaAndSoffit,WorkshopRoofEdgeStyle.Flashing,WorkshopRoofEdgeStyle.Parapet};
+                float l=1-d.exteriorThickness*.5f,r=5+d.exteriorThickness*.5f;
+                foreach(var type in new[]{WorkshopRoofType.Flat,WorkshopRoofType.MonoPitch,WorkshopRoofType.GabledTerrace,WorkshopRoofType.Hipped}){
+                    d.RoofType=type;
+                    foreach(float pitch in new[]{5f,35f,60f}){
+                        d.RoofPitch=pitch;
+                        float Surface(Vector3 p){
+                            float z=0;
+                            if(type==WorkshopRoofType.MonoPitch)z=p.y-l;
+                            if(type==WorkshopRoofType.GabledTerrace)z=Mathf.Min(p.y-l,r-p.y);
+                            if(type==WorkshopRoofType.Hipped)z=Mathf.Min(Mathf.Min(p.x-l,r-p.x),Mathf.Min(p.y-l,r-p.y));
+                            return d.wallHeight+.025f+z*Mathf.Tan(pitch*Mathf.Deg2Rad);
+                        }
+                        foreach(var style in styles){
+                            d.RoofDetail=new WorkshopRoofDetail{edgeStyle=style,edgeWidth=.05f,edgeHeight=.15f,overhang=.24f,edgeMaterial=trim,soffitMaterial=soffit};
+                            using(var roof=WorkshopRoof.Build(d,0)){
+                                MeshCheck(roof.mesh);
+                                int sub=Array.IndexOf(roof.materials,trim);Check(sub>=0,"Fascia profile absent");
+                                var verts=roof.mesh.vertices;bool above=false,below=false;
+                                var triangles=roof.mesh.GetTriangles(sub);
+                                foreach(int i in triangles){
+                                    var p=verts[i];float offset=-p.z-Surface(p);
+                                    above|=offset>.0005f;below|=offset<-.0005f;
+                                    Check(p.x>0&&p.x<d.width&&p.y>0&&p.y<d.depth,"Profile escaped plot");
+                                    if(style!=WorkshopRoofEdgeStyle.Flashing&&style!=WorkshopRoofEdgeStyle.Parapet)
+                                        Check(offset<=-.001f,"Fascia vertex crosses roof");
+                                }
+                                if(style==WorkshopRoofEdgeStyle.Flashing||style==WorkshopRoofEdgeStyle.Parapet)Check(above&&below,"Flashing/parapet lip not formed");
+                                else {
+                                    Check(below&&!above,"Fascia lies above roof");
+                                    // Sample triangle centroids too: the plane split must
+                                    // not permit a face to cross the roof between vertices.
+                                    for(int k=0;k<triangles.Length;k+=3){
+                                        var p=(verts[triangles[k]]+verts[triangles[k+1]]+verts[triangles[k+2]])/3;
+                                        Check(-p.z-Surface(p)<=-.0005f,"Fascia face crosses roof");
+                                    }
+                                }
+                                if(style==WorkshopRoofEdgeStyle.FasciaAndSoffit)Check(Array.IndexOf(roof.materials,soffit)>=0,"Separate soffit material missing");
+                            }
+                        }
+                    }
+                }
+                // A party wall must not receive its own length of fascia.
+                foreach(var wall in d.walls)if(wall.vertical&&wall.x==5)wall.partyWall=true;
+                d.RoofType=WorkshopRoofType.GabledTerrace;
+                d.RoofDetail=new WorkshopRoofDetail{edgeStyle=WorkshopRoofEdgeStyle.MouldedFascia,edgeWidth=.08f,edgeHeight=.2f,edgeMaterial=trim};
+                using(var roof=WorkshopRoof.Build(d,0)){
+                    MeshCheck(roof.mesh);var vertices=roof.mesh.vertices;
+                    foreach(int i in roof.mesh.GetTriangles(Array.IndexOf(roof.materials,trim))){
+                        var p=vertices[i];Check(p.x<=r+.0005f,"Party wall trim exceeds boundary");
+                        Check(p.x<r-.09f||p.y<l+.2f||p.y>r-.2f,"Fascia on party wall run");
+                    }
+                }
+            }finally{Object.DestroyImmediate(soffit);Object.DestroyImmediate(d);}
+        }
+        static void CornerWindowRegression(Material material,Material trim){
+            var d=ScriptableObject.CreateInstance<WorkshopDesign>();
+            try{
+                d.width=8;d.depth=8;d.brick=d.plaster=d.cap=d.floor=d.frame=d.door=d.glass=material;
+                for(int x=1;x<5;x++)for(int y=1;y<5;y++)d.floors.Add(new WorkshopFloor{x=x,y=y});
+                for(int i=1;i<5;i++){
+                    d.walls.Add(new WorkshopWall{x=i,y=1});d.walls.Add(new WorkshopWall{x=i,y=5});
+                    d.walls.Add(new WorkshopWall{x=1,y=i,vertical=true});d.walls.Add(new WorkshopWall{x=5,y=i,vertical=true});
+                }
+                var window=d.FindWall(1,5,false);
+                window.kind=WallKind.Window;window.openingWidth=.7f;window.openingHeight=1.2f;window.openingSill=.8f;window.openingAlignment=-.04f;
+                float width=WorkshopGeometry.CornerWingWidth(d,0,window,true,.35f,0,d.wallHeight);
+                Near(width,.105f,"Corner wing should shorten to window clearance");
+                d.WallDetail=new WorkshopWallDetail{corners=true,cornerWidth=.35f,cornerMaterial=trim};
+                void Inspect(WorkshopGeometry.Part part){
+                    MeshCheck(part.mesh);int sub=Array.IndexOf(part.materials,trim);Check(sub>=0,"Corner trim disappeared");
+                    var verts=part.mesh.vertices;bool smallWing=false;
+                    foreach(int i in part.mesh.GetTriangles(sub)){
+                        var p=verts[i];
+                        if(p.y>5.1f&&p.x<2){Check(p.x<=1.108f,"Corner trim intersects nearby window");if(p.x>1.10f)smallWing=true;}
+                    }
+                    Check(smallWing,"Shortened corner wing was not generated");
+                }
+                using(var geo=WorkshopGeometry.Build(d,material))Inspect(geo.shell);
+                d.RoofType=WorkshopRoofType.MonoPitch;d.roadFrontage=Aftermath.Buildings.Frontage.South;
+                using(var roof=WorkshopRoof.Build(d,0))Inspect(roof);
+                Check(d.activeStorey==0,"Corner helper changed selected storey");
+            }finally{Object.DestroyImmediate(d);}
+        }
+        static void UVCheckerRegression(Material painted){
+            var d=ScriptableObject.CreateInstance<WorkshopDesign>();
+            try{
+                var checker=WorkshopAssets.WallUVChecker();
+                Check(checker!=null&&AssetDatabase.Contains(checker),"UV checker is not persistent");
+                Check(WorkshopAssets.WallUVChecker()==checker,"UV checker duplicated");
+                var tex=checker.GetTexture(checker.HasProperty("_BaseMap")?"_BaseMap":"_MainTex") as Texture2D;
+                Check(tex!=null&&tex.width==256&&tex.height==640&&tex.wrapMode==TextureWrapMode.Repeat,"UV checker texture mapping");
+                Check(tex.GetPixel(0,0)!=tex.GetPixel(64,0)&&tex.GetPixel(0,0)==tex.GetPixel(64,64),"UV checker pattern");
+                var a=new WorkshopWall{x=1,y=1,faceA=painted,cap=painted};d.walls.Add(a);
+                var upper=d.AddStorey();var b=new WorkshopWall{x=1,y=1,faceA=checker,faceB=painted};upper.walls.Add(b);
+                Check(WorkshopAssets.ReplaceLegacyWallPlaceholders(d,checker)==1,"Incorrect legacy wall replacement count");
+                Check(a.faceA==painted&&a.faceB==checker&&a.cap==painted&&b.faceA==checker&&b.faceB==painted,"Legacy reset overwrites painted material");
+                Check(d.activeStorey==0,"Legacy reset changed selected storey");
+            }finally{Object.DestroyImmediate(d);}
+        }
         public static void Run(){var d=ScriptableObject.CreateInstance<WorkshopDesign>();Material a=null,b=null;try{
             var shader=Shader.Find("Universal Render Pipeline/Unlit")??Shader.Find("Unlit/Color");Check(shader!=null,"Default shader unavailable");a=new Material(shader);b=new Material(shader);d.brick=a;d.plaster=b;d.cap=b;d.floor=a;d.frame=b;d.door=a;d.glass=a;
             var w=new WorkshopWall{x=1,y=1,faceA=a,faceB=b};d.walls.Add(w);Check(WorkshopAssets.Validate(d)==null,"Valid design rejected");
@@ -283,8 +393,8 @@ namespace Aftermath.BuildingWorkshop.Editor
             using(var geo=WorkshopGeometry.Build(d,b)){MeshCheck(geo.shell.mesh);Check(geo.Raycast(new Ray(new Vector3(2,1,-4),Vector3.forward),out _),"T-junction has no cap");Check(geo.Raycast(new Ray(new Vector3(1.5f,1.5f,-4),Vector3.forward),out var hit)&&hit.floor!=null,"Floor picking");}
             var anchor=WorkshopGeometry.AnchorPosition(d,w,WallFace.A,.5f,1.2f);Near(anchor.x,1.5f,"Anchor along wall");Near(anchor.z,-1.2f,"Anchor height axis");Check(anchor.y>1.1f,"Anchor outside wall face");
             d.walls.Add(new WorkshopWall{x=1,y=1});Check(WorkshopAssets.Validate(d)!=null,"Duplicate edge not rejected");
-            BoundaryRegression(a);OpeningRegression(a);CustomOpeningRegression(a);AlignmentRegression(a);StoreyRegression(a);WorkshopV31Regression(a);RoofFitRegression(a);RoofDetailRegression(a,b);WallDetailRegression(a,b);WorkshopBrickLab.CheckGenerator();MonoPitchCornerRegression(a,b);
-            const string msg="Geometry checks passed: multi-segment openings, double leaves, paint picking, adjacent plot clearance, party-wall rules, fitted door/window inserts, thin walls, normals/UVs, material buckets, face picking, open doors/windows, separate inserts, T-junction, floors, anchor orientation and duplicate-edge validation. Inspect the example and bake in Unity for visual/asset verification.";Debug.Log(msg);EditorUtility.DisplayDialog("Building Workshop checks",msg,"OK");
+            BoundaryRegression(a);OpeningRegression(a);CustomOpeningRegression(a);AlignmentRegression(a);StoreyRegression(a);WorkshopV31Regression(a);RoofFitRegression(a);RoofDetailRegression(a,b);WallDetailRegression(a,b);WorkshopBrickLab.CheckGenerator();MonoPitchCornerRegression(a,b);FasciaProfileRegression(a,b);CornerWindowRegression(a,b);UVCheckerRegression(a);
+            const string msg="Geometry checks passed: multi-segment openings, double leaves, paint picking, adjacent plot clearance, party-wall rules, fitted door/window inserts, thin walls, normals/UVs, material buckets, face picking, open doors/windows, separate inserts, T-junction, floors, anchor orientation, duplicate-edge validation, roof profiles, corner-window clearance and UV checker defaults. Inspect the example and bake in Unity for visual/asset verification.";Debug.Log(msg);EditorUtility.DisplayDialog("Building Workshop checks",msg,"OK");
         }catch(Exception ex){Debug.LogException(ex);EditorUtility.DisplayDialog("Building Workshop checks",ex.Message,"OK");}finally{Object.DestroyImmediate(d);if(a!=null)Object.DestroyImmediate(a);if(b!=null)Object.DestroyImmediate(b);}}
     }
 }

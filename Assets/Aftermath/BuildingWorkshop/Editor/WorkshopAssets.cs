@@ -13,6 +13,57 @@ namespace Aftermath.BuildingWorkshop.Editor
         internal static void Folder(string path){if(AssetDatabase.IsValidFolder(path))return;int i=path.LastIndexOf('/');Folder(path.Substring(0,i));AssetDatabase.CreateFolder(path.Substring(0,i),path.Substring(i+1));}
         internal static Material MaterialAsset(string name,Color color){Folder(Root+"/Materials");string path=Root+"/Materials/"+name+".mat";var old=AssetDatabase.LoadAssetAtPath<Material>(path);if(old!=null)return old;
             var shader=Shader.Find("Aftermath/Stylise/World")??Shader.Find("Universal Render Pipeline/Unlit")??Shader.Find("Unlit/Color")??Shader.Find("Standard");if(shader==null)throw new InvalidOperationException("No supported default material shader found.");var m=new Material(shader){name=name};if(m.HasProperty("_BaseColor"))m.SetColor("_BaseColor",color);if(m.HasProperty("_Color"))m.SetColor("_Color",color);AssetDatabase.CreateAsset(m,path);return m;}
+        // One persistent checker for all new wall faces. Wall UV0 repeats over
+        // 1 x 2.5 metres, so 4 x 10 checks are physically square (25 cm).
+        internal static Material WallUVChecker(){
+            const string name="Workshop UV Checker";
+            string folder=Root+"/Materials",texturePath=folder+"/"+name+".asset";
+            Folder(folder);
+            var texture=AssetDatabase.LoadAssetAtPath<Texture2D>(texturePath);
+            if(texture==null){
+                texture=new Texture2D(256,640,TextureFormat.RGBA32,true){name=name,wrapMode=TextureWrapMode.Repeat,filterMode=FilterMode.Trilinear,anisoLevel=4};
+                var pixels=new Color32[256*640];
+                var light=new Color32(225,225,225,255);var dark=new Color32(40,40,40,255);
+                for(int y=0;y<640;y++)for(int x=0;x<256;x++)pixels[y*256+x]=((x/64+y/64)&1)==0?light:dark;
+                texture.SetPixels32(pixels);texture.Apply(true,false);
+                AssetDatabase.CreateAsset(texture,texturePath);
+            }
+            string materialPath=folder+"/"+name+".mat";
+            var mat=AssetDatabase.LoadAssetAtPath<Material>(materialPath);
+            bool changed=false;
+            if(mat==null||(!mat.HasProperty("_BaseMap")&&!mat.HasProperty("_MainTex"))){
+                var shader=Shader.Find("Aftermath/Stylise/World")??Shader.Find("Universal Render Pipeline/Unlit")??Shader.Find("Unlit/Texture")??Shader.Find("Standard");
+                if(shader==null)throw new InvalidOperationException("No texture-capable checker shader found.");
+                if(mat==null){mat=new Material(shader){name=name};AssetDatabase.CreateAsset(mat,materialPath);}
+                else mat.shader=shader;
+                if(mat.HasProperty("_BaseColor"))mat.SetColor("_BaseColor",Color.white);
+                if(mat.HasProperty("_Color"))mat.SetColor("_Color",Color.white);
+                changed=true;
+            }
+            string prop=mat.HasProperty("_BaseMap")?"_BaseMap":"_MainTex";
+            if(mat.GetTexture(prop)!=texture){
+                mat.SetTexture(prop,texture);mat.SetTextureScale(prop,Vector2.one);mat.SetTextureOffset(prop,Vector2.zero);changed=true;
+            }
+            if(changed){EditorUtility.SetDirty(mat);AssetDatabase.SaveAssets();}
+            return mat;
+        }
+        internal static bool IsLegacyWallPlaceholder(Material material){
+            if(material==null)return true;
+            string path=AssetDatabase.GetAssetPath(material);
+            return path==Root+"/Materials/Brick placeholder.mat"||path==Root+"/Materials/Plaster placeholder.mat";
+        }
+        internal static int ReplaceLegacyWallPlaceholders(WorkshopDesign d,Material checker){
+            int count=0;
+            for(int level=0;level<d.StoreyCount;level++){
+                var data=d.Snapshot(level);if(data?.walls==null)continue;
+                foreach(var wall in data.walls){
+                    if(wall==null)continue;
+                    if(IsLegacyWallPlaceholder(wall.faceA)){wall.faceA=checker;count++;}
+                    if(IsLegacyWallPlaceholder(wall.faceB)){wall.faceB=checker;count++;}
+                }
+            }
+            return count;
+        }
         internal static Material GenericCap()=>MaterialAsset("Workshop neutral grey cap",new Color(.48f,.48f,.48f));
         internal static void Defaults(WorkshopDesign d){d.brick=MaterialAsset("Brick placeholder",new Color(.50f,.26f,.17f));d.plaster=MaterialAsset("Plaster placeholder",new Color(.79f,.76f,.65f));d.cap=GenericCap();d.floor=MaterialAsset("Floor placeholder",new Color(.63f,.48f,.32f));d.frame=MaterialAsset("Frame placeholder",new Color(.85f,.82f,.72f));d.door=MaterialAsset("Door placeholder",new Color(.30f,.38f,.27f));d.glass=MaterialAsset("Glass placeholder",new Color(.37f,.60f,.67f));d.paintPalette=new List<Material>{d.brick,d.plaster,d.cap,d.floor,d.frame,d.door,d.glass,MaterialAsset("Kitchen placeholder",new Color(.57f,.68f,.67f)),MaterialAsset("Carpet placeholder",new Color(.42f,.47f,.32f))};AssetDatabase.SaveAssets();}
         internal static string Validate(WorkshopDesign d){

@@ -52,6 +52,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         void RefreshAssets(){ClearCategoryCache();ReleaseCataloguePreviews();
             designs=FindAssets<WorkshopDesign>("t:WorkshopDesign");
             pieces=FindAssets<BuildingPiece>("t:BuildingPiece");
+            if(draft!=null)WorkshopAssets.WallUVChecker();
             materials=FindAssets<Material>("t:Material",MaterialFolder);
             furniture=FindAssets<GameObject>("t:Prefab",FurnitureFolder);openingModels=FindAssets<GameObject>("t:Prefab",OpeningsFolder);
             var libs=FindAssets<UrbanSurfaceLibrary>("t:UrbanSurfaceLibrary");surfaceLibrary=libs.Length>0?libs[0]:null;
@@ -263,7 +264,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             EditorGUILayout.BeginHorizontal();GUILayout.Label(roofPalette!=0?"Roof — material library":ToolName(tool)+" — tools & assets",EditorStyles.boldLabel);GUILayout.FlexibleSpace();if(GUILayout.Button("Refresh assets"))RefreshAssets();EditorGUILayout.EndHorizontal();
             EditorGUILayout.BeginHorizontal();
             paletteScroll=EditorGUILayout.BeginScrollView(paletteScroll,GUILayout.Width(Mathf.Max(170,(position.width-inspectorWidth)*.40f)));
-            if(tool==Tool.Roof){GUILayout.Label("Roof material catalogue",EditorStyles.boldLabel);roofPalette=EditorGUILayout.Popup(Mathf.Clamp(roofPalette-1,0,4),new[]{"Roof surface","Roof wall","Edge trim","Ridge / hip","Gutter"})+1;GUILayout.Label("Choose a material on the right. Roof type and pitch are in the inspector.",EditorStyles.wordWrappedMiniLabel);}
+            if(tool==Tool.Roof){GUILayout.Label("Roof material catalogue",EditorStyles.boldLabel);roofPalette=EditorGUILayout.Popup(Mathf.Clamp(roofPalette-1,0,5),new[]{"Roof surface","Roof wall","Edge trim","Ridge / hip","Gutter","Soffit"})+1;GUILayout.Label("Choose a material on the right. Roof type and pitch are in the inspector.",EditorStyles.wordWrappedMiniLabel);}
             else if(tool==Tool.Ground){
                 showSurfaceMask=EditorGUILayout.Toggle("Show external mask",showSurfaceMask);
                 GUILayout.Label("Logical surfaces",EditorStyles.miniBoldLabel);

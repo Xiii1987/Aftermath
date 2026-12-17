@@ -23,6 +23,58 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if((dp<0&&dq>0)||(dp>0&&dq<0))output.Add(Vector2.Lerp(p,q,dp/(dp-dq)));
             }return output;
         }
+        // Profiles are clockwise cross-sections: X is inward from the finished roof
+        // perimeter, Y is a vertical offset from the roof plane at that point.
+        internal static Vector2[] EdgeProfile(WorkshopRoofEdgeStyle style,float width,float height,float drop){
+            float top=-.002f-Mathf.Max(0,drop),bottom=top-height;
+            Vector2 V(float x,float y)=>new Vector2(x,y);
+            switch(style){
+                case WorkshopRoofEdgeStyle.None:return System.Array.Empty<Vector2>();
+                case WorkshopRoofEdgeStyle.Flashing:
+                    // Thin flashing above the roof, with a narrow folded drip lip
+                    // at the perimeter. Only the lip crosses the roof edge.
+                    float lip=Mathf.Min(.008f,width*.25f);
+                    return new[]{V(0,.008f),V(width,.008f),V(width,.002f),V(lip,.002f),V(lip,bottom),V(0,bottom)};
+                case WorkshopRoofEdgeStyle.Parapet:
+                    return new[]{V(0,height),V(width,height),V(width,-.015f),V(0,-.015f)};
+                case WorkshopRoofEdgeStyle.BevelledFascia:
+                    return new[]{V(0,top),V(width,top),V(width,bottom),V(width*.30f,bottom),V(0,bottom+height*.22f)};
+                case WorkshopRoofEdgeStyle.SteppedFascia:
+                    return new[]{V(0,top),V(width,top),V(width,bottom),V(width*.35f,bottom),V(width*.35f,top-height*.30f),V(0,top-height*.30f)};
+                case WorkshopRoofEdgeStyle.MouldedFascia:
+                    return new[]{V(0,top),V(width,top),V(width,bottom),V(0,bottom),V(0,bottom+height*.18f),V(width*.40f,bottom+height*.26f),
+                        V(width*.40f,top-height*.26f),V(0,top-height*.18f)};
+                default:return new[]{V(0,top),V(width,top),V(width,bottom),V(0,bottom)};
+            }
+        }
+        struct ProfileVertex {
+            internal Vector2 p,uv; internal float offset;
+            internal ProfileVertex(Vector2 p,float offset,Vector2 uv){this.p=p;this.offset=offset;this.uv=uv;}
+            internal static ProfileVertex Lerp(ProfileVertex a,ProfileVertex b,float t)=>new ProfileVertex(Vector2.Lerp(a.p,b.p,t),Mathf.Lerp(a.offset,b.offset,t),Vector2.Lerp(a.uv,b.uv,t));
+        }
+        static float Cross(Vector2 a,Vector2 b)=>a.x*b.y-a.y*b.x;
+        // Ear clipping keeps the caps of non-convex moulded profiles solid.
+        static List<int> CapTriangles(Vector2[] profile){
+            var result=new List<int>();var remaining=new List<int>();
+            for(int i=0;i<profile.Length;i++)remaining.Add(i);
+            while(remaining.Count>2){
+                bool ear=false;
+                for(int k=0;k<remaining.Count;k++){
+                    int a=remaining[(k+remaining.Count-1)%remaining.Count],b=remaining[k],c=remaining[(k+1)%remaining.Count];
+                    if(Cross(profile[b]-profile[a],profile[c]-profile[b])>=-1e-9f)continue;
+                    bool contains=false;
+                    foreach(int j in remaining){
+                        if(j==a||j==b||j==c)continue;
+                        var p=profile[j];
+                        if(Cross(profile[b]-profile[a],p-profile[a])<=1e-9f&&Cross(profile[c]-profile[b],p-profile[b])<=1e-9f&&Cross(profile[a]-profile[c],p-profile[c])<=1e-9f){contains=true;break;}
+                    }
+                    if(contains)continue;
+                    result.Add(a);result.Add(b);result.Add(c);remaining.RemoveAt(k);ear=true;break;
+                }
+                if(!ear)break;
+            }
+            return result;
+        }
         internal static WorkshopGeometry.Part Build(WorkshopDesign d,int level){
             var data=d.Snapshot(level);if(!data.roofEnabled||data.roofType==WorkshopRoofType.None)return null;
             var cells=new HashSet<Vector2Int>();
@@ -53,7 +105,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 }return float.IsInfinity(half)?0:half;
             }
             var verts=new List<Vector3>();var uv=new List<Vector2>();var roof=new List<int>();var ends=new List<int>();
-            var edgeTris=new List<int>();var ridgeTris=new List<int>();var gutterTris=new List<int>();var cornerTris=new List<int>();
+            var edgeTris=new List<int>();var ridgeTris=new List<int>();var gutterTris=new List<int>();var cornerTris=new List<int>();var soffitTris=new List<int>();
             float slope=Mathf.Tan(Mathf.Clamp(data.roofPitch,5,60)*Mathf.Deg2Rad);
             bool alongX=d.roadFrontage==Frontage.North||d.roadFrontage==Frontage.South;
             void Tri(Vector3 a,Vector3 b,Vector3 c,Vector3 desired,List<int> triangles,Vector2 ua,Vector2 ub,Vector2 uc){
@@ -92,6 +144,10 @@ namespace Aftermath.BuildingWorkshop.Editor
                 var wallPolygon=new List<Vector2>{new Vector2(l,b),new Vector2(r,b),new Vector2(r,t),new Vector2(l,t)};
                 bool[] exposed={Exposed(x,y,w,false,-1),Exposed(x+w,y,h,true,1),Exposed(x,y+h,w,false,1),Exposed(x,y,h,true,-1)};
                 float overhang=Mathf.Clamp(detail.overhang,0,.5f),clear=WorkshopGeometry.BoundaryClearance;
+                // A tiny outward relief prevents a zero-overhang fascia from
+                // sharing the wall's exterior plane. Reserve half the existing
+                // boundary gap even against an adjacent fitted plot.
+                if(detail.edgeStyle!=WorkshopRoofEdgeStyle.None){overhang=Mathf.Max(.003f,overhang);clear*=.5f;}
                 float L=exposed[3]?Mathf.Max(clear,l-overhang):l,R=exposed[1]?Mathf.Min(d.width-clear,r+overhang):r;
                 float B=exposed[0]?Mathf.Max(clear,b-overhang):b,T=exposed[2]?Mathf.Min(d.depth-clear,t+overhang):t;
                 var polygon=new List<Vector2>{new Vector2(L,B),new Vector2(R,B),new Vector2(R,T),new Vector2(L,T)};
@@ -122,31 +178,20 @@ namespace Aftermath.BuildingWorkshop.Editor
                         bool boundary=wall.vertical?(wall.x==0&&n.x<0||wall.x==d.width&&n.x>0):(wall.y==0&&n.y<0||wall.y==d.depth&&n.y>0);
                         return boundary?Mathf.Min(.002f,Mathf.Clamp(wallDetail.projection,.003f,.12f)):Mathf.Clamp(wallDetail.projection,.003f,.12f);
                     }
-                    bool ClearWing(WorkshopWall wall,float start,float end){
-                        int previous=d.activeStorey;
-                        try{
-                            d.activeStorey=level;
-                            float origin=WorkshopOpenings.Along(wall);
-                            foreach(var opening in data.walls){
-                                if(opening==null||opening.kind==WallKind.Solid||opening.openingOffset>0||opening.vertical!=wall.vertical||(wall.vertical?opening.x!=wall.x:opening.y!=wall.y))continue;
-                                WorkshopGeometry.Opening(d,opening,0,d.Span(opening),out float left,out float right,out float low,out float high);
-                                float at=WorkshopOpenings.Along(opening);
-                                if(high>baseLow+.0001f&&low<baseHigh-.0001f&&at+right>origin+start+.0001f&&at+left<origin+end-.0001f)return false;
-                            }
-                            return true;
-                        }finally{d.activeStorey=previous;}
-                    }
                     void Wing(Vector2Int corner,WorkshopWall wall,WorkshopWall other){
                         if(!Outside(wall,out var n)||!Outside(other,out var on))return;
-                        bool start=wall.Start==corner;float a=start?0:1-wing,c=start?wing:1;
-                        if(!ClearWing(wall,a,c))return;
+                        bool start=wall.Start==corner;
+                        float length=WorkshopGeometry.CornerWingWidth(d,level,wall,start,wing,baseLow,baseHigh);
+                        float otherLength=WorkshopGeometry.CornerWingWidth(d,level,other,other.Start==corner,wing,baseLow,baseHigh);
+                        if(length<.005f||otherLength<.005f)return;
+                        float a=start?0:1-length,c=start?length:1;
                         float half=d.Thickness(wall)*.5f,depth=Projection(wall,n);
                         float ext=d.Thickness(other)*.5f,outer=ext+Projection(other,on);
                         float ai=a-(start?ext:0),ci=c+(start?0:ext);a-=start?outer:0;c+=start?0:outer;
                         var origin=new Vector3(wall.x,wall.y,0);var dir=WorkshopGeometry.Direction(wall);
                         Vector3 At(float along,float side,bool top){
                             var p=fit.Map(origin+dir*along+n*side);
-                            float height=top?Mathf.Max(d.wallHeight,Height(new Vector2(Mathf.Clamp(p.x,l,r),Mathf.Clamp(p.y,b,t)))):d.wallHeight;
+                            float height=top?Mathf.Max(d.wallHeight,Height(new Vector2(Mathf.Clamp(p.x,L,R),Mathf.Clamp(p.y,B,T)))-.002f):d.wallHeight;
                             return new Vector3(p.x,p.y,-height);
                         }
                         Vector2 UV(float along,Vector3 p){
@@ -207,11 +252,83 @@ namespace Aftermath.BuildingWorkshop.Editor
                     }
                     for(int j=1;j+1<poly.Count;j++)Tri(P(poly[0]),P(poly[j]),P(poly[j+1]),Vector3.back,roof,RoofUV(poly[0]),RoofUV(poly[j]),RoofUV(poly[j+1]));
                 }
-                // Follow each exposed perimeter run; split at slope changes so
-                // gabled verges follow the peak. No trim on party walls, internal
-                // bays or upper-storey abutments. Keep all profiles inside the plot.
+                // Emit a triangle of a roof-relative profile, split on the
+                // same height-field planes as the roof. Linear interpolation
+                // across a hip must not put flashing below the roof surface.
+                void ProfileTriangle(ProfileVertex a,ProfileVertex c,ProfileVertex e,List<int> bucket){
+                    for(int i=0;i<planes.Length;i++){
+                        var poly=new List<ProfileVertex>{a,c,e};
+                        for(int j=0;j<planes.Length&&poly.Count>0;j++){
+                            if(i==j)continue;
+                            var clipped=new List<ProfileVertex>();
+                            bool coincident=j<i;
+                            for(int k=0;k<poly.Count;k++){
+                                var p=poly[k];var q=poly[(k+1)%poly.Count];
+                                float f=planes[i].At(p.p)-planes[j].At(p.p),g=planes[i].At(q.p)-planes[j].At(q.p);
+                                if(Mathf.Abs(f)<1e-6f)f=0;if(Mathf.Abs(g)<1e-6f)g=0;
+                                if(f!=0)coincident=false;
+                                if(f<=0)clipped.Add(p);
+                                if(f*g<0)clipped.Add(ProfileVertex.Lerp(p,q,f/(f-g)));
+                            }
+                            // Vertical faces on the exact ridge/hip belong to
+                            // just one plane; don't emit coincident triangles.
+                            if(coincident){poly.Clear();break;}
+                            poly=clipped;
+                        }
+                        Vector3 Point(ProfileVertex v)=>new Vector3(v.p.x,v.p.y,-Height(v.p)-v.offset);
+                        for(int j=1;j+1<poly.Count;j++){
+                            var p=Point(poly[0]);var q=Point(poly[j]);var r0=Point(poly[j+1]);
+                            Tri(p,q,r0,Vector3.Cross(q-p,r0-p),bucket,poly[0].uv,poly[j].uv,poly[j+1].uv);
+                        }
+                    }
+                }
+                float maxWidth=.45f*Mathf.Min(R-L,T-B);
+                float ew=Mathf.Min(maxWidth,Mathf.Clamp(detail.edgeWidth,.02f,.5f));
+                float eh=Mathf.Clamp(detail.edgeHeight,.02f,.8f);
+                float drop=detail.edgeStyle==WorkshopRoofEdgeStyle.Flashing||detail.edgeStyle==WorkshopRoofEdgeStyle.Parapet?0:Mathf.Clamp(detail.edgeDrop,0,.3f);
+                // Miter the ends of each section into the neighbouring exposed
+                // run. One continuous ring at convex corners, no overlapping end caps.
+                void SweepEdge(int edge,Vector2[] profile,List<int> bucket,bool joinStart,bool joinEnd,bool capStart,bool capEnd){
+                    if(profile.Length<3)return;
+                    var a=polygon[edge];var c=polygon[(edge+1)%4];var dir=(c-a).normalized;var inward=new Vector2(-dir.y,dir.x);
+                    float length=Vector2.Distance(a,c),v=0;
+                    ProfileVertex At(Vector2 vtx,bool end,Vector2 uv0){
+                        float depth=vtx.x;
+                        var p=end?c+inward*depth-dir*(joinEnd?depth:0):a+inward*depth+dir*(joinStart?depth:0);
+                        return new ProfileVertex(p,vtx.y,uv0);
+                    }
+                    for(int k=0;k<profile.Length;k++){
+                        int j=(k+1)%profile.Length;
+                        float next=v+Vector2.Distance(profile[k],profile[j]);
+                        var p=At(profile[k],false,new Vector2(0,v));var q=At(profile[j],false,new Vector2(0,next));
+                        var m=At(profile[j],true,new Vector2(length,next));var n=At(profile[k],true,new Vector2(length,v));
+                        ProfileTriangle(p,q,m,bucket);ProfileTriangle(p,m,n,bucket);
+                        v=next;
+                    }
+                    if(!capStart&&!capEnd)return;
+                    var caps=CapTriangles(profile);
+                    for(int i=0;i<caps.Count;i+=3){
+                        var p=profile[caps[i]];var q=profile[caps[i+1]];var m=profile[caps[i+2]];
+                        if(capStart)ProfileTriangle(At(p,false,p),At(m,false,m),At(q,false,q),bucket);
+                        if(capEnd)ProfileTriangle(At(p,true,p),At(q,true,q),At(m,true,m),bucket);
+                    }
+                }
+                float[] soffitWidth={b-B,R-r,T-t,l-L};
+                bool HasSoffit(int edge)=>exposed[edge]&&detail.edgeStyle==WorkshopRoofEdgeStyle.FasciaAndSoffit&&Mathf.Min(maxWidth,soffitWidth[edge])>ew+.002f;
                 for(int edge=0;edge<4;edge++){
                     if(!exposed[edge])continue;
+                    int previous=(edge+3)%4,next=(edge+1)%4;
+                    if(detail.edgeStyle!=WorkshopRoofEdgeStyle.None)
+                        SweepEdge(edge,EdgeProfile(detail.edgeStyle,ew,eh,drop),edgeTris,exposed[previous],exposed[next],!exposed[previous],!exposed[next]);
+                    if(HasSoffit(edge)){
+                        float width=Mathf.Min(maxWidth,soffitWidth[edge]),bottom=-.002f-drop-eh;
+                        // Cover the exposed underside, up to the outer wall face.
+                        var soffit=new[]{new Vector2(ew,bottom+.012f),new Vector2(width,bottom+.012f),new Vector2(width,bottom),new Vector2(ew,bottom)};
+                        bool JoinSoffit(int neighbour)=>HasSoffit(neighbour)&&Mathf.Abs(soffitWidth[edge]-soffitWidth[neighbour])<.001f;
+                        SweepEdge(edge,soffit,soffitTris,exposed[previous],exposed[next],!JoinSoffit(previous),!JoinSoffit(next));
+                    }
+                    // Retain the existing gutter behaviour: only draining,
+                    // horizontal eaves, never a sloping verge or party wall.
                     var a=polygon[edge];var c=polygon[(edge+1)%4];var dir=(c-a).normalized;var inward=new Vector2(-dir.y,dir.x);
                     var cuts=new List<float>{0,1};
                     for(int i=0;i<planes.Length;i++)for(int j=i+1;j<planes.Length;j++){
@@ -219,24 +336,14 @@ namespace Aftermath.BuildingWorkshop.Editor
                         if(f*g<0)cuts.Add(f/(f-g));
                     }
                     cuts.Sort();
-                    float ew=Mathf.Clamp(detail.edgeWidth,.02f,.5f),eh=Mathf.Clamp(detail.edgeHeight,.02f,.8f);
                     float gw=Mathf.Clamp(detail.gutterWidth,.04f,.4f),gh=Mathf.Clamp(detail.gutterDepth,.03f,.3f);
                     for(int k=0;k+1<cuts.Count;k++){
                         var p=Vector2.Lerp(a,c,cuts[k]);var q=Vector2.Lerp(a,c,cuts[k+1]);
                         if(Vector2.Distance(p,q)<.001f)continue;
-                        if(detail.edgeStyle!=WorkshopRoofEdgeStyle.None){
-                            float top=detail.edgeStyle==WorkshopRoofEdgeStyle.Parapet?eh:detail.edgeStyle==WorkshopRoofEdgeStyle.Flashing?Mathf.Min(eh,.035f):.012f;
-                            float bottom=detail.edgeStyle==WorkshopRoofEdgeStyle.Parapet?-.015f:-eh;
-                            var profile=new[]{new Vector2(0,top),new Vector2(ew,top),new Vector2(ew,bottom),new Vector2(0,bottom)};
-                            Sweep(Section(p,inward,profile,true),Section(q,inward,profile,true),edgeTris,true);
-                        }
-                        // Gutters only on genuinely draining, level eaves.
                         var mid=(p+q)*.5f;
-                        if(detail.gutter&&planes.Length>0&&Mathf.Abs(Height(p)-Height(q))<.001f&&Height(mid+inward*.02f)>Height(mid)+.0001f){
+                        if(detail.gutter&&Mathf.Abs(Height(p)-Height(q))<.001f&&Height(mid+inward*.02f)>Height(mid)+.0001f){
                             float offset=detail.edgeStyle==WorkshopRoofEdgeStyle.None?0:ew;
                             float upper=-.025f,lower=upper-gh,thick=Mathf.Min(.012f,gh*.25f);
-                            // Open U-section (with a solid wall thickness). Its ends
-                            // remain open for future downpipe/end-cap assets.
                             var profile=new[]{new Vector2(offset,upper),new Vector2(offset+thick,upper),new Vector2(offset+thick,lower+thick),new Vector2(offset+gw-thick,lower+thick),new Vector2(offset+gw-thick,upper),new Vector2(offset+gw,upper),new Vector2(offset+gw,lower),new Vector2(offset,lower)};
                             Sweep(Section(p,inward,profile,false),Section(q,inward,profile,false),gutterTris,false);
                         }
@@ -265,7 +372,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 int slot=materials.IndexOf(material);
                 if(slot<0){materials.Add(material);buckets.Add(tris);}else buckets[slot].AddRange(tris);
             }
-            AddDetail(edgeTris,detail.edgeMaterial);AddDetail(ridgeTris,detail.ridgeMaterial);AddDetail(gutterTris,detail.gutterMaterial);
+            AddDetail(edgeTris,detail.edgeMaterial);AddDetail(soffitTris,detail.soffitMaterial);AddDetail(ridgeTris,detail.ridgeMaterial);AddDetail(gutterTris,detail.gutterMaterial);
             AddDetail(cornerTris,data.wallDetail?.cornerMaterial??d.cap??d.brick);
             mesh.SetVertices(verts);mesh.SetUVs(0,uv);mesh.subMeshCount=buckets.Count;
             for(int i=0;i<buckets.Count;i++)mesh.SetTriangles(buckets[i],i);

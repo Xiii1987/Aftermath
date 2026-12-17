@@ -60,14 +60,16 @@ namespace Aftermath.BuildingWorkshop
         public Vector3 visualScale=Vector3.one;
     }
     public enum WorkshopRoofType { Flat, Hipped, GabledTerrace, MonoPitch, None }
-    public enum WorkshopRoofEdgeStyle { None, Fascia, Flashing, Parapet }
+    // Preserve the numeric values of the original four serialized styles.
+    public enum WorkshopRoofEdgeStyle { None, Fascia, Flashing, Parapet, SteppedFascia, BevelledFascia, MouldedFascia, FasciaAndSoffit }
     [Serializable] public sealed class WorkshopRoofDetail
     {
         public WorkshopRoofEdgeStyle edgeStyle;
         public bool ridge, gutter;
         public float overhang;
         public float edgeWidth=.12f,edgeHeight=.15f,ridgeWidth=.25f,ridgeHeight=.08f,gutterWidth=.12f,gutterDepth=.08f;
-        public Material edgeMaterial,ridgeMaterial,gutterMaterial;
+        [Min(0)] public float edgeDrop;
+        public Material edgeMaterial,ridgeMaterial,gutterMaterial,soffitMaterial;
         public WorkshopRoofDetail Copy()=>(WorkshopRoofDetail)MemberwiseClone();
     }
     [Serializable] public sealed class WorkshopWallDetail

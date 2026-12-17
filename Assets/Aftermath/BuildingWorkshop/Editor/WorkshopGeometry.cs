@@ -262,6 +262,25 @@ namespace Aftermath.BuildingWorkshop.Editor
             return result;
             }catch{result.Dispose();throw;}
         }
+        // Preserve a continuous corner wing up to the nearest opening. A
+        // shifted/multi-tile opening is measured in the shared wall-line frame,
+        // and a small reveal gap keeps the decorative mesh away from the insert.
+        internal static float CornerWingWidth(WorkshopDesign d,int level,WorkshopWall w,bool start,float requested,float low,float high){
+            int previous=d.activeStorey;
+            try{
+                d.activeStorey=level;
+                float origin=WorkshopOpenings.Along(w),corner=origin+(start?0:1),width=requested;
+                foreach(var opening in d.walls){
+                    if(opening==null||opening.kind==WallKind.Solid||opening.openingOffset>0||!WorkshopOpenings.SameLine(w,opening))continue;
+                    Opening(d,opening,0,d.Span(opening),out float l,out float r,out float lo,out float hi);
+                    if(hi<=low+.0001f||lo>=high-.0001f)continue;
+                    float at=WorkshopOpenings.Along(opening);l+=at;r+=at;
+                    if(start&&r>corner+.0001f)width=Mathf.Min(width,Mathf.Max(0,l-corner-.005f));
+                    if(!start&&l<corner-.0001f)width=Mathf.Min(width,Mathf.Max(0,corner-r-.005f));
+                }
+                return width;
+            }finally{d.activeStorey=previous;}
+        }
         // Decorative geometry shares the shell material buckets and is excluded
         // from logical placement/raycast data. Coordinates remain pre-BoundaryFit.
         static void BuildWallDetails(WorkshopDesign d,Builder b,Dictionary<(bool vertical,int line),List<(float l,float r,float low,float high)>> holes){
@@ -351,11 +370,12 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(!settings.corners)continue;
                 void CornerWing(bool start){
                     var p=start?w.Start:w.End;
-                    if(!Corner(p,out _,out _))return;
-                    float a=start?0:1-wing,c=start?wing:1;
-                    // Skip a corner wing if an opening occupies any of it.
-                    var solid=Solid(w,a,c,plinth,H-course);
-                    if(solid.Count!=1||solid[0].x>a+.0001f||solid[0].y<c-.0001f)return;
+                    if(!Corner(p,out var horizontal,out var vertical))return;
+                    var other=w.vertical?horizontal:vertical;
+                    float length=CornerWingWidth(d,d.activeStorey,w,start,wing,plinth,H-course);
+                    float otherLength=CornerWingWidth(d,d.activeStorey,other,other.Start==p,wing,plinth,H-course);
+                    if(length<.005f||otherLength<.005f)return;
+                    float a=start?0:1-length,c=start?length:1;
                     StripDetail(w,a,c,plinth,H-course,settings.cornerMaterial??d.cap??d.brick,start,!start,true);
                 }
                 CornerWing(true);CornerWing(false);

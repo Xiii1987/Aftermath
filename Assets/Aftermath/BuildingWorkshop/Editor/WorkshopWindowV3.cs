@@ -94,12 +94,12 @@ namespace Aftermath.BuildingWorkshop.Editor
         }
         Material RoofPaletteMaterial(){
             var detail=draft.RoofDetail;
-            switch(roofPalette){case 2:return draft.RoofWallMaterial;case 3:return detail.edgeMaterial;case 4:return detail.ridgeMaterial;case 5:return detail.gutterMaterial;default:return draft.roofMaterial;}
+            switch(roofPalette){case 2:return draft.RoofWallMaterial;case 3:return detail.edgeMaterial;case 4:return detail.ridgeMaterial;case 5:return detail.gutterMaterial;case 6:return detail.soffitMaterial;default:return draft.roofMaterial;}
         }
         void AssignRoofPaletteMaterial(Material material){
             Change("Assign roof material");
             if(roofPalette==2)draft.RoofWallMaterial=material;
-            else if(roofPalette>=3){var detail=draft.RoofDetail.Copy();if(roofPalette==3)detail.edgeMaterial=material;else if(roofPalette==4)detail.ridgeMaterial=material;else detail.gutterMaterial=material;draft.RoofDetail=detail;}
+            else if(roofPalette>=3){var detail=draft.RoofDetail.Copy();if(roofPalette==3)detail.edgeMaterial=material;else if(roofPalette==4)detail.ridgeMaterial=material;else if(roofPalette==5)detail.gutterMaterial=material;else if(roofPalette==6)detail.soffitMaterial=material;draft.RoofDetail=detail;}
             else draft.roofMaterial=material;
         }
         void DrawRoofDetailSettings(){
@@ -110,7 +110,13 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(detail.edgeStyle!=WorkshopRoofEdgeStyle.None){
                 detail.edgeWidth=EditorGUILayout.Slider("Edge width (m)",detail.edgeWidth,.02f,.5f);
                 detail.edgeHeight=EditorGUILayout.Slider("Edge height (m)",detail.edgeHeight,.02f,.8f);
+                if(detail.edgeStyle!=WorkshopRoofEdgeStyle.Parapet&&detail.edgeStyle!=WorkshopRoofEdgeStyle.Flashing)
+                    detail.edgeDrop=EditorGUILayout.Slider("Drop below roof (m)",detail.edgeDrop,0,.3f);
                 EditorGUILayout.LabelField("Edge material",detail.edgeMaterial!=null?detail.edgeMaterial.name:"Default");if(GUILayout.Button("Browse edge materials"))roofPalette=3;
+                if(detail.edgeStyle==WorkshopRoofEdgeStyle.FasciaAndSoffit){
+                    EditorGUILayout.LabelField("Soffit material",detail.soffitMaterial!=null?detail.soffitMaterial.name:"Default");if(GUILayout.Button("Browse soffit materials"))roofPalette=6;
+                    EditorGUILayout.HelpBox("Soffit fills the remaining overhang beyond the fascia width.",MessageType.None);
+                }
             }
             if(draft.RoofType==WorkshopRoofType.GabledTerrace||draft.RoofType==WorkshopRoofType.Hipped){
                 detail.ridge=EditorGUILayout.Toggle("Ridge / hip capping",detail.ridge);
