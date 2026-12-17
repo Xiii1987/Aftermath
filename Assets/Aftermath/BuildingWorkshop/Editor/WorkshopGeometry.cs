@@ -304,7 +304,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         // long/short alternating widths at a quoin. End height 0 means full height.
         internal static IEnumerable<(float lo,float hi,float width,float depth,bool bevel)> CornerCourses(WorkshopCornerDetail c,bool vertical,float from,float to,float wallHeight){
             float start=Mathf.Clamp(c.startHeight,0,wallHeight),end=c.endHeight<=0?to:Mathf.Min(to,c.endHeight);
-            float lo=Mathf.Max(from,start);if(end<=lo+.0001f)return;
+            float lo=Mathf.Max(from,start);if(end<=lo+.0001f)yield break;
             float width=Mathf.Clamp(c.width,.06f,.45f),depth=Mathf.Clamp(c.projection,.003f,.12f);
             if(c.profile==WorkshopCornerProfile.Continuous||c.profile==WorkshopCornerProfile.Bevelled){
                 yield return (lo,end,width,depth,c.profile==WorkshopCornerProfile.Bevelled);yield break;
