@@ -416,6 +416,43 @@ namespace Aftermath.BuildingWorkshop.Editor
                 using(var roof=WorkshopRoof.Build(d,1)){MeshCheck(roof.mesh);}
             }finally{Object.DestroyImmediate(d);}
         }
+        static void RoofOrientationAndCheckerRegression(Material painted){
+            var d=ScriptableObject.CreateInstance<WorkshopDesign>();
+            try{
+                d.width=8;d.depth=8;d.brick=d.plaster=d.cap=d.floor=painted;
+                for(int x=1;x<5;x++)for(int y=1;y<3;y++)d.floors.Add(new WorkshopFloor{x=x,y=y});
+                d.RoofType=WorkshopRoofType.GabledTerrace;d.RoofDirection=WorkshopRoofDirection.North;d.RoofPitch=35;
+                var checker=WorkshopAssets.WallUVChecker();
+                float firstHeight;
+                using(var roof=WorkshopRoof.Build(d,0)){
+                    MeshCheck(roof.mesh);Check(roof.materials[1]==checker,"Unset gable wall did not use UV checker");
+                    firstHeight=-roof.mesh.bounds.min.z;
+                    var verts=roof.mesh.vertices;var uv=roof.mesh.uv;var normals=roof.mesh.normals;
+                    foreach(int i in roof.mesh.GetTriangles(1)){
+                        bool vertical=Mathf.Abs(normals[i].x)>.5f;
+                        Near(Vector2.Distance(uv[i],WorkshopRoof.RoofWallUV(verts[i],vertical)),0,"Roof wall UV frame");
+                    }
+                }
+                d.RoofDirection=WorkshopRoof.RotateDirection(d.RoofDirection,d.roadFrontage);
+                Check(WorkshopRoof.RidgeRunsNorthSouth(d.RoofDirection,d.roadFrontage),"Gable ridge did not rotate");
+                using(var roof=WorkshopRoof.Build(d,0)){
+                    MeshCheck(roof.mesh);Check(-roof.mesh.bounds.min.z>firstHeight+.4f,"Gable ridge geometry did not rotate");
+                }
+                d.RoofType=WorkshopRoofType.MonoPitch;d.RoofWallMaterial=painted;
+                using(var roof=WorkshopRoof.Build(d,0))Check(roof.materials[1]==painted,"Explicit roof wall material overwritten");
+                d.RoofWallMaterial=null;
+                using(var roof=WorkshopRoof.Build(d,0))Check(roof.materials[1]==checker,"Unset mono-pitch wall did not use checker");
+                var part=WorkshopRoof.FromLegacy(d.Snapshot(0),new RectInt(1,1,4,2));
+                Check(part.direction==d.RoofDirection,"New section lost storey direction default");
+                d.ManualRoofs=true;d.RoofSections.Add(part);
+                using(var roof=WorkshopRoof.Build(d,0))Check(Array.IndexOf(roof.materials,checker)>=0,"Manual roof did not use checker");
+                var upper=d.AddStorey();Check(WorkshopRoof.BlockedCells(d,0).Count==8,"Copied upper footprint not highlighted");
+                upper.floors.RemoveAll(f=>f.x>=3);
+                var blocked=WorkshopRoof.BlockedCells(d,0);Check(blocked.Count==4&&blocked.Contains(new Vector2Int(1,1))&&!blocked.Contains(new Vector2Int(4,1)),"Erased footprint still blocks roof");
+                Check(WorkshopRoof.AvailableCells(d,0,false).Count==4,"Available cells disagree with roof plan");
+                Check(WorkshopRoof.RotateDirection(WorkshopRoofDirection.North,d.roadFrontage)==WorkshopRoofDirection.East&&WorkshopRoof.RotateDirection(WorkshopRoofDirection.East,d.roadFrontage)==WorkshopRoofDirection.South&&WorkshopRoof.RotateDirection(WorkshopRoofDirection.South,d.roadFrontage)==WorkshopRoofDirection.West&&WorkshopRoof.RotateDirection(WorkshopRoofDirection.West,d.roadFrontage)==WorkshopRoofDirection.North,"Mono-pitch rotation cycle wrong");
+            }finally{Object.DestroyImmediate(d);}
+        }
         public static void Run(){var d=ScriptableObject.CreateInstance<WorkshopDesign>();Material a=null,b=null;try{
             var shader=Shader.Find("Universal Render Pipeline/Unlit")??Shader.Find("Unlit/Color");Check(shader!=null,"Default shader unavailable");a=new Material(shader);b=new Material(shader);d.brick=a;d.plaster=b;d.cap=b;d.floor=a;d.frame=b;d.door=a;d.glass=a;
             var w=new WorkshopWall{x=1,y=1,faceA=a,faceB=b};d.walls.Add(w);Check(WorkshopAssets.Validate(d)==null,"Valid design rejected");
@@ -431,7 +468,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             using(var geo=WorkshopGeometry.Build(d,b)){MeshCheck(geo.shell.mesh);Check(geo.Raycast(new Ray(new Vector3(2,1,-4),Vector3.forward),out _),"T-junction has no cap");Check(geo.Raycast(new Ray(new Vector3(1.5f,1.5f,-4),Vector3.forward),out var hit)&&hit.floor!=null,"Floor picking");}
             var anchor=WorkshopGeometry.AnchorPosition(d,w,WallFace.A,.5f,1.2f);Near(anchor.x,1.5f,"Anchor along wall");Near(anchor.z,-1.2f,"Anchor height axis");Check(anchor.y>1.1f,"Anchor outside wall face");
             d.walls.Add(new WorkshopWall{x=1,y=1});Check(WorkshopAssets.Validate(d)!=null,"Duplicate edge not rejected");
-            BoundaryRegression(a);OpeningRegression(a);CustomOpeningRegression(a);AlignmentRegression(a);StoreyRegression(a);WorkshopV31Regression(a);RoofFitRegression(a);RoofDetailRegression(a,b);WallDetailRegression(a,b);WorkshopBrickLab.CheckGenerator();MonoPitchCornerRegression(a,b);FasciaProfileRegression(a,b);CornerWindowRegression(a,b);UVCheckerRegression(a);ManualRoofAndCornerRegression(a,b);
+            BoundaryRegression(a);OpeningRegression(a);CustomOpeningRegression(a);AlignmentRegression(a);StoreyRegression(a);WorkshopV31Regression(a);RoofFitRegression(a);RoofDetailRegression(a,b);WallDetailRegression(a,b);WorkshopBrickLab.CheckGenerator();MonoPitchCornerRegression(a,b);FasciaProfileRegression(a,b);CornerWindowRegression(a,b);UVCheckerRegression(a);ManualRoofAndCornerRegression(a,b);RoofOrientationAndCheckerRegression(a);
             const string msg="Geometry checks passed: multi-segment openings, double leaves, paint picking, adjacent plot clearance, party-wall rules, fitted door/window inserts, thin walls, normals/UVs, material buckets, face picking, open doors/windows, separate inserts, T-junction, floors, anchor orientation, duplicate-edge validation, roof profiles, corner-window clearance and UV checker defaults. Inspect the example and bake in Unity for visual/asset verification.";Debug.Log(msg);EditorUtility.DisplayDialog("Building Workshop checks",msg,"OK");
         }catch(Exception ex){Debug.LogException(ex);EditorUtility.DisplayDialog("Building Workshop checks",ex.Message,"OK");}finally{Object.DestroyImmediate(d);if(a!=null)Object.DestroyImmediate(a);if(b!=null)Object.DestroyImmediate(b);}}
     }

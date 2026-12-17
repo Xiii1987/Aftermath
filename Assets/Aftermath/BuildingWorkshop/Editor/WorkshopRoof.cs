@@ -75,11 +75,37 @@ namespace Aftermath.BuildingWorkshop.Editor
             }
             return result;
         }
+        // The stored cardinal direction is the uphill slope, not the ridge.
+        internal static WorkshopRoofDirection ResolveDirection(WorkshopRoofDirection direction,Frontage frontage){
+            if(direction!=WorkshopRoofDirection.RoadAligned)return direction;
+            return frontage==Frontage.North||frontage==Frontage.South?WorkshopRoofDirection.North:WorkshopRoofDirection.East;
+        }
+        internal static bool RidgeRunsNorthSouth(WorkshopRoofDirection direction,Frontage frontage){
+            var rise=ResolveDirection(direction,frontage);
+            return rise==WorkshopRoofDirection.East||rise==WorkshopRoofDirection.West;
+        }
+        internal static WorkshopRoofDirection RotateDirection(WorkshopRoofDirection direction,Frontage frontage){
+            switch(ResolveDirection(direction,frontage)){
+                case WorkshopRoofDirection.North:return WorkshopRoofDirection.East;
+                case WorkshopRoofDirection.East:return WorkshopRoofDirection.South;
+                case WorkshopRoofDirection.South:return WorkshopRoofDirection.West;
+                default:return WorkshopRoofDirection.North;
+            }
+        }
+        // Same canonical horizontal and storey-height UV frame as shell walls.
+        internal static Vector2 RoofWallUV(Vector3 point,bool vertical)=>new Vector2(vertical?point.y:point.x,-point.z/WorkshopDesign.StandardStoreyHeight);
+        internal static HashSet<Vector2Int> BlockedCells(WorkshopDesign d,int level){
+            var blocked=new HashSet<Vector2Int>();
+            if(level+1>=d.StoreyCount)return blocked;
+            foreach(var f in d.FloorsAt(level+1))if(f!=null)blocked.Add(new Vector2Int(f.x,f.y));
+            var footprint=new HashSet<Vector2Int>();foreach(var f in d.FloorsAt(level))if(f!=null)footprint.Add(new Vector2Int(f.x,f.y));
+            blocked.IntersectWith(footprint);return blocked;
+        }
         internal static HashSet<Vector2Int> AvailableCells(WorkshopDesign d,int level,bool legacyMask){
-            var data=d.Snapshot(level);var cells=new HashSet<Vector2Int>();
+            var data=d.Snapshot(level);var cells=new HashSet<Vector2Int>();var blocked=BlockedCells(d,level);
             foreach(var f in data.floors){
                 if(f==null)continue;var p=new Vector2Int(f.x,f.y);
-                if((!legacyMask||data.roofExcluded==null||!data.roofExcluded.Contains(p))&&(level+1>=d.StoreyCount||!d.ContainsCell(level+1,p.x,p.y)))cells.Add(p);
+                if((!legacyMask||data.roofExcluded==null||!data.roofExcluded.Contains(p))&&!blocked.Contains(p))cells.Add(p);
             }
             return cells;
         }
@@ -95,7 +121,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             return result;
         }
         internal static WorkshopRoofSection FromLegacy(WorkshopStorey data,RectInt rect)=>new WorkshopRoofSection{
-            rect=rect,type=data.roofType==WorkshopRoofType.None?WorkshopRoofType.GabledTerrace:data.roofType,pitch=data.roofPitch,
+            rect=rect,type=data.roofType==WorkshopRoofType.None?WorkshopRoofType.GabledTerrace:data.roofType,pitch=data.roofPitch,direction=data.roofDirection,
             material=data.roofMaterial,wallMaterial=data.roofWallMaterial,uvScale=data.roofUVScale,uvOffset=data.roofUVOffset,detail=data.roofDetail?.Copy()??new WorkshopRoofDetail()};
         internal static List<WorkshopRoofSection> ConvertLegacy(WorkshopDesign d,int level){
             var data=d.Snapshot(level);var sections=new List<WorkshopRoofSection>();
@@ -106,7 +132,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         internal static bool ValidSection(WorkshopDesign d,int level,RectInt rect,WorkshopRoofSection ignore,out string reason){
             if(rect.width<1||rect.height<1||rect.xMin<0||rect.yMin<0||rect.xMax>d.width||rect.yMax>d.depth){reason="Roof rectangle must fit inside the plot.";return false;}
             var cells=AvailableCells(d,level,false);
-            foreach(var q in rect.allPositionsWithin)if(!cells.Contains(q)){reason="Roof must be supported by this storey and cannot cover the storey above. Adjust the footprint first.";return false;}
+            foreach(var q in rect.allPositionsWithin)if(!cells.Contains(q)){reason=d.ContainsCell(level,q.x,q.y)?"Roof blocked by the footprint above (red cells). Erase unwanted cells on the upper Floors layer first.":"Roof must be supported by this storey's floor footprint.";return false;}
             var data=d.Snapshot(level);
             if(data.roofSections!=null)foreach(var other in data.roofSections)if(other!=null&&other!=ignore&&other.rect.Overlaps(rect)){reason="Roof sections cannot overlap. Cut or resize the other section first.";return false;}
             reason=null;return true;
@@ -164,7 +190,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             var roofUVOffset=section!=null?section.uvOffset:data.roofUVOffset;
             var roofMaterial=section!=null?section.material:data.roofMaterial;
             var roofWallMaterial=section!=null?section.wallMaterial:data.roofWallMaterial;
-            var orientation=section!=null?section.direction:WorkshopRoofDirection.RoadAligned;
+            var orientation=section!=null?section.direction:data.roofDirection;
             var footprint=new HashSet<Vector2Int>();foreach(var floor in data.floors)footprint.Add(new Vector2Int(floor.x,floor.y));
             var wallByEdge=new Dictionary<Vector3Int,WorkshopWall>();foreach(var wall in data.walls)if(wall!=null)wallByEdge[new Vector3Int(wall.x,wall.y,wall.vertical?1:0)]=wall;
             var fit=new WorkshopGeometry.BoundaryFit(d,data.walls);
@@ -189,7 +215,8 @@ namespace Aftermath.BuildingWorkshop.Editor
                 }return float.IsInfinity(half)?0:half;
             }
             Plane2[] Planes(WorkshopRoofType type,WorkshopRoofDirection direction,float l0,float r0,float b0,float t0){
-                bool axis=direction==WorkshopRoofDirection.North||direction==WorkshopRoofDirection.South||direction==WorkshopRoofDirection.RoadAligned&&(d.roadFrontage==Frontage.North||d.roadFrontage==Frontage.South);
+                direction=ResolveDirection(direction,d.roadFrontage);
+                bool axis=direction==WorkshopRoofDirection.North||direction==WorkshopRoofDirection.South;
                 bool rev=direction==WorkshopRoofDirection.South||direction==WorkshopRoofDirection.West;
                 var west0=new Plane2(1,0,-l0);var east0=new Plane2(-1,0,r0);var south0=new Plane2(0,1,-b0);var north0=new Plane2(0,-1,t0);
                 switch(type){
@@ -460,9 +487,9 @@ namespace Aftermath.BuildingWorkshop.Editor
                             if(ha<0){aa=cross;baHeight=low;pa=P(aa);}else{bb=cross;bcHeight=low;pb=P(bb);}
                         }
                         var ba=new Vector3(aa.x,aa.y,-baHeight);var bc=new Vector3(bb.x,bb.y,-bcHeight);
-                        float u0=Vector2.Dot(aa,tangent),u1=Vector2.Dot(bb,tangent);
-                        Vector2 UV(Vector3 v,float u)=>new Vector2(u,(-v.z-d.wallHeight)/WorkshopDesign.StandardStoreyHeight);
-                        Tri(ba,bc,pb,normal,ends,UV(ba,u0),UV(bc,u1),UV(pb,u1));Tri(ba,pb,pa,normal,ends,UV(ba,u0),UV(pb,u1),UV(pa,u0));
+                        bool vertical=edge==1||edge==3;
+                        Vector2 UV(Vector3 v)=>RoofWallUV(v,vertical);
+                        Tri(ba,bc,pb,normal,ends,UV(ba),UV(bc),UV(pb));Tri(ba,pb,pa,normal,ends,UV(ba),UV(pb),UV(pa));
                     }
                     var cuts=new List<float>{0,1,.5f};
                     void Cuts(Plane2[] pp,Vector2 p0,Vector2 p1,List<float> into){
@@ -500,7 +527,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 }
             }
             var mesh=new Mesh{name="Generated "+roofType+" roof",indexFormat=verts.Count>65535?IndexFormat.UInt32:IndexFormat.UInt16};
-            var materials=new List<Material>{roofMaterial!=null?roofMaterial:d.cap!=null?d.cap:d.plaster,roofWallMaterial!=null?roofWallMaterial:d.brick!=null?d.brick:d.plaster};
+            var materials=new List<Material>{roofMaterial!=null?roofMaterial:d.cap!=null?d.cap:d.plaster,roofWallMaterial!=null?roofWallMaterial:WorkshopAssets.WallUVChecker()};
             var buckets=new List<List<int>>{roof,ends};
             void AddDetail(List<int> tris,Material material){
                 if(tris.Count==0)return;

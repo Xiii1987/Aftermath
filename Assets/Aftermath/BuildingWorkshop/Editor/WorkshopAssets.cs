@@ -80,7 +80,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                         foreach(var w in d.walls)if(!d.SupportsEdge(i,w.x,w.y,w.vertical))return "Upper wall has no supporting footprint.";
                         if(d.plotItems.Count!=0)return "Upper storeys are exterior only.";
                     }
-                    if(!Enum.IsDefined(typeof(WorkshopRoofType),d.RoofType)||float.IsNaN(d.RoofPitch)||float.IsInfinity(d.RoofPitch)||d.RoofPitch<5||d.RoofPitch>60)return "Invalid roof settings.";
+                    if(!Enum.IsDefined(typeof(WorkshopRoofType),d.RoofType)||!Enum.IsDefined(typeof(WorkshopRoofDirection),d.RoofDirection)||float.IsNaN(d.RoofPitch)||float.IsInfinity(d.RoofPitch)||d.RoofPitch<5||d.RoofPitch>60)return "Invalid roof settings.";
                     var roofCells=new HashSet<Vector2Int>();foreach(var section in d.RoofSections){
                         if(section==null||section.rect.width<1||section.rect.height<1||section.rect.xMin<0||section.rect.yMin<0||section.rect.xMax>d.width||section.rect.yMax>d.depth||!Enum.IsDefined(typeof(WorkshopRoofType),section.type)||!Enum.IsDefined(typeof(WorkshopRoofDirection),section.direction)||float.IsNaN(section.pitch)||section.pitch<5||section.pitch>60)return "Invalid roof section.";
                         foreach(var q in section.rect.allPositionsWithin)if(!roofCells.Add(q))return "Overlapping roof sections.";
