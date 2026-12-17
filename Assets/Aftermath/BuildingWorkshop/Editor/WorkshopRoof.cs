@@ -466,10 +466,29 @@ namespace Aftermath.BuildingWorkshop.Editor
                         if(Vector2.Distance(p,q)<.001f)continue;
                         var mid=(p+q)*.5f;
                         if(detail.gutter&&Mathf.Abs(Height(p)-Height(q))<.001f&&Height(mid+inward*.02f)>Height(mid)+.0001f){
-                            float offset=detail.edgeStyle==WorkshopRoofEdgeStyle.None?0:ew;
-                            float upper=-.025f,lower=upper-gh,thick=Mathf.Min(.012f,gh*.25f);
-                            var profile=new[]{new Vector2(offset,upper),new Vector2(offset+thick,upper),new Vector2(offset+thick,lower+thick),new Vector2(offset+gw-thick,lower+thick),new Vector2(offset+gw-thick,upper),new Vector2(offset+gw,upper),new Vector2(offset+gw,lower),new Vector2(offset,lower)};
-                            Sweep(Section(p,inward,profile,false),Section(q,inward,profile,false),gutterTris,false);
+                            // Fascia profiles extend INWARD from the roof perimeter.
+                            // Gutters belong on its outside, underneath the drip edge.
+                            // Do not use Section(), which clips everything to the roof.
+                            var outward=-inward;
+                            float room=edge==0?B-clear:edge==1?d.width-clear-R:edge==2?d.depth-clear-T:L-clear;
+                            float width=Mathf.Min(gw,room);
+                            // Never invade a neighbouring fitted plot. If there is no
+                            // room for a usable trough, omit it rather than bury it.
+                            if(width<.04f-.0001f)continue;
+                            float upper=-Mathf.Max(.025f,drop+.012f),lower=upper-gh;
+                            float thick=Mathf.Min(.012f,Mathf.Min(gh*.25f,width*.25f));
+                            var profile=new[]{new Vector2(0,upper),new Vector2(thick,upper),new Vector2(thick,lower+thick),new Vector2(width-thick,lower+thick),new Vector2(width-thick,upper),new Vector2(width,upper),new Vector2(width,lower),new Vector2(0,lower)};
+                            // Flipping the across vector reverses the profile handedness.
+                            System.Array.Reverse(profile);
+                            Vector3[] GutterSection(Vector2 at){
+                                var result=new Vector3[profile.Length];float eaveHeight=Height(at);
+                                for(int i=0;i<profile.Length;i++){
+                                    var pos=at+outward*profile[i].x;
+                                    result[i]=new Vector3(pos.x,pos.y,-eaveHeight-profile[i].y);
+                                }
+                                return result;
+                            }
+                            Sweep(GutterSection(p),GutterSection(q),gutterTris,false);
                         }
                     }
                 }
