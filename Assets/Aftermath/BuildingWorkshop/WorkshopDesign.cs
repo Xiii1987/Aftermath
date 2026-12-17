@@ -26,6 +26,7 @@ namespace Aftermath.BuildingWorkshop
         public int openingOffset;
         public WorkshopOpeningStyle openingStyle;
         public Material openingFrameMaterial,openingInsertMaterial;
+        public WorkshopOpeningDetail architecturalDetail;
         public Vector2Int Start => new Vector2Int(x,y);
         public Vector2Int End => Start + (vertical ? Vector2Int.up : Vector2Int.right);
     }
@@ -72,11 +73,50 @@ namespace Aftermath.BuildingWorkshop
         public Material edgeMaterial,ridgeMaterial,gutterMaterial,soffitMaterial;
         public WorkshopRoofDetail Copy()=>(WorkshopRoofDetail)MemberwiseClone();
     }
+    public enum WorkshopRoofDirection { RoadAligned, North, East, South, West }
+    [Serializable] public sealed class WorkshopRoofSection
+    {
+        public RectInt rect;
+        public WorkshopRoofType type=WorkshopRoofType.GabledTerrace;
+        public WorkshopRoofDirection direction;
+        public float pitch=35;
+        public Material material,wallMaterial;
+        public Vector2 uvScale=Vector2.one,uvOffset=Vector2.zero;
+        public WorkshopRoofDetail detail=new WorkshopRoofDetail();
+        public WorkshopRoofSection Copy(){var copy=(WorkshopRoofSection)MemberwiseClone();copy.detail=detail?.Copy()??new WorkshopRoofDetail();return copy;}
+    }
+    public enum WorkshopCornerProfile { Continuous, Alternating, StoneQuoins, Stepped, Bevelled }
+    [Serializable] public sealed class WorkshopCornerDetail
+    {
+        public Vector2Int point;
+        public bool enabled=true;
+        public WorkshopCornerProfile profile;
+        public float width=.18f,projection=.025f,segmentHeight=.24f,mortarGap=.008f,startHeight=0,endHeight=0;
+        public bool reverse;
+        public Material material;
+        public WorkshopCornerDetail Copy()=>(WorkshopCornerDetail)MemberwiseClone();
+    }
+    public enum WorkshopOpeningTrimProfile { None, Square, Bevelled, Stepped, SegmentalArch }
+    [Serializable] public sealed class WorkshopOpeningTrim
+    {
+        public WorkshopOpeningTrimProfile profile;
+        public float height=.12f,projection=.08f,extension=.10f;
+        public Material material;
+        public WorkshopOpeningTrim Copy()=>(WorkshopOpeningTrim)MemberwiseClone();
+    }
+    [Serializable] public sealed class WorkshopOpeningDetail
+    {
+        public WorkshopOpeningTrim sill=new WorkshopOpeningTrim(),lintel=new WorkshopOpeningTrim(),surround=new WorkshopOpeningTrim();
+        public WorkshopOpeningDetail Copy()=>new WorkshopOpeningDetail{sill=sill?.Copy()??new WorkshopOpeningTrim(),lintel=lintel?.Copy()??new WorkshopOpeningTrim(),surround=surround?.Copy()??new WorkshopOpeningTrim()};
+    }
     [Serializable] public sealed class WorkshopWallDetail
     {
         public bool corners,plinth,stringCourse;
         public float cornerWidth=.18f,plinthHeight=.15f,courseHeight=.10f,projection=.025f;
         public Material cornerMaterial,plinthMaterial,courseMaterial;
+        public WorkshopCornerProfile cornerProfile;
+        public float cornerSegmentHeight=.24f,cornerMortarGap=.008f;
+        public bool reverseCorners;
         public WorkshopWallDetail Copy()=>(WorkshopWallDetail)MemberwiseClone();
     }
     [Serializable] public sealed class WorkshopStorey
@@ -92,6 +132,9 @@ namespace Aftermath.BuildingWorkshop
         public List<Vector2Int> roofExcluded=new List<Vector2Int>();
         public float roofPitch=35;
         public WorkshopRoofDetail roofDetail=new WorkshopRoofDetail();
+        public bool manualRoofs;
+        public List<WorkshopRoofSection> roofSections=new List<WorkshopRoofSection>();
+        public List<WorkshopCornerDetail> cornerOverrides=new List<WorkshopCornerDetail>();
         public WorkshopWallDetail wallDetail=new WorkshopWallDetail();
         public List<WorkshopAnchor> anchors=new List<WorkshopAnchor>();
         public List<WorkshopPlotItem> plotItems=new List<WorkshopPlotItem>();
@@ -135,7 +178,7 @@ namespace Aftermath.BuildingWorkshop
             var level=new WorkshopStorey();foreach(var f in FloorsAt(StoreyCount-1))if(f!=null)level.floors.Add(new WorkshopFloor{x=f.x,y=f.y});
             upperStoreys.Add(level);return level;
         }
-        public WorkshopStorey Snapshot(int level)=>level==0?new WorkshopStorey{walls=groundWalls,floors=groundFloors,anchors=groundAnchors,plotItems=groundPlotItems,renderFloor=true,roofEnabled=groundRoofEnabled,roofType=groundRoofType,roofMaterial=groundRoofMaterial,roofWallMaterial=groundRoofWallMaterial,roofExcluded=groundRoofExcluded,roofPitch=groundRoofPitch,roofUVScale=groundRoofUVScale,roofUVOffset=groundRoofUVOffset,roofDetail=groundRoofDetail,wallDetail=groundWallDetail}:upperStoreys[level-1];
+        public WorkshopStorey Snapshot(int level)=>level==0?new WorkshopStorey{walls=groundWalls,floors=groundFloors,anchors=groundAnchors,plotItems=groundPlotItems,renderFloor=true,roofEnabled=groundRoofEnabled,roofType=groundRoofType,roofMaterial=groundRoofMaterial,roofWallMaterial=groundRoofWallMaterial,roofExcluded=groundRoofExcluded,roofPitch=groundRoofPitch,roofUVScale=groundRoofUVScale,roofUVOffset=groundRoofUVOffset,roofDetail=groundRoofDetail,wallDetail=groundWallDetail,manualRoofs=groundManualRoofs,roofSections=groundRoofSections,cornerOverrides=groundCornerOverrides}:upperStoreys[level-1];
         public int entranceX,entranceY;
         public bool entranceVertical;
         public WallFace entranceOutside=WallFace.A;
@@ -163,6 +206,18 @@ namespace Aftermath.BuildingWorkshop
             set{if(Active!=null)Active.wallDetail=value;else groundWallDetail=value;}
         }
         [SerializeField] WorkshopRoofDetail groundRoofDetail=new WorkshopRoofDetail();
+        [SerializeField] bool groundManualRoofs;
+        [SerializeField] List<WorkshopRoofSection> groundRoofSections=new List<WorkshopRoofSection>();
+        [SerializeField] List<WorkshopCornerDetail> groundCornerOverrides=new List<WorkshopCornerDetail>();
+        public bool ManualRoofs{get=>Active?.manualRoofs??groundManualRoofs;set{if(Active!=null)Active.manualRoofs=value;else groundManualRoofs=value;}}
+        public List<WorkshopRoofSection> RoofSections{get{if(Active!=null)return Active.roofSections??(Active.roofSections=new List<WorkshopRoofSection>());return groundRoofSections??(groundRoofSections=new List<WorkshopRoofSection>());}}
+        public List<WorkshopCornerDetail> CornerOverrides{get{if(Active!=null)return Active.cornerOverrides??(Active.cornerOverrides=new List<WorkshopCornerDetail>());return groundCornerOverrides??(groundCornerOverrides=new List<WorkshopCornerDetail>());}}
+        public WorkshopCornerDetail CornerSettings(int level,Vector2Int point){
+            var data=Snapshot(level);var item=data.cornerOverrides?.Find(c=>c!=null&&c.point==point);
+            if(item!=null)return item;
+            var s=data.wallDetail??new WorkshopWallDetail();
+            return new WorkshopCornerDetail{point=point,enabled=s.corners,profile=s.cornerProfile,width=s.cornerWidth,projection=s.projection,segmentHeight=s.cornerSegmentHeight,mortarGap=s.cornerMortarGap,reverse=s.reverseCorners,material=s.cornerMaterial};
+        }
         public WorkshopRoofDetail RoofDetail{
             get=> (Active!=null?Active.roofDetail:groundRoofDetail)??new WorkshopRoofDetail();
             set{if(Active!=null)Active.roofDetail=value;else groundRoofDetail=value;}

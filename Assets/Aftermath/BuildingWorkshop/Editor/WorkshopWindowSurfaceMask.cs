@@ -63,7 +63,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 Handles.DrawLine(new Vector3(rect.x,rect.y),new Vector3(rect.xMax,rect.y));
                 Handles.DrawLine(new Vector3(rect.x,rect.y),new Vector3(rect.x,rect.yMax));
                 if(tool==Tool.SurfaceMask&&cursor==p&&!OverlayContains(Event.current.mousePosition,outer))
-                    EditorGUI.DrawRect(rect,Event.current.shift?new Color(1,.3f,.2f,.28f):new Color(.4f,.9f,.65f,.28f));
+                    EditorGUI.DrawRect(rect,(layerErase||Event.current.shift)?new Color(1,.3f,.2f,.28f):new Color(.4f,.9f,.65f,.28f));
             }
             Handles.color=new Color(.89f,.76f,.42f,.8f);Handles.DrawAAPolyLine(2,new Vector3(b.x,b.y),new Vector3(b.xMax,b.y),new Vector3(b.xMax,b.yMax),new Vector3(b.x,b.yMax),new Vector3(b.x,b.y));
             Handles.color=previous;Handles.EndGUI();
@@ -74,10 +74,10 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(!MaskCell(p))return;
                 if(draft.surfaceMask==null)draft.surfaceMask=new List<BuildingSurfaceMaskCell>();
                 draft.surfaceMask.RemoveAll(cell=>cell!=null&&cell.x==p.x&&cell.y==p.y);
-                if(!ev.shift)draft.surfaceMask.Add(new BuildingSurfaceMaskCell{x=p.x,y=p.y,surface=maskBrush});
+                if(!dragErase)draft.surfaceMask.Add(new BuildingSurfaceMaskCell{x=p.x,y=p.y,surface=maskBrush});
             }
             if(ev.type==EventType.MouseDown&&ev.button==0&&outer.Contains(ev.mousePosition)&&!OverlayContains(ev.mousePosition,outer)&&MaskCell(q)){
-                GUI.FocusControl(null);Change("Paint external surface mask");maskStroke=true;lastMaskCell=q;GUIUtility.hotControl=control;Paint(q);ev.Use();Repaint();
+                GUI.FocusControl(null);dragErase=layerErase||ev.shift;Change(dragErase?"Erase external surface mask":"Paint external surface mask");maskStroke=true;lastMaskCell=q;GUIUtility.hotControl=control;Paint(q);ev.Use();Repaint();
             }else if(maskStroke&&GUIUtility.hotControl==control&&ev.type==EventType.MouseDrag&&ev.button==0){
                 if(outer.Contains(ev.mousePosition)&&!OverlayContains(ev.mousePosition,outer)){
                     // Interpolate fast drags to avoid skipped cells.

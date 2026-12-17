@@ -21,7 +21,16 @@ namespace Aftermath.BuildingWorkshop.Editor
         static Vector2Int B(WorkshopWall w)=>w.vertical?new Vector2Int(w.x,w.y):new Vector2Int(w.x,w.y-1);
         static Vector2Int Interior(WorkshopDesign d,WorkshopWall w)=>d.entranceOutside==WallFace.A?B(w):A(w);
         static Vector2Int Outside(WorkshopDesign d,WorkshopWall w)=>d.entranceOutside==WallFace.A?A(w):B(w);
-        static bool IsRoof(WorkshopDesign d,Vector2Int p)=>d.roofEnabled&&(d.roofExcluded==null||!d.roofExcluded.Contains(p));
+        static bool IsRoof(WorkshopDesign d,Vector2Int p){
+            bool manual=false;for(int i=0;i<d.StoreyCount;i++)manual|=d.Snapshot(i).manualRoofs;
+            if(!manual)return d.roofEnabled&&(d.roofExcluded==null||!d.roofExcluded.Contains(p));
+            for(int level=0;level<d.StoreyCount;level++){
+                if(!d.ContainsCell(level,p.x,p.y)||level+1<d.StoreyCount&&d.ContainsCell(level+1,p.x,p.y))continue;
+                var data=d.Snapshot(level);
+                if(data.manualRoofs){if(data.roofSections!=null&&data.roofSections.Exists(s=>s!=null&&s.type!=WorkshopRoofType.None&&s.rect.Contains(p)))return true;}
+                else if(data.roofEnabled&&data.roofType!=WorkshopRoofType.None&&(data.roofExcluded==null||!data.roofExcluded.Contains(p)))return true;
+            }return false;
+        }
 
         // Stable within a project. Do not use Unity instance IDs: they change after reload.
         static int Hash(WorkshopDesign d)
@@ -30,6 +39,8 @@ namespace Aftermath.BuildingWorkshop.Editor
                 int h=17;void Add(int v){h=h*31+v;}
                 Add(d.width);Add(d.depth);Add(d.hasEntrance?1:0);Add(d.entranceX);Add(d.entranceY);Add(d.entranceVertical?1:0);Add((int)d.entranceOutside);
                 Add(d.roofEnabled?1:0);
+                bool authored=false;for(int level=0;level<d.StoreyCount;level++)authored|=d.Snapshot(level).manualRoofs;
+                if(authored){Add(83741);foreach(var f in d.floors)Add(IsRoof(d,new Vector2Int(f.x,f.y))?1:0);}
                 foreach(var f in d.floors){Add(f.x);Add(f.y);if(f.piece!=null){Add(12345);foreach(char c in AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(f.piece)))Add(c);}}
                 foreach(var w in d.walls){Add(w.x);Add(w.y);Add(w.vertical?1:0);Add((int)w.kind);Add(w.exterior?1:0);if(w.openingOffset==0&&!Mathf.Approximately(w.openingAlignment,0)){Add(7341);Add(Mathf.RoundToInt(w.openingAlignment*10));}}
                 if(d.roofExcluded!=null)foreach(var p in d.roofExcluded){Add(p.x);Add(p.y);}

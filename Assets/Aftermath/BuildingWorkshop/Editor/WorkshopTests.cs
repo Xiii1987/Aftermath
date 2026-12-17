@@ -378,6 +378,44 @@ namespace Aftermath.BuildingWorkshop.Editor
                 Check(d.activeStorey==0,"Legacy reset changed selected storey");
             }finally{Object.DestroyImmediate(d);}
         }
+        static void ManualRoofAndCornerRegression(Material material,Material trim){
+            var d=ScriptableObject.CreateInstance<WorkshopDesign>();
+            try{
+                d.width=8;d.depth=8;d.brick=d.plaster=d.cap=d.floor=d.frame=d.door=d.glass=material;
+                // Ground extension is present in the copied upper footprint, but
+                // the upper shell encloses only the main building.
+                for(int x=1;x<7;x++)for(int y=1;y<5;y++)d.floors.Add(new WorkshopFloor{x=x,y=y});
+                d.upperStoreys.Add(new WorkshopStorey());
+                d.activeStorey=1;
+                for(int x=1;x<7;x++)for(int y=1;y<5;y++)d.floors.Add(new WorkshopFloor{x=x,y=y});
+                for(int x=1;x<5;x++){d.walls.Add(new WorkshopWall{x=x,y=1});d.walls.Add(new WorkshopWall{x=x,y=5});}
+                for(int y=1;y<5;y++){d.walls.Add(new WorkshopWall{x=1,y=y,vertical=true});d.walls.Add(new WorkshopWall{x=5,y=y,vertical=true});}
+                var topology=new WorkshopGeometry.ExteriorTopology(d,1);
+                Check(topology.Corner(new Vector2Int(5,5),out _,out _),"Copied floor hid the actual upper wall corner");
+                d.CornerOverrides.Add(new WorkshopCornerDetail{point=new Vector2Int(5,5),profile=WorkshopCornerProfile.StoneQuoins,material=trim});
+                var c=d.CornerSettings(1,new Vector2Int(5,5));Check(c.enabled&&c.profile==WorkshopCornerProfile.StoneQuoins,"Corner override lost");
+                var window=d.FindWall(2,5,false);window.kind=WallKind.Window;
+                window.architecturalDetail=new WorkshopOpeningDetail{sill=new WorkshopOpeningTrim{profile=WorkshopOpeningTrimProfile.Square,material=trim},lintel=new WorkshopOpeningTrim{profile=WorkshopOpeningTrimProfile.SegmentalArch,material=trim}};
+                using(var geo=WorkshopGeometry.Build(d,material)){MeshCheck(geo.shell.mesh);Check(Array.IndexOf(geo.shell.materials,trim)>=0,"Opening and corner trim missing");}
+                d.floors.RemoveAll(f=>f.x>=5);
+                d.activeStorey=0;d.ManualRoofs=true;
+                var extension=new RectInt(5,1,2,4);
+                Check(WorkshopRoof.ValidSection(d,0,extension,null,out _),"Lower extension roof rejected");
+                Check(!WorkshopRoof.ValidSection(d,0,new RectInt(4,1,2,4),null,out _),"Lower roof accepted upper footprint");
+                var s=new WorkshopRoofSection{rect=extension,type=WorkshopRoofType.MonoPitch,direction=WorkshopRoofDirection.West,material=trim,pitch=22};
+                s.detail.edgeStyle=WorkshopRoofEdgeStyle.Flashing;d.RoofSections.Add(s);
+                Check(!WorkshopRoof.ValidSection(d,0,extension,null,out _),"Overlapping manual roof accepted");
+                using(var roof=WorkshopRoof.Build(d,0)){Check(roof!=null,"Authored extension roof missing");MeshCheck(roof.mesh);Check(Array.IndexOf(roof.materials,trim)>=0,"Section material lost");}
+                var pieces=WorkshopRoof.Cut(d.RoofSections,new RectInt(5,2,1,2));
+                int area=0;foreach(var part in pieces){area+=part.rect.width*part.rect.height;Check(part.pitch==22&&part.material==trim&&part.detail.edgeStyle==WorkshopRoofEdgeStyle.Flashing&&part.detail!=s.detail,"Cut lost authored settings");}
+                Check(area==6,"Roof cut did not preserve remaining area");
+                d.RoofSections.Clear();d.RoofSections.AddRange(pieces);
+                d.activeStorey=1;d.ManualRoofs=true;
+                d.RoofSections.Add(new WorkshopRoofSection{rect=new RectInt(1,1,4,4),type=WorkshopRoofType.Hipped,material=material});
+                Check(WorkshopAssets.Validate(d)==null,"Independent storey roof settings invalid");
+                using(var roof=WorkshopRoof.Build(d,1)){MeshCheck(roof.mesh);}
+            }finally{Object.DestroyImmediate(d);}
+        }
         public static void Run(){var d=ScriptableObject.CreateInstance<WorkshopDesign>();Material a=null,b=null;try{
             var shader=Shader.Find("Universal Render Pipeline/Unlit")??Shader.Find("Unlit/Color");Check(shader!=null,"Default shader unavailable");a=new Material(shader);b=new Material(shader);d.brick=a;d.plaster=b;d.cap=b;d.floor=a;d.frame=b;d.door=a;d.glass=a;
             var w=new WorkshopWall{x=1,y=1,faceA=a,faceB=b};d.walls.Add(w);Check(WorkshopAssets.Validate(d)==null,"Valid design rejected");
@@ -393,7 +431,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             using(var geo=WorkshopGeometry.Build(d,b)){MeshCheck(geo.shell.mesh);Check(geo.Raycast(new Ray(new Vector3(2,1,-4),Vector3.forward),out _),"T-junction has no cap");Check(geo.Raycast(new Ray(new Vector3(1.5f,1.5f,-4),Vector3.forward),out var hit)&&hit.floor!=null,"Floor picking");}
             var anchor=WorkshopGeometry.AnchorPosition(d,w,WallFace.A,.5f,1.2f);Near(anchor.x,1.5f,"Anchor along wall");Near(anchor.z,-1.2f,"Anchor height axis");Check(anchor.y>1.1f,"Anchor outside wall face");
             d.walls.Add(new WorkshopWall{x=1,y=1});Check(WorkshopAssets.Validate(d)!=null,"Duplicate edge not rejected");
-            BoundaryRegression(a);OpeningRegression(a);CustomOpeningRegression(a);AlignmentRegression(a);StoreyRegression(a);WorkshopV31Regression(a);RoofFitRegression(a);RoofDetailRegression(a,b);WallDetailRegression(a,b);WorkshopBrickLab.CheckGenerator();MonoPitchCornerRegression(a,b);FasciaProfileRegression(a,b);CornerWindowRegression(a,b);UVCheckerRegression(a);
+            BoundaryRegression(a);OpeningRegression(a);CustomOpeningRegression(a);AlignmentRegression(a);StoreyRegression(a);WorkshopV31Regression(a);RoofFitRegression(a);RoofDetailRegression(a,b);WallDetailRegression(a,b);WorkshopBrickLab.CheckGenerator();MonoPitchCornerRegression(a,b);FasciaProfileRegression(a,b);CornerWindowRegression(a,b);UVCheckerRegression(a);ManualRoofAndCornerRegression(a,b);
             const string msg="Geometry checks passed: multi-segment openings, double leaves, paint picking, adjacent plot clearance, party-wall rules, fitted door/window inserts, thin walls, normals/UVs, material buckets, face picking, open doors/windows, separate inserts, T-junction, floors, anchor orientation, duplicate-edge validation, roof profiles, corner-window clearance and UV checker defaults. Inspect the example and bake in Unity for visual/asset verification.";Debug.Log(msg);EditorUtility.DisplayDialog("Building Workshop checks",msg,"OK");
         }catch(Exception ex){Debug.LogException(ex);EditorUtility.DisplayDialog("Building Workshop checks",ex.Message,"OK");}finally{Object.DestroyImmediate(d);if(a!=null)Object.DestroyImmediate(a);if(b!=null)Object.DestroyImmediate(b);}}
     }

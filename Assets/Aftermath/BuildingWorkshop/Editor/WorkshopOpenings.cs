@@ -98,7 +98,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         }
         internal static void Clear(WorkshopDesign d,WorkshopWall w){
             w=d.OpeningLeader(w);if(w==null)return;int span=d.Span(w);
-            for(int i=0;i<span;i++){var q=At(d,w,i);if(q==null)continue;q.kind=WallKind.Solid;q.openingSpan=1;q.openingOffset=0;q.openingWidth=q.openingHeight=0;q.openingSill=-1;q.insertPrefab=null;q.openingRotation=Vector3.zero;q.openingAlignment=0;q.openingStyle=WorkshopOpeningStyle.Plain;q.openingFrameMaterial=q.openingInsertMaterial=null;}
+            for(int i=0;i<span;i++){var q=At(d,w,i);if(q==null)continue;q.kind=WallKind.Solid;q.openingSpan=1;q.openingOffset=0;q.openingWidth=q.openingHeight=0;q.openingSill=-1;q.insertPrefab=null;q.openingRotation=Vector3.zero;q.openingAlignment=0;q.openingStyle=WorkshopOpeningStyle.Plain;q.openingFrameMaterial=q.openingInsertMaterial=null;q.architecturalDetail=null;}
             if(d.IsEntrance(w))d.hasEntrance=false;
         }
         internal static WorkshopWall Apply(WorkshopDesign d,WorkshopWall w,WallKind kind,Preset p){

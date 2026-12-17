@@ -81,6 +81,14 @@ namespace Aftermath.BuildingWorkshop.Editor
                         if(d.plotItems.Count!=0)return "Upper storeys are exterior only.";
                     }
                     if(!Enum.IsDefined(typeof(WorkshopRoofType),d.RoofType)||float.IsNaN(d.RoofPitch)||float.IsInfinity(d.RoofPitch)||d.RoofPitch<5||d.RoofPitch>60)return "Invalid roof settings.";
+                    var roofCells=new HashSet<Vector2Int>();foreach(var section in d.RoofSections){
+                        if(section==null||section.rect.width<1||section.rect.height<1||section.rect.xMin<0||section.rect.yMin<0||section.rect.xMax>d.width||section.rect.yMax>d.depth||!Enum.IsDefined(typeof(WorkshopRoofType),section.type)||!Enum.IsDefined(typeof(WorkshopRoofDirection),section.direction)||float.IsNaN(section.pitch)||section.pitch<5||section.pitch>60)return "Invalid roof section.";
+                        foreach(var q in section.rect.allPositionsWithin)if(!roofCells.Add(q))return "Overlapping roof sections.";
+                    }
+                    var cornerPoints=new HashSet<Vector2Int>();foreach(var corner in d.CornerOverrides){
+                        if(corner==null||corner.point.x<0||corner.point.y<0||corner.point.x>d.width||corner.point.y>d.depth||!cornerPoints.Add(corner.point)||!Enum.IsDefined(typeof(WorkshopCornerProfile),corner.profile))return "Invalid corner override.";
+                        foreach(float v in new[]{corner.width,corner.projection,corner.startHeight,corner.endHeight,corner.segmentHeight,corner.mortarGap})if(float.IsNaN(v)||float.IsInfinity(v))return "Invalid corner dimensions.";
+                    }
                 }return null;
             }finally{d.activeStorey=previous;}
         }

@@ -82,6 +82,10 @@ namespace Aftermath.BuildingWorkshop.Editor
             EditorGUI.BeginChangeCheck();
             settings.corners=EditorGUILayout.Toggle("Corner trim",settings.corners);
             if(settings.corners){
+                settings.cornerProfile=(WorkshopCornerProfile)EditorGUILayout.EnumPopup("Corner profile",settings.cornerProfile);
+                settings.cornerSegmentHeight=EditorGUILayout.Slider("Course height",settings.cornerSegmentHeight,.05f,.6f);
+                settings.cornerMortarGap=EditorGUILayout.Slider("Mortar gap",settings.cornerMortarGap,0,.05f);
+                settings.reverseCorners=EditorGUILayout.Toggle("Reverse courses",settings.reverseCorners);
                 settings.cornerWidth=EditorGUILayout.Slider("Corner width (m)",settings.cornerWidth,.06f,.45f);
                 settings.cornerMaterial=WorkshopMaterialField("Corner material",settings.cornerMaterial);
             }
@@ -101,7 +105,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             }
             settings.projection=EditorGUILayout.Slider("Projection (m)",settings.projection,.003f,.12f);
             if(EditorGUI.EndChangeCheck()){Change("Edit wall detailing");draft.WallDetail=settings;}
-            EditorGUILayout.HelpBox("Exposed footprint corners only. Party walls and opening clearances are preserved. Trim uses shared materials and bakes into the shell.",MessageType.None);
+            EditorGUILayout.HelpBox("Exposed wall corners only. Use Corner detailing to override individual corners. Party walls and opening clearances are preserved. Trim uses shared materials and bakes into the shell.",MessageType.None);
             if(GUILayout.Button("Procedural brick lab"))WorkshopBrickLab.Open(RegisterMaterial);
         }
         // Draw shader properties directly rather than depending on the

@@ -75,15 +75,15 @@ namespace Aftermath.BuildingWorkshop.Editor
         }
         readonly System.Collections.Generic.List<(int level,WorkshopGeometry.Result geo)> otherStoreys=new System.Collections.Generic.List<(int,WorkshopGeometry.Result)>();
         readonly System.Collections.Generic.List<(int level,WorkshopGeometry.Part part)> previewRoofs=new System.Collections.Generic.List<(int,WorkshopGeometry.Part)>();
-        static bool UpperTool(Tool t)=>t==Tool.Exterior||t==Tool.Party||t==Tool.Floor||t==Tool.Window||t==Tool.Door||t==Tool.Select||t==Tool.Erase||t==Tool.Paint||t==Tool.Anchor||t==Tool.Roof;
+        static bool UpperTool(Tool t)=>t==Tool.Exterior||t==Tool.Party||t==Tool.Floor||t==Tool.Window||t==Tool.Door||t==Tool.Select||t==Tool.Erase||t==Tool.Paint||t==Tool.Anchor||t==Tool.Roof||t==Tool.Corner;
         void DrawStoreyToolbar(){
             EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);
             GUILayout.Label("Storeys",EditorStyles.miniLabel,GUILayout.Width(48));
             for(int i=0;i<draft.StoreyCount;i++){var color=GUI.backgroundColor;if(draft.activeStorey==i)GUI.backgroundColor=new Color(.38f,.75f,1f);if(GUILayout.Toggle(draft.activeStorey==i,i==0?"Ground":i==1?"First":i==2?"Second":"Level "+i,EditorStyles.toolbarButton)&&draft.activeStorey!=i){
-                draft.activeStorey=i;ClearSelection();ReleaseMaterialInspector();roofPalette=tool==Tool.Roof?1:0;showExterior=tool==Tool.Roof;previewCut=0;previewPan=Vector3.zero;rebuild=true;if(!UpperTool(tool)&&i>0)tool=Tool.Select;Repaint();
+                draft.activeStorey=i;ClearSelection();ReleaseMaterialInspector();roofPalette=tool==Tool.Roof?1:0;showExterior=tool==Tool.Roof&&threeD;previewCut=0;previewPan=Vector3.zero;rebuild=true;if(!UpperTool(tool)&&i>0)tool=Tool.Select;Repaint();
             }GUI.backgroundColor=color;}
             using(new EditorGUI.DisabledScope(draft.StoreyCount>=4||draft.FloorsAt(draft.StoreyCount-1).Count==0)){
-                if(GUILayout.Button("+ Storey",EditorStyles.toolbarButton)){Change("Add upper storey");draft.AddStorey();draft.activeStorey=draft.StoreyCount-1;ClearSelection();showExterior=false;previewCut=0;tool=Tool.Exterior;threeD=false;GUIUtility.ExitGUI();}
+                if(GUILayout.Button("+ Storey",EditorStyles.toolbarButton)){Change("Add upper storey");draft.AddStorey();draft.activeStorey=draft.StoreyCount-1;ClearSelection();showExterior=false;previewCut=0;tool=Tool.Exterior;layerErase=false;threeD=false;GUIUtility.ExitGUI();}
             }
             using(new EditorGUI.DisabledScope(draft.activeStorey==0||draft.activeStorey!=draft.StoreyCount-1)){
                 if(GUILayout.Button("Remove top",EditorStyles.toolbarButton)&&EditorUtility.DisplayDialog("Remove upper storey","Remove the top storey and its exterior?","Remove","Cancel")){
@@ -93,18 +93,20 @@ namespace Aftermath.BuildingWorkshop.Editor
             GUILayout.FlexibleSpace();EditorGUILayout.EndHorizontal();
         }
         Material RoofPaletteMaterial(){
-            var detail=draft.RoofDetail;
-            switch(roofPalette){case 2:return draft.RoofWallMaterial;case 3:return detail.edgeMaterial;case 4:return detail.ridgeMaterial;case 5:return detail.gutterMaterial;case 6:return detail.soffitMaterial;default:return draft.roofMaterial;}
+            var section=SelectedRoof;var detail=section?.detail??draft.RoofDetail;
+            switch(roofPalette){case 2:return section!=null?section.wallMaterial:draft.RoofWallMaterial;case 3:return detail.edgeMaterial;case 4:return detail.ridgeMaterial;case 5:return detail.gutterMaterial;case 6:return detail.soffitMaterial;default:return section!=null?section.material:draft.roofMaterial;}
         }
         void AssignRoofPaletteMaterial(Material material){
             Change("Assign roof material");
+            var section=SelectedRoof;
+            if(section!=null){if(roofPalette==2)section.wallMaterial=material;else if(roofPalette==1)section.material=material;else{var part=section.detail??new WorkshopRoofDetail();if(roofPalette==3)part.edgeMaterial=material;else if(roofPalette==4)part.ridgeMaterial=material;else if(roofPalette==5)part.gutterMaterial=material;else if(roofPalette==6)part.soffitMaterial=material;section.detail=part;}return;}
             if(roofPalette==2)draft.RoofWallMaterial=material;
             else if(roofPalette>=3){var detail=draft.RoofDetail.Copy();if(roofPalette==3)detail.edgeMaterial=material;else if(roofPalette==4)detail.ridgeMaterial=material;else if(roofPalette==5)detail.gutterMaterial=material;else if(roofPalette==6)detail.soffitMaterial=material;draft.RoofDetail=detail;}
             else draft.roofMaterial=material;
         }
-        void DrawRoofDetailSettings(){
+        void DrawRoofDetailSettings(WorkshopRoofSection section=null){
             EditorGUILayout.Space();EditorGUILayout.LabelField("ROOF DETAILING",EditorStyles.boldLabel);
-            var detail=draft.RoofDetail.Copy();EditorGUI.BeginChangeCheck();
+            var detail=(section?.detail??draft.RoofDetail).Copy();var type=section?.type??draft.RoofType;EditorGUI.BeginChangeCheck();
             detail.overhang=EditorGUILayout.Slider("Overhang (m)",detail.overhang,0,.5f);
             detail.edgeStyle=(WorkshopRoofEdgeStyle)EditorGUILayout.EnumPopup("Edge profile",detail.edgeStyle);
             if(detail.edgeStyle!=WorkshopRoofEdgeStyle.None){
@@ -118,7 +120,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                     EditorGUILayout.HelpBox("Soffit fills the remaining overhang beyond the fascia width.",MessageType.None);
                 }
             }
-            if(draft.RoofType==WorkshopRoofType.GabledTerrace||draft.RoofType==WorkshopRoofType.Hipped){
+            if(type==WorkshopRoofType.GabledTerrace||type==WorkshopRoofType.Hipped){
                 detail.ridge=EditorGUILayout.Toggle("Ridge / hip capping",detail.ridge);
                 if(detail.ridge){
                     detail.ridgeWidth=EditorGUILayout.Slider("Ridge width (m)",detail.ridgeWidth,.05f,.8f);
@@ -126,7 +128,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                     EditorGUILayout.LabelField("Ridge material",detail.ridgeMaterial!=null?detail.ridgeMaterial.name:"Default");if(GUILayout.Button("Browse ridge materials"))roofPalette=4;
                 }
             }
-            if(draft.RoofType!=WorkshopRoofType.Flat){
+            if(type!=WorkshopRoofType.Flat){
                 detail.gutter=EditorGUILayout.Toggle("Eave gutters",detail.gutter);
                 if(detail.gutter){
                     detail.gutterWidth=EditorGUILayout.Slider("Gutter width (m)",detail.gutterWidth,.04f,.4f);
@@ -134,7 +136,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                     EditorGUILayout.LabelField("Gutter material",detail.gutterMaterial!=null?detail.gutterMaterial.name:"Default");if(GUILayout.Button("Browse gutter materials"))roofPalette=5;
                 }
             }
-            if(EditorGUI.EndChangeCheck()){Change("Edit roof detailing");draft.RoofDetail=detail;}
+            if(EditorGUI.EndChangeCheck()){Change("Edit roof detailing");if(section!=null)section.detail=detail;else draft.RoofDetail=detail;}
             EditorGUILayout.HelpBox("Details bake with this storey's roof. Overhang is limited by plot clearance; only complete exposed non-party-wall runs receive trim.",MessageType.None);
         }
         void DrawRoofSettings(){
@@ -143,6 +145,10 @@ namespace Aftermath.BuildingWorkshop.Editor
             int level=EditorGUILayout.Popup("Roof above",draft.activeStorey,levels);
             if(level!=draft.activeStorey){draft.activeStorey=level;ClearSelection();rebuild=true;previewPan=Vector3.zero;}
             if(draft.activeStorey+1<draft.StoreyCount)EditorGUILayout.HelpBox("Only uncovered footprint cells on this storey receive a roof.",MessageType.Info);
+            if(draft.ManualRoofs){DrawManualRoofSettings();return;}
+            EditorGUILayout.HelpBox("Automatic roof (existing designs). Enable individual sections to build separate roofs.",MessageType.None);
+            if(GUILayout.Button("Convert existing roof to sections")){Change("Convert roof to sections");var parts=WorkshopRoof.ConvertLegacy(draft,level);draft.RoofSections.Clear();draft.RoofSections.AddRange(parts);draft.ManualRoofs=true;selectedRoofIndex=-1;return;}
+            if(GUILayout.Button("Start with empty roof layout")&&EditorUtility.DisplayDialog("Manual roofs","Replace automatic coverage on this storey with an empty layout?","Start empty","Cancel")){Change("Start manual roofs");draft.RoofSections.Clear();draft.ManualRoofs=true;selectedRoofIndex=-1;return;}
             EditorGUI.BeginChangeCheck();
             var type=(WorkshopRoofType)EditorGUILayout.EnumPopup("Roof type",draft.roofEnabled?draft.RoofType:WorkshopRoofType.None);
             EditorGUILayout.LabelField("Roof surface",draft.roofMaterial!=null?draft.roofMaterial.name:"Default");if(GUILayout.Button("Browse roof surfaces"))roofPalette=1;
@@ -236,7 +242,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             var w=remove?draft.OpeningLeader(pick.wall):pick.wall;
             if(w==null){status="Choose a wall section.";return;}
             if(remove){
-                if(w.kind==WallKind.Solid){status="Walls are erased in floor plan only.";return;}
+                if(w.kind==WallKind.Solid){status="Walls are erased in floor plan only.";return;}if(tool==Tool.Door&&w.kind!=WallKind.Door||tool==Tool.Window&&w.kind!=WallKind.Window)return;
                 Change("Remove opening");WorkshopOpenings.Clear(draft,w);Select(w);selectedFace=pick.face;return;
             }
             if(!HasOpeningSelection){status="Select an opening from the catalogue first.";return;}
@@ -297,6 +303,152 @@ namespace Aftermath.BuildingWorkshop.Editor
                     }else Brackets(w,hover.face,new Color(1,1,1,.85f));
                 }
             }finally{Handles.EndGUI();}
+        }
+        enum RoofAction { Draw, Select, Cut }
+        RoofAction roofAction;
+        int selectedRoofIndex=-1;
+        Vector2Int selectedCorner=new Vector2Int(-1,-1);
+        bool layerErase,dragErase;
+        static bool LayerCanErase(Tool t)=>t==Tool.Ground||t==Tool.SurfaceMask||t==Tool.Floor||t==Tool.Exterior||t==Tool.Interior||t==Tool.Party||t==Tool.Door||t==Tool.Window||t==Tool.Props||t==Tool.Anchor||t==Tool.Roof||t==Tool.Corner;
+        WorkshopRoofSection SelectedRoof=>draft!=null&&draft.ManualRoofs&&selectedRoofIndex>=0&&selectedRoofIndex<draft.RoofSections.Count?draft.RoofSections[selectedRoofIndex]:null;
+        RectInt DragRect(Vector2 p){
+            var end=Cell(p);return new RectInt(Mathf.Min(dragCell.x,end.x),Mathf.Min(dragCell.y,end.y),Mathf.Abs(end.x-dragCell.x)+1,Mathf.Abs(end.y-dragCell.y)+1);
+        }
+        void DrawRoofPlan(System.Func<int,int,Rect> cellRect){
+            var available=WorkshopRoof.AvailableCells(draft,draft.activeStorey,false);
+            foreach(var q in available){
+                int index=draft.ManualRoofs?draft.RoofSections.FindIndex(r=>r!=null&&r.rect.Contains(q)):-1;
+                bool covered=draft.ManualRoofs?index>=0&&draft.RoofSections[index].type!=WorkshopRoofType.None:draft.roofEnabled&&!draft.roofExcluded.Contains(q);
+                EditorGUI.DrawRect(cellRect(q.x,q.y),covered?(index>=0&&index==selectedRoofIndex?new Color(.25f,.9f,.75f,.6f):new Color(.25f,.55f,.95f,.45f)):new Color(.5f,.7f,.85f,.12f));
+            }
+            if(draft.ManualRoofs)for(int i=0;i<draft.RoofSections.Count;i++){
+                var r=draft.RoofSections[i].rect;var a=cellRect(r.xMin,r.yMax-1);var z=cellRect(r.xMax-1,r.yMin);
+                var c=i==selectedRoofIndex?Color.cyan:new Color(.35f,.65f,1);
+                EditorGUI.DrawRect(new Rect(a.x,a.y,z.xMax-a.x,2),c);EditorGUI.DrawRect(new Rect(a.x,z.yMax-2,z.xMax-a.x,2),c);
+                EditorGUI.DrawRect(new Rect(a.x,a.y,2,z.yMax-a.y),c);EditorGUI.DrawRect(new Rect(z.xMax-2,a.y,2,z.yMax-a.y),c);
+            }
+        }
+        void ApplyRoofPlan(Vector2 p){
+            var r=DragRect(p);bool cut=dragErase||roofAction==RoofAction.Cut;
+            if(!draft.ManualRoofs){
+                var available=WorkshopRoof.AvailableCells(draft,draft.activeStorey,false);
+                Change(cut?"Cut automatic roof coverage":"Restore automatic roof coverage");
+                if(!cut)draft.roofEnabled=true;
+                foreach(var q in r.allPositionsWithin)if(available.Contains(q)){if(cut){if(!draft.roofExcluded.Contains(q))draft.roofExcluded.Add(q);}else draft.roofExcluded.Remove(q);}
+                return;
+            }
+            if(cut){
+                if(!draft.RoofSections.Exists(s=>s.rect.Overlaps(r)))return;
+                Change("Cut roof sections");var pieces=WorkshopRoof.Cut(draft.RoofSections,r);draft.RoofSections.Clear();draft.RoofSections.AddRange(pieces);selectedRoofIndex=-1;return;
+            }
+            if(roofAction==RoofAction.Select||r.size==Vector2Int.one){
+                int index=draft.RoofSections.FindIndex(s=>s.rect.Contains(dragCell));
+                if(roofAction==RoofAction.Select||index>=0){selectedRoofIndex=index;Repaint();return;}
+            }
+            if(!WorkshopRoof.ValidSection(draft,draft.activeStorey,r,null,out var reason)){status=reason;return;}
+            Change("Draw roof section");var section=WorkshopRoof.FromLegacy(draft.Snapshot(draft.activeStorey),r);draft.RoofSections.Add(section);selectedRoofIndex=draft.RoofSections.Count-1;
+        }
+        void DrawManualRoofSettings(){
+            EditorGUILayout.HelpBox("Draw, select or cut rectangles in Floor plan. Shift-drag cuts; upper storeys mask covered cells. Separate roofs may touch but not overlap.",MessageType.None);
+            roofAction=(RoofAction)GUILayout.Toolbar((int)roofAction,new[]{"Draw","Select","Cut"});
+            var names=new string[draft.RoofSections.Count+1];names[0]="New section defaults";
+            for(int i=0;i<draft.RoofSections.Count;i++){var r=draft.RoofSections[i].rect;names[i+1]=$"{i+1}: {draft.RoofSections[i].type} ({r.width}×{r.height} m)";}
+            selectedRoofIndex=EditorGUILayout.Popup("Section",Mathf.Clamp(selectedRoofIndex+1,0,names.Length-1),names)-1;
+            var s=SelectedRoof;
+            if(s!=null){
+                var r=s.rect;
+                EditorGUI.BeginChangeCheck();
+                int x=EditorGUILayout.DelayedIntField("X",r.x),y=EditorGUILayout.DelayedIntField("Y",r.y),w=EditorGUILayout.DelayedIntField("Width (m)",r.width),h=EditorGUILayout.DelayedIntField("Depth (m)",r.height);
+                if(EditorGUI.EndChangeCheck()){
+                    var next=new RectInt(x,y,w,h);
+                    if(WorkshopRoof.ValidSection(draft,draft.activeStorey,next,s,out var reason)){Change("Move or resize roof section");s.rect=next;}else status=reason;
+                }
+                if(GUILayout.Button("Delete section")){Change("Delete roof section");draft.RoofSections.RemoveAt(selectedRoofIndex);selectedRoofIndex=-1;return;}
+            }
+            EditorGUI.BeginChangeCheck();
+            var type=(WorkshopRoofType)EditorGUILayout.EnumPopup("Roof type",s?.type??draft.RoofType);
+            var direction=s!=null?(WorkshopRoofDirection)EditorGUILayout.EnumPopup("Slope direction",s.direction):WorkshopRoofDirection.RoadAligned;
+            float angle=s?.pitch??draft.RoofPitch;if(type!=WorkshopRoofType.Flat&&type!=WorkshopRoofType.None)angle=EditorGUILayout.Slider("Pitch",angle,5,60);
+            var scale=EditorGUILayout.Vector2Field("UV tiling",s?.uvScale??draft.RoofUVScale);scale=new Vector2(Mathf.Max(.01f,scale.x),Mathf.Max(.01f,scale.y));
+            var offset=EditorGUILayout.Vector2Field("UV offset",s?.uvOffset??draft.RoofUVOffset);
+            if(EditorGUI.EndChangeCheck()){Change("Edit roof section");if(s!=null){s.type=type;s.direction=direction;s.pitch=angle;s.uvScale=scale;s.uvOffset=offset;}else{draft.RoofType=type;draft.RoofPitch=angle;draft.RoofUVScale=scale;draft.RoofUVOffset=offset;}}
+            EditorGUILayout.LabelField("Roof surface",(s!=null?s.material:draft.roofMaterial)?.name??"Default");if(GUILayout.Button("Browse roof surfaces"))roofPalette=1;
+            EditorGUILayout.LabelField("Roof wall",(s!=null?s.wallMaterial:draft.RoofWallMaterial)?.name??"Default");if(GUILayout.Button("Browse roof wall materials"))roofPalette=2;
+            DrawRoofDetailSettings(s);
+            if(GUILayout.Button(threeD?"Return to roof plan":"Preview roofs in 3D")){threeD=!threeD;SetRoofPreview(threeD);}
+        }
+        void DrawCornerPlan(Rect b,float size){
+            var topology=new WorkshopGeometry.ExteriorTopology(draft,draft.activeStorey);
+            for(int x=0;x<=draft.width;x++)for(int y=0;y<=draft.depth;y++){
+                var p=new Vector2Int(x,y);if(!topology.Corner(p,out _,out _))continue;
+                var settings=draft.CornerSettings(draft.activeStorey,p);
+                Handles.color=p==selectedCorner?Color.cyan:settings.enabled?new Color(.9f,.75f,.4f):new Color(.65f,.65f,.65f);
+                Handles.DrawSolidDisc(PlanPos(b,size,x,y),Vector3.forward,p==selectedCorner?6:4);
+            }
+        }
+        void ApplyCornerPlan(Vector2 p){
+            var q=new Vector2Int(Mathf.RoundToInt(p.x),Mathf.RoundToInt(p.y));
+            if(!new WorkshopGeometry.ExteriorTopology(draft,draft.activeStorey).Corner(q,out _,out _)){status="Choose an exposed external wall corner.";return;}
+            selectedCorner=q;
+            if(dragErase){var c=draft.CornerSettings(draft.activeStorey,q).Copy();c.enabled=false;Change("Disable corner trim");draft.CornerOverrides.RemoveAll(o=>o.point==q);draft.CornerOverrides.Add(c);}
+        }
+        void DrawCornerInspector(){
+            EditorGUILayout.LabelField("CORNER DETAILING",EditorStyles.boldLabel);
+            EditorGUILayout.HelpBox("Select a corner in the floor plan. Set storey-wide defaults below, or override one corner. Erase disables that corner.",MessageType.None);
+            DrawWallDetailSettings();
+            if(!new WorkshopGeometry.ExteriorTopology(draft,draft.activeStorey).Corner(selectedCorner,out _,out _))return;
+            var p=selectedCorner;var existing=draft.CornerOverrides.Find(c=>c.point==p);
+            EditorGUILayout.LabelField("Corner "+p,EditorStyles.boldLabel);
+            var c=draft.CornerSettings(draft.activeStorey,p).Copy();
+            EditorGUI.BeginChangeCheck();
+            c.enabled=EditorGUILayout.Toggle("Enabled",c.enabled);
+            c.profile=(WorkshopCornerProfile)EditorGUILayout.EnumPopup("Profile",c.profile);
+            c.material=WorkshopMaterialField("Material",c.material);
+            c.width=EditorGUILayout.Slider("Width (m)",c.width,.06f,.45f);c.projection=EditorGUILayout.Slider("Projection (m)",c.projection,.003f,.12f);
+            c.segmentHeight=EditorGUILayout.Slider("Course height (m)",c.segmentHeight,.05f,.6f);c.mortarGap=EditorGUILayout.Slider("Mortar gap (m)",c.mortarGap,0,c.segmentHeight*.35f);
+            c.reverse=EditorGUILayout.Toggle("Reverse courses",c.reverse);
+            c.startHeight=EditorGUILayout.Slider("Start (m)",c.startHeight,0,draft.wallHeight);
+            bool full=EditorGUILayout.Toggle("Continue to roof",c.endHeight<=0);
+            c.endHeight=full?0:EditorGUILayout.Slider("End (m)",c.endHeight<=0?draft.wallHeight:c.endHeight,Mathf.Max(.01f,c.startHeight),draft.wallHeight);
+            if(EditorGUI.EndChangeCheck()){Change("Edit corner override");draft.CornerOverrides.RemoveAll(o=>o.point==p);draft.CornerOverrides.Add(c);}
+            if(existing!=null&&GUILayout.Button("Reset to automatic")){Change("Reset corner override");draft.CornerOverrides.RemoveAll(o=>o.point==p);}
+        }
+        void DrawOpeningDetail(WorkshopWall w){
+            if(!w.exterior||w.partyWall)return;
+            EditorGUILayout.Space();EditorGUILayout.LabelField("OPENING ARCHITECTURAL DETAIL",EditorStyles.boldLabel);
+            var detail=w.architecturalDetail?.Copy()??new WorkshopOpeningDetail();
+            EditorGUI.BeginChangeCheck();
+            void Trim(string label,WorkshopOpeningTrim t,bool arch){
+                EditorGUILayout.LabelField(label,EditorStyles.boldLabel);
+                t.profile=(WorkshopOpeningTrimProfile)EditorGUILayout.EnumPopup("Profile",t.profile);
+                if(!arch&&t.profile==WorkshopOpeningTrimProfile.SegmentalArch)t.profile=WorkshopOpeningTrimProfile.Square;
+                if(t.profile==WorkshopOpeningTrimProfile.None)return;
+                t.material=WorkshopMaterialField("Material",t.material);
+                t.height=EditorGUILayout.Slider(label=="Side surrounds"?"Width (m)":"Height (m)",t.height,.025f,.45f);
+                t.projection=EditorGUILayout.Slider("Projection (m)",t.projection,.003f,.2f);
+                t.extension=EditorGUILayout.Slider("Extension (m)",t.extension,0,.35f);
+            }
+            if(w.kind==WallKind.Window)Trim("Stone sill",detail.sill,false);
+            Trim("Lintel / head",detail.lintel,true);Trim("Side surrounds",detail.surround,false);
+            if(EditorGUI.EndChangeCheck()){Change("Edit opening trim");w.architecturalDetail=detail;}
+        }
+        void EraseWallRun(Edge edge,Vector2 p){
+            var walls=new System.Collections.Generic.List<WorkshopWall>();
+            foreach(var e in Run(edge,p)){
+                var w=draft.FindWall(e.x,e.y,e.vertical);
+                if(w!=null&&(tool==Tool.Party?w.partyWall:tool==Tool.Exterior?w.exterior&&!w.partyWall:!w.exterior))walls.Add(w);
+            }
+            if(walls.Count==0)return;
+            var leaders=new System.Collections.Generic.HashSet<WorkshopWall>();
+            foreach(var w in walls){var leader=draft.OpeningLeader(w);if(leader!=null&&leader.kind!=WallKind.Solid)leaders.Add(leader);}
+            foreach(var w in walls)foreach(var opening in draft.walls){
+                if(opening.kind==WallKind.Solid||opening.openingOffset>0||!WorkshopOpenings.SameLine(w,opening)||leaders.Contains(opening))continue;
+                WorkshopGeometry.Opening(draft,opening,0,draft.Span(opening),out float l,out float r,out _,out _);float start=WorkshopOpenings.Along(opening),a=WorkshopOpenings.Along(w);
+                if(start+l<a+1-.0001f&&start+r>a+.0001f){status="Remove the aligned opening before erasing its supporting wall.";return;}
+            }
+            Change("Erase wall run");foreach(var leader in leaders)WorkshopOpenings.Clear(draft,leader);
+            foreach(var w in walls){if(draft.IsEntrance(w))draft.hasEntrance=false;draft.walls.Remove(w);draft.anchors.RemoveAll(a=>a.x==w.x&&a.y==w.y&&a.vertical==w.vertical);}
+            ClearSelection();
         }
     }
 }
