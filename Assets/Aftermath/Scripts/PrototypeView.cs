@@ -39,10 +39,36 @@ namespace Aftermath.Prototype
             return HumanoidView("Zombie",position,new Color(.83f,.24f,.22f),.55f,model,controller,
                 modelScale,yawOffset,footOffset,referenceSpeed);
         }
+        Mesh contactMesh;
+        Material contactMaterial;
+        void Contact(GameObject marker)
+        {
+            if(!contactMesh)
+            {
+                contactMesh=new Mesh { name="Actor contact",
+                    vertices=new[]{Vector3.zero,Vector3.right,Vector3.right+Vector3.forward,Vector3.forward},
+                    uv=new[]{Vector2.zero,Vector2.right,Vector2.one,Vector2.up},
+                    triangles=new[]{0,1,2,0,2,3} };
+                contactMesh.bounds=new Bounds(Vector3.zero,Vector3.one*3);
+                contactMaterial=new Material(Resources.Load<Shader>("AftermathAtmosphere")) { enableInstancing=true };
+                contactMaterial.SetFloat("_Mode",2);
+                owned.Add(contactMaterial);
+                owned.Add(contactMesh);
+            }
+            var go=new GameObject("Foot shadow");
+            go.transform.SetParent(marker.transform,false);
+            go.AddComponent<MeshFilter>().sharedMesh=contactMesh;
+            var renderer=go.AddComponent<MeshRenderer>();
+            renderer.sharedMaterial=contactMaterial;
+            renderer.shadowCastingMode=UnityEngine.Rendering.ShadowCastingMode.Off;
+            renderer.receiveShadows=false;
+            renderer.sortingOrder=7;
+        }
         GameObject HumanoidView(string name,Vector2 position,Color markerColor,float markerSize,GameObject model,
             RuntimeAnimatorController controller,float modelScale,float yawOffset,float footOffset,float jogReferenceSpeed)
         {
             var marker=Marker(name,position,markerColor,markerSize);
+            Contact(marker);
             if(model==null||controller==null)return marker;
             var actor=new GameObject(name);actor.transform.SetParent(root,false);
             actor.transform.position=WorldPlane.ToWorld(position,WorldPlane.MarkerHeight);
@@ -54,6 +80,7 @@ namespace Aftermath.Prototype
         GameObject CharacterView(string name,Vector2 position,Color markerColor,float markerSize,CharacterVisualProfile profile,Camera camera)
         {
             var marker=Marker(name,position,markerColor,markerSize);
+            Contact(marker);
             if(profile==null||!profile.IsComplete||camera==null)return marker;
             var actor=new GameObject(name);actor.transform.SetParent(root,false);
             actor.transform.position=WorldPlane.ToWorld(position,WorldPlane.MarkerHeight);

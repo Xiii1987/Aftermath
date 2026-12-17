@@ -13,6 +13,8 @@ namespace Aftermath.Prototype
         sealed class Job { public Module module; public int interval; public Action run; }
         readonly List<Job> jobs=new List<Job>(); readonly Queue<WorldRequest> requests=new Queue<WorldRequest>();
         public readonly Town town; public readonly SandboxSettings settings;
+        public SurfaceWeather surfaces;
+        public SurfaceRates surfaceRates = new SurfaceRates();
         public int minute; public WeatherKind weather=WeatherKind.Cloudy; public float temperature=12, rain, wind=.2f;
         public Func<int,int> ActiveZombieCount;
         public readonly List<string> log=new List<string>(); public bool dirty=true;
@@ -29,7 +31,9 @@ namespace Aftermath.Prototype
         static float Roll(System.Random r)=>(float)r.NextDouble();
         public void Note(string s){log.Add(Clock+"  "+s);if(log.Count>80)log.RemoveAt(0);}
         public void Submit(WorldRequest request)=>requests.Enqueue(request);
-        public void Step(){minute++;ProcessRequests();foreach(var j in jobs)if(settings.IsEnabled(j.module)&&minute%j.interval==0){j.run();ProcessRequests();} }
+        public void Step(){
+            if(settings.IsEnabled(Module.Weather)) surfaces.Advance(surfaceRates, weather, rain, temperature, 1f/60);
+            minute++;ProcessRequests();foreach(var j in jobs)if(settings.IsEnabled(j.module)&&minute%j.interval==0){j.run();ProcessRequests();} }
         public void ProcessRequests(){while(requests.Count>0){var q=requests.Dequeue();if(q.kind==RequestKind.Noise){if(q.target>=0&&q.target<town.regions.Count)town.regions[q.target].noise=Mathf.Clamp01(town.regions[q.target].noise+q.amount);continue;}
             if(q.target<0||q.target>=town.buildings.Count)continue;var b=town.buildings[q.target];switch(q.kind){case RequestKind.Ignite:if(settings.fire&&b.condition>.04f&&b.fire<=0){b.fire=Mathf.Clamp(q.amount,.05f,1);Note($"Fire started at {b.kind} #{b.id}.");dirty=true;}break;case RequestKind.Extinguish:if(b.fire>0){b.fire=0;dirty=true;Note($"Fire extinguished at #{b.id}.");}break;case RequestKind.Damage:b.condition=Mathf.Clamp01(b.condition-q.amount);dirty=true;break;}}}
         void Weather(){var r=R(1);float season= Mathf.Cos((Day%360-180)*Mathf.PI*2/360);temperature=10+season*9+(Roll(r)-.5f)*5+Mathf.Sin((Hour-7)*Mathf.PI/12)*3;wind=Roll(r)*.8f;

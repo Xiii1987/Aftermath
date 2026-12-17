@@ -57,32 +57,41 @@ namespace Aftermath.Prototype
             if (!game) game = FindFirstObjectByType<AftermathGame>();
             if (!stylise) stylise = FindFirstObjectByType<StyliseController>();
         }
+        public static Vector3 Sun(float t,float azimuth)
+        {
+            float elevation = Mathf.Sin((t-.25f)*Mathf.PI*2);
+            return -(Quaternion.Euler(Mathf.Max(5,elevation*65),azimuth+(t-.5f)*180,0)*Vector3.forward);
+        }
         void LateUpdate()
         {
             if (!stylise || !game) Resolve();
             if (!stylise || !stylise.isActiveAndEnabled) return;
-            if (!Application.isPlaying && !overrideTime) return;
+            stylise.driver = this;
+            if (game && !stylise.game) stylise.game = game;
+            bool preview = stylise.preview.enabled;
             var sim = game ? game.Simulation : null;
-            if (!overrideTime && sim == null) return;
-            float minute = overrideTime ? previewHour * 60 : sim.minute;
+            if (!preview && !overrideTime && sim == null) { stylise.Apply(); return; }
+            float minute = preview ? stylise.preview.hour * 60 : overrideTime ? previewHour * 60 : sim.minute;
             float t = Mathf.Repeat(minute,1440)/1440f;
             float weather = 1;
-            float rain = 0, clouds = .35f;
-            if (affectWeather && sim != null)
+            float rain = 0, clouds = 0, fog = 0;
+            if (preview) weather = Mathf.Lerp(1,cloudyMultiplier,stylise.preview.clouds)*Mathf.Lerp(1,rainMultiplier,stylise.preview.rain);
+            else if (affectWeather && sim != null && sim.settings.IsEnabled(Module.Weather))
                 switch(sim.weather)
                 {
                     case WeatherKind.Cloudy: weather = cloudyMultiplier; clouds = 1; break;
-                    case WeatherKind.Fog: weather = cloudyMultiplier; clouds = .4f; break;
-                    case WeatherKind.Rain: weather = rainMultiplier; rain = .65f; clouds = 1; break;
-                    case WeatherKind.Snow: weather = rainMultiplier; clouds = 1; break;
-                    case WeatherKind.Storm: weather = stormMultiplier; rain = 1; clouds = 1; break;
+                    case WeatherKind.Fog: weather = cloudyMultiplier; clouds = .4f; fog = 1; break;
+                    case WeatherKind.Rain: weather = rainMultiplier; rain = sim.rain; fog = .28f; clouds = 1; break;
+                    case WeatherKind.Snow: fog = .35f; weather = rainMultiplier; clouds = 1; break;
+                    case WeatherKind.Storm: weather = stormMultiplier; rain = sim.rain; fog = .48f; clouds = 1; break;
                 }
             float brightness = Mathf.Max(0,worldBrightness.Evaluate(t))*Mathf.Lerp(.45f,1f,weather);
             float elevation = Mathf.Sin((t-.25f)*Mathf.PI*2);
-            Vector3 direction = -(Quaternion.Euler(Mathf.Max(5,elevation*65),sunAzimuth+(t-.5f)*180,0)*Vector3.forward);
+            Vector3 direction = Sun(t,sunAzimuth);
             float daylight = Mathf.SmoothStep(0,1,Mathf.Clamp01((elevation+.08f)*2));
             stylise.ApplyFrame(worldTint.Evaluate(t),brightness,direction,daylight,
-                overrideTime ? stylise.previewRain : rain,clouds);
+                overrideTime && sim == null ? stylise.previewRain : rain,clouds,t*24,fog,
+                affectWeather && sim != null ? sim.surfaces : default);
         }
         void OnDisable() { if (stylise && stylise.isActiveAndEnabled) stylise.Apply(); }
     }

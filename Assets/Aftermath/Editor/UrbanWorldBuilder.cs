@@ -89,6 +89,8 @@ namespace Aftermath.Prototype.Editor
                     case 4:UrbanSurfaceEditor.Draw(profile,ref surfaceOpen,ref markingAdvanced);break;
                     case 5:UrbanDecorationEditor.Draw(profile.surfaceLibrary,ref decorationOpen,ref decorationFolder);break;
                     case 6:
+                        if(GUILayout.Button("Select illumination controls"))
+                            Aftermath.Stylise.IlluminationPreview.Select();
                         roofs=EditorGUILayout.Toggle("Preview roofs",roofs);plots=EditorGUILayout.Toggle("Plot boundaries",plots);logical=EditorGUILayout.Toggle("Logical navigation overlay",logical);
                         EditorGUILayout.HelpBox("Preview settings apply on Generate. Play shows full buildings and roofs.",MessageType.Info);break;
                     case 7:DrawDiagnostics();break;
@@ -220,6 +222,9 @@ namespace Aftermath.Prototype.Editor
                 bakedPath=AssetDatabase.GenerateUniqueAssetPath(Folder+"/BakedBaseline.asset");AssetDatabase.CreateAsset(baked,bakedPath);AssetDatabase.SaveAssets();
                 Stage(.91f,"Save baked scene");yield return null;
                 game.preset=preset;game.urbanProfile=profile;game.gameplayCamera=camera;game.editorPreview=preview;game.bakedChunk=baked;EditorUtility.SetDirty(game);
+                var lighting=Aftermath.Stylise.IlluminationPreview.Connect(game);
+                lighting.RefreshField();
+                if(lighting.isActiveAndEnabled) lighting.Apply();
                 if(previous!=null)previous.SetActive(false);
                 cameraRig.ConfigurePreview(new Vector2(Town.Width*.5f,Town.Height*.5f),Town.Height*.55f,newCameraRig);EditorUtility.SetDirty(cameraRig);EditorUtility.SetDirty(camera);
                 EditorSceneManager.MarkSceneDirty(scene);if(!EditorSceneManager.SaveScene(scene,ScenePath))throw new IOException("Unable to save baked baseline scene");

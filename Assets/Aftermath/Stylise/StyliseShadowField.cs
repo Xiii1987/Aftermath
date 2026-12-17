@@ -13,12 +13,21 @@ namespace Aftermath.Stylise
         UrbanBakedChunk source;
         Transform grid;
         GameObject preview;
-        Texture2D field;
+        Texture2D field, surfaces, lamps;
+        UrbanChunk layout;
+        Color32[] pixels;
+        StreetModels models;
+        (float,float,float,float,float,GameObject) previous;
 
-        internal void Bind(AftermathGame game)
+        internal void Bind(AftermathGame game, StreetLighting settings, bool cones)
         {
             Shader.SetGlobalFloat("_AM_ShadowReady",0);
-            if(!game || !game.bakedChunk || !game.editorPreview) return;
+            if(!game || !game.bakedChunk || !game.editorPreview)
+            {
+                if(layout!=null) Release();
+                source=null;
+                return;
+            }
             if(source != game.bakedChunk || preview != game.editorPreview || !grid)
             {
                 Release();
@@ -26,10 +35,34 @@ namespace Aftermath.Stylise
                 preview = game.editorPreview;
                 grid = preview.transform.Find("Urban Grid ("+UrbanChunk.Size+" x "+UrbanChunk.Size+")");
                 if(!grid) return;
-                try { field = Build(source.Restore()); }
-                catch(Exception ex) { Debug.LogWarning("Stylise shadow field unavailable: "+ex.Message,game); }
+                try
+                {
+                    using (UrbanGenerationProfile.Measure("Illumination footprint and exposure"))
+                    {
+                        layout = Application.isPlaying && game.CurrentTown!=null ? game.CurrentTown.Geometry : source.Restore();
+                        pixels = BuildPixels(layout);
+                        field = Build(pixels,"Height and owner");
+                        surfaces = Build(TownLighting.BakeSurfaces(layout,pixels),"Enclosure and openings");
+                    }
+                }
+                catch(Exception ex) { Release(); Debug.LogException(ex,game); }
             }
             if(!field || !grid.gameObject.activeInHierarchy) return;
+            var key=(settings.radius,settings.height,settings.mainSpacing,settings.minorSpacing,settings.prefabHeight,settings.prefab);
+            if(settings.enabled && (models==null || !previous.Equals(key)))
+            {
+                using (UrbanGenerationProfile.Measure("Illumination street lights"))
+                {
+                    ReleaseLamps();
+                    var sources=TownLighting.Place(layout,game.urbanProfile,settings);
+                    lamps=Build(TownLighting.BakeLights(pixels,sources),"Artificial light");
+                    models=new StreetModels(grid,sources,settings);
+                    previous=key;
+                }
+            }
+            models?.Show(settings.enabled,cones);
+            Shader.SetGlobalTexture("_AM_Lights",settings.enabled && lamps ? lamps : Texture2D.blackTexture);
+            Shader.SetGlobalTexture("_AM_Surfaces",surfaces);
             Shader.SetGlobalTexture("_AM_ShadowField",field);
             Shader.SetGlobalMatrix("_AM_ShadowWorldToGrid",grid.worldToLocalMatrix);
             Shader.SetGlobalFloat("_AM_ShadowGridSize",UrbanChunk.Size);
@@ -37,26 +70,31 @@ namespace Aftermath.Stylise
         }
 
         // Distance transform with diagonal neighbours (chamfer approximation).
-        // R = height, G = distance to occupied footprint, B = unused.
+        // R = height, G = distance to occupied footprint, BA = 16-bit owner (zero outside).
         public static Color32[] BuildPixels(UrbanChunk chunk)
         {
             int n = UrbanChunk.Size;
             var pixels = new Color32[UrbanChunk.Count];
             var distance = new float[pixels.Length];
+            var heights = new float[chunk.plots.Count];
+            for(int i=0;i<heights.Length;i++)
+            {
+                var t=chunk.plots[i].template;
+                var data=t && t.visualPrefab ? t.visualPrefab.GetComponent<Aftermath.BuildingWorkshop.WorkshopBuilding>() : null;
+                int levels=data && data.storeys!=null ? Mathf.Max(1,data.storeys.Length) : 1;
+                heights[i]=t ? Mathf.Clamp(t.visualWallHeight*levels,.5f,MaxHeight) : 2.5f;
+            }
             for(int i=0;i<pixels.Length;i++)
             {
                 int id = chunk.buildingIds[i];
                 bool occupied = ((id>=0 && chunk.floor[i]) || chunk.roof[i]) ||
                     chunk.wall[i]!=UrbanWall.None || chunk.wallPieces[i]!=null;
-                float height = 0;
-                if(occupied)
-                {
-                    int plotId = chunk.plotIds[i];
-                    var template = plotId>=0 && plotId<chunk.plots.Count ? chunk.plots[plotId].template : null;
-                    height = template!=null ? Mathf.Clamp(template.visualWallHeight,.5f,MaxHeight) : 2.5f;
-                }
-                distance[i] = occupied ? 0 : MaxDistance+2;
-                pixels[i] = new Color32((byte)Mathf.RoundToInt(height/MaxHeight*255),0,0,255);
+                int plot = chunk.plotIds[i];
+                int owner = occupied ? (plot>=0 ? plot+1 : id>=0 ? id+1 : 65535) : 0;
+                float height = !occupied ? 0 : plot>=0 && plot<heights.Length ? heights[plot] : 2.5f;
+                // Small plot features contribute contact without casting a storey-high shadow.
+                distance[i] = occupied || chunk.propPieces[i] ? 0 : MaxDistance+2;
+                pixels[i] = new Color32((byte)Mathf.RoundToInt(height/MaxHeight*255),0,(byte)(owner&255),(byte)(owner>>8));
             }
             const float diagonal = 1.41421356f;
             for(int y=0;y<n;y++) for(int x=0;x<n;x++)
@@ -85,12 +123,11 @@ namespace Aftermath.Stylise
             return pixels;
         }
 
-        static Texture2D Build(UrbanChunk chunk)
+        static Texture2D Build(Color32[] pixels,string label)
         {
-            var pixels = BuildPixels(chunk);
             var texture = new Texture2D(UrbanChunk.Size,UrbanChunk.Size,TextureFormat.RGBA32,false,true)
             {
-                name = "Aftermath transient shadow height field",
+                name = "Aftermath "+label,
                 filterMode = FilterMode.Bilinear,
                 wrapMode = TextureWrapMode.Clamp,
                 hideFlags = HideFlags.HideAndDontSave
@@ -100,19 +137,33 @@ namespace Aftermath.Stylise
             return texture;
         }
 
+        internal static void Destroy(UnityEngine.Object obj)
+        {
+            if(!obj) return;
+            if(Application.isPlaying) UnityEngine.Object.Destroy(obj);
+            else UnityEngine.Object.DestroyImmediate(obj);
+        }
+        void ReleaseLamps()
+        {
+            models?.Dispose();
+            models=null;
+            Destroy(lamps);
+            lamps=null;
+        }
         void Release()
         {
-            if(field)
-            {
-                if(Application.isPlaying) UnityEngine.Object.Destroy(field);
-                else UnityEngine.Object.DestroyImmediate(field);
-            }
-            field = null;
+            ReleaseLamps();
+            Destroy(field);
+            Destroy(surfaces);
+            surfaces=field=null;
+            layout=null;
+            pixels=null;
         }
         public void Dispose()
         {
             Shader.SetGlobalFloat("_AM_ShadowReady",0);
-            Shader.SetGlobalTexture("_AM_ShadowField",Texture2D.blackTexture);
+            foreach(var key in new[]{"_AM_ShadowField","_AM_Surfaces","_AM_Lights"})
+                Shader.SetGlobalTexture(key,Texture2D.blackTexture);
             Release();
         }
     }

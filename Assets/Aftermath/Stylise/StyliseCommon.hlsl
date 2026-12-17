@@ -4,7 +4,7 @@
 float4 _AM_ShadowTint, _AM_GlobalTint, _AM_LightDirection;
 float _AM_Enabled, _AM_Ambient, _AM_Contrast, _AM_Saturation, _AM_Bands, _AM_Exposure;
 float4 _AM_Art, _AM_Print, _AM_Weather, _AM_ShadowSettings;
-float _AM_WetDarkening, _AM_VisualTime, _AM_ShadowReady, _AM_ShadowGridSize;
+float _AM_VisualTime, _AM_ShadowReady, _AM_ShadowGridSize;
 float4x4 _AM_ShadowWorldToGrid;
 #ifdef AM_URP_TEXTURES
 TEXTURE2D(_AM_ShadowField);
@@ -25,50 +25,223 @@ float AMNoise(float2 p)
     return lerp(lerp(AMHash(i),AMHash(i+float2(1,0)),f.x),
                 lerp(AMHash(i+float2(0,1)),AMHash(i+1),f.x),f.y);
 }
-float2 AMField(float2 p)
+float4 _AM_Mist, _AM_MistColour, _AM_Shafts, _AM_Cloud, _AM_Cover;
+float4 _AM_Lamp, _AM_LampShape;
+float _AM_Alley, _AM_Actor;
+#ifdef AM_URP_TEXTURES
+TEXTURE2D(_AM_Surfaces);
+TEXTURE2D(_AM_Lights);
+#define AM_READ(tex,uv) SAMPLE_TEXTURE2D_LOD(tex,sampler_AM_ShadowField,uv,0)
+#else
+sampler2D _AM_Surfaces, _AM_Lights;
+#define AM_READ(tex,uv) tex2Dlod(tex,float4(uv,0,0))
+#endif
+
+float4 AMField(float2 p)
 {
-    float size=max(1,_AM_ShadowGridSize);
-    if(any(p<0)||any(p>=size)) return float2(0,1);
-    #ifdef AM_URP_TEXTURES
-    return SAMPLE_TEXTURE2D_LOD(_AM_ShadowField,sampler_AM_ShadowField,p/size,0).rg;
-    #else
-    return tex2Dlod(_AM_ShadowField,float4(p/size,0,0)).rg;
-    #endif
+    if(any(p<0)||any(p>=_AM_ShadowGridSize)) return float4(0,1,0,0);
+    return AM_READ(_AM_ShadowField,p/_AM_ShadowGridSize);
 }
-float AMFakeShadow(float3 worldPos)
+float AMOwner(float4 cell)
 {
-    if(_AM_ShadowReady<.5 || max(_AM_ShadowSettings.x,_AM_ShadowSettings.y)<.001) return 0;
-    float3 p=mul(_AM_ShadowWorldToGrid,float4(worldPos,1)).xyz;
-    float height=max(0,-p.z);
-    if(any(p.xy<0)||any(p.xy>=_AM_ShadowGridSize)) return 0;
-    // Don't paint an exterior shadow across the interior of its own caster.
-    float ownHeight=AMField(floor(p.xy)+.5).r*16;
-    if(ownHeight>.1 && height<ownHeight-.25) return 0;
-    float distance=max(0,AMField(p.xy).g*4-.45);
-    float contact=(1-smoothstep(0,max(.01,_AM_ShadowSettings.w),distance))
-        * (1-smoothstep(0,1.4,height))*_AM_ShadowSettings.y;
-    if(_AM_ShadowSettings.x<.001) return contact;
-    float3 light=mul((float3x3)_AM_ShadowWorldToGrid,_AM_LightDirection.xyz);
-    float horizontal=length(light.xy);
-    if(horizontal<.001 || -light.z<=0) return contact;
-    float2 ray=light.xy/horizontal;
-    float slope=max(.02,-light.z/horizontal);
-    float reach=min(_AM_ShadowSettings.z,max(0,(16-height)/slope));
-    float occlusion=0;
-    // Uniform bounded taps, no light objects, render textures or physics queries.
-    // Small step near the caster, then stretch to the user-selected distance.
-    [unroll] for(int j=0;j<8;j++)
-    {
-        float u=(j+1)/8.0;
-        float d=reach*u*u;
-        float blocker=AMField(p.xy+ray*d).r*16;
-        float hit=smoothstep(.08,.65,blocker-height-d*slope);
-        occlusion=max(occlusion,hit);
-    }
-    return saturate(max(contact,occlusion*_AM_ShadowSettings.x));
+    return dot(floor(cell.ba*255+.5),float2(1,256));
 }
 
-float3 AMGrade(float3 c,float3 n,float weight,float3 worldPos,float2 pixel,float rim)
+// The mask is addressed at exact cell centres. Only the edge facing the sun
+// can admit a shaft, and the projected hit must be between sill and lintel.
+float AMWindow(float2 p,float height,float2 ray,float slope,float owner)
+{
+    float2 previousCell=float2(-1,-1);
+    [loop] for(int k=0;k<8;k++)
+    {
+        float2 cell=floor(p+ray*(k*.55));
+        if(all(cell==previousCell)) continue;
+        previousCell=cell;
+        if(AMOwner(AMField(cell+.5))!=owner) break;
+        float4 mask=AM_READ(_AM_Surfaces,(cell+.5)/_AM_ShadowGridSize);
+        if(mask.a<.001) continue;
+        float code=floor(mask.b*255+.5);
+        float edge=floor(code/64);
+        float2 normal=edge<.5 ? float2(1,0) : edge<1.5 ? float2(-1,0) :
+            edge<2.5 ? float2(0,1) : float2(0,-1);
+        float cosine=dot(normal,ray);
+        if(cosine<.1) continue;
+        float2 centre=cell+.5+normal*.5;
+        float d=dot(centre-p,normal)/cosine;
+        float hit=height+d*slope;
+        float lateral=length(p+ray*d-centre);
+        float sill=(code-64*edge)/16;
+        float top=mask.a*255/16;
+        if(d>=0 && d<4.4 && hit>sill && hit<top)
+            return cosine*(1-smoothstep(.25,.52,lateral))*(1-smoothstep(2,4.4,d));
+    }
+    return 0;
+}
+
+struct AMEnvironment
+{
+    float shadow, enclosure, direct, window, hard, outside;
+    float3 lamp;
+};
+
+AMEnvironment AMTown(float3 world,float3 normal)
+{
+    AMEnvironment e=(AMEnvironment)0;
+    e.outside=1;
+    if(_AM_ShadowReady<.5) return e;
+    float3 local=mul(_AM_ShadowWorldToGrid,float4(world,1)).xyz;
+    float2 p=local.xy;
+    if(any(p<0)||any(p>=_AM_ShadowGridSize)) return e;
+    float height=max(0,-local.z);
+    float2 uv=p/_AM_ShadowGridSize;
+    // Bias the receiver into its wall. The same bias is deliberately absent
+    // from light sampling so an exterior face sees the pool on the pavement.
+    float2 inward=p-normal.xz*.18;
+    float4 own=AMField(floor(inward)+.5);
+    float owner=AMOwner(own);
+    float4 surface=AM_READ(_AM_Surfaces,uv);
+    e.hard=surface.g;
+    e.enclosure=surface.r*(1-smoothstep(1,5,height));
+    bool inside=owner>0 && height<own.r*16-.22 && abs(normal.y)>.68;
+    e.outside=inside ? 0 : 1;
+    if(_AM_Lamp.w>.001)
+    {
+        float2 light=AM_READ(_AM_Lights,(p+normal.xz*.38)/_AM_ShadowGridSize).rg;
+        float power=lerp(light.x,light.y,saturate(height*.5));
+        power*=1-smoothstep(_AM_LampShape.x,_AM_LampShape.x+2,height);
+        e.lamp=_AM_Lamp.rgb*_AM_Lamp.w*pow(saturate(power),max(.1,_AM_LampShape.y))*e.outside;
+    }
+    float distanceToWall=4;
+    if(height<1.4 && _AM_ShadowSettings.y>0) distanceToWall=max(0,AMField(p).g*4-.45);
+    float contact=(1-smoothstep(0,max(.01,_AM_ShadowSettings.w),distanceToWall))
+        *(1-smoothstep(0,1.4,height))*_AM_ShadowSettings.y*e.outside;
+    e.shadow=saturate(contact+e.enclosure*_AM_Alley);
+    if(max(_AM_ShadowSettings.x,max(_AM_Shafts.x,_AM_Shafts.y))<.001) return e;
+    float3 lightDir=mul((float3x3)_AM_ShadowWorldToGrid,_AM_LightDirection.xyz);
+    float horizontal=length(lightDir.xy);
+    if(horizontal<.001 || -lightDir.z<=0) return e;
+    float2 ray=lightDir.xy/horizontal;
+    float slope=max(.02,-lightDir.z/horizontal);
+    float limit=_AM_ShadowSettings.z>0 ? _AM_ShadowSettings.z : 8;
+    float reach=min(limit,max(0,(16-height)/slope));
+    float blocked=0;
+    // Keep a second visibility value at mist height using the same blocker taps.
+    // It lets sunlight skim over ground shadows without another ray.
+    float mistBlocked=0;
+    [loop] for(int j=0;j<8;j++)
+    {
+        float d=reach*(j+1)*.125;
+        float4 caster=AMField(floor(p+ray*d)+.5);
+        if(AMOwner(caster)==owner) continue;
+        float clearance=caster.r*16-height-d*slope;
+        blocked=max(blocked,smoothstep(.04,.58,clearance));
+        mistBlocked=max(mistBlocked,smoothstep(.1,.9,clearance-min(1.3,_AM_Mist.y*.35)));
+        if(blocked>.99 && (mistBlocked>.99 || _AM_Shafts.x*_AM_Mist.x<.001)) break;
+    }
+    if(inside && _AM_Shafts.y>.001 && blocked<1)
+        e.window=AMWindow(p,height,ray,slope,owner)*(1-blocked);
+    e.direct=(1-lerp(blocked,mistBlocked,saturate(_AM_Mist.x)))*e.outside;
+    e.shadow=max(e.shadow,blocked*_AM_ShadowSettings.x*e.outside);
+    return e;
+}
+
+float AMRainLayer(float2 pixel,float2 size,float speed,float seed)
+{
+    float2 r=float2(pixel.x+pixel.y*.21,pixel.y+speed*_AM_VisualTime)/size+seed;
+    float2 cell=floor(r), f=frac(r);
+    float streak=(1-smoothstep(.008,.052,abs(f.x-AMHash(cell))))*
+        smoothstep(.04,.15,f.y)*(1-smoothstep(.22,.46,f.y));
+    return streak*step(.53,AMHash(cell+19));
+}
+
+// Use the actual plane for tilemaps and grass cards with no vertex normals.
+// Sign is immaterial here. Upward coverage must not turn a whole billboard white.
+float3 AMCardNormal(float3 world)
+{
+    float3 n=cross(ddx(world),ddy(world));
+    float up=abs(n.y)*rsqrt(max(dot(n,n),1e-18));
+    return float3(0,up*up,0);
+}
+
+float3 AMAtmosphere(float3 graded,float3 albedo,float3 world,float3 normal,float2 pixel,float terrain)
+{
+    AMEnvironment e=AMTown(world,normal);
+    float2 p=world.xz;
+    float h=max(0,world.y);
+    float sunlight=1;
+    if(_AM_Weather.x>.001 && _AM_Cloud.w>.001)
+    {
+        float2 uv=(p+_AM_Cloud.xy*_AM_VisualTime*_AM_Weather.z)/max(1,_AM_Weather.y);
+        float cloud=.7*AMNoise(uv)+.3*AMNoise(uv*2.1);
+        float threshold=lerp(.92,.28,_AM_Cloud.w);
+        sunlight-=_AM_Weather.x*smoothstep(threshold-_AM_Cloud.z,threshold+_AM_Cloud.z,cloud);
+    }
+    float up=smoothstep(.35,.94,normal.y)*e.outside;
+    float ground=terrain*up*(1-smoothstep(.03,.22,h));
+    float pavement=e.hard*ground;
+    float wet=_AM_Cover.x*e.outside;
+    float puddle=0, ripple=0;
+    if(wet>.001)
+    {
+        graded*=1-wet*_AM_Cover.w*lerp(.35,1.25,up*lerp(.7,1,pavement));
+        if(pavement>.2 && wet>.28)
+        {
+            float basin=.76*AMNoise(p*.69)+.24*AMNoise(p*2.65);
+            puddle=smoothstep(.88,.98,basin+wet*.44)*pavement;
+            float2 cell=p*1.65;
+            float phase=frac(_AM_VisualTime*1.6+AMHash(floor(cell)));
+            ripple=(1-smoothstep(.008,.045,abs(length(frac(cell)-.5)-phase*.46)))*(1-phase)*_AM_Weather.w;
+            graded=lerp(graded,graded*.65+float3(.11,.14,.17)+ripple*.28,puddle);
+        }
+    }
+    float snow=0;
+    if(_AM_Cover.y+_AM_Cover.z>.001 && up>.001)
+    {
+        float drift=AMNoise(p*1.6)*.65+AMNoise(p*.33)*.35;
+        float detail=.68+.32*AMLuma(albedo);
+        float frost=up*_AM_Cover.z*(.5+drift);
+        graded=lerp(graded,float3(.69,.8,.9)*detail,saturate(frost));
+        snow=up*smoothstep(.68,1.08,drift*.62+_AM_Cover.y*(1.2-.2*pavement));
+        graded=lerp(graded,float3(.93,.96,1)*detail,snow);
+    }
+    graded*=sunlight*(1-e.shadow);
+    graded*=_AM_GlobalTint.rgb*max(0,_AM_Exposure);
+    graded+=e.lamp*(albedo+.075)*(1+snow*.35);
+    if(wet>.001 && pavement>.05 && _AM_Lamp.w>.001)
+    {
+        float streak=AMNoise(float2(dot(p,float2(.866,-.5))*8,dot(p,float2(.5,.866))*.48));
+        graded+=e.lamp*wet*(1-snow)*(.09*pavement+puddle*(streak*.8+ripple));
+    }
+    float haze=0;
+    if(_AM_Mist.x>.001)
+    {
+        float2 uv=(p+float2(.81,.42)*_AM_VisualTime*_AM_Mist.z)/max(1,_AM_Mist.w);
+        float noise=AMNoise(uv)*.7+AMNoise(uv*2.7-_AM_VisualTime*.02)*.3;
+        haze=min(.62,_AM_Mist.x*(.34+noise)*(1-smoothstep(0,max(.1,_AM_Mist.y),h))*e.outside);
+        graded=lerp(graded,_AM_MistColour.rgb*_AM_GlobalTint.rgb*_AM_Exposure+e.lamp*.58,haze);
+    }
+    if(_AM_Shafts.x+_AM_Shafts.y>.001)
+    {
+        float2 crossSun=float2(-_AM_LightDirection.z,_AM_LightDirection.x);
+        float stripe=0;
+        if(e.direct*e.enclosure>.001)
+            stripe=AMNoise(float2(dot(p,crossSun)*1.3,_AM_VisualTime*.045));
+        float beam=e.direct*e.enclosure*stripe*_AM_Shafts.x*(.25+haze*3)+e.window*_AM_Shafts.y*(.65+_AM_Mist.x);
+        graded+=_AM_GlobalTint.rgb*sunlight*beam;
+    }
+    if(_AM_Weather.w>.001)
+    {
+        #if UNITY_UV_STARTS_AT_TOP
+        pixel.y=-pixel.y;
+        #endif
+        float rain=AMRainLayer(pixel,float2(19,69),426,0)+.65*AMRainLayer(pixel,float2(13,44),313,13);
+        graded=lerp(graded,float3(.56,.67,.79)*(.4+_AM_Exposure*.6)+e.lamp*.32,
+            saturate(rain*.48*_AM_Weather.w*e.outside));
+    }
+    return graded;
+}
+
+float3 AMGrade(float3 c,float3 n,float weight,float3 worldPos,float2 pixel,float rim,float3 geometricNormal,float terrain)
 {
     if(_AM_Enabled<.5) return c;
     float3 dir=normalize(_AM_LightDirection.xyz+float3(0,.00001,0));
@@ -101,25 +274,6 @@ float3 AMGrade(float3 c,float3 n,float weight,float3 worldPos,float2 pixel,float
     if(_AM_Print.y>.001)
         graded*=1+(AMHash(floor(pixel))-.5)*_AM_Print.y;
 
-    graded*=1-AMFakeShadow(worldPos);
-    if(_AM_Weather.x>.001)
-    {
-        float2 uv=(worldPos.xz+float2(1,.6)*_AM_VisualTime*_AM_Weather.z)/max(1,_AM_Weather.y);
-        float cloud=.7*AMNoise(uv)+.3*AMNoise(uv*2.1);
-        graded*=1-smoothstep(.38,.68,cloud)*_AM_Weather.x;
-    }
-    if(_AM_Weather.w>.001)
-    {
-        graded*=1-_AM_Weather.w*_AM_WetDarkening;
-        // Procedural stylised streaks, screen anchored and limited to rendered artwork.
-        float2 r=float2(pixel.x+pixel.y*.24,pixel.y+_AM_VisualTime*420);
-        float2 cell=floor(r/float2(22,75));
-        float2 f=frac(r/float2(22,75));
-        float streak=(1-smoothstep(.025,.065,abs(f.x-AMHash(cell))))*
-            smoothstep(.05,.18,f.y)*(1-smoothstep(.43,.65,f.y));
-        streak*=step(.48,AMHash(cell+19))*_AM_Weather.w;
-        graded=lerp(graded,float3(.56,.67,.79),streak*.42);
-    }
-    return graded*_AM_GlobalTint.rgb*max(0,_AM_Exposure);
+    return AMAtmosphere(graded,c,worldPos,geometricNormal,pixel,terrain);
 }
 #endif

@@ -34,21 +34,42 @@ namespace Aftermath.Stylise
         [Range(1,12)] public float castDistance = 8;
         [Range(.5f,3)] public float contactRadius = 1.5f;
 
-        [Header("Weather experiments")]
-        public bool cloudShadows = false;
+        [Range(0,1)] public float alleyOcclusion = .38f;
+        [Range(0,1)] public float actorContact = .52f;
+        public StreetLighting streets = new StreetLighting();
+        public GroundMist mist = new GroundMist();
+        public LightShafts shafts = new LightShafts();
+        public IceCover ice = new IceCover();
+        public SurfaceRates rates = new SurfaceRates();
+        public EnvironmentPreview preview = new EnvironmentPreview();
+
+        [Header("Cloud shadows")]
+        public Vector2 cloudDirection = new Vector2(1,.6f);
+        [Range(.02f,.5f)] public float cloudSoftness = .17f;
+        public bool cloudShadows = true;
         [Range(0,1)] public float cloudStrength = .35f;
         [Range(10,100)] public float cloudSize = 35;
         [Range(0,5)] public float cloudSpeed = .7f;
-        public bool rainEffects = false;
-        [Range(0,1)] public float previewRain = 0;
+        [Header("Rain and wetness")]
+        public bool rainEffects = true;
+        [Range(0,1),Tooltip("Fallback rain when no simulation or environment preview is active.")] public float previewRain = 0;
         [Range(0,1)] public float wetDarkening = .22f;
 
         StyliseShadowField shadowField;
         float nextSearch;
         // Public for the day/night driver; the user's base settings remain untouched.
-        public void Apply() => ApplyFrame(Color.white,1,lightDirection,1,previewRain,1);
+        public void Apply()
+        {
+            float hour = preview.enabled ? preview.hour : 12;
+            float elevation = Mathf.Sin((hour-6)*Mathf.PI/12);
+            float day = Mathf.SmoothStep(0,1,Mathf.Clamp01((elevation+.08f)*2));
+            Vector3 sun = preview.enabled ? DayNightController.Sun(hour/24,30) : lightDirection;
+            ApplyFrame(Color.Lerp(new Color(.55f,.68f,1),Color.white,day),Mathf.Lerp(.23f,1,day),
+                sun,day,previewRain,0,hour);
+        }
 
-        public void ApplyFrame(Color timeTint,float brightness,Vector3 direction,float daylight,float rainfall,float cloudCover)
+        public void ApplyFrame(Color timeTint,float brightness,Vector3 direction,float daylight,float rainfall,float cloudCover,
+            float hour=12,float fog=0,SurfaceWeather surfaces=default)
         {
             if (!isActiveAndEnabled) return;
             float sat = saturation, con = contrast, p = 0, ink = 0, rim = 0, dots = 0, grain = 0;
@@ -85,28 +106,57 @@ namespace Aftermath.Stylise
             Shader.SetGlobalFloat("_AM_Bands",steps);
             Shader.SetGlobalVector("_AM_Art",new Vector4(levels,p,ink,rim));
             Shader.SetGlobalVector("_AM_Print",new Vector4(dots,grain,0,0));
-            float rain = rainEffects ? Mathf.Clamp01(rainfall) : 0;
-            Shader.SetGlobalVector("_AM_Weather",new Vector4(cloudShadows ? cloudStrength*Mathf.Clamp01(cloudCover)*Mathf.Clamp01(daylight) : 0,
-                Mathf.Max(1,cloudSize),cloudSpeed,rain));
-            Shader.SetGlobalFloat("_AM_WetDarkening",wetDarkening);
-            Shader.SetGlobalFloat("_AM_VisualTime",Time.realtimeSinceStartup);
-            Shader.SetGlobalVector("_AM_ShadowSettings",new Vector4(castStrength*Mathf.Clamp01(daylight),contactStrength,castDistance,contactRadius));
-            if(fakeShadows)
+            if (preview.enabled)
             {
-                if(!game && Time.realtimeSinceStartup >= nextSearch)
-                {
-                    game = FindFirstObjectByType<AftermathGame>();
-                    nextSearch = Time.realtimeSinceStartup + 1;
-                }
-                if(shadowField == null) shadowField = new StyliseShadowField();
-                shadowField.Bind(game);
+                rainfall = preview.rain;
+                cloudCover = preview.clouds;
+                fog = preview.fog;
+                surfaces = new SurfaceWeather { wetness=preview.wetness, snow=preview.snow, frost=preview.frost };
             }
-            else Shader.SetGlobalFloat("_AM_ShadowReady",0);
+            bool lit = streets.Active(hour);
+            if (preview.enabled && preview.lamps != EnvironmentPreview.Switch.Clock)
+                lit = streets.enabled && preview.lamps == EnvironmentPreview.Switch.On;
+            Shader.SetGlobalVector("_AM_Lamp",new Vector4(streets.colour.r,streets.colour.g,streets.colour.b,
+                lit ? streets.intensity : 0));
+            Shader.SetGlobalVector("_AM_LampShape",new Vector4(streets.height,streets.falloff,streets.radius,0));
+            Shader.SetGlobalColor("_AM_MistColour",mist.colour);
+            Shader.SetGlobalVector("_AM_Mist",new Vector4(mist.enabled ? fog*mist.intensity*mist.density : 0,
+                mist.height,mist.speed,mist.noiseScale));
+            Shader.SetGlobalVector("_AM_Shafts",shafts.enabled ? new Vector4(shafts.sunlight*daylight,
+                shafts.windows*daylight,shafts.lampCones,daylight) : Vector4.zero);
+            Vector2 wind = cloudDirection.normalized;
+            Shader.SetGlobalVector("_AM_Cloud",new Vector4(wind.x,wind.y,cloudSoftness,cloudCover));
+            Shader.SetGlobalVector("_AM_Weather",new Vector4(cloudShadows ? cloudStrength*daylight : 0,
+                Mathf.Max(1,cloudSize),cloudSpeed,rainEffects ? rainfall : 0));
+            Shader.SetGlobalVector("_AM_Cover",new Vector4(rainEffects ? surfaces.wetness : 0,
+                ice.enabled ? surfaces.snow*ice.snowOpacity : 0,ice.enabled ? surfaces.frost*ice.frostOpacity : 0,wetDarkening));
+            Shader.SetGlobalFloat("_AM_VisualTime",Time.realtimeSinceStartup);
+            Shader.SetGlobalVector("_AM_ShadowSettings",fakeShadows ?
+                new Vector4(castStrength*daylight,contactStrength,castDistance,contactRadius) : Vector4.zero);
+            Shader.SetGlobalFloat("_AM_Alley",fakeShadows ? alleyOcclusion : 0);
+            Shader.SetGlobalFloat("_AM_Actor",fakeShadows ? actorContact : 0);
+            if(!game && Time.realtimeSinceStartup >= nextSearch)
+            {
+                game = FindFirstObjectByType<AftermathGame>();
+                nextSearch = Time.realtimeSinceStartup + 1;
+            }
+            if(game && game.Simulation != null) game.Simulation.surfaceRates = rates;
+            if(shadowField == null) shadowField = new StyliseShadowField();
+            shadowField.Bind(game,streets,lit && shafts.enabled && mist.enabled && fog>0);
             Shader.SetGlobalFloat("_AM_Enabled",1);
         }
 
         void OnEnable() { nextSearch = 0; Apply(); }
-        void Update() => Apply();
+        internal DayNightController driver;
+        void Update()
+        {
+            if (!driver || !driver.isActiveAndEnabled) Apply();
+        }
+        public void RefreshField()
+        {
+            shadowField?.Dispose();
+            shadowField = null;
+        }
         void OnDisable()
         {
             Shader.SetGlobalFloat("_AM_Enabled",0);

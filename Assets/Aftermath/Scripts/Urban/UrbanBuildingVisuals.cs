@@ -120,7 +120,7 @@ namespace Aftermath.Prototype
             var material=t.visualRoofMaterial;
             if(material==null){
                 if(defaultRoof==null){
-                    var shader=Shader.Find("Universal Render Pipeline/Unlit")??Shader.Find("Unlit/Color")??Shader.Find("Sprites/Default");
+                    var shader=Shader.Find("Aftermath/Stylise/World")??Shader.Find("Universal Render Pipeline/Unlit")??Shader.Find("Unlit/Color")??Shader.Find("Sprites/Default");
                     if(shader==null)return null;
                     defaultRoof=new Material(shader){name="Shared workshop roof placeholder"};
                     var tint=new Color(.31f,.33f,.36f);
@@ -167,7 +167,7 @@ namespace Aftermath.Prototype
             bool commercial=t.category==BuildingCategory.Shop||t.category==BuildingCategory.Industrial||t.category==BuildingCategory.Other;
             var propMaterial=commercial?commercialProp:defaultProp;
             if(propMaterial==null){
-                var shader=Shader.Find("Universal Render Pipeline/Unlit")??Shader.Find("Unlit/Color")??Shader.Find("Sprites/Default");
+                var shader=Shader.Find("Aftermath/Stylise/World")??Shader.Find("Universal Render Pipeline/Unlit")??Shader.Find("Unlit/Color")??Shader.Find("Sprites/Default");
                 if(shader==null)return;
                 propMaterial=new Material(shader){name=commercial?"Shared commercial furniture placeholder":"Shared logical furniture placeholder"};
                 var tint=commercial?new Color(.43f,.44f,.45f):new Color(.45f,.39f,.32f);

@@ -13,7 +13,7 @@ Shader "Aftermath/Urban Surface Unlit"
     {
         float4 c = tex2D(_MainTex,i.uv)*i.color;
         // Generated surfaces have no reliable normals; preserve their authored shading.
-        return float4(AMGrade(c.rgb,float3(0,1,0),0,i.world,i.pos.xy,0),c.a);
+        return float4(AMGrade(c.rgb,float3(0,1,0),0,i.world,i.pos.xy,0,AMCardNormal(i.world),1),c.a);
     }
     ENDCG
     SubShader
@@ -25,7 +25,7 @@ Shader "Aftermath/Urban Surface Unlit"
             Name "URP2D"
             Tags { "LightMode"="Universal2D" }
             CGPROGRAM
-            #pragma target 3.0
+            #pragma target 3.5
             #pragma vertex vert
             #pragma fragment frag
             ENDCG
@@ -35,7 +35,7 @@ Shader "Aftermath/Urban Surface Unlit"
             Name "URPForward"
             Tags { "LightMode"="UniversalForward" }
             CGPROGRAM
-            #pragma target 3.0
+            #pragma target 3.5
             #pragma vertex vert
             #pragma fragment frag
             ENDCG
@@ -48,7 +48,7 @@ Shader "Aftermath/Urban Surface Unlit"
         Pass
         {
             CGPROGRAM
-            #pragma target 3.0
+            #pragma target 3.5
             #pragma vertex vert
             #pragma fragment frag
             ENDCG

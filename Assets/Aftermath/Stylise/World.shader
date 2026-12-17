@@ -18,7 +18,7 @@ Shader "Aftermath/Stylise/World" {
  Tags { "LightMode"="UniversalForwardOnly" }
  Cull [_Cull] Blend [_SrcBlend] [_DstBlend] ZWrite [_ZWrite]
  HLSLPROGRAM
- #pragma target 3.0
+ #pragma target 3.5
  #pragma vertex vert
  #pragma fragment frag
  #pragma shader_feature_local_fragment _ALPHATEST_ON
@@ -41,7 +41,7 @@ Shader "Aftermath/Stylise/World" {
  #endif
  float3 geom=normalize(i.n+float3(0,.000001,0)); float3 n=geom; float3 t=i.t.xyz;
  if(dot(t,t)>.01 && abs(i.t.w)>.01) { t=normalize(t-n*dot(t,n)); float3 b=cross(n,t)*i.t.w; float3 m=UnpackNormalScale(SAMPLE_TEXTURE2D(_BumpMap,sampler_BumpMap,i.uv),_BumpScale); n=normalize(t*m.x+b*m.y+n*m.z); }
- return half4(AMGrade(c.rgb,n,_ShadeWeight,i.world,i.positionCS.xy,1-abs(dot(geom,GetWorldSpaceNormalizeViewDir(i.world)))),c.a); }
+ return half4(AMGrade(c.rgb,n,_ShadeWeight,i.world,i.positionCS.xy,1-abs(dot(geom,GetWorldSpaceNormalizeViewDir(i.world))),geom,0),c.a); }
  ENDHLSL
  }
  }
