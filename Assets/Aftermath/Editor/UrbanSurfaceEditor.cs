@@ -42,6 +42,15 @@ namespace Aftermath.Prototype.Editor
             }EditorGUILayout.EndHorizontal();
             if(selected<list.Count){
                 var item=list[selected];EditorGUILayout.LabelField(item.name,EditorStyles.boldLabel);
+                if(GUILayout.Button("Materials Lab")){
+                    Aftermath.BuildingWorkshop.Editor.MaterialLabWindow.Open(m=>{
+                        if(!item)return;
+                        var texture=m.GetTexture("_BaseMap") as Texture2D;
+                        if(!texture||!EditorUtility.DisplayDialog("World surface","Assign "+texture.width+" × "+texture.height+" albedo to "+item.name+"?","Assign","Keep current"))return;
+                        Undo.RecordObject(item,"Assign Material Lab albedo");
+                        item.texture=texture;EditorUtility.SetDirty(item);
+                    });
+                }
                 UrbanInspectorVisuals.TexturePreview(item.texture);
                 var so=new SerializedObject(item);so.Update();
                 foreach(var field in new[]{"texture","tileVariants","tint","placeholder","repeatWorldUnits"})EditorGUILayout.PropertyField(so.FindProperty(field),true);

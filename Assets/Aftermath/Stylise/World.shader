@@ -1,5 +1,10 @@
 Shader "Aftermath/Stylise/World" {
  Properties {
+ [NoScaleOffset] _LabMap("Metal / smoothness / AO",2D)="white"{}
+ [HideInInspector] _LabValues("Lab constants",Vector)=(0,.25,1,1)
+ _LabEmission("Emission",Color)=(0,0,0,1)
+ [HideInInspector] _LabPreview("Preview",Vector)=(0,0,0,0)
+ [HideInInspector] _LabLight("Preview light",Vector)=(0,0,0,0)
  [MainTexture] _BaseMap("Albedo",2D)="white"{}
  [MainColor] _BaseColor("Tint",Color)=(1,1,1,1)
  _BumpMap("Normal",2D)="bump"{}
@@ -18,6 +23,8 @@ Shader "Aftermath/Stylise/World" {
  Tags { "LightMode"="UniversalForwardOnly" }
  Cull [_Cull] Blend [_SrcBlend] [_DstBlend] ZWrite [_ZWrite]
  HLSLPROGRAM
+ #pragma shader_feature_local_fragment _AM_LAB
+ #pragma shader_feature_local_fragment _AM_PACKED
  #pragma target 3.5
  #pragma vertex vert
  #pragma fragment frag
@@ -28,7 +35,9 @@ Shader "Aftermath/Stylise/World" {
  #include "StyliseCommon.hlsl"
  TEXTURE2D(_BaseMap); SAMPLER(sampler_BaseMap);
  TEXTURE2D(_BumpMap); SAMPLER(sampler_BumpMap);
+ TEXTURE2D(_LabMap); SAMPLER(sampler_LabMap);
  CBUFFER_START(UnityPerMaterial)
+ float4 _LabValues, _LabEmission, _LabPreview, _LabLight;
  float4 _BaseMap_ST, _BaseColor;
  float _BumpScale,_ShadeWeight,_Cutoff,_AlphaClip,_Cull,_SrcBlend,_DstBlend,_ZWrite;
  CBUFFER_END
@@ -41,7 +50,24 @@ Shader "Aftermath/Stylise/World" {
  #endif
  float3 geom=normalize(i.n+float3(0,.000001,0)); float3 n=geom; float3 t=i.t.xyz;
  if(dot(t,t)>.01 && abs(i.t.w)>.01) { t=normalize(t-n*dot(t,n)); float3 b=cross(n,t)*i.t.w; float3 m=UnpackNormalScale(SAMPLE_TEXTURE2D(_BumpMap,sampler_BumpMap,i.uv),_BumpScale); n=normalize(t*m.x+b*m.y+n*m.z); }
- return half4(AMGrade(c.rgb,n,_ShadeWeight,i.world,i.positionCS.xy,1-abs(dot(geom,GetWorldSpaceNormalizeViewDir(i.world))),geom,0),c.a); }
+ float3 graded=AMGrade(c.rgb,n,_ShadeWeight,i.world,i.positionCS.xy,1-abs(dot(geom,GetWorldSpaceNormalizeViewDir(i.world))),geom,0);
+ #ifdef _AM_LAB
+ float3 props=_LabValues.xyz;
+ #ifdef _AM_PACKED
+ props=SAMPLE_TEXTURE2D(_LabMap,sampler_LabMap,i.uv).rgb;
+ #endif
+ float3 labDir=normalize(_AM_LightDirection.xyz+float3(0,.00001,0));
+ float labPower=saturate(AMLuma(graded)*3);
+ if(_LabPreview.x>.5){
+     labDir=normalize(_LabLight.xyz);
+     graded=c.rgb*_LabPreview.yzw*(.38+.62*saturate(dot(n,labDir)));
+     labPower=_LabLight.w;
+ }
+ float3 halfDir=SafeNormalize(labDir+GetWorldSpaceNormalizeViewDir(i.world));
+ float glint=pow(saturate(dot(n,halfDir)),lerp(6,72,props.g));
+ graded=graded*props.b+labPower*glint*props.g*lerp(float3(.08,.08,.08),c.rgb,props.r)+c.rgb*_LabEmission.rgb;
+ #endif
+ return half4(graded,c.a); }
  ENDHLSL
  }
  }

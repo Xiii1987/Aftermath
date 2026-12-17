@@ -56,10 +56,10 @@ namespace Aftermath.BuildingWorkshop.Editor
             public Color32[] albedo,normal,ao,metal,height;
         }
         static int Mod(int n,int m)=>((n%m)+m)%m;
-        static float Hash(int seed,int x,int y){
+        internal static float Hash(int seed,int x,int y){
             unchecked{uint h=(uint)seed^(uint)x*374761393u^(uint)y*668265263u;h=(h^(h>>13))*1274126177u;return (h^(h>>16)&0xffffffffu)%16777216u/16777215f;}
         }
-        static float Noise(int seed,float u,float v,int nx,int ny){
+        internal static float Noise(int seed,float u,float v,int nx,int ny){
             float x=u*nx,y=v*ny;int ix=Mathf.FloorToInt(x),iy=Mathf.FloorToInt(y);
             float a=x-ix,b=y-iy;a=a*a*(3-2*a);b=b*b*(3-2*b);
             float H(int dx,int dy)=>Hash(seed,Mod(ix+dx,nx),Mod(iy+dy,ny));

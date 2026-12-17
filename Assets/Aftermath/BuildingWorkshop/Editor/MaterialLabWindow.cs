@@ -1,0 +1,327 @@
+using System;
+using System.IO;
+using UnityEditor;
+using UnityEngine;
+using R=Aftermath.BuildingWorkshop.Editor.MaterialLabRecipe;
+using static UnityEditor.EditorGUILayout;
+
+namespace Aftermath.BuildingWorkshop.Editor
+{
+    internal sealed class MaterialLabWindow:EditorWindow
+    {
+        static readonly string[][] Styles={
+            null,new[]{"Smooth","Rough","Precast"},new[]{"Continuous","Planks"},
+            new[]{"Sheet","Corrugated","Ribbed","Galvanised"},new[]{"Smooth","Moulded"},
+            new[]{"Smooth plaster","Rough render","Pebbledash"},new[]{"Slate","Clay","Concrete"}
+        };
+        [SerializeField] R r,target;
+        [SerializeField] string labName="New material";
+        Action<Material> saved;
+        Vector2 scroll,left,orbit=new Vector2(25,-15);
+        int view=2,light=1;
+        float zoom=1,tiling=1,angle=35;
+        Mesh model;
+        LabMap map;
+        Wear add;
+        string error;
+        double due;
+        MaterialLabBake bake;
+        PreviewRenderUtility preview;
+        Material mat;
+        Texture2D colour,normal,surface,flat;
+        [MenuItem("Aftermath/Materials Lab")]
+        static void Menu()=>Open(null,Selection.activeObject as Material);
+        internal static void Open(Action<Material> callback,Material selected=null){
+            var w=GetWindow<MaterialLabWindow>("Materials Lab");
+            w.minSize=new Vector2(850,490);
+            w.saved=callback;
+            var recipe=MaterialLabAssets.Find(selected);
+            if(recipe&&recipe!=w.target)w.Load(recipe);
+            w.Show();
+        }
+        void OnEnable(){if(!r)Load(null);Queue();}
+        void OnDisable(){Clear();preview?.Cleanup();preview=null;if(mat)DestroyImmediate(mat);}
+        void OnDestroy(){if(r)DestroyImmediate(r);}
+        void Clear(){
+            foreach(var t in new[]{colour,normal,surface,flat})if(t)DestroyImmediate(t);
+            colour=normal=surface=flat=null;bake=null;
+        }
+        void Load(R recipe){
+            if(r)DestroyImmediate(r);
+            target=recipe;r=recipe?Instantiate(recipe):CreateInstance<R>();
+            r.hideFlags=HideFlags.HideAndDontSave;
+            labName=recipe&&recipe.output?recipe.output.name:"New material";
+            Queue();
+        }
+        void LoadMaterial(Material m){
+            if(!m)return;
+            var recipe=MaterialLabAssets.Find(m);
+            if(recipe){Load(recipe);return;}
+            string path=AssetDatabase.GetAssetPath(m);
+            string json=Path.ChangeExtension(path,null)+" Maps/Recipe.json";
+            if(File.Exists(json)){
+                Load(null);JsonUtility.FromJsonOverwrite(File.ReadAllText(json),r.brick);
+            }else{
+                Load(null);r.source=LabSource.Imported;r.albedo=m.mainTexture as Texture2D;
+            }
+            labName=m.name+" copy";
+        }
+        void Queue(){due=EditorApplication.timeSinceStartup+.18;error=null;}
+        void Update(){if(due>0&&EditorApplication.timeSinceStartup>=due)Refresh(false);}
+        Texture2D Texture(Color32[] data,bool linear){
+            if(data==null)return null;
+            var tex=new Texture2D(bake.w,bake.h,TextureFormat.RGBA32,false,linear){
+                hideFlags=HideFlags.HideAndDontSave,wrapMode=r.Imported?TextureWrapMode.Clamp:TextureWrapMode.Repeat};
+            tex.SetPixels32(data);tex.Apply();return tex;
+        }
+        void Refresh(bool full){
+            due=0;Clear();error=null;
+            try{
+                bake=new MaterialLabBake(r,full);
+                colour=Texture(bake.colour,false);
+                normal=Texture(bake.normal,true);
+                surface=Texture(bake.surface,true);
+            }catch(Exception ex){error=ex.Message;}
+            Repaint();
+        }
+        void Save(bool copy){
+            try{
+                var recipe=MaterialLabAssets.Save(r,copy?null:target,labName);
+                target=recipe;labName=recipe.output.name;
+                Selection.activeObject=recipe.output;
+                if(saved!=null&&(!(saved.Target is UnityEngine.Object owner)||owner))saved(recipe.output);
+                ShowNotification(new GUIContent("Saved "+labName));
+            }catch(Exception ex){error=ex.Message;Debug.LogException(ex);}
+        }
+        void Choose(LabSource source){
+            r.source=source;r.style=0;r.painted=false;r.layers.Clear();
+            r.Defaults(source==LabSource.Metal?SurfaceClass.Metal:source==LabSource.Wood?SurfaceClass.Wood:
+                source==LabSource.Plastic?SurfaceClass.Plastic:r.Imported?SurfaceClass.Generic:SurfaceClass.Masonry);
+            r.pigment=source==LabSource.Wood?new Color(.58f,.37f,.21f):
+                source==LabSource.Roofing?new Color(.28f,.31f,.35f):new Color(.64f,.63f,.6f);
+            r.width=source==LabSource.Brick?256:512;r.height=source==LabSource.Brick?640:512;
+            Queue();
+        }
+        void OnGUI(){
+            using(new HorizontalScope()){
+                using(new VerticalScope(GUILayout.Width(165))){
+                    left=BeginScrollView(left);
+                    LabelField("Source",EditorStyles.boldLabel);
+                    foreach(LabSource s in Enum.GetValues(typeof(LabSource)))
+                        if(GUILayout.Toggle(s==r.source,s==LabSource.Imported?"Imported albedo":s.ToString(),"Button")&&s!=r.source)Choose(s);
+                    Space();LabelField("Load definition");
+                    var next=(R)ObjectField(target,typeof(R),false);
+                    if(next!=target)Load(next);
+                    LabelField("Load material");
+                    var m=(Material)ObjectField(null,typeof(Material),false);
+                    if(m)LoadMaterial(m);
+                    if(target&&target.output)LabelField(target.output.name,EditorStyles.wordWrappedLabel);
+                    EndScrollView();
+                }
+                using(new VerticalScope()){Preview();}
+                using(new VerticalScope(GUILayout.Width(330))){
+                    scroll=BeginScrollView(scroll);
+                    float old=EditorGUIUtility.labelWidth;
+                    try{EditorGUIUtility.labelWidth=136;Controls();}
+                    finally{EditorGUIUtility.labelWidth=old;EndScrollView();}
+                }
+            }
+            using(new HorizontalScope(EditorStyles.toolbar)){
+                if(GUILayout.Button("New",EditorStyles.toolbarButton))Load(null);
+                if(GUILayout.Button("Randomise",EditorStyles.toolbarButton)){r.brick.seed=Guid.NewGuid().GetHashCode();Queue();}
+                if(GUILayout.Button("Regenerate",EditorStyles.toolbarButton))Refresh(false);
+                if(GUILayout.Button("Full resolution",EditorStyles.toolbarButton))Refresh(true);
+                labName=TextField(labName,GUILayout.MinWidth(120));
+                if(GUILayout.Button(target?"Save changes":"Save",EditorStyles.toolbarButton))Save(false);
+                if(GUILayout.Button("Save As / Duplicate",EditorStyles.toolbarButton))Save(true);
+            }
+        }
+        Texture2D Input(string label,Texture2D value)=>(Texture2D)ObjectField(label,value,typeof(Texture2D),false);
+        void Controls(){
+            var b=r.brick;
+            EditorGUI.BeginChangeCheck();
+            b.seed=IntField("Seed",b.seed);
+            if(r.Imported){
+                r.albedo=Input("Albedo",r.albedo);
+                var kind=(SurfaceClass)EnumPopup("Surface class",r.classification);
+                if(kind!=r.classification)r.Defaults(kind);
+                r.heightMap=Input("Height",r.heightMap);
+                r.normalMap=Input("Normal (RGB)",r.normalMap);
+                r.surfaceMap=Input("Surface (M/S/AO)",r.surfaceMap);
+                r.mask=Input("Effect mask",r.mask);
+                r.islands=Input("Island ID colours",r.islands);
+                r.preserveAlpha=Toggle("Keep alpha",r.preserveAlpha);
+                r.clipAlpha=Toggle("Alpha cutout",r.clipAlpha);
+                HelpBox("Original dimensions on save. Use matching RGB PNGs. White mask applies effects. Distinct island colours isolate normal samples.",MessageType.Info);
+            }else if(r.source==LabSource.Brick){
+                b.englishBond=Toggle("English bond",b.englishBond);
+                b.columns=IntSlider("Bricks / metre",b.columns,2,8);
+                b.rows=2*IntSlider("Course pairs",b.rows/2,8,24);
+                b.brick=ColorField("Brick",b.brick);b.mortar=ColorField("Mortar",b.mortar);
+                b.joint=Slider("Joint",b.joint,.003f,.02f);
+                b.weather=Slider("Weathering",b.weather,0,1);b.variation=Slider("Variation",b.variation,0,.5f);
+            }else{
+                var s=r.source;
+                int style=Popup("Finish",r.style,Styles[(int)s]);
+                if(s==LabSource.Roofing&&style!=r.style)
+                    r.pigment=style==1?new Color(.64f,.29f,.17f):style==0?new Color(.28f,.31f,.35f):Color.gray;
+                r.style=style;
+                r.pigment=ColorField("Base",r.pigment);
+                if(s!=LabSource.Roofing){
+                    r.painted=Toggle("Painted",r.painted);
+                    if(r.painted)r.paint=ColorField("Paint",r.paint);
+                }
+                if(s==LabSource.Metal||s==LabSource.Wood)r.horizontal=Toggle("Horizontal",r.horizontal);
+                if(s==LabSource.Metal||s==LabSource.Wood||s==LabSource.Roofing||s==LabSource.Concrete&&style==2){
+                    r.columns=IntSlider("Columns",r.columns,1,48);
+                    if(s!=LabSource.Wood)r.rows=IntSlider("Rows",r.rows,1,48);
+                    if(s==LabSource.Roofing)r.rows=Mathf.Max(2,r.rows/2*2);
+                    r.gap=Slider("Joint fraction",r.gap,0,.14f);
+                }
+                if(s==LabSource.Metal)r.rivets=Toggle("Rivets",r.rivets);
+                if(s==LabSource.Wood){
+                    r.knots=Slider("Knots",r.knots,0,1);r.distortion=Slider("Distortion",r.distortion,0,2);
+                }
+                if(s==LabSource.Render||s==LabSource.Concrete){
+                    r.pits=Slider("Pitting",r.pits,0,1);r.density=Slider("Aggregate density",r.density,.01f,1);
+                }
+                r.grain=Slider("Variation",r.grain,0,1);r.frequency=IntSlider("Detail frequency",r.frequency,2,256);
+            }
+            Space();LabelField("Colour",EditorStyles.boldLabel);
+            r.tint=ColorField("Tint",r.tint);r.brightness=Slider("Brightness",r.brightness,-1,1);
+            r.contrast=Slider("Contrast",r.contrast,0,2);r.saturation=Slider("Saturation",r.saturation,0,2);
+            r.hue=Slider("Hue",r.hue,-.5f,.5f);
+            LabelField("Baked weathering",EditorStyles.boldLabel);
+            var choices=new System.Collections.Generic.List<Wear>();
+            foreach(Wear effect in Enum.GetValues(typeof(Wear))){
+                if(effect==Wear.Rust&&r.classification!=SurfaceClass.Metal)continue;
+                if(effect==Wear.Peel&&!r.painted&&!r.Imported)continue;
+                if(effect==Wear.Crack&&r.classification==SurfaceClass.Metal)continue;
+                choices.Add(effect);
+            }
+            using(new HorizontalScope()){
+                add=choices[Popup(Mathf.Max(0,choices.IndexOf(add)),choices.ConvertAll(x=>x.ToString()).ToArray())];
+                if(GUILayout.Button("Add layer")){
+                    r.layers.Add(new WearLayer{effect=add,colour=add==Wear.Moss?new Color(.24f,.32f,.12f):
+                        add==Wear.Rust?new Color(.57f,.22f,.1f):add==Wear.Dust||add==Wear.Scratch?Color.gray:new Color(.17f,.14f,.12f)});
+                    Queue();
+                }
+            }
+            for(int i=0;i<r.layers.Count;i++){
+                var l=r.layers[i];
+                using(new HorizontalScope()){
+                    LabelField(l.effect.ToString(),EditorStyles.boldLabel);
+                    if(GUILayout.Button("Remove")){r.layers.RemoveAt(i);Queue();break;}
+                }
+                l.amount=Slider("Amount",l.amount,0,1);l.intensity=Slider("Intensity",l.intensity,0,1);
+                l.distribution=Slider("Distribution",l.distribution,0,1);l.scale=IntSlider("Scale",l.scale,1,100);
+                l.variation=IntField("Seed offset",l.variation);l.colour=ColorField("Colour",l.colour);
+            }
+            Space();LabelField("Surface and relief",EditorStyles.boldLabel);
+            r.packed=Toggle("Pack M / S / AO",r.packed);
+            if(r.packed){
+                if(r.Imported&&r.surfaceMap)HelpBox("The supplied surface map sets metallic, smoothness and occlusion.",MessageType.Info);
+                else{
+                    r.metallic=Slider("Metallic",r.metallic,0,1);
+                    b.smoothness=Slider("Smoothness",b.smoothness,0,1);
+                }
+            }
+            if(r.packed)r.ao=Slider("Occlusion",r.ao,0,1);
+            r.normal=Toggle("Normal map",r.normal);
+            if(r.normal||r.saveHeight){
+                LabelField(r.Imported?(r.heightMap?"Imported height":"Estimated from luminance"):"Procedural height");
+                r.invertHeight=Toggle("Invert height",r.invertHeight);
+                r.flipY=Toggle("Flip normal Y",r.flipY);
+                r.depth=Slider("Broad depth",r.depth,0,4);r.fine=Slider("Fine detail",r.fine,0,4);
+                r.radius=IntSlider("Detail radius",r.radius,1,12);r.smoothing=IntSlider("Smoothing",r.smoothing,0,5);
+                if(r.Imported&&r.normalMap)r.blend=Slider("Add relief",r.blend,0,1);
+            }
+            r.saveHeight=Toggle("Export height",r.saveHeight);
+            if(!r.Imported){
+                if(GUILayout.Button("Square resolution")){
+                    var menu=new GenericMenu();
+                    foreach(int n in new[]{128,256,512,1024,2048})menu.AddItem(new GUIContent(n.ToString()),false,()=>{r.width=r.height=n;Queue();});
+                    menu.ShowAsContext();
+                }
+                r.width=Mathf.Clamp(DelayedIntField("Width",r.width),16,4096);
+                r.height=Mathf.Clamp(DelayedIntField("Height",r.height),16,4096);
+            }
+            if(EditorGUI.EndChangeCheck())Queue();
+            if(!r.packed){
+                r.metallic=Slider("Metallic",r.metallic,0,1);
+                b.smoothness=Slider("Smoothness",b.smoothness,0,1);
+            }
+            if(r.normal)b.normalStrength=Slider("Normal strength",b.normalStrength,0,5);
+            EditorGUI.BeginChangeCheck();
+            r.emission=ColorField("Emission tint",r.emission);
+            if(EditorGUI.EndChangeCheck()&&flat){DestroyImmediate(flat);flat=null;}
+        }
+        Texture2D Flat(){
+            if(flat)return flat;
+            if(map==LabMap.Albedo)return colour;
+            if(map==LabMap.Normal)return normal;
+            if(map==LabMap.Surface)return surface;
+            if(map==LabMap.Height)return flat=Texture(bake.height,true);
+            var pixels=new Color32[bake.w*bake.h];
+            for(int i=0;i<pixels.Length;i++){
+                var s=bake.surface[i];
+                byte v=map==LabMap.Alpha?bake.colour[i].a:map==LabMap.Metallic?s.r:map==LabMap.Smoothness?s.g:s.b;
+                if(map==LabMap.Emission)pixels[i]=(Color)bake.colour[i]*r.emission;
+                else pixels[i]=new Color32(v,v,v,255);
+            }
+            return flat=Texture(pixels,true);
+        }
+        void Preview(){
+            view=GUILayout.Toolbar(view,new[]{"Flat","Plane","Sphere","Cube","Mesh"});
+            if(view==0){
+                var next=(LabMap)EnumPopup(map);
+                if(next!=map){map=next;if(flat)DestroyImmediate(flat);flat=null;}
+            }else{
+                if(view==4)model=(Mesh)ObjectField(model,typeof(Mesh),false);
+                light=Popup(light,new[]{"Neutral","Day","Night","Sodium","World globals"});
+                angle=Slider("Light angle",angle,-180,180);
+                if(!r.Imported)tiling=Slider("Tiling",tiling,1,8);
+                if(GUILayout.Button("Reset orbit and zoom")){orbit=new Vector2(25,-15);zoom=1;}
+            }
+            if(!string.IsNullOrEmpty(error))HelpBox(error,MessageType.Warning);
+            Rect rect=GUILayoutUtility.GetRect(50,80,GUILayout.ExpandWidth(true),GUILayout.ExpandHeight(true));
+            if(bake==null||!colour)return;
+            LabelField(bake.w+" × "+bake.h+" preview");
+            var e=Event.current;
+            if(view!=0&&rect.Contains(e.mousePosition)){
+                if(e.type==EventType.MouseDrag){orbit.x+=e.delta.x;orbit.y=Mathf.Clamp(orbit.y+e.delta.y,-89,89);e.Use();Repaint();}
+                if(e.type==EventType.ScrollWheel){zoom=Mathf.Clamp(zoom*Mathf.Exp(e.delta.y*.05f),.4f,4);e.Use();Repaint();}
+            }
+            if(e.type!=EventType.Repaint||rect.width<2||rect.height<2)return;
+            if(view==0){
+                var t=Flat();
+                if(t)EditorGUI.DrawPreviewTexture(rect,t,null,ScaleMode.ScaleToFit);
+                else GUI.Label(rect,"Enable normal generation to inspect this map.");
+                return;
+            }
+            var mesh=view==4?model:Resources.GetBuiltinResource<Mesh>(view==1?"Quad.fbx":view==2?"Sphere.fbx":"Cube.fbx");
+            if(!mesh||!MaterialLabAssets.World){GUI.Label(rect,"Select a mesh with UVs. Check the World shader.");return;}
+            if(preview==null)preview=new PreviewRenderUtility();
+            if(!mat)mat=new Material(MaterialLabAssets.World){hideFlags=HideFlags.HideAndDontSave};
+            MaterialLabAssets.Apply(mat,r,colour,normal,r.packed?surface:null);
+            mat.SetTextureScale("_BaseMap",Vector2.one*(r.Imported?1:tiling));
+            float a=angle*Mathf.Deg2Rad;
+            mat.SetVector("_LabLight",new Vector4(Mathf.Sin(a),.55f,-Mathf.Cos(a),light==2?.18f:1));
+            mat.SetVector("_LabPreview",light==4?Vector4.zero:light==2?new Vector4(1,.15f,.21f,.4f):
+                light==3?new Vector4(1,1,.49f,.14f):light==1?new Vector4(1,1,.96f,.88f):Vector4.one);
+            var cam=preview.camera;
+            cam.transform.SetPositionAndRotation(new Vector3(0,0,-3*zoom),Quaternion.identity);
+            cam.nearClipPlane=.01f;cam.farClipPlane=30;cam.fieldOfView=34;
+            var transform=Matrix4x4.TRS(Vector3.zero,Quaternion.Euler(orbit.y,orbit.x,0),
+                Vector3.one*(1.25f/Mathf.Max(.001f,Mathf.Max(mesh.bounds.size.x,mesh.bounds.size.y,mesh.bounds.size.z))))*
+                Matrix4x4.Translate(-mesh.bounds.center);
+            preview.BeginPreview(rect,GUIStyle.none);
+            Texture result;
+            try{
+                for(int i=0;i<mesh.subMeshCount;i++)preview.DrawMesh(mesh,transform,mat,i);
+                preview.Render(true);
+            }finally{result=preview.EndPreview();}
+            GUI.DrawTexture(rect,result,ScaleMode.StretchToFill,false);
+        }
+    }
+}

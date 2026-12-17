@@ -278,7 +278,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             EditorGUILayout.BeginHorizontal();GUILayout.Label(roofPalette!=0?"Roof — material library":ToolName(tool)+" — tools & assets",EditorStyles.boldLabel);GUILayout.FlexibleSpace();if(GUILayout.Button("Refresh assets"))RefreshAssets();EditorGUILayout.EndHorizontal();
             EditorGUILayout.BeginHorizontal(GUILayout.ExpandHeight(true));
             paletteScroll=EditorGUILayout.BeginScrollView(paletteScroll,GUILayout.Width(PaletteControlsWidth),GUILayout.ExpandHeight(true));
-            if(tool==Tool.Roof){GUILayout.Label("Roof material catalogue",EditorStyles.boldLabel);roofPalette=EditorGUILayout.Popup(Mathf.Clamp(roofPalette-1,0,5),new[]{"Roof surface","Roof wall","Edge trim","Ridge / hip","Gutter","Soffit"})+1;GUILayout.Label("Draw roof rectangles in Floor plan; cut with Shift-drag or Erase. Select a section to edit its materials.",EditorStyles.wordWrappedMiniLabel);}
+            if(tool==Tool.Roof){if(GUILayout.Button("Materials Lab"))MaterialLabWindow.Open(RegisterMaterial,RoofPaletteMaterial());GUILayout.Label("Roof material catalogue",EditorStyles.boldLabel);roofPalette=EditorGUILayout.Popup(Mathf.Clamp(roofPalette-1,0,5),new[]{"Roof surface","Roof wall","Edge trim","Ridge / hip","Gutter","Soffit"})+1;GUILayout.Label("Draw roof rectangles in Floor plan; cut with Shift-drag or Erase. Select a section to edit its materials.",EditorStyles.wordWrappedMiniLabel);}
             else if(tool==Tool.Ground){
                 showSurfaceMask=EditorGUILayout.Toggle("Show external mask",showSurfaceMask);
                 GUILayout.Label("Logical surfaces",EditorStyles.miniBoldLabel);
@@ -334,6 +334,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 },null);
                 EditorGUILayout.BeginHorizontal();
                 if(GUILayout.Button("New material"))CreatePaintMaterial();
+                if(GUILayout.Button("Materials Lab"))MaterialLabWindow.Open(RegisterMaterial,selected);
                 if(GUILayout.Button("Brick lab"))WorkshopBrickLab.Open(RegisterMaterial);
                 if(GUILayout.Button("Import selected material"))ImportPaintMaterial(Selection.activeObject as Material);
                 EditorGUILayout.EndHorizontal();
@@ -358,6 +359,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             var copy=new Material(m);AssetDatabase.CreateAsset(copy,path);AssetDatabase.SaveAssets();RegisterMaterial(copy);
         }
         void RegisterMaterial(Material m){
+            if(!draft||!m)return;
             if(!draft.paintPalette.Contains(m)){Change("Add Workshop material");draft.paintPalette.Add(m);}
             if(tool==Tool.Ground)groundBrush=m;else if(tool==Tool.Floor)floorBrush=m;else brush=m;
             InspectMaterial(m);RefreshAssets();status="Material ready: "+m.name;
