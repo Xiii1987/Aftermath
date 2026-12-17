@@ -119,7 +119,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             GUILayout.Label(asset.name,EditorStyles.wordWrappedMiniLabel);
         }
         void DrawCatalogue(List<CatalogueTile> tiles){
-            int columns=Mathf.Max(1,Mathf.FloorToInt((position.width-inspectorWidth)*.55f/94));
+            int columns=Mathf.Max(1,Mathf.FloorToInt(PaletteGridWidth/94));
             for(int i=0;i<tiles.Count;){
                 EditorGUILayout.BeginHorizontal();
                 for(int col=0;col<columns&&i<tiles.Count;col++,i++){

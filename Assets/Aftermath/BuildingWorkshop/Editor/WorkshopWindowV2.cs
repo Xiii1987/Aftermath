@@ -99,10 +99,18 @@ namespace Aftermath.BuildingWorkshop.Editor
             }
             EditorGUILayout.EndVertical();GUILayout.FlexibleSpace();EditorGUILayout.EndHorizontal();GUILayout.FlexibleSpace();
         }
+        float PaletteControlsWidth=>Mathf.Clamp(position.width*.32f,190,420);
+        float PaletteGridWidth=>Mathf.Max(94,position.width-PaletteControlsWidth-38);
         void Split(Rect rect,bool vertical){
             EditorGUIUtility.AddCursorRect(rect,vertical?MouseCursor.ResizeHorizontal:MouseCursor.ResizeVertical);
             int id=GUIUtility.GetControlID(FocusType.Passive,rect);var e=Event.current;
-            if(e.type==EventType.Repaint)EditorGUI.DrawRect(rect,new Color(.32f,.33f,.34f));
+            if(e.type==EventType.Repaint){
+                bool active=GUIUtility.hotControl==id||rect.Contains(e.mousePosition);
+                EditorGUI.DrawRect(rect,active?new Color(.35f,.65f,.80f):new Color(.32f,.33f,.34f));
+                // Small grip marks identify the divider without consuming layout space.
+                var grip=vertical?new Rect(rect.center.x-1,rect.center.y-14,2,28):new Rect(rect.center.x-14,rect.center.y-1,28,2);
+                EditorGUI.DrawRect(grip,new Color(.68f,.72f,.74f));
+            }
             if(e.type==EventType.MouseDown&&e.button==0&&rect.Contains(e.mousePosition)){GUIUtility.hotControl=id;e.Use();}
             else if(e.type==EventType.MouseDrag&&GUIUtility.hotControl==id){
                 if(vertical)inspectorWidth=Mathf.Clamp(inspectorWidth-e.delta.x,260,Mathf.Max(260,position.width-420));
@@ -124,8 +132,10 @@ namespace Aftermath.BuildingWorkshop.Editor
             EditorGUILayout.EndHorizontal();
             inspectorWidth=Mathf.Clamp(inspectorWidth,260,Mathf.Max(260,position.width-420));
             paletteHeight=Mathf.Clamp(paletteHeight,125,Mathf.Max(125,position.height-330));
-            EditorGUILayout.BeginHorizontal();
-            EditorGUILayout.BeginVertical(GUILayout.ExpandWidth(true));
+            // The viewport and inspector share the upper row. The asset palette
+            // gets its own bounded row below, so it cannot overlap the inspector.
+            EditorGUILayout.BeginHorizontal(GUILayout.ExpandHeight(true));
+            EditorGUILayout.BeginVertical(GUILayout.ExpandWidth(true),GUILayout.ExpandHeight(true));
             EditorGUILayout.BeginHorizontal();
             int mode=tool==Tool.Paint?2:threeD?1:0;
             int next=GUILayout.Toolbar(mode,new[]{"Floor plan","3D preview","Painting"});
@@ -144,11 +154,11 @@ namespace Aftermath.BuildingWorkshop.Editor
             var r=GUILayoutUtility.GetRect(240,10000,180,10000,GUILayout.ExpandWidth(true),GUILayout.ExpandHeight(true));
             if(threeD)DrawPreview(r);else{GUI.BeginGroup(r);try{DrawPlan(new Rect(0,0,r.width,r.height));}finally{GUI.EndGroup();}}
             DrawOverlays(r);
-            var split=GUILayoutUtility.GetRect(1,5,GUILayout.ExpandWidth(true));Split(split,false);
-            DrawPalette();
             EditorGUILayout.EndVertical();
-            var side=GUILayoutUtility.GetRect(5,1,GUILayout.Width(5),GUILayout.ExpandHeight(true));Split(side,true);
+            var side=GUILayoutUtility.GetRect(7,1,GUILayout.Width(7),GUILayout.ExpandHeight(true));Split(side,true);
             DrawRight();EditorGUILayout.EndHorizontal();
+            var split=GUILayoutUtility.GetRect(1,7,GUILayout.ExpandWidth(true));Split(split,false);
+            DrawPalette();
             EditorGUILayout.HelpBox(status,MessageType.None);
         }
         bool CompactControls(Rect r)=>r.height<330;
@@ -260,10 +270,10 @@ namespace Aftermath.BuildingWorkshop.Editor
             return p;
         }
         void DrawPalette(){
-            EditorGUILayout.BeginVertical("box",GUILayout.Height(paletteHeight));
+            EditorGUILayout.BeginVertical("box",GUILayout.Height(paletteHeight),GUILayout.ExpandHeight(false),GUILayout.ExpandWidth(true));
             EditorGUILayout.BeginHorizontal();GUILayout.Label(roofPalette!=0?"Roof — material library":ToolName(tool)+" — tools & assets",EditorStyles.boldLabel);GUILayout.FlexibleSpace();if(GUILayout.Button("Refresh assets"))RefreshAssets();EditorGUILayout.EndHorizontal();
-            EditorGUILayout.BeginHorizontal();
-            paletteScroll=EditorGUILayout.BeginScrollView(paletteScroll,GUILayout.Width(Mathf.Max(170,(position.width-inspectorWidth)*.40f)));
+            EditorGUILayout.BeginHorizontal(GUILayout.ExpandHeight(true));
+            paletteScroll=EditorGUILayout.BeginScrollView(paletteScroll,GUILayout.Width(PaletteControlsWidth),GUILayout.ExpandHeight(true));
             if(tool==Tool.Roof){GUILayout.Label("Roof material catalogue",EditorStyles.boldLabel);roofPalette=EditorGUILayout.Popup(Mathf.Clamp(roofPalette-1,0,5),new[]{"Roof surface","Roof wall","Edge trim","Ridge / hip","Gutter","Soffit"})+1;GUILayout.Label("Draw roof rectangles in Floor plan; cut with Shift-drag or Erase. Select a section to edit its materials.",EditorStyles.wordWrappedMiniLabel);}
             else if(tool==Tool.Ground){
                 showSurfaceMask=EditorGUILayout.Toggle("Show external mask",showSurfaceMask);
@@ -293,7 +303,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             else GUILayout.Label("Draw or select grid edges. Materials are applied in Painting mode.",EditorStyles.wordWrappedMiniLabel);
             DrawCatalogueAssetViewer(SelectedCatalogueAsset());
             EditorGUILayout.EndScrollView();
-            materialScroll=EditorGUILayout.BeginScrollView(materialScroll,GUILayout.ExpandWidth(true));
+            materialScroll=EditorGUILayout.BeginScrollView(materialScroll,GUILayout.ExpandWidth(true),GUILayout.ExpandHeight(true));
             if(tool==Tool.Roof){
                 DrawAssetGrid(materials,RoofPaletteMaterial(),AssignRoofPaletteMaterial,"Default");
                 using(new EditorGUI.DisabledScope(RoofPaletteMaterial()==null))if(GUILayout.Button("Edit selected roof material"))InspectMaterial(RoofPaletteMaterial());

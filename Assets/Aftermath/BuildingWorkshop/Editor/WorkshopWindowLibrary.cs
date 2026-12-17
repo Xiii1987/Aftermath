@@ -46,7 +46,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         }
         void DrawAssetGrid<T>(T[] assets,T selected,Action<T> choose,string defaultLabel) where T:Object{
             if(assets==null)assets=Array.Empty<T>();
-            int columns=Mathf.Max(1,Mathf.FloorToInt((position.width-inspectorWidth)*.55f/94));
+            int columns=Mathf.Max(1,Mathf.FloorToInt(PaletteGridWidth/94));
             int first=defaultLabel==null?0:1;int count=assets.Length+first;
             for(int i=0;i<count;){
                 EditorGUILayout.BeginHorizontal();
