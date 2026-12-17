@@ -152,6 +152,12 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(GUILayout.Button("Rotate 90°")){direction=WorkshopRoof.RotateDirection(direction,draft.roadFrontage);GUI.changed=true;}
             return direction;
         }
+        [SerializeField] int roofSettingsTab;
+        bool DrawRoofSettingsTabs(){
+            int next=GUILayout.Toolbar(Mathf.Clamp(roofSettingsTab,0,1),new[]{"Shape & materials","Fascia & gutters"});
+            if(next!=roofSettingsTab){roofSettingsTab=next;scrollRight=Vector2.zero;Repaint();}
+            return next==1;
+        }
         void DrawRoofSettings(){
             EditorGUILayout.Space();EditorGUILayout.LabelField("ROOFS",EditorStyles.boldLabel);
             var levels=new string[draft.StoreyCount];for(int i=0;i<levels.Length;i++)levels[i]=i==0?"Ground":i==1?"First":"Level "+i;
@@ -162,6 +168,11 @@ namespace Aftermath.BuildingWorkshop.Editor
             EditorGUILayout.HelpBox("Automatic roof (existing designs). Enable individual sections to build separate roofs.",MessageType.None);
             if(GUILayout.Button("Convert existing roof to sections")){Change("Convert roof to sections");var parts=WorkshopRoof.ConvertLegacy(draft,level);draft.RoofSections.Clear();draft.RoofSections.AddRange(parts);draft.ManualRoofs=true;selectedRoofIndex=-1;return;}
             if(GUILayout.Button("Start with empty roof layout")&&EditorUtility.DisplayDialog("Manual roofs","Replace automatic coverage on this storey with an empty layout?","Start empty","Cancel")){Change("Start manual roofs");draft.RoofSections.Clear();draft.ManualRoofs=true;selectedRoofIndex=-1;return;}
+            if(DrawRoofSettingsTabs()){
+                DrawRoofDetailSettings();
+                if(GUILayout.Button(showExterior?"Hide roof":"Show roof")){threeD=true;SetRoofPreview(!showExterior);}
+                return;
+            }
             EditorGUI.BeginChangeCheck();
             var type=(WorkshopRoofType)EditorGUILayout.EnumPopup("Roof type",draft.roofEnabled?draft.RoofType:WorkshopRoofType.None);
             var direction=DrawRoofOrientation(type,draft.RoofDirection);
@@ -176,7 +187,6 @@ namespace Aftermath.BuildingWorkshop.Editor
                 Change("Edit storey roof");draft.RoofType=type;draft.roofEnabled=type!=WorkshopRoofType.None;draft.RoofPitch=angle;draft.RoofDirection=direction;draft.RoofUVScale=uvScale;draft.RoofUVOffset=uvOffset;
             }
             if(draft.RoofWallMaterial!=null&&GUILayout.Button("Reset roof wall to UV checker")){Change("Reset roof wall material");draft.RoofWallMaterial=null;}
-            if(type!=WorkshopRoofType.None)DrawRoofDetailSettings();
             if(GUILayout.Button(showExterior?"Hide roof":"Show roof")){threeD=true;SetRoofPreview(!showExterior);}
             if(showExterior)EditorGUILayout.HelpBox("Exterior preview shows all storeys and roofs. Hide roof to edit the active storey.",MessageType.Info);
         }
@@ -382,6 +392,11 @@ namespace Aftermath.BuildingWorkshop.Editor
             for(int i=0;i<draft.RoofSections.Count;i++){var r=draft.RoofSections[i].rect;names[i+1]=$"{i+1}: {draft.RoofSections[i].type} ({r.width}×{r.height} m)";}
             selectedRoofIndex=EditorGUILayout.Popup("Section",Mathf.Clamp(selectedRoofIndex+1,0,names.Length-1),names)-1;
             var s=SelectedRoof;
+            if(DrawRoofSettingsTabs()){
+                DrawRoofDetailSettings(s);
+                if(GUILayout.Button(threeD?"Return to roof plan":"Preview roofs in 3D")){threeD=!threeD;SetRoofPreview(threeD);}
+                return;
+            }
             if(s!=null){
                 var r=s.rect;
                 EditorGUI.BeginChangeCheck();
@@ -399,10 +414,14 @@ namespace Aftermath.BuildingWorkshop.Editor
             var scale=EditorGUILayout.Vector2Field("UV tiling",s?.uvScale??draft.RoofUVScale);scale=new Vector2(Mathf.Max(.01f,scale.x),Mathf.Max(.01f,scale.y));
             var offset=EditorGUILayout.Vector2Field("UV offset",s?.uvOffset??draft.RoofUVOffset);
             if(EditorGUI.EndChangeCheck()){Change("Edit roof section");if(s!=null){s.type=type;s.direction=direction;s.pitch=angle;s.uvScale=scale;s.uvOffset=offset;}else{draft.RoofType=type;draft.RoofDirection=direction;draft.RoofPitch=angle;draft.RoofUVScale=scale;draft.RoofUVOffset=offset;}}
-            EditorGUILayout.LabelField("Roof surface",(s!=null?s.material:draft.roofMaterial)?.name??"Default");if(GUILayout.Button("Browse roof surfaces"))roofPalette=1;
-            EditorGUILayout.LabelField("Roof wall",(s!=null?s.wallMaterial:draft.RoofWallMaterial)?.name??"UV checker (default)");if(GUILayout.Button("Browse roof wall materials"))roofPalette=2;
-            if((s!=null?s.wallMaterial:draft.RoofWallMaterial)!=null&&GUILayout.Button("Reset roof wall to UV checker")){Change("Reset roof wall material");if(s!=null)s.wallMaterial=null;else draft.RoofWallMaterial=null;}
-            DrawRoofDetailSettings(s);
+            // UnityEngine.Object can be a destroyed/missing native object even
+            // when its managed reference is non-null. Use Unity's null equality
+            // instead of ?.name, which bypasses it and can abort the inspector.
+            var surfaceMaterial=s!=null?s.material:draft.roofMaterial;
+            var wallMaterial=s!=null?s.wallMaterial:draft.RoofWallMaterial;
+            EditorGUILayout.LabelField("Roof surface",surfaceMaterial!=null?surfaceMaterial.name:"Default");if(GUILayout.Button("Browse roof surfaces"))roofPalette=1;
+            EditorGUILayout.LabelField("Roof wall",wallMaterial!=null?wallMaterial.name:"UV checker (default)");if(GUILayout.Button("Browse roof wall materials"))roofPalette=2;
+            if(wallMaterial!=null&&GUILayout.Button("Reset roof wall to UV checker")){Change("Reset roof wall material");if(s!=null)s.wallMaterial=null;else draft.RoofWallMaterial=null;}
             if(GUILayout.Button(threeD?"Return to roof plan":"Preview roofs in 3D")){threeD=!threeD;SetRoofPreview(threeD);}
         }
         void DrawCornerPlan(Rect b,float size){
