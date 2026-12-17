@@ -6,6 +6,17 @@ using Aftermath.Buildings;
 
 namespace Aftermath.BuildingWorkshop
 {
+    public enum PlinthProfile { Plain, Chamfered, Stepped, Rounded, Banded, Recessed }
+    [Serializable] public sealed class PlinthOptions
+    {
+        public bool enabled;
+        public PlinthProfile profile;
+        public float height=.15f, offset, projection=.025f;
+        public Material material;
+        public PlinthOptions Copy()=>(PlinthOptions)MemberwiseClone();
+        public float Bottom=>Mathf.Clamp(offset,0,1.5f);
+        public float Top=>enabled?Bottom+Mathf.Clamp(height,.03f,.9f):0;
+    }
     public enum WallKind { Solid, Door, Window }
     public enum WallFace { A, B }
     public enum WorkshopOpeningStyle { Plain, Double, GlassDouble, Shutter }
@@ -15,6 +26,8 @@ namespace Aftermath.BuildingWorkshop
         public bool vertical; // canonical start -> +X or +Y on XY ground
         public bool exterior = true;
         [Tooltip("Solid shared boundary wall; no door or window openings.")] public bool partyWall;
+        public bool overridePlinth;
+        public PlinthOptions localPlinth=new PlinthOptions();
         public WallKind kind;
         public Material faceA, faceB, cap;
         public Vector2 uvScale=Vector2.one, uvOffset=Vector2.zero;
@@ -112,6 +125,13 @@ namespace Aftermath.BuildingWorkshop
     [Serializable] public sealed class WorkshopWallDetail
     {
         public bool corners,plinth,stringCourse;
+        public PlinthProfile plinthProfile;
+        public float plinthOffset,plinthProjection;
+        public PlinthOptions PlinthFor(WorkshopWall wall){
+            if(wall!=null&&wall.overridePlinth&&wall.localPlinth!=null)return wall.localPlinth;
+            return new PlinthOptions{enabled=plinth,profile=plinthProfile,height=plinthHeight,
+                offset=plinthOffset,projection=plinthProjection>0?plinthProjection:projection,material=plinthMaterial};
+        }
         public float cornerWidth=.18f,plinthHeight=.15f,courseHeight=.10f,projection=.025f;
         public Material cornerMaterial,plinthMaterial,courseMaterial;
         public WorkshopCornerProfile cornerProfile;

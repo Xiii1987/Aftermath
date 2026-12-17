@@ -260,10 +260,20 @@ namespace Aftermath.BuildingWorkshop.Editor
                 }
                 if(!cap)return;
                 var dir=b[0]-a[0];
-                for(int k=1;k+1<a.Length;k++){
-                    Tri(a[0],a[k],a[k+1],-dir,bucket,Vector2.zero,new Vector2(Vector3.Distance(a[0],a[k]),0),new Vector2(0,Vector3.Distance(a[0],a[k+1])));
-                    Tri(b[0],b[k],b[k+1],dir,bucket,Vector2.zero,new Vector2(Vector3.Distance(b[0],b[k]),0),new Vector2(0,Vector3.Distance(b[0],b[k+1])));
+                // Project the top contour down to the roof-following underside.
+                // A single triangle fan would bridge across a pitched underside.
+                void End(Vector3[] section,Vector3 outward){
+                    Vector3 Lower(int index)=>section[section.Length-1-index];
+                    var across=Vector3.Cross(Vector3.forward,outward).normalized;
+                    Vector2 Map(Vector3 point)=>new Vector2(Vector3.Dot(point,across),-point.z);
+                    for(int i=0;i<4;i++){
+                        var l=section[i];var r=section[i+1];
+                        var lb=Lower(i);var rb=Lower(i+1);
+                        Tri(l,r,rb,outward,bucket,Map(l),Map(r),Map(rb));
+                        Tri(l,rb,lb,outward,bucket,Map(l),Map(rb),Map(lb));
+                    }
                 }
+                End(a,-dir);End(b,dir);
             }
             for(int y=0;y<d.depth;y++)for(int x=0;x<d.width;x++){
                 if(!cells.Contains(new Vector2Int(x,y)))continue;
@@ -291,7 +301,6 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(roofType==WorkshopRoofType.MonoPitch&&wallDetail!=null&&(wallDetail.corners||data.cornerOverrides?.Count>0)){
                     var topology=new WorkshopGeometry.ExteriorTopology(d,level);
                     var corners=new[]{new Vector2Int(x,y),new Vector2Int(x+w,y),new Vector2Int(x+w,y+h),new Vector2Int(x,y+h)};
-                    float baseLow=level==0&&wallDetail.plinth?Mathf.Clamp(wallDetail.plinthHeight,.03f,d.wallHeight*.35f):0;
                     float baseHigh=d.wallHeight-(wallDetail.stringCourse&&level+1<d.StoreyCount?Mathf.Clamp(wallDetail.courseHeight,.03f,d.wallHeight*.25f):0);
                     bool Outside(WorkshopWall wall,out Vector3 normal)=>topology.Outside(wall,out normal);
                     float Projection(WorkshopWall wall,Vector3 n,float projection){
@@ -305,8 +314,8 @@ namespace Aftermath.BuildingWorkshop.Editor
                         float maxHeight=d.wallHeight+.025f+Mathf.Max(R-L,T-B)*slope;
                         foreach(var band in WorkshopGeometry.CornerCourses(settings,wall.vertical,d.wallHeight,maxHeight,d.wallHeight)){
                         float wing=band.width;
-                        float length=WorkshopGeometry.CornerWingWidth(d,level,wall,start,wing,baseLow,baseHigh);
-                        float otherLength=WorkshopGeometry.CornerWingWidth(d,level,other,other.Start==corner,wing,baseLow,baseHigh);
+                        float length=WorkshopGeometry.CornerWingWidth(d,level,wall,start,wing,wallDetail.PlinthFor(wall).Top,baseHigh);
+                        float otherLength=WorkshopGeometry.CornerWingWidth(d,level,other,other.Start==corner,wing,wallDetail.PlinthFor(other).Top,baseHigh);
                         if(length<.005f||otherLength<.005f)continue;
                         float a=start?0:1-length,c=start?length:1;
                         float half=d.Thickness(wall)*.5f,depth=Projection(wall,n,band.depth);
@@ -357,8 +366,8 @@ namespace Aftermath.BuildingWorkshop.Editor
                     if(!detail.ridge||Vector2.Distance(a,c)<.005f)return;
                     var dir=(c-a).normalized;var across=new Vector2(-dir.y,dir.x);
                     float half=Mathf.Clamp(detail.ridgeWidth,.05f,.8f)*.5f,high=Mathf.Clamp(detail.ridgeHeight,.02f,.4f);
-                    var profile=new[]{new Vector2(-half,.008f),new Vector2(-half*.65f,high*.65f),new Vector2(0,high),new Vector2(half*.65f,high*.65f),new Vector2(half,.008f),new Vector2(half,-.008f),new Vector2(-half,-.008f)};
-                    Sweep(Section(a,across,profile,true),Section(c,across,profile,true),ridgeTris,false);
+                    var profile=new[]{new Vector2(-half,.008f),new Vector2(-half*.65f,high*.65f),new Vector2(0,high),new Vector2(half*.65f,high*.65f),new Vector2(half,.008f),new Vector2(half,-.008f),new Vector2(half*.65f,-.008f),new Vector2(0,-.008f),new Vector2(-half*.65f,-.008f),new Vector2(-half,-.008f)};
+                    Sweep(Section(a,across,profile,true),Section(c,across,profile,true),ridgeTris,true);
                 }
                 for(int i=0;i<planes.Length;i++){
                     var poly=new List<Vector2>(polygon);

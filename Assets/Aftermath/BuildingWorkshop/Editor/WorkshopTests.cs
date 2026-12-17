@@ -237,6 +237,25 @@ namespace Aftermath.BuildingWorkshop.Editor
                     }
                     Check(!g.Raycast(new Ray(new Vector3(2.5f,0,-.08f),Vector3.up),out var hit)||hit.wall==null||hit.surface!=WorkshopGeometry.Surface.Shell||hit.wall.y>1,"Plinth blocks doorway");
                 }
+                var detail=d.WallDetail;
+                detail.projection=.046f;
+                Near(detail.PlinthFor(null).projection,.046f,"Legacy projection lost");
+                detail.plinthProjection=.08f;
+                detail.plinthOffset=.04f;
+                detail.plinthHeight=.42f;
+                var wall=d.walls[d.walls.Count-1];
+                wall.localPlinth=detail.PlinthFor(wall).Copy();
+                wall.overridePlinth=true;
+                wall.localPlinth.enabled=false;
+                Check(!detail.PlinthFor(wall).enabled&&detail.plinth,"Local plinth override leaked");
+                foreach(PlinthProfile profile in Enum.GetValues(typeof(PlinthProfile))){
+                    detail.plinthProfile=profile;
+                    using(var result=WorkshopGeometry.Build(d,material)){
+                        MeshCheck(result.shell.mesh);
+                        Check(result.picks.Count==picks,"Plinth changed logical picks");
+                    }
+                }
+                Near(detail.projection,.046f,"Corner projection changed");
                 d.AddStorey();d.activeStorey=1;Check(!d.WallDetail.corners,"Wall detail leaked between storeys");
                 d.activeStorey=0;Check(d.WallDetail.corners,"Ground wall detail lost");
             }finally{Object.DestroyImmediate(d);}

@@ -347,9 +347,36 @@ namespace Aftermath.BuildingWorkshop.Editor
         }
         // Decorative geometry shares the shell material buckets and is excluded
         // from logical placement/raycast data. Coordinates remain pre-BoundaryFit.
+        // Normalised bottom, top, bottom projection and top projection.
+        internal static IEnumerable<Vector4> PlinthSegments(PlinthProfile profile){
+            switch(profile){
+                case PlinthProfile.Chamfered:
+                    yield return new Vector4(0,.78f,1,1);
+                    yield return new Vector4(.78f,1,1,.18f);break;
+                case PlinthProfile.Stepped:
+                    yield return new Vector4(0,.6f,1,1);
+                    yield return new Vector4(.6f,.8f,.7f,.7f);
+                    yield return new Vector4(.8f,1,.4f,.4f);break;
+                case PlinthProfile.Rounded:
+                    yield return new Vector4(0,.72f,1,1);
+                    yield return new Vector4(.72f,.86f,1,.89f);
+                    yield return new Vector4(.86f,.96f,.89f,.6f);
+                    yield return new Vector4(.96f,1,.6f,.2f);break;
+                case PlinthProfile.Banded:
+                    yield return new Vector4(0,.15f,1,1);
+                    yield return new Vector4(.15f,.7f,.75f,.75f);
+                    yield return new Vector4(.7f,.84f,.46f,.46f);
+                    yield return new Vector4(.84f,1,1,1);break;
+                case PlinthProfile.Recessed:
+                    yield return new Vector4(0,.10f,1,1);
+                    yield return new Vector4(.10f,.9f,.25f,.25f);
+                    yield return new Vector4(.9f,1,1,1);break;
+                default:yield return new Vector4(0,1,1,1);break;
+            }
+        }
         static void BuildWallDetails(WorkshopDesign d,Builder b,Dictionary<(bool vertical,int line),List<(float l,float r,float low,float high)>> holes){
             var settings=d.WallDetail;
-            if(!settings.corners&&!settings.plinth&&!settings.stringCourse&&d.CornerOverrides.Count==0){BuildOpeningDetails(d,b,new ExteriorTopology(d,d.activeStorey));return;}
+            if(!settings.corners&&!settings.plinth&&!d.walls.Exists(w=>w!=null&&w.overridePlinth)&&!settings.stringCourse&&d.CornerOverrides.Count==0){BuildOpeningDetails(d,b,new ExteriorTopology(d,d.activeStorey));return;}
             var topology=new ExteriorTopology(d,d.activeStorey);
             bool Outside(WorkshopWall w,out Vector3 normal)=>topology.Outside(w,out normal);
             bool Corner(Vector2Int p,out WorkshopWall h,out WorkshopWall v)=>topology.Corner(p,out h,out v);
@@ -365,7 +392,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 return d.Thickness(other)*.5f+(outer?Projection(other,normal,projection):0);
             }
             float H=d.wallHeight;
-            float plinth=d.activeStorey==0&&settings.plinth?Mathf.Clamp(settings.plinthHeight,.03f,H*.35f):0;
+
             float course=settings.stringCourse&&d.activeStorey+1<d.StoreyCount?Mathf.Clamp(settings.courseHeight,.03f,H*.25f):0;
             // Subtract all aligned opening intervals intersecting the detail's
             // vertical range, including openings shifted into adjacent cells.
@@ -414,7 +441,71 @@ namespace Aftermath.BuildingWorkshop.Editor
                         StripDetail(w,span.x,span.y,low,high,m??d.cap??d.brick,j0,j1,false,settings.projection);
                     }
                 }
-                Band(0,plinth,settings.plinthMaterial);Band(H-course,H,settings.courseMaterial);
+                var opt=settings.PlinthFor(w);
+                float plinth=Mathf.Min(opt.Top,H-course);
+                if(opt.enabled&&plinth>opt.Bottom){
+                    Outside(w,out var n);
+                    var dir=Direction(w);
+                    var origin=new Vector3(w.x,w.y,0);
+                    float half=d.Thickness(w)*.5f,depth=Projection(w,n,opt.projection);
+                    var mat=opt.material??d.cap??d.brick;
+                    // Split at opening heights so a tall plinth continues below low windows.
+                    var cuts=new SortedSet<float>{opt.Bottom,plinth};
+                    if(holes.TryGetValue((w.vertical,w.vertical?w.x:w.y),out var openings))
+                        foreach(var opening in openings){
+                            if(opening.low>opt.Bottom&&opening.low<plinth)cuts.Add(opening.low);
+                            if(opening.high>opt.Bottom&&opening.high<plinth)cuts.Add(opening.high);
+                        }
+                    float lower=opt.Bottom;
+                    foreach(float upper in cuts){
+                        if(upper<=lower)continue;
+                        foreach(var span in Solid(w,0,1,lower,upper)){
+                            float Join(Vector2Int point,float fraction){
+                                if(!Corner(point,out var horizontal,out var vertical))return 0;
+                                var other=w.vertical?horizontal:vertical;
+                                var adjacent=settings.PlinthFor(other);
+                                float extra=0;
+                                if(adjacent.enabled&&adjacent.profile==opt.profile&&adjacent.Top==opt.Top&&adjacent.Bottom==opt.Bottom&&Outside(other,out var normal))
+                                    extra=Projection(other,normal,adjacent.projection)*fraction;
+                                return d.Thickness(other)*.5f+extra;
+                            }
+                            Vector3 At(bool end,float fraction,float height){
+                                float t=end?span.y:span.x;
+                                if(end&&t>.9999f)t+=Join(w.End,fraction);
+                                if(!end&&t<.0001f)t-=Join(w.Start,fraction);
+                                return origin+dir*t+n*(half+depth*fraction)+Vector3.back*height;
+                            }
+                            Vector2 Face(Vector3 p)=>new Vector2(Vector3.Dot(p,dir),-p.z/WorkshopDesign.StandardStoreyHeight);
+                            Vector2 Flat(Vector3 p)=>new Vector2(Vector3.Dot(p,dir),Vector3.Dot(p,n));
+                            Vector2 EndUV(Vector3 p)=>new Vector2(Vector3.Dot(p,n),-p.z);
+                            void Ledge(float from,float to,float z){
+                                if(from==to)return;
+                                b.Quad(At(false,from,z),At(true,from,z),At(true,to,z),At(false,to,z),
+                                    from>to?Vector3.back:Vector3.forward,mat,default,Flat,false);
+                            }
+                            float last=0;
+                            foreach(var segment in PlinthSegments(opt.profile)){
+                                float bottom=Mathf.Lerp(opt.Bottom,plinth,segment.x);
+                                float top=Mathf.Lerp(opt.Bottom,plinth,segment.y);
+                                float lo=Mathf.Max(lower,bottom),hi=Mathf.Min(upper,top);
+                                if(hi-lo<.00001f)continue;
+                                float a=Mathf.Lerp(segment.z,segment.w,Mathf.InverseLerp(bottom,top,lo));
+                                float c=Mathf.Lerp(segment.z,segment.w,Mathf.InverseLerp(bottom,top,hi));
+                                Ledge(last,a,lo);
+                                var l=At(false,a,lo);var r=At(true,a,lo);
+                                var lt=At(false,c,hi);var rt=At(true,c,hi);
+                                var outward=(n*(hi-lo)+Vector3.back*((a-c)*depth)).normalized;
+                                b.Quad(l,r,rt,lt,outward,mat,default,Face,false);
+                                b.Quad(At(false,0,lo),l,lt,At(false,0,hi),-dir,mat,default,EndUV,false);
+                                b.Quad(At(true,0,lo),r,rt,At(true,0,hi),dir,mat,default,EndUV,false);
+                                last=c;
+                            }
+                            Ledge(last,0,upper);
+                        }
+                        lower=upper;
+                    }
+                }
+                Band(H-course,H,settings.courseMaterial);
                 void CornerWing(bool start){
                     var p=start?w.Start:w.End;
                     if(!Corner(p,out var horizontal,out var vertical))return;

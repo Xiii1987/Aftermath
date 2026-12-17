@@ -8,6 +8,27 @@ namespace Aftermath.BuildingWorkshop.Editor
 {
     public sealed partial class WorkshopWindow
     {
+        void DrawPlinth(PlinthOptions p){
+            p.enabled=EditorGUILayout.Toggle("Base plinth",p.enabled);
+            if(!p.enabled)return;
+            p.profile=(PlinthProfile)EditorGUILayout.EnumPopup("Plinth profile",p.profile);
+            p.height=EditorGUILayout.Slider("Plinth height (m)",p.height,.03f,.9f);
+            p.offset=EditorGUILayout.Slider("Plinth offset (m)",p.offset,0,1.5f);
+            p.projection=EditorGUILayout.Slider("Plinth projection (m)",p.projection,.003f,.12f);
+            p.material=WorkshopMaterialField("Plinth material",p.material);
+        }
+        void DrawWallPlinth(WorkshopWall wall){
+            if(wall.partyWall)return;
+            EditorGUI.BeginChangeCheck();
+            bool local=EditorGUILayout.Toggle("Override plinth",wall.overridePlinth);
+            var p=draft.WallDetail.PlinthFor(wall).Copy();
+            if(local)DrawPlinth(p);
+            if(EditorGUI.EndChangeCheck()){
+                Change("Override wall plinth");
+                wall.overridePlinth=local;
+                if(local)wall.localPlinth=p;
+            }
+        }
         const string AttachmentFolder=WorkshopAssets.Root+"/Attachments";
         string OpeningCategoryFolder=>OpeningsFolder+(tool==Tool.Door?"/Doors":"/Windows");
         GameObject attachmentBrush;
@@ -89,13 +110,14 @@ namespace Aftermath.BuildingWorkshop.Editor
                 settings.cornerWidth=EditorGUILayout.Slider("Corner width (m)",settings.cornerWidth,.06f,.45f);
                 settings.cornerMaterial=WorkshopMaterialField("Corner material",settings.cornerMaterial);
             }
-            if(draft.activeStorey==0){
-                settings.plinth=EditorGUILayout.Toggle("Base plinth",settings.plinth);
-                if(settings.plinth){
-                    settings.plinthHeight=EditorGUILayout.Slider("Plinth height (m)",settings.plinthHeight,.03f,.5f);
-                    settings.plinthMaterial=WorkshopMaterialField("Plinth material",settings.plinthMaterial);
-                }
-            }
+            var plinth=settings.PlinthFor(null);
+            DrawPlinth(plinth);
+            settings.plinth=plinth.enabled;
+            settings.plinthProfile=plinth.profile;
+            settings.plinthHeight=plinth.height;
+            settings.plinthProjection=plinth.projection;
+            settings.plinthOffset=plinth.offset;
+            settings.plinthMaterial=plinth.material;
             if(draft.activeStorey+1<draft.StoreyCount){
                 settings.stringCourse=EditorGUILayout.Toggle("Storey band",settings.stringCourse);
                 if(settings.stringCourse){
@@ -103,7 +125,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                     settings.courseMaterial=WorkshopMaterialField("Band material",settings.courseMaterial);
                 }
             }
-            settings.projection=EditorGUILayout.Slider("Projection (m)",settings.projection,.003f,.12f);
+            settings.projection=EditorGUILayout.Slider("Corner / band projection (m)",settings.projection,.003f,.12f);
             if(EditorGUI.EndChangeCheck()){Change("Edit wall detailing");draft.WallDetail=settings;}
             EditorGUILayout.HelpBox("Exposed wall corners only. Use Corner detailing to override individual corners. Party walls and opening clearances are preserved. Trim uses shared materials and bakes into the shell.",MessageType.None);
             if(GUILayout.Button("Procedural brick lab"))WorkshopBrickLab.Open(RegisterMaterial);
