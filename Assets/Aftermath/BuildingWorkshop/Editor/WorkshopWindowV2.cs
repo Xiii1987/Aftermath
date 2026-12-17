@@ -134,8 +134,12 @@ namespace Aftermath.BuildingWorkshop.Editor
             paletteHeight=Mathf.Clamp(paletteHeight,125,Mathf.Max(125,position.height-330));
             // The viewport and inspector share the upper row. The asset palette
             // gets its own bounded row below, so it cannot overlap the inspector.
-            EditorGUILayout.BeginHorizontal(GUILayout.ExpandHeight(true));
-            EditorGUILayout.BeginVertical(GUILayout.ExpandWidth(true),GUILayout.ExpandHeight(true));
+            // Bound the upper row explicitly. IMGUI's nested stretchable scroll
+            // views can otherwise shrink to their calculated minimum height.
+            float statusHeight=Mathf.Max(38,EditorStyles.helpBox.CalcHeight(new GUIContent(status),Mathf.Max(100,position.width-56))+10);
+            float workspaceHeight=Mathf.Max(180,position.height-paletteHeight-statusHeight-40);
+            EditorGUILayout.BeginHorizontal(GUILayout.Height(workspaceHeight),GUILayout.ExpandHeight(false));
+            EditorGUILayout.BeginVertical(GUILayout.ExpandWidth(true),GUILayout.Height(workspaceHeight),GUILayout.ExpandHeight(false));
             EditorGUILayout.BeginHorizontal();
             int mode=tool==Tool.Paint?2:threeD?1:0;
             int next=GUILayout.Toolbar(mode,new[]{"Floor plan","3D preview","Painting"});
@@ -156,7 +160,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             DrawOverlays(r);
             EditorGUILayout.EndVertical();
             var side=GUILayoutUtility.GetRect(7,1,GUILayout.Width(7),GUILayout.ExpandHeight(true));Split(side,true);
-            DrawRight();EditorGUILayout.EndHorizontal();
+            DrawRight(workspaceHeight);EditorGUILayout.EndHorizontal();
             var split=GUILayoutUtility.GetRect(1,7,GUILayout.ExpandWidth(true));Split(split,false);
             DrawPalette();
             EditorGUILayout.HelpBox(status,MessageType.None);
