@@ -8,7 +8,7 @@ namespace Aftermath.BuildingWorkshop.Editor
 {
     public sealed partial class WorkshopWindow : EditorWindow
     {
-        enum Tool { Select, Exterior, Interior, Door, Window, Floor, Paint, Anchor, Entrance, Erase, Access, Ground, Props, Roof, Party, SurfaceMask, Corner }
+        enum Tool { Select, Exterior, Interior, Door, Window, Floor, Paint, Anchor, Entrance, Erase, Access, Ground, Props, Roof, Party, SurfaceMask, Corner, Boundaries }
         [SerializeField] WorkshopDesign draft,source;
         [SerializeField] Tool tool=Tool.Exterior;
         [SerializeField] bool threeD,eraseFloor,collider;
@@ -35,7 +35,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         void OnUndo(){if(draft!=null){draft.activeStorey=Mathf.Clamp(draft.activeStorey,0,draft.StoreyCount-1);ClearSelection();dirty=true;hasUnsavedChanges=true;}rebuild=true;Repaint();}
         void Change(string name){Undo.RegisterCompleteObjectUndo(draft,name);dirty=true;hasUnsavedChanges=true;rebuild=true;Repaint();}
         bool Confirm()=>!dirty||EditorUtility.DisplayDialog("Unsaved workshop design","Discard unsaved design changes?","Discard","Keep editing");
-        void ClearSelection(){selectedRoofIndex=-1;selectedCorner=new Vector2Int(-1,-1);selectedX=selectedY=selectedAnchor=-1;selectedFloor=false;selectedPropX=selectedPropY=-1;}
+        void ClearSelection(){selectedBoundary=-1;selectedRoofIndex=-1;selectedCorner=new Vector2Int(-1,-1);selectedX=selectedY=selectedAnchor=-1;selectedFloor=false;selectedPropX=selectedPropY=-1;}
         void SetDraft(WorkshopDesign d,WorkshopDesign saved){if(draft!=null&&!EditorUtility.IsPersistent(draft))DestroyImmediate(draft);draft=d;draft.activeStorey=0;draft.cap=WorkshopAssets.GenericCap();draft.wallHeight=WorkshopDesign.StandardStoreyHeight;previewPan=Vector3.zero;wantsMouseMove=true;showExterior=false;previewCut=0;draft.hideFlags=HideFlags.HideAndDontSave;source=saved;ClearSelection();if(draft.paintPalette==null)draft.paintPalette=new List<Material>();if(draft.plotItems==null)draft.plotItems=new List<WorkshopPlotItem>();if(draft.roofExcluded==null)draft.roofExcluded=new List<Vector2Int>();brush=draft.plaster;dirty=false;hasUnsavedChanges=false;rebuild=true;zoom=1;yaw=-30;pitch=-60;tool=Tool.Ground;threeD=false;ResetV2();RefreshAssets();}
         void New(bool example){if(!Confirm())return;var d=CreateInstance<WorkshopDesign>();try{WorkshopAssets.Defaults(d);d.width=Mathf.Clamp(newWidth,1,40);d.depth=Mathf.Clamp(newDepth,1,40);if(example)Example(d);SetDraft(d,null);dirty=true;hasUnsavedChanges=true;status=example?"Example terrace created. Edit, paint and bake it.":"New empty design.";}catch(Exception ex){DestroyImmediate(d);Report(ex);}}
         static void Example(WorkshopDesign d){d.buildingName="Example British Terrace";d.width=5;d.depth=10;for(int y=0;y<10;y++)for(int x=0;x<5;x++)d.floors.Add(new WorkshopFloor{x=x,y=y,material=d.floor});
@@ -63,10 +63,27 @@ namespace Aftermath.BuildingWorkshop.Editor
                 Repaint();
             };
         }
-        void Bake(){if(draft==null)return;int previous=draft.activeStorey;draft.activeStorey=0;try{var check=WorkshopWorldLibrary.CreateDraft(draft);DestroyImmediate(check);if(!SaveDraft())return;var prefab=WorkshopAssets.Bake(draft,false);draft.lastBakedPrefab=prefab;source.lastBakedPrefab=prefab;EditorUtility.SetDirty(source);AssetDatabase.SaveAssets();
-            try{var published=WorkshopWorldLibrary.Publish(source);draft.worldTemplate=published;draft.preserveImportedLayout=source.preserveImportedLayout;draft.importedLayoutHash=source.importedLayoutHash;status="Baked and published: "+published.displayName+" → "+AssetDatabase.GetAssetPath(published);
+        void Bake(){
+            if(draft==null)return;
+            int previous=draft.activeStorey;draft.activeStorey=0;
+            try{
+                var check=WorkshopWorldLibrary.CreateDraft(draft);DestroyImmediate(check);
+                if(!SaveDraft())return;
+                // Bake the saved design (not the transient editor copy); publication
+                // shares the file rollback scope with the prefab and generated meshes.
+                var prefab=WorkshopAssets.Bake(source,false,publish:p=>WorkshopWorldLibrary.Publish(source,p));
+                draft.lastBakedPrefab=source.lastBakedPrefab=prefab;
+                var published=source.worldTemplate;draft.worldTemplate=published;
+                draft.preserveImportedLayout=source.preserveImportedLayout;draft.importedLayoutHash=source.importedLayoutHash;
+                status="Baked and published: "+published.displayName+" → "+AssetDatabase.GetAssetPath(prefab);
                 if(published.placementWeight<=0)status+=" (disabled by placement weight)";
-                Debug.Log(status,published);}catch(Exception ex){status="Prefab baked, NOT published: "+ex.Message;Debug.LogError(status,source);Debug.LogException(ex);}}catch(Exception ex){Report(ex);}finally{draft.activeStorey=previous;}}
+                Debug.Log(status,published);
+            }catch(Exception ex){
+                // The saved design remains editable; failed publication restores its old links.
+                if(source){draft.lastBakedPrefab=source.lastBakedPrefab;draft.worldTemplate=source.worldTemplate;}
+                Report(ex);
+            }finally{draft.activeStorey=previous;}
+        }
         void OnGUI(){DrawV2();}
         static Color ColorOf(Material m,Color fallback){if(m==null)return fallback;if(m.HasProperty("_BaseColor"))return m.GetColor("_BaseColor");if(m.HasProperty("_Color"))return m.GetColor("_Color");return fallback;}
         Vector2 PlanPos(Rect b,float size,float x,float y)=>new Vector2(b.x+x*size,b.yMax-y*size);
@@ -120,7 +137,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                     }
                 }
                 if(dragging){var p=GridPos(b,size,ev.mousePosition);if(tool==Tool.Floor||tool==Tool.Roof||tool==Tool.Ground||tool==Tool.Props||(tool==Tool.Erase&&eraseFloor)){var c=Cell(p);var a=FloorRect(Mathf.Min(c.x,dragCell.x),Mathf.Max(c.y,dragCell.y));a.width=(Mathf.Abs(c.x-dragCell.x)+1)*size;a.height=(Mathf.Abs(c.y-dragCell.y)+1)*size;EditorGUI.DrawRect(a,dragErase||tool==Tool.Roof&&roofAction==RoofAction.Cut?new Color(1,.3f,.2f,.3f):new Color(.3f,.9f,.85f,.3f));}else if(tool==Tool.Exterior||tool==Tool.Interior||tool==Tool.Party){foreach(var edge in Run(dragEdge,p))EdgeLine(edge,Color.cyan,4);}}
-                if(tool==Tool.Corner)DrawCornerPlan(b,size);Handles.EndGUI();if(SelectedFloor!=null){var rr=FloorRect(selectedX,selectedY);EditorGUI.DrawRect(new Rect(rr.x,rr.y,rr.width,2),Color.cyan);}}
+                if(tool==Tool.Corner)DrawCornerPlan(b,size);DrawBoundaryPlan(b,size,outer);Handles.EndGUI();if(SelectedFloor!=null){var rr=FloorRect(selectedX,selectedY);EditorGUI.DrawRect(new Rect(rr.x,rr.y,rr.width,2),Color.cyan);}}
             if(tool==Tool.SurfaceMask){HandleMaskInput(b,size,outer,control);return;}
             if(ev.type==EventType.MouseDown&&ev.button==0&&outer.Contains(ev.mousePosition)&&!OverlayContains(ev.mousePosition,outer)){var p=GridPos(b,size,ev.mousePosition);if(p.x<-.15f||p.y<-.15f||p.x>draft.width+.15f||p.y>draft.depth+.15f)return;GUI.FocusControl(null);dragEdge=NearestEdge(p);dragFace=dragEdge.face;dragCell=Cell(p);dragErase=layerErase||ev.shift;dragging=true;dragControl=control;GUIUtility.hotControl=control;ev.Use();Repaint();}
             else if(dragging&&GUIUtility.hotControl==dragControl&&ev.type==EventType.MouseDrag){ev.Use();Repaint();}
@@ -137,6 +154,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 else {status="Click the outer boundary of the plot to set its road frontage.";return;}
                 Change("Set road access and frontage");draft.roadFrontage=frontage;draft.roadAccessCell=access;status="Road access: "+frontage+" "+access;return;
             }
+            if(tool==Tool.Boundaries){ApplyBoundaryPlan(p);return;}
             if(tool==Tool.Roof){ApplyRoofPlan(p);return;}
             if(tool==Tool.Corner){ApplyCornerPlan(p);return;}
             if(tool==Tool.Ground||tool==Tool.Props){
@@ -179,7 +197,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(ev.type!=EventType.Repaint)return;preview.BeginPreview(r,GUIStyle.none);Texture texture=null;try{preview.camera.transform.SetPositionAndRotation(pos,rot);preview.camera.aspect=aspect;
                 void Draw(WorkshopGeometry.Part p){if(p==null||p.mesh==null)return;for(int i=0;i<p.mesh.subMeshCount;i++)if(p.materials[i]!=null)preview.DrawMesh(p.mesh,p.matrix,p.materials[i],i);}
                 DrawOtherStoreys();DrawAttachments(draft.activeStorey,Matrix4x4.identity);Draw(geometry.ground);Draw(geometry.shell);if(draft.activeStorey==0)DrawPreviewFurniture();foreach(var part in geometry.inserts)Draw(part);foreach(var custom in geometry.customs){var root=custom.prefab.transform;var matrix=custom.Matrix;foreach(var mf in custom.prefab.GetComponentsInChildren<MeshFilter>(true)){var mr=mf.GetComponent<MeshRenderer>();if(mf.sharedMesh==null||mr==null)continue;var local=root.worldToLocalMatrix*mf.transform.localToWorldMatrix;var mats=mr.sharedMaterials;for(int i=0;i<Mathf.Min(mf.sharedMesh.subMeshCount,mats.Length);i++)if(mats[i]!=null)preview.DrawMesh(mf.sharedMesh,matrix*local,mats[i],i);}}
-                DrawHoverMesh(pickHover);
+                DrawBoundaryPreview();DrawHoverMesh(pickHover);
                 // The isolated Workshop camera has no town coordinates.
                 float townReady=Shader.GetGlobalFloat("_AM_ShadowReady");
                 try { Shader.SetGlobalFloat("_AM_ShadowReady",0); preview.Render(true,false); }
@@ -191,7 +209,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             int depth=Mathf.Clamp(EditorGUILayout.DelayedIntField("Plot depth",draft.depth),1,40);
             if(width!=draft.width||depth!=draft.depth){
                 bool CellFits(int x,int y)=>x>=0&&y>=0&&x<width&&y<depth;
-                bool clips=draft.floors.Exists(f=>f==null||!CellFits(f.x,f.y))||
+                bool clips=BuildingBoundary.Validate(draft.boundaries,width,depth)!=null||draft.floors.Exists(f=>f==null||!CellFits(f.x,f.y))||
                     draft.plotItems.Exists(item=>item==null||!CellFits(item.x,item.y))||
                     (draft.surfaceMask!=null&&draft.surfaceMask.Exists(cell=>cell==null||!BuildingSurfaceMaskCell.Contains(cell.x,cell.y,width,depth)))||
                     draft.walls.Exists(w=>w==null||w.x<0||w.y<0||(w.vertical?w.x>width||w.y>=depth:w.x>=width||w.y>depth));
@@ -254,7 +272,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 try{DrawRightContent();}finally{EditorGUILayout.EndScrollView();}
             }finally{EditorGUILayout.EndVertical();}
         }
-        void DrawRightContent(){if(draft!=null){if(DrawMaterialInspector())return;if(tool==Tool.Roof||tool==Tool.Corner){if(tool==Tool.Roof)DrawRoofSettings();else DrawCornerInspector();return;}if(DrawContextInspector()||DrawSurfaceInspector())return;EditorGUILayout.LabelField("BUILDING PROPERTIES",EditorStyles.boldLabel);EditorGUI.BeginChangeCheck();string name=EditorGUILayout.TextField("Name",draft.buildingName);float H=WorkshopDesign.StandardStoreyHeight;EditorGUILayout.LabelField("Storey height","2.5 m (standard)");float ext=EditorGUILayout.Slider("Exterior thickness",draft.exteriorThickness,.04f,.4f);float intr=EditorGUILayout.Slider("Interior thickness",draft.interiorThickness,.04f,.4f);float dw=draft.doorWidth,dh=draft.doorHeight,ww=draft.windowWidth,wh=draft.windowHeight,sill=draft.windowSill;if(EditorGUI.EndChangeCheck()){Change("Change module dimensions");draft.buildingName=name;draft.wallHeight=H;draft.exteriorThickness=ext;draft.interiorThickness=intr;draft.doorWidth=dw;draft.doorHeight=Mathf.Clamp(dh,.2f,H-.05f);draft.windowWidth=ww;draft.windowHeight=Mathf.Max(.2f,wh);draft.windowSill=Mathf.Clamp(sill,.05f,H-.2f);}
+        void DrawRightContent(){if(draft!=null){if(tool==Tool.Boundaries){DrawBoundaryInspector();return;}if(DrawMaterialInspector())return;if(tool==Tool.Roof||tool==Tool.Corner){if(tool==Tool.Roof)DrawRoofSettings();else DrawCornerInspector();return;}if(DrawContextInspector()||DrawSurfaceInspector())return;EditorGUILayout.LabelField("BUILDING PROPERTIES",EditorStyles.boldLabel);EditorGUI.BeginChangeCheck();string name=EditorGUILayout.TextField("Name",draft.buildingName);float H=WorkshopDesign.StandardStoreyHeight;EditorGUILayout.LabelField("Storey height","2.5 m (standard)");float ext=EditorGUILayout.Slider("Exterior thickness",draft.exteriorThickness,.04f,.4f);float intr=EditorGUILayout.Slider("Interior thickness",draft.interiorThickness,.04f,.4f);float dw=draft.doorWidth,dh=draft.doorHeight,ww=draft.windowWidth,wh=draft.windowHeight,sill=draft.windowSill;if(EditorGUI.EndChangeCheck()){Change("Change module dimensions");draft.buildingName=name;draft.wallHeight=H;draft.exteriorThickness=ext;draft.interiorThickness=intr;draft.doorWidth=dw;draft.doorHeight=Mathf.Clamp(dh,.2f,H-.05f);draft.windowWidth=ww;draft.windowHeight=Mathf.Max(.2f,wh);draft.windowSill=Mathf.Clamp(sill,.05f,H-.2f);}
                 if(draft.activeStorey==0)DrawAllocation();else{bool render=EditorGUILayout.Toggle("Render upper floor",draft.RenderFloor);if(render!=draft.RenderFloor){Change("Toggle upper floor surface");draft.upperStoreys[draft.activeStorey-1].renderFloor=render;}}if(GUILayout.Button(showExterior?"Hide roof":"Show roof")){threeD=true;SetRoofPreview(!showExterior);}EditorGUILayout.LabelField($"Plot: {draft.width} × {draft.depth} m");EditorGUILayout.LabelField($"{draft.walls.Count} wall edges • {draft.floors.Count} floors");EditorGUILayout.HelpBox("Use the Doors / Windows palette for opening sizes. Wall UVs: one repeat per 1 × 2.5 m section.",MessageType.None);
                 if(GUILayout.Button("Replace legacy wall placeholders")&&EditorUtility.DisplayDialog("UV checker","Replace missing faces and faces using the original Brick/Plaster placeholder assets on all storeys of this draft? Any deliberately painted faces using those same assets will also change. Other materials, openings, floors and roofs are untouched.","Replace","Cancel")){
                     var checker=WorkshopAssets.WallUVChecker();Change("Replace legacy wall placeholders");

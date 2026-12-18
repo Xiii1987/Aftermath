@@ -114,7 +114,8 @@ namespace Aftermath.BuildingWorkshop.Editor
                     if(d.width!=t.width||d.depth!=t.height||(d.worldTemplate!=null&&d.worldTemplate!=t)){
                         Debug.LogWarning("Kept conflicting or resized Workshop design: "+d.name);continue;
                     }
-                    if(!Current(d)){
+                    bool rebuilt=!Current(d);
+                    if(rebuilt){
                         bool preserve=WorkshopWorldLibrary.ImportedLayoutUnchanged(d);
                         Undo.RecordObject(d,"Upgrade starter geometry");
                         SetMaterials(d,t);
@@ -134,7 +135,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                     }else{
                         d.placementWeight=t.placementWeight;
                         // Do not let an old saved design weight undo the starter weight upgrade.
-                        if(t.visualPrefab!=d.lastBakedPrefab)WorkshopWorldLibrary.Publish(d);
+                        if(rebuilt||t.visualPrefab!=d.lastBakedPrefab)WorkshopWorldLibrary.Publish(d);
                         EditorUtility.SetDirty(d);
                     }
                     count++;

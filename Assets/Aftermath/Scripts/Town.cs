@@ -43,6 +43,16 @@ namespace Aftermath.Prototype
         public static int RegionAt(int x,int y)=>Mathf.Clamp(y/RegionSize,0,RegionRows-1)*RegionCols+Mathf.Clamp(x/RegionSize,0,RegionCols-1);
         public static int RegionAt(Vector2 p)=>RegionAt(Mathf.FloorToInt(p.x),Mathf.FloorToInt(p.y));
         public bool Walk(int x,int y)=>In(x,y)&&tiles[Index(x,y)]!=Tile.Wall&&tiles[Index(x,y)]!=Tile.Divider;
+        public bool CanTraverse(Vector2Int a,Vector2Int b){
+            if(!Walk(a.x,a.y)||!Walk(b.x,b.y))return false;
+            var d=b-a;if(d==Vector2Int.zero)return true;
+            if(Mathf.Abs(d.x)>1||Mathf.Abs(d.y)>1)return false;
+            if(d.x!=0&&d.y!=0){
+                var x=new Vector2Int(b.x,a.y);var y=new Vector2Int(a.x,b.y);
+                return CanTraverse(a,x)&&CanTraverse(a,y)&&CanTraverse(x,b)&&CanTraverse(y,b);
+            }
+            return !BoundaryTraversal.Blocked(Geometry.boundaryEdges,Width,Height,a,b);
+        }
         public int Cost(int x,int y)=>tiles[Index(x,y)]==Tile.Road?10:tiles[Index(x,y)]==Tile.Pavement?11:tiles[Index(x,y)]==Tile.Garden?15:12;
         public BuildingState BuildingAt(Vector2Int p){if(!In(p.x,p.y))return null;int id=buildingIds[Index(p.x,p.y)];return id>=0?buildings[id]:null;}
         public Vector2Int NearestWalk(Vector2Int p){p.x=Mathf.Clamp(p.x,0,Width-1);p.y=Mathf.Clamp(p.y,0,Height-1);if(Walk(p.x,p.y))return p;for(int r=1;r<12;r++)for(int dy=-r;dy<=r;dy++)for(int dx=-r;dx<=r;dx++)if(Mathf.Abs(dx)==r||Mathf.Abs(dy)==r)if(Walk(p.x+dx,p.y+dy))return p+new Vector2Int(dx,dy);return Colony.Interior;}

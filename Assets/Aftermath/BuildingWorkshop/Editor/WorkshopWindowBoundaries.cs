@@ -1,0 +1,173 @@
+using System;
+using System.Collections.Generic;
+using Aftermath.Buildings;
+using UnityEditor;
+using UnityEngine;
+
+namespace Aftermath.BuildingWorkshop.Editor
+{
+    public sealed partial class WorkshopWindow
+    {
+        enum BoundaryAction { Draw, Select, Gate, Bollard }
+        [SerializeField] BoundaryAction boundaryAction;
+        [SerializeField] BoundaryStyle boundaryBrush;
+        [SerializeField] bool preferTwoMetres, newGateOpen=true, newGateReverse;
+        BoundaryStyle[] boundaryStyles=Array.Empty<BoundaryStyle>();
+        int selectedBoundary=-1;
+        List<BuildingBoundary> Boundaries=>draft.boundaries??(draft.boundaries=new List<BuildingBoundary>());
+        BuildingBoundary SelectedBoundary=>selectedBoundary>=0&&selectedBoundary<Boundaries.Count?Boundaries[selectedBoundary]:null;
+
+        void DrawBoundaryCatalogue(){
+            if(boundaryStyles.Length==0){EditorGUILayout.HelpBox("Create a Boundary Style and assign your imported models. Refresh assets to find new styles.",MessageType.Info);return;}
+            foreach(var style in boundaryStyles){
+                if(style==null)continue;
+                var model=boundaryAction==BoundaryAction.Gate?style.gateLeaf:boundaryAction==BoundaryAction.Bollard?style.bollard:style.panel!=null?style.panel:style.twoMetrePanel;
+                var old=GUI.backgroundColor;if(style==boundaryBrush)GUI.backgroundColor=new Color(.45f,.8f,.65f);
+                if(GUILayout.Button(new GUIContent(style.name,model!=null?AssetPreview.GetAssetPreview(model):null,style.name),GUILayout.Height(48))){
+                    boundaryBrush=style;ReleaseCataloguePreviews();Repaint();
+                }
+                GUI.backgroundColor=old;
+                if(model!=null&&AssetPreview.IsLoadingAssetPreview(model.GetEntityId()))Repaint();
+            }
+        }
+        void DrawBoundaryControls(){
+            var next=(BoundaryAction)GUILayout.Toolbar((int)boundaryAction,new[]{"Draw","Select","Gate","Bollard"});
+            if(next!=boundaryAction){boundaryAction=next;layerErase=false;selectedBoundary=-1;}
+            boundaryBrush=(BoundaryStyle)EditorGUILayout.ObjectField("Style",boundaryBrush,typeof(BoundaryStyle),false);
+            if(boundaryBrush!=null&&GUILayout.Button("Inspect style"))Selection.activeObject=boundaryBrush;
+            if(GUILayout.Button("Create new style")){
+                WorkshopAssets.Folder(WorkshopAssets.Root+"/Boundaries");
+                var path=EditorUtility.SaveFilePanelInProject("New boundary style","Boundary Style","asset","Create a reusable style",WorkshopAssets.Root+"/Boundaries");
+                if(!string.IsNullOrEmpty(path)){
+                    if(AssetDatabase.LoadMainAssetAtPath(path)!=null){status="Choose a new filename; existing styles are not overwritten.";}
+                    else{
+                        var style=CreateInstance<BoundaryStyle>();AssetDatabase.CreateAsset(style,path);AssetDatabase.SaveAssets();
+                        boundaryBrush=style;Selection.activeObject=style;RefreshAssets();GUIUtility.ExitGUI();
+                    }
+                }
+            }
+            if(boundaryAction==BoundaryAction.Draw)preferTwoMetres=EditorGUILayout.Toggle("Prefer 2 m panels",preferTwoMetres);
+            if(boundaryAction==BoundaryAction.Gate){newGateOpen=EditorGUILayout.Toggle("Gate open",newGateOpen);newGateReverse=EditorGUILayout.Toggle("Reverse swing",newGateReverse);}
+            GUILayout.Label("Floor plan: drag straight runs. Shift-drag or Erase removes complete modules. 2 m panels are used inside the plot; shared borders use 1 m modules.",EditorStyles.wordWrappedMiniLabel);
+        }
+        void DrawBoundaryInspector(){
+            EditorGUILayout.LabelField("BOUNDARIES",EditorStyles.boldLabel);
+            EditorGUILayout.LabelField("Modules / gates / bollards",Boundaries.Count.ToString());
+            if(threeD&&GUILayout.Button("Edit in floor plan"))threeD=false;
+            var b=SelectedBoundary;
+            if(b==null){EditorGUILayout.HelpBox("Select a boundary from the floor plan to edit it.",MessageType.None);return;}
+            EditorGUILayout.LabelField(b.kind+" at "+b.Start);
+            EditorGUILayout.LabelField("Length",b.kind==BoundaryKind.Bollard?"Standalone":b.span+" m");
+            EditorGUI.BeginChangeCheck();
+            var style=(BoundaryStyle)EditorGUILayout.ObjectField("Style",b.style,typeof(BoundaryStyle),false);
+            bool open=b.open,reverse=b.reverseSwing;
+            if(b.kind==BoundaryKind.Gate){open=EditorGUILayout.Toggle("Open",open);reverse=EditorGUILayout.Toggle("Reverse swing",reverse);}
+            if(EditorGUI.EndChangeCheck()){
+                var copy=b.Copy();copy.style=style;copy.open=open;copy.reverseSwing=reverse;
+                var candidate=new List<BuildingBoundary>(Boundaries);candidate[selectedBoundary]=copy;
+                if(AcceptBoundaries(candidate,"Edit boundary"))selectedBoundary=candidate.IndexOf(copy);
+            }
+            if(GUILayout.Button("Delete selected boundary")){
+                var candidate=new List<BuildingBoundary>(Boundaries);candidate.RemoveAt(selectedBoundary);
+                if(AcceptBoundaries(candidate,"Delete boundary"))selectedBoundary=-1;
+            }
+        }
+
+        bool AcceptBoundaries(List<BuildingBoundary> next,string undo){
+            string error=WorkshopBoundaryModels.Validate(draft,next,draft.width,draft.depth);
+            if(error!=null&&!(next.Count<Boundaries.Count&&next.TrueForAll(b=>Boundaries.Contains(b)))){status=error;return false;}
+            Change(undo);draft.boundaries=next;status=error??undo;return true;
+        }
+        BuildingBoundary BoundaryAt(Edge edge)=>Boundaries.Find(b=>b!=null&&b.Covers(edge.x,edge.y,edge.vertical));
+        BuildingBoundary BollardAt(Vector2Int p)=>Boundaries.Find(b=>b!=null&&b.kind==BoundaryKind.Bollard&&b.Start==p);
+        void ApplyBoundaryPlan(Vector2 p){
+            if(draft.activeStorey!=0){status="Boundaries belong to the ground plot.";return;}
+            var candidate=new List<BuildingBoundary>(Boundaries);
+            if(boundaryAction==BoundaryAction.Bollard){
+                var existing=BollardAt(dragCell);
+                if(dragErase){if(existing!=null){candidate.Remove(existing);if(AcceptBoundaries(candidate,"Erase bollard"))selectedBoundary=-1;}return;}
+                if(existing!=null){selectedBoundary=Boundaries.IndexOf(existing);return;}
+                if(boundaryBrush==null||boundaryBrush.bollard==null){status="Choose a style with a bollard model.";return;}
+                var prop=new BuildingBoundary{x=dragCell.x,y=dragCell.y,kind=BoundaryKind.Bollard,style=boundaryBrush};
+                candidate.Add(prop);if(AcceptBoundaries(candidate,"Place bollard"))selectedBoundary=candidate.IndexOf(prop);return;
+            }
+            var run=new List<Edge>(Run(dragEdge,p));
+            if(dragErase){
+                foreach(var edge in run){var found=BoundaryAt(edge);if(found!=null)candidate.Remove(found);}
+                if(candidate.Count!=Boundaries.Count&&AcceptBoundaries(candidate,"Erase boundary run"))selectedBoundary=-1;return;
+            }
+            if(boundaryAction==BoundaryAction.Select){
+                var item=BoundaryAt(dragEdge);var prop=BollardAt(dragCell);
+                float dist=dragEdge.vertical?Mathf.Abs(p.x-dragEdge.x):Mathf.Abs(p.y-dragEdge.y);
+                if(prop!=null&&(item==null||dist>.25f))item=prop;
+                selectedBoundary=Boundaries.IndexOf(item);Repaint();return;
+            }
+            if(boundaryAction==BoundaryAction.Gate){
+                var edge=dragEdge;var existing=BoundaryAt(edge);
+                var style=boundaryBrush!=null?boundaryBrush:existing?.style;
+                if(style==null||style.gateLeaf==null){status="Choose a style with a gate leaf.";return;}
+                if(existing!=null){
+                    candidate.Remove(existing);
+                    // Replacing half of a 2 m panel needs the corresponding native 1 m panel.
+                    if(existing.span==2){
+                        if(existing.style.panel==null){status="Erase the 2 m panel first, or add its 1 m variant.";return;}
+                        var rest=existing.Copy();rest.span=1;
+                        if(existing.Start==new Vector2Int(edge.x,edge.y)){rest.x+=rest.vertical?0:1;rest.y+=rest.vertical?1:0;}
+                        candidate.Add(rest);
+                    }
+                }
+                var gate=new BuildingBoundary{x=edge.x,y=edge.y,vertical=edge.vertical,kind=BoundaryKind.Gate,
+                    style=style,open=newGateOpen,reverseSwing=newGateReverse};
+                candidate.Add(gate);if(AcceptBoundaries(candidate,"Place gate"))selectedBoundary=candidate.IndexOf(gate);return;
+            }
+            if(boundaryBrush==null){status="Choose a boundary style.";return;}
+            BuildingBoundary last=null;
+            for(int i=0;i<run.Count;i++){
+                var edge=run[i];if(BoundaryAt(edge)!=null)continue;
+                var b=new BuildingBoundary{x=edge.x,y=edge.y,vertical=edge.vertical,style=boundaryBrush};
+                if(preferTwoMetres&&boundaryBrush.twoMetrePanel!=null&&!b.OnPerimeter(draft.width,draft.depth)&&
+                    i+1<run.Count&&BoundaryAt(run[i+1])==null){b.span=2;i++;}
+                candidate.Add(b);last=b;
+            }
+            if(last!=null&&AcceptBoundaries(candidate,"Draw boundary run"))selectedBoundary=candidate.IndexOf(last);
+        }
+
+        void DrawBoundaryPlan(Rect b,float size,Rect outer){
+            if(draft.activeStorey!=0)return;
+            foreach(var item in Boundaries){
+                if(item==null)continue;var tint=item.kind==BoundaryKind.Gate?(item.open?Color.green:new Color(1,.6f,.2f)):new Color(.74f,.55f,.27f);
+                if(item==SelectedBoundary&&tool==Tool.Boundaries)tint=Color.cyan;
+                Handles.color=tint;
+                if(item.kind==BoundaryKind.Bollard){Handles.DrawSolidDisc(PlanPos(b,size,item.x+.5f,item.y+.5f),Vector3.forward,Mathf.Max(3,size*.15f));continue;}
+                var a=PlanPos(b,size,item.x,item.y);var z=PlanPos(b,size,item.End.x,item.End.y);
+                Handles.DrawAAPolyLine(4,a,z);Handles.DrawSolidDisc(a,Vector3.forward,3);Handles.DrawSolidDisc(z,Vector3.forward,3);
+                if(item.kind==BoundaryKind.Gate&&item.open){
+                    Handles.color=new Color(.2f,.9f,.3f,.9f);var direction=z-a;
+                    var turn=new Vector2(-direction.y,direction.x)*(item.reverseSwing?1:-1);
+                    Handles.DrawAAPolyLine(2,a,a+turn*.9f);
+                }
+            }
+            var ev=Event.current;if(tool!=Tool.Boundaries||!b.Contains(ev.mousePosition)||OverlayContains(ev.mousePosition,outer))return;
+            var gp=GridPos(b,size,ev.mousePosition);
+            Handles.color=dragErase&&dragging||ev.shift||layerErase?new Color(1,.3f,.2f):Color.cyan;
+            if(boundaryAction==BoundaryAction.Bollard){var cell=Cell(gp);Handles.DrawWireDisc(PlanPos(b,size,cell.x+.5f,cell.y+.5f),Vector3.forward,Mathf.Max(3,size*.18f));return;}
+            var edge=dragging?dragEdge:NearestEdge(gp);
+            foreach(var item in Run(edge,gp)){
+                var a=PlanPos(b,size,item.x,item.y);var z=PlanPos(b,size,item.x+(item.vertical?0:1),item.y+(item.vertical?1:0));
+                Handles.DrawAAPolyLine(2,a,z);
+                if(boundaryAction!=BoundaryAction.Draw&&!dragErase)break;
+            }
+        }
+        void DrawBoundaryPreview(){
+            var offset=Matrix4x4.Translate(Vector3.forward*draft.activeStorey*draft.wallHeight);
+            foreach(var part in WorkshopBoundaryModels.Parts(draft)){
+                var root=part.model.transform;var matrix=offset*part.Matrix;
+                foreach(var mf in part.model.GetComponentsInChildren<MeshFilter>(false)){
+                    var renderer=mf.GetComponent<MeshRenderer>();if(renderer==null||!renderer.enabled||mf.sharedMesh==null)continue;
+                    var local=root.worldToLocalMatrix*mf.transform.localToWorldMatrix;var mats=renderer.sharedMaterials;
+                    for(int i=0;i<Mathf.Min(mats.Length,mf.sharedMesh.subMeshCount);i++)if(mats[i]!=null)preview.DrawMesh(mf.sharedMesh,matrix*local,mats[i],i);
+                }
+            }
+        }
+    }
+}

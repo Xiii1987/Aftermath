@@ -346,7 +346,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         int selectedRoofIndex=-1;
         Vector2Int selectedCorner=new Vector2Int(-1,-1);
         bool layerErase,dragErase;
-        static bool LayerCanErase(Tool t)=>t==Tool.Ground||t==Tool.SurfaceMask||t==Tool.Floor||t==Tool.Exterior||t==Tool.Interior||t==Tool.Party||t==Tool.Door||t==Tool.Window||t==Tool.Props||t==Tool.Anchor||t==Tool.Roof||t==Tool.Corner;
+        static bool LayerCanErase(Tool t)=>t==Tool.Boundaries||t==Tool.Ground||t==Tool.SurfaceMask||t==Tool.Floor||t==Tool.Exterior||t==Tool.Interior||t==Tool.Party||t==Tool.Door||t==Tool.Window||t==Tool.Props||t==Tool.Anchor||t==Tool.Roof||t==Tool.Corner;
         WorkshopRoofSection SelectedRoof=>draft!=null&&draft.ManualRoofs&&selectedRoofIndex>=0&&selectedRoofIndex<draft.RoofSections.Count?draft.RoofSections[selectedRoofIndex]:null;
         RectInt DragRect(Vector2 p){
             var end=Cell(p);return new RectInt(Mathf.Min(dragCell.x,end.x),Mathf.Min(dragCell.y,end.y),Mathf.Abs(end.x-dragCell.x)+1,Mathf.Abs(end.y-dragCell.y)+1);

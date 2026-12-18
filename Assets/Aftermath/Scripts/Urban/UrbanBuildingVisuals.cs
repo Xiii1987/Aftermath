@@ -15,6 +15,44 @@ namespace Aftermath.Prototype
         readonly Dictionary<BuildingTemplate,Mesh> propMeshes=new Dictionary<BuildingTemplate,Mesh>();
         readonly List<Object> owned;
         readonly GameObject root;
+        readonly Dictionary<(Vector2Int,Vector2Int),WorkshopBuilding.BoundaryVisual> sharedBoundary=new Dictionary<(Vector2Int,Vector2Int),WorkshopBuilding.BoundaryVisual>();
+        readonly HashSet<Vector2Int> sharedPosts=new HashSet<Vector2Int>();
+        readonly HashSet<(Vector2Int,Vector2Int)> sharedWalls=new HashSet<(Vector2Int,Vector2Int)>();
+        static (Vector2Int,Vector2Int) EdgeKey(Vector2Int a,Vector2Int b)=>a.x<b.x||a.x==b.x&&a.y<b.y?(a,b):(b,a);
+        static Vector2Int Vertex(Vector2Int p,Vector3 position,Quaternion rotation){
+            var v=position+rotation*new Vector3(p.x,p.y,0);
+            return new Vector2Int(Mathf.RoundToInt(v.x),Mathf.RoundToInt(v.y));
+        }
+        void CollectWallEdges(UrbanChunk chunk){
+            // No extra wall scan for legacy worlds without authored fences.
+            if(!chunk.plots.Exists(p=>p.template!=null&&p.template.boundaries!=null&&p.template.boundaries.Count>0))return;
+            foreach(var plot in chunk.plots){
+                var t=plot.template;if(!ValidPrefab(t))continue;
+                var meta=t.visualPrefab.GetComponent<WorkshopBuilding>();
+                if(meta.storeys==null||meta.storeys.Length==0||meta.storeys[0]?.walls==null)continue;
+                Pose(plot,t,out var pos,out var rot);
+                foreach(var wall in meta.storeys[0].walls){
+                    if(wall==null)continue;
+                    var a=new Vector2Int(wall.x,wall.y);var b=a+(wall.vertical?Vector2Int.up:Vector2Int.right);
+                    sharedWalls.Add(EdgeKey(Vertex(a,pos,rot),Vertex(b,pos,rot)));
+                }
+            }
+        }
+        void ShareBoundaries(WorkshopBuilding meta,Vector3 position,Quaternion rotation){
+            if(meta.boundaryVisuals==null)return;
+            foreach(var part in meta.boundaryVisuals){
+                if(part.visual==null||part.bollard)continue;
+                var a=Vertex(part.a,position,rotation);var b=Vertex(part.b,position,rotation);
+                if(part.post){if(!sharedPosts.Add(a))part.visual.SetActive(false);continue;}
+                var key=EdgeKey(a,b);
+                if(sharedWalls.Contains(key)){part.visual.SetActive(false);continue;}
+                if(sharedBoundary.TryGetValue(key,out var existing)){
+                    // A solid boundary wins over an open gate: navigation is an OR of the two plots.
+                    if(part.blocks&&!existing.blocks){existing.visual.SetActive(false);sharedBoundary[key]=part;}
+                    else part.visual.SetActive(false);
+                }else sharedBoundary.Add(key,part);
+            }
+        }
         Material defaultRoof,defaultProp,commercialProp;
         bool roofVisible;
         public int Count {get;private set;}
@@ -24,7 +62,7 @@ namespace Aftermath.Prototype
         {
             if(t==null||t.visualPrefab==null)return false;
             var m=t.visualPrefab.GetComponent<WorkshopBuilding>();
-            return m!=null&&m.entrance!=null&&m.plotSize==new Vector2Int(t.width,t.height);
+            return m!=null&&m.entrance!=null&&m.plotSize==new Vector2Int(t.width,t.height)&&BuildingBoundary.SameList(t.boundaries,m.bakedBoundaries);
         }
 
         // The Workshop authors in local XY, with negative Z representing height.
@@ -50,6 +88,7 @@ namespace Aftermath.Prototype
             this.owned=owned;
             spawned=new bool[chunk.plots.Count];
             root=new GameObject("3D buildings");root.transform.SetParent(grid,false);
+            CollectWallEdges(chunk);
             foreach(var p in chunk.plots){
                 var t=p.template;if(!ValidPrefab(t))continue;
                 // Generated previews are independent scene snapshots; mesh and material assets stay shared.
@@ -74,6 +113,7 @@ namespace Aftermath.Prototype
                 foreach(var body in go.GetComponentsInChildren<Rigidbody>(true)){body.useGravity=false;body.isKinematic=true;}
                 foreach(var body in go.GetComponentsInChildren<Rigidbody2D>(true))body.simulated=false;
                 var meta=go.GetComponent<WorkshopBuilding>();
+                ShareBoundaries(meta,position,rotation);
                 var roof=meta.roof!=null&&meta.roof!=go?meta.roof:MakeRoof(t,go.transform);
                 MakeProps(t,meta,go.transform);
                 if(roof!=null){roof.SetActive(false);roofs.Add(roof);}

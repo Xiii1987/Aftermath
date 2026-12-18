@@ -94,8 +94,7 @@ namespace Aftermath.Prototype
             var previous=Town.Cell(a);if(!town.Walk(previous.x,previous.y))return false;
             float distance=Vector2.Distance(a,b);int steps=Mathf.Max(1,Mathf.CeilToInt(distance*8));
             for(int i=1;i<=steps;i++){
-                var p=Town.Cell(Vector2.Lerp(a,b,i/(float)steps));if(!town.Walk(p.x,p.y))return false;
-                if(p.x!=previous.x&&p.y!=previous.y&&(!town.Walk(p.x,previous.y)||!town.Walk(previous.x,p.y)))return false;
+                var p=Town.Cell(Vector2.Lerp(a,b,i/(float)steps));if(!town.CanTraverse(previous,p))return false;
                 previous=p;
             }return true;
         }
@@ -181,7 +180,7 @@ namespace Aftermath.Prototype
             var candidates=new List<Vector2Int>();var queue=new Queue<Vector2Int>();var steps=new Dictionary<Vector2Int,int>();
             queue.Enqueue(origin);steps[origin]=0;var dirs=new[]{Vector2Int.up,Vector2Int.down,Vector2Int.left,Vector2Int.right};
             while(queue.Count>0){var p=queue.Dequeue();int n=steps[p];if(n>=3)candidates.Add(p);if(n>=8)continue;
-                foreach(var dir in dirs){var q=p+dir;if(!town.Walk(q.x,q.y)||steps.ContainsKey(q))continue;steps[q]=n+1;queue.Enqueue(q);}}
+                foreach(var dir in dirs){var q=p+dir;if(!town.CanTraverse(p,q)||steps.ContainsKey(q))continue;steps[q]=n+1;queue.Enqueue(q);}}
             candidates.Sort((x,y)=>Safety(y).CompareTo(Safety(x)));int[] threat=ThreatMap(a);var path=new List<Vector2>();
             foreach(var p in candidates){
                 if(Safety(p)<=Vector2.Distance(s.position,z.position)+.25f)break;

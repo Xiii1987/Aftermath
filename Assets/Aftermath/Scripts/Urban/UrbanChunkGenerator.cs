@@ -24,6 +24,7 @@ namespace Aftermath.Prototype
         public const int Size=UrbanWorldProfile.ChunkSize, Count=Size*Size;
         public readonly Vector2Int coordinate;public readonly int seed;
         public readonly Tile[] navigation=new Tile[Count];
+        public readonly byte[] boundaryEdges=new byte[Count];
         public readonly UrbanSurface[] surface=new UrbanSurface[Count];
         public readonly UrbanSurfaceDefinition[] surfaceOverrides=new UrbanSurfaceDefinition[Count];
         public readonly bool[] floor=new bool[Count],roof=new bool[Count];
@@ -44,7 +45,7 @@ namespace Aftermath.Prototype
         public bool IsRoad(Vector2Int p)=>In(p)&&navigation[I(p)]==Tile.Road;
         public bool IsPavement(Vector2Int p)=>In(p)&&navigation[I(p)]==Tile.Pavement;
         public bool Free(Vector2Int p)=>In(p)&&navigation[I(p)]==Tile.Grass&&surface[I(p)]==UrbanSurface.None&&plotIds[I(p)]<0;
-        public int LayoutHash(){unchecked{int h=17;for(int i=0;i<Count;i++){h=h*31+(int)navigation[i];h=h*31+(int)surface[i];h=h*31+(int)wall[i];h=h*31+(floor[i]?1:0);h=h*31+(roof[i]?1:0);h=h*31+plotIds[i];h=h*31+buildingIds[i];}foreach(var p in plots){h=h*31+(int)p.kind;h=h*31+I(p.door);h=h*31+I(p.interior);h=h*31+I(p.exit);h=h*31+I(p.roadAccess);h=h*31+p.width;h=h*31+p.depth;foreach(char ch in p.definitionName??"")h=h*31+ch;}return h;}}
+        public int LayoutHash(){unchecked{int h=17;for(int i=0;i<Count;i++){h=h*31+(int)navigation[i];h=h*31+(int)surface[i];h=h*31+(int)wall[i];h=h*31+(floor[i]?1:0);h=h*31+(roof[i]?1:0);h=h*31+plotIds[i];h=h*31+buildingIds[i];}for(int i=0;i<Count;i++)if(boundaryEdges[i]!=0){h=h*31+19381;h=h*31+i;h=h*31+boundaryEdges[i];}foreach(var p in plots){h=h*31+(int)p.kind;h=h*31+I(p.door);h=h*31+I(p.interior);h=h*31+I(p.exit);h=h*31+I(p.roadAccess);h=h*31+p.width;h=h*31+p.depth;foreach(char ch in p.definitionName??"")h=h*31+ch;}return h;}}
     }
     // Generates geometry in local chunk coordinates. No Unity objects, no NPC state, no mutable global RNG.
     public static class UrbanChunkGenerator

@@ -42,6 +42,7 @@ namespace Aftermath.Buildings
         public Vector2Int entranceCell = new Vector2Int(-1, -1);
         public List<BuildingPlacement> placements = new List<BuildingPlacement>();
         public List<BuildingSurfaceMaskCell> surfaceMask=new List<BuildingSurfaceMaskCell>();
+        public List<BuildingBoundary> boundaries=new List<BuildingBoundary>();
         public GameObject visualPrefab;
         [Min(.5f)] public float visualWallHeight=2.5f;
         public Material visualRoofMaterial;

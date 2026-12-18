@@ -89,7 +89,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                         if(corner==null||corner.point.x<0||corner.point.y<0||corner.point.x>d.width||corner.point.y>d.depth||!cornerPoints.Add(corner.point)||!Enum.IsDefined(typeof(WorkshopCornerProfile),corner.profile))return "Invalid corner override.";
                         foreach(float v in new[]{corner.width,corner.projection,corner.startHeight,corner.endHeight,corner.segmentHeight,corner.mortarGap})if(float.IsNaN(v)||float.IsInfinity(v))return "Invalid corner dimensions.";
                     }
-                }return null;
+                }return WorkshopBoundaryModels.Validate(d,d.boundaries,d.width,d.depth);
             }finally{d.activeStorey=previous;}
         }
         static string ValidateLevel(WorkshopDesign d){if(d.width<1||d.width>40||d.depth<1||d.depth>40)return "Plot size must be 1–40 metres.";if(d.wallHeight<.5f||d.wallHeight>6||float.IsNaN(d.wallHeight))return "Wall height must be 0.5–6 metres.";
@@ -111,9 +111,9 @@ namespace Aftermath.BuildingWorkshop.Editor
         static string Safe(string s){s=(s??"Building").Trim();foreach(char c in System.IO.Path.GetInvalidFileNameChars())s=s.Replace(c,'_');foreach(char c in "<>:\"/\\|?*")s=s.Replace(c,'_');s=s.Trim('.',' ');return string.IsNullOrEmpty(s)?"Building":s.Length>70?s.Substring(0,70):s;}
         static GameObject Child(Scene scene,Transform parent,string name){var go=new GameObject(name);SceneManager.MoveGameObjectToScene(go,scene);go.transform.SetParent(parent,false);return go;}
         static void SetPart(GameObject go,WorkshopGeometry.Part p,Mesh saved){go.AddComponent<MeshFilter>().sharedMesh=saved;go.AddComponent<MeshRenderer>().sharedMaterials=p.materials;go.transform.localPosition=p.matrix.GetColumn(3);go.transform.localRotation=p.matrix.rotation;}
-        internal static GameObject Bake(WorkshopDesign d,bool collider,string destination=null){
+        internal static GameObject Bake(WorkshopDesign d,bool collider,string destination=null,Action<GameObject> publish=null){
             int previous=d.activeStorey;d.activeStorey=0;
-            try{return BakeGround(d,destination);}finally{d.activeStorey=previous;}
+            try{return BakeGround(d,destination,publish);}finally{d.activeStorey=previous;}
         }
         static void BakeAttachments(WorkshopDesign d,Scene scene,Transform parent,List<WorkshopBuilding.Attachment> records){
             foreach(var a in d.anchors){
@@ -135,12 +135,24 @@ namespace Aftermath.BuildingWorkshop.Editor
             obj.transform.SetParent(point,false);obj.transform.localPosition=Vector3.zero;
             obj.transform.localRotation=Quaternion.Euler(p.wall.openingRotation);obj.transform.localScale=p.prefab.transform.localScale;
         }
-        static GameObject BakeGround(WorkshopDesign d,string destination){string error=Validate(d);if(error!=null)throw new InvalidOperationException(error);if(d.walls.Count+d.floors.Count==0)throw new InvalidOperationException("Draw at least one wall or floor before baking.");destination=destination??Root+"/Prefabs";Folder(destination);string path=AssetDatabase.GenerateUniqueAssetPath(destination+"/"+Safe(d.buildingName)+".prefab");string meshPath=System.IO.Path.ChangeExtension(path,"asset").Replace('\\','/');if(AssetDatabase.LoadMainAssetAtPath(meshPath)!=null||System.IO.File.Exists(meshPath))meshPath=AssetDatabase.GenerateUniqueAssetPath(meshPath);
-            Scene scene=EditorSceneManager.NewPreviewScene();GameObject root=null;bool madeMesh=false,madePrefab=false;try{using(var geo=WorkshopGeometry.Build(d,d.plaster)){
+        static GameObject BakeGround(WorkshopDesign d,string destination,Action<GameObject> publish){
+            string error=Validate(d);if(error!=null)throw new InvalidOperationException(error);
+            if(d.walls.Count+d.floors.Count==0)throw new InvalidOperationException("Draw at least one wall or floor before baking.");
+            destination=destination??Root+"/Prefabs";Folder(destination);
+            using(var files=new WorkshopBakeFiles(d,destination,Safe(d.buildingName),publish!=null)){
+            Scene scene=EditorSceneManager.NewPreviewScene();GameObject root=null;
+            var generated=new List<MeshFilter>();var temporaryMeshes=new List<Mesh>();
+            try{using(var geo=WorkshopGeometry.Build(d,d.plaster)){
                 root=new GameObject(d.buildingName);SceneManager.MoveGameObjectToScene(root,scene);var meta=root.AddComponent<WorkshopBuilding>();meta.plotSize=new Vector2Int(d.width,d.depth);meta.geometryVersion=WorkshopGeometry.GeometryVersion;
-                var shell=Object.Instantiate(geo.shell.mesh);shell.name="Static shell";AssetDatabase.CreateAsset(shell,meshPath);madeMesh=true;var shellGo=Child(scene,root.transform,"Static shell");SetPart(shellGo,geo.shell,shell);// Selection is mathematical and editor-only; never bake a shell collider.
-                if(geo.ground!=null&&geo.ground.mesh.vertexCount>0){var gm=Object.Instantiate(geo.ground.mesh);gm.name="Authored ground";AssetDatabase.AddObjectToAsset(gm,meshPath);SetPart(Child(scene,root.transform,"Authored ground"),geo.ground,gm);}
-                var inserts=Child(scene,root.transform,"Doors and windows");foreach(var p in geo.inserts){var mesh=Object.Instantiate(p.mesh);mesh.name=p.name;AssetDatabase.AddObjectToAsset(mesh,meshPath);SetPart(Child(scene,inserts.transform,p.name),p,mesh);}
+                void Stage(Transform parent,WorkshopGeometry.Part part,string name){
+                    var mesh=Object.Instantiate(part.mesh);mesh.name=name;temporaryMeshes.Add(mesh);
+                    var child=Child(scene,parent,name);SetPart(child,part,mesh);
+                    generated.Add(child.GetComponent<MeshFilter>());
+                }
+                Stage(root.transform,geo.shell,"Static shell");
+                if(geo.ground!=null&&geo.ground.mesh.vertexCount>0)Stage(root.transform,geo.ground,"Authored ground");
+                var inserts=Child(scene,root.transform,"Doors and windows");
+                foreach(var part in geo.inserts)Stage(inserts.transform,part,part.name);
                 foreach(var p in geo.customs)BakeCustomOpening(scene,inserts.transform,p);
                 var propCells=new List<Vector2Int>();
                 if(d.plotItems!=null)foreach(var p in d.plotItems){
@@ -151,6 +163,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                     propCells.Add(new Vector2Int(p.x,p.y));
                 }
                 meta.visualPropCells=propCells.ToArray();
+                WorkshopBoundaryModels.Bake(d,scene,root.transform,meta);
                 meta.storeyHeight=d.wallHeight;meta.storeys=new WorkshopStorey[d.StoreyCount];
                 for(int level=0;level<d.StoreyCount;level++)meta.storeys[level]=d.Snapshot(level);
                 // The runtime's existing roof toggle also hides decorative upper floors.
@@ -158,8 +171,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 var exterior=Child(scene,root.transform,"Upper storeys and roofs");meta.roof=exterior;
                 void PersistPart(Transform parent,WorkshopGeometry.Part part){
                     if(part==null||part.mesh==null||part.mesh.vertexCount==0)return;
-                    var mesh=Object.Instantiate(part.mesh);mesh.name=part.name;AssetDatabase.AddObjectToAsset(mesh,meshPath);
-                    SetPart(Child(scene,parent,part.name),part,mesh);
+                    Stage(parent,part,part.name);
                 }
                 try{
                     for(int level=0;level<d.StoreyCount;level++){
@@ -183,7 +195,12 @@ namespace Aftermath.BuildingWorkshop.Editor
                 // Imported visual models may carry colliders. Keep their existing components disabled.
                 foreach(var c in root.GetComponentsInChildren<Collider>(true))c.enabled=false;
                 foreach(var c in root.GetComponentsInChildren<Collider2D>(true))c.enabled=false;
-                EditorUtility.SetDirty(shell);AssetDatabase.SaveAssets();var prefab=PrefabUtility.SaveAsPrefabAsset(root,path,out bool ok);madePrefab=AssetDatabase.LoadMainAssetAtPath(path)!=null;if(!ok||prefab==null)throw new InvalidOperationException("Prefab save failed: "+path);AssetDatabase.SaveAssets();return prefab;
-            }}catch{if(madePrefab)AssetDatabase.DeleteAsset(path);if(madeMesh)AssetDatabase.DeleteAsset(meshPath);throw;}finally{if(root!=null)Object.DestroyImmediate(root);EditorSceneManager.ClosePreviewScene(scene);}}
+                return files.Save(root,generated,publish);
+            }}finally{
+                if(root!=null)Object.DestroyImmediate(root);
+                foreach(var mesh in temporaryMeshes)if(mesh&&!AssetDatabase.Contains(mesh))Object.DestroyImmediate(mesh);
+                EditorSceneManager.ClosePreviewScene(scene);
+            }}
+        }
     }
 }

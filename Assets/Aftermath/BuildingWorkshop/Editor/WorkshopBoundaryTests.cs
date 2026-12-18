@@ -1,0 +1,92 @@
+using System;
+using System.Collections.Generic;
+using Aftermath.Buildings;
+using Aftermath.Prototype;
+using UnityEngine;
+using Object=UnityEngine.Object;
+
+namespace Aftermath.BuildingWorkshop.Editor
+{
+    internal static class WorkshopBoundaryTests
+    {
+        static void Check(bool value,string message){if(!value)throw new InvalidOperationException("Boundary: "+message);}
+        static void NavigationTests(UrbanWorldProfile profile,SandboxSettings preset){
+            var chunk=new UrbanChunk(7,Vector2Int.zero);
+            var a=new Vector2Int(10,10);var b=a+Vector2Int.right;
+            chunk.plots.Add(new UrbanPlot{id=0,kind=BuildingKind.House,front=a,away=Vector2Int.up,right=Vector2Int.right,width=1,depth=1,door=a,interior=a,exit=a,min=a,max=a});
+            var town=Town.FromGeometry(preset,chunk);
+            int before=chunk.LayoutHash();
+            Check(town.CanTraverse(a,b),"Unfenced edge blocked");
+            BoundaryTraversal.Block(chunk.boundaryEdges,UrbanChunk.Size,UrbanChunk.Size,a,b);
+            Check(town.Walk(a.x,a.y)&&town.Walk(b.x,b.y),"Fence consumed a whole tile");
+            Check(!town.CanTraverse(a,b)&&!town.CanTraverse(b,a),"Fence not mirrored");
+            Check(!town.CanTraverse(a,b+Vector2Int.up),"Diagonal escaped through a fence");
+            Check(chunk.LayoutHash()!=before,"Fence missing from layout hash");
+            var path=new List<Vector2>();var nav=new Navigation(town);
+            Check(nav.Find(Town.Center(a),b,path)&&path.Count>=3,"A* did not route around fence");
+            var previous=a;foreach(var point in path){var cell=Town.Cell(point);Check(town.CanTraverse(previous,cell),"A* crossed a fence");previous=cell;}
+            var baked=UrbanBakedChunk.Capture(chunk,profile);
+            try{
+                var restored=baked.Restore();Check(restored.LayoutHash()==chunk.LayoutHash(),"Baked fence hash changed");
+                Check(BoundaryTraversal.Blocked(restored.boundaryEdges,UrbanChunk.Size,UrbanChunk.Size,a,b),"Baked fence lost");
+            }finally{Object.DestroyImmediate(baked);}
+            Array.Clear(chunk.boundaryEdges,0,chunk.boundaryEdges.Length);
+            Check(chunk.LayoutHash()==before&&town.CanTraverse(a,b),"Empty masks changed legacy hash");
+        }
+        static void LayoutTests(){
+            var t=ScriptableObject.CreateInstance<BuildingTemplate>();
+            var style=ScriptableObject.CreateInstance<BoundaryStyle>();
+            var floor=ScriptableObject.CreateInstance<BuildingPiece>();
+            var door=ScriptableObject.CreateInstance<BuildingPiece>();
+            var model=new GameObject("Boundary test model");
+            try{
+                floor.layer=BuildingLayer.Floor;door.layer=BuildingLayer.Structure;door.isDoor=true;
+                style.panel=style.twoMetrePanel=style.post=style.gateLeaf=style.bollard=model;
+                t.width=t.height=4;t.frontage=Frontage.South;t.accessCell=new Vector2Int(1,0);t.entranceCell=new Vector2Int(1,1);t.allowRearExpansion=false;
+                for(int y=1;y<4;y++)for(int x=0;x<4;x++)t.placements.Add(new BuildingPlacement{x=x,y=y,piece=floor});
+                t.placements.Add(new BuildingPlacement{x=1,y=1,piece=door});
+                Check(DesignerPlotPacker.IsSpawnable(t),"Fixture is not spawnable");
+                var gate=new BuildingBoundary{x=1,y=0,style=style,kind=BoundaryKind.Gate};
+                t.boundaries.Add(gate);
+                Check(!DesignerPlotPacker.IsSpawnable(t),"Closed gate sealed road access");
+                gate.open=true;Check(DesignerPlotPacker.IsSpawnable(t),"Open gate blocked road access");
+                t.boundaries.Add(new BuildingBoundary{x=1,y=0,style=style});
+                Check(BuildingBoundary.Validate(t.boundaries,4,4)!=null,"Overlapping module accepted");
+                t.boundaries.RemoveAt(1);
+                var longPanel=new BuildingBoundary{x=0,y=2,style=style,span=2};
+                t.boundaries.Add(longPanel);
+                Check(BuildingBoundary.Validate(t.boundaries,4,4)==null,"Native internal 2 m panel rejected");
+                longPanel.y=4;Check(BuildingBoundary.Validate(t.boundaries,4,4)!=null,"Shared border accepted unsplittable 2 m panel");
+                t.boundaries.RemoveAt(1);
+                // Test the exact authored cell transform on all plot/template orientations.
+                foreach(Frontage frontage in Enum.GetValues(typeof(Frontage))){
+                    t.frontage=frontage;
+                    foreach(var away in new[]{Vector2Int.up,Vector2Int.right,Vector2Int.down,Vector2Int.left}){
+                        var plot=new UrbanPlot{front=new Vector2Int(40,50),away=away,right=new Vector2Int(away.y,-away.x)};
+                        UrbanBuildingVisuals.Pose(plot,t,out var pos,out var rot);
+                        var fence=new BuildingBoundary{x=1,y=2,vertical=true,style=style};
+                        fence.Cells(0,out var a,out var b);
+                        var wa=UrbanSurfaceConnections.WorldCell(plot,t,a.x,a.y);var wb=UrbanSurfaceConnections.WorldCell(plot,t,b.x,b.y);
+                        var centre=pos+rot*new Vector3(fence.x,fence.y+.5f,0);
+                        Check(Vector2.Distance((Vector2)centre,(Town.Center(wa)+Town.Center(wb))*.5f)<.001f,"Visual and navigation rotation disagree");
+                        var mask=new byte[UrbanChunk.Count];BoundaryTraversal.Block(mask,UrbanChunk.Size,UrbanChunk.Size,wa,wb);
+                        Check(BoundaryTraversal.Blocked(mask,UrbanChunk.Size,UrbanChunk.Size,wa,wb),"Rotated edge not blocked");
+                    }
+                }
+                var design=ScriptableObject.CreateInstance<WorkshopDesign>();
+                try{
+                    design.boundaries.Add(new BuildingBoundary{x=0,y=0,style=style});
+                    design.boundaries.Add(new BuildingBoundary{x=1,y=0,style=style});
+                    design.boundaries.Add(new BuildingBoundary{x=2,y=0,style=style,vertical=true});
+                    var parts=new List<WorkshopBoundaryModels.Part>(WorkshopBoundaryModels.Parts(design));
+                    Check(parts.FindAll(p=>p.post).Count==4,"Shared corner/straight post duplicated");
+                    Check(parts.FindAll(p=>!p.post).Count==3,"Panel missing");
+                }finally{Object.DestroyImmediate(design);}
+            }finally{Object.DestroyImmediate(model);Object.DestroyImmediate(style);Object.DestroyImmediate(t);Object.DestroyImmediate(floor);Object.DestroyImmediate(door);}
+        }
+        internal static void Run(UrbanWorldProfile profile,SandboxSettings preset){
+            LayoutTests();NavigationTests(profile,preset);
+            Debug.Log("Boundary checks passed: shared posts, authored modules, blocked/open frontage, 16 orientations, diagonal movement, A* detour and baked round-trip.");
+        }
+    }
+}

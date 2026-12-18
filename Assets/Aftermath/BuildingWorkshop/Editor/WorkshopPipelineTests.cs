@@ -69,6 +69,50 @@ namespace Aftermath.BuildingWorkshop.Editor
             }finally{if(t!=null)Object.DestroyImmediate(t);Object.DestroyImmediate(d);}
         }
 
+        static void RepublishTests(){
+            string folder=WorkshopAssets.Root+"/PublishCheck_"+Guid.NewGuid().ToString("N");
+            WorkshopAssets.Folder(folder);
+            var d=ScriptableObject.CreateInstance<WorkshopDesign>();
+            var t=ScriptableObject.CreateInstance<BuildingTemplate>();
+            try{
+                d.buildingName="Republish test";d.width=6;d.depth=8;d.roadFrontage=Frontage.South;d.roadAccessCell=new Vector2Int(2,0);
+                d.placementWeight=19;WorkshopAssets.Defaults(d);
+                for(int y=1;y<6;y++)for(int x=1;x<5;x++)d.floors.Add(new WorkshopFloor{x=x,y=y});
+                for(int x=1;x<5;x++){
+                    d.walls.Add(new WorkshopWall{x=x,y=1,kind=x==2?WallKind.Door:WallKind.Solid});
+                    d.walls.Add(new WorkshopWall{x=x,y=6});
+                }
+                for(int y=1;y<6;y++){d.walls.Add(new WorkshopWall{x=1,y=y,vertical=true});d.walls.Add(new WorkshopWall{x=5,y=y,vertical=true});}
+                d.hasEntrance=true;d.entranceX=2;d.entranceY=1;d.entranceOutside=WallFace.B;
+                AssetDatabase.CreateAsset(t,folder+"/Template.asset");d.worldTemplate=t;
+                AssetDatabase.CreateAsset(d,folder+"/Design.asset");
+                var first=WorkshopAssets.Bake(d,false,folder,p=>WorkshopWorldLibrary.Publish(d,p));
+                string path=AssetDatabase.GetAssetPath(first),guid=AssetDatabase.AssetPathToGUID(path);
+                Mesh Shell(GameObject prefab)=>prefab.transform.Find("Static shell").GetComponent<MeshFilter>().sharedMesh;
+                Check(AssetDatabase.TryGetGUIDAndLocalFileIdentifier(Shell(first),out string meshGuid,out long meshId),"First shell not persistent");
+                var duplicateDesign=Object.Instantiate(d);duplicateDesign.worldTemplate=null;duplicateDesign.lastBakedPrefab=null;
+                GameObject duplicate;
+                try{duplicate=WorkshopAssets.Bake(duplicateDesign,false,folder);}finally{Object.DestroyImmediate(duplicateDesign);}
+                string duplicatePath=AssetDatabase.GetAssetPath(duplicate);
+                Check(duplicatePath!=path,"Independent design overwrote published prefab");
+                // Recreate the legacy state: a newer bake exists but the world template points to the original.
+                d.lastBakedPrefab=duplicate;d.exteriorThickness=.3f;EditorUtility.SetDirty(d);AssetDatabase.SaveAssets();
+                var updated=WorkshopAssets.Bake(d,false,folder,p=>WorkshopWorldLibrary.Publish(d,p));
+                Check(AssetDatabase.GetAssetPath(updated)==path&&AssetDatabase.AssetPathToGUID(path)==guid,"Republish changed prefab GUID");
+                Check(AssetDatabase.TryGetGUIDAndLocalFileIdentifier(Shell(updated),out string nextMeshGuid,out long nextMeshId)&&nextMeshGuid==meshGuid&&nextMeshId==meshId,"Republish changed shell identity");
+                Check(d.worldTemplate==t&&t.visualPrefab==updated&&d.lastBakedPrefab==updated&&t.placementWeight==19,"Publication links or weight changed");
+                Check(AssetDatabase.LoadAssetAtPath<GameObject>(duplicatePath)!=null,"Old numbered prefab deleted");
+                var bytes=System.IO.File.ReadAllBytes(path);
+                var meshPath=AssetDatabase.GetAssetPath(Shell(updated));var meshBytes=System.IO.File.ReadAllBytes(meshPath);
+                d.exteriorThickness=.21f;EditorUtility.SetDirty(d);AssetDatabase.SaveAssets();
+                bool failed=false;
+                try{WorkshopAssets.Bake(d,false,folder,p=>{throw new InvalidOperationException("Simulated publication failure");});}
+                catch(InvalidOperationException ex){failed=ex.Message=="Simulated publication failure";}
+                Check(failed,"Publication failure test did not run");
+                Check(System.Linq.Enumerable.SequenceEqual(bytes,System.IO.File.ReadAllBytes(path))&&System.Linq.Enumerable.SequenceEqual(meshBytes,System.IO.File.ReadAllBytes(meshPath)),"Failed bake did not restore published files");
+            }finally{AssetDatabase.DeleteAsset(folder);if(d&&!AssetDatabase.Contains(d))Object.DestroyImmediate(d);if(t&&!AssetDatabase.Contains(t))Object.DestroyImmediate(t);}
+        }
+
         static int LibraryTests(UrbanWorldProfile profile,SandboxSettings preset)
         {
             Check(profile!=null&&preset!=null&&profile.templates!=null,"Refresh the 3D library first.");
@@ -98,7 +142,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         internal static void Run(UrbanWorldProfile profile,SandboxSettings preset)
         {
             try{
-                PoseTests();ExportTests();int n=LibraryTests(profile,preset);
+                PoseTests();ExportTests();RepublishTests();WorkshopBoundaryTests.Run(profile,preset);int n=LibraryTests(profile,preset);
                 string message="All 16 orientation combinations, logical export / invalid entrance, deterministic seed "+preset.seed+", "+n+" valid 3D plots, representative prefab spawning, roof toggles and disabled visual colliders passed.";
                 Debug.Log(message);EditorUtility.DisplayDialog("Building pipeline checks",message,"OK");
             }catch(Exception ex){Debug.LogException(ex);EditorUtility.DisplayDialog("Building pipeline checks",ex.Message,"OK");}

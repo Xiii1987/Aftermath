@@ -17,7 +17,7 @@ namespace Aftermath.Prototype
             while(heap.Count>0){int id=Pop().id;if(closed[id]==stamp)continue;closed[id]=stamp;if(id==to){int cur=to;while(cur!=from){result.Add(Town.Center(new Vector2Int(cur%Town.Width,cur/Town.Width)));cur=parent[cur];}result.Reverse();// Start inside a walkable cell: its first adjacent waypoint is directly reachable.
                     // Re-inserting the current cell center here caused repeated backtracking.
                     if(Town.Cell(start)!=a)result.Insert(0,Town.Center(a));return true;}int x=id%Town.Width,y=id/Town.Width;
-                for(int k=0;k<4;k++){int nx=x+DX[k],ny=y+DY[k];if(!town.Walk(nx,ny))continue;int ni=Town.Index(nx,ny);if(closed[ni]==stamp)continue;int cost=town.Cost(nx,ny);int bi=town.buildingIds[ni];if(avoidFire&&bi>=0&&town.buildings[bi].fire>.05f)cost+=70;if(danger!=null)cost+=danger[ni];int next=g[id]+cost;if(seen[ni]==stamp&&next>=g[ni])continue;seen[ni]=stamp;g[ni]=next;parent[ni]=id;Push(new Node(ni,next+H(nx,ny,b)));}}
+                for(int k=0;k<4;k++){int nx=x+DX[k],ny=y+DY[k];if(!town.CanTraverse(new Vector2Int(x,y),new Vector2Int(nx,ny)))continue;int ni=Town.Index(nx,ny);if(closed[ni]==stamp)continue;int cost=town.Cost(nx,ny);int bi=town.buildingIds[ni];if(avoidFire&&bi>=0&&town.buildings[bi].fire>.05f)cost+=70;if(danger!=null)cost+=danger[ni];int next=g[id]+cost;if(seen[ni]==stamp&&next>=g[ni])continue;seen[ni]=stamp;g[ni]=next;parent[ni]=id;Push(new Node(ni,next+H(nx,ny,b)));}}
             return false;}
     }
 }

@@ -1,0 +1,88 @@
+using System;
+using System.Collections.Generic;
+using Aftermath.Buildings;
+using Aftermath.Prototype;
+using UnityEditor;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using Object=UnityEngine.Object;
+
+namespace Aftermath.BuildingWorkshop.Editor
+{
+    internal static class WorkshopBoundaryModels
+    {
+        internal struct Part
+        {
+            public GameObject model;
+            public Vector2Int a,b; // grid vertices; bollard uses cell (and is not shared)
+            public Vector3 position;
+            public Quaternion rotation;
+            public bool post, bollard, blocks;
+            public Matrix4x4 Matrix=>Matrix4x4.TRS(position,rotation,model.transform.localScale);
+        }
+        static Quaternion Basis(bool vertical)=>Quaternion.AngleAxis(vertical?90:0,Vector3.forward)*Quaternion.Euler(-90,0,0);
+        static Vector3 Position(Vector2 p)=>new Vector3(p.x,p.y,WorldPlane.TerrainLocalZ);
+        internal static string Validate(WorkshopDesign d,IList<BuildingBoundary> list,int width,int depth){
+            var error=BuildingBoundary.Validate(list,width,depth);if(error!=null||list==null)return error;
+            var ground=d.Snapshot(0);
+            foreach(var b in list){
+                if(!AssetDatabase.Contains(b.style)||!PrefabUtility.IsPartOfPrefabAsset(b.Model)||
+                    (b.kind!=BoundaryKind.Bollard&&b.style.usePosts&&!PrefabUtility.IsPartOfPrefabAsset(b.style.post)))
+                    return "Use saved boundary styles and imported prefab assets.";
+                if(b.kind==BoundaryKind.Bollard){
+                    if(ground.floors.Exists(f=>f!=null&&f.x==b.x&&f.y==b.y))return "Bollards must be outdoors.";
+                    continue;
+                }
+                for(int i=0;i<b.span;i++){
+                    var q=b.Start+b.Direction*i;
+                    if(ground.walls.Exists(w=>w!=null&&w.x==q.x&&w.y==q.y&&w.vertical==b.vertical))
+                        return "Boundary overlaps a building wall. Erase the boundary or wall first.";
+                    b.Cells(i,out var a,out var z);
+                    if(d.ContainsCell(0,a.x,a.y)&&d.ContainsCell(0,z.x,z.y))return "Boundaries must be outdoors.";
+                }
+            }
+            return null;
+        }
+
+        // Identical model poses in preview and baked prefab. Posts are shared at every join.
+        internal static IEnumerable<Part> Parts(WorkshopDesign d){
+            if(d.boundaries==null)yield break;
+            var posts=new HashSet<Vector2Int>();
+            foreach(var b in d.boundaries){
+                if(b==null||b.Model==null)continue;
+                if(b.kind==BoundaryKind.Bollard){
+                    yield return new Part{model=b.Model,a=b.Start,b=b.Start,bollard=true,
+                        position=Position((Vector2)b.Start+Vector2.one*.5f),rotation=Basis(false)};
+                    continue;
+                }
+                var rotation=Basis(b.vertical);
+                Vector2 anchor=(Vector2)b.Start+(Vector2)b.Direction*(b.kind==BoundaryKind.Gate?b.style.hingeInset:b.span*.5f);
+                if(b.kind==BoundaryKind.Gate&&b.open)rotation*=Quaternion.AngleAxis(b.reverseSwing?90:-90,Vector3.up);
+                yield return new Part{model=b.Model,a=b.Start,b=b.End,position=Position(anchor),rotation=rotation,blocks=b.Blocks};
+                // Corner, straight and end posts use the same reusable model.
+                foreach(var v in new[]{b.Start,b.End})if(b.style.usePosts&&b.style.post!=null&&posts.Add(v))
+                    yield return new Part{model=b.style.post,a=v,b=v,post=true,position=Position(v),rotation=Basis(b.vertical)};
+            }
+        }
+
+        internal static void Bake(WorkshopDesign d,Scene scene,Transform root,WorkshopBuilding meta){
+            if(d.boundaries==null||d.boundaries.Count==0)return;
+            var group=new GameObject("Boundaries");SceneManager.MoveGameObjectToScene(group,scene);group.transform.SetParent(root,false);
+            var records=new List<WorkshopBuilding.BoundaryVisual>();
+            foreach(var part in Parts(d)){
+                var go=PrefabUtility.InstantiatePrefab(part.model,scene) as GameObject;
+                if(go==null)throw new InvalidOperationException("Unable to instantiate boundary "+part.model.name);
+                go.transform.SetParent(group.transform,false);
+                go.transform.localPosition=part.position;go.transform.localRotation=part.rotation;go.transform.localScale=part.model.transform.localScale;
+                foreach(var body in go.GetComponentsInChildren<Rigidbody>(true)){body.useGravity=false;body.isKinematic=true;}
+                foreach(var body in go.GetComponentsInChildren<Rigidbody2D>(true))body.simulated=false;
+                records.Add(new WorkshopBuilding.BoundaryVisual{a=part.a,b=part.b,post=part.post,bollard=part.bollard,blocks=part.blocks,visual=go});
+            }
+            meta.boundaryVisuals=records.ToArray();
+            meta.bakedBoundaries=d.boundaries.ConvertAll(b=>b.Copy()).ToArray();
+        }
+        internal static bool Matches(WorkshopDesign d,WorkshopBuilding meta){
+            return BuildingBoundary.SameList(d.boundaries,meta.bakedBoundaries);
+        }
+    }
+}

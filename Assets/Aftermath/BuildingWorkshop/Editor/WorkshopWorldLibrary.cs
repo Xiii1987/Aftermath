@@ -57,7 +57,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         {
             if(prefab==null||!PrefabUtility.IsPartOfPrefabAsset(prefab))return false;
             var meta=prefab.GetComponent<WorkshopBuilding>();var w=d.hasEntrance?d.FindWall(d.entranceX,d.entranceY,d.entranceVertical):null;
-            if(meta==null||meta.entrance==null||meta.plotSize!=new Vector2Int(d.width,d.depth)||w==null||w.kind!=WallKind.Door)return false;
+            if(meta==null||!WorkshopBoundaryModels.Matches(d,meta)||meta.entrance==null||meta.plotSize!=new Vector2Int(d.width,d.depth)||w==null||w.kind!=WallKind.Door)return false;
             var actual=prefab.transform.InverseTransformPoint(meta.entrance.position);
             float side=(d.entranceOutside==WallFace.A?1:-1)*d.Thickness(w)*.5f;
             var expected=meta.geometryVersion>=WorkshopGeometry.GeometryVersion?WorkshopGeometry.FittedPoint(d,w,.5f,side,0):WorkshopGeometry.Point(w,.5f,side,0);
@@ -88,6 +88,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             foreach(var f in d.floors)if(!roofs.Contains(new Vector2Int(f.x,f.y)))d.roofExcluded.Add(new Vector2Int(f.x,f.y));
             d.preserveImportedLayout=true;d.importedLayoutHash=Hash(d);
             t.visualPrefab=d.lastBakedPrefab;t.visualWallHeight=d.wallHeight;t.visualRoofMaterial=d.roofMaterial;
+            t.boundaries=d.boundaries==null?new List<BuildingBoundary>():d.boundaries.ConvertAll(b=>b.Copy());
             EditorUtility.SetDirty(d);EditorUtility.SetDirty(t);return true;
         }
 
@@ -119,6 +120,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                     if(PartyEdge(d,cell.x,cell.y))continue;
                     t.surfaceMask.Add(cell.Copy());
                 }
+                if(d.boundaries!=null)foreach(var boundary in d.boundaries)t.boundaries.Add(boundary.Copy());
                 t.entranceCell=inside;
                 var access=d.roadAccessCell;
                 if(access==new Vector2Int(-1,-1)){
@@ -219,10 +221,19 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(y<0||y>=d.depth)return d.FindWall(x,y<0?0:d.depth,false)?.partyWall==true;
             return false;
         }
-        internal static BuildingTemplate Publish(WorkshopDesign d)
+        internal static string PublicationPath(WorkshopDesign d){
+            if(d.worldTemplate)return AssetDatabase.GetAssetPath(d.worldTemplate);
+            string guid=AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(d));
+            return string.IsNullOrEmpty(guid)?null:ExportFolder+"/"+guid+".asset";
+        }
+        internal static BuildingTemplate FindPublication(WorkshopDesign d){
+            var path=PublicationPath(d);return string.IsNullOrEmpty(path)?null:AssetDatabase.LoadAssetAtPath<BuildingTemplate>(path);
+        }
+        internal static BuildingTemplate Publish(WorkshopDesign d,GameObject bakedPrefab=null)
         {
-            if(!PrefabMatches(d,d.lastBakedPrefab))throw new InvalidOperationException("Bake a prefab matching this plot and entrance first.");
-            var draft=CreateDraft(d);draft.visualPrefab=d.lastBakedPrefab;
+            var prefab=bakedPrefab?bakedPrefab:d.lastBakedPrefab;
+            if(!PrefabMatches(d,prefab))throw new InvalidOperationException("Bake a prefab matching this plot and entrance first.");
+            var draft=CreateDraft(d);draft.visualPrefab=prefab;
             try{
                 var target=d.worldTemplate;
                 if(target==null){
@@ -233,8 +244,13 @@ namespace Aftermath.BuildingWorkshop.Editor
                     target=AssetDatabase.LoadAssetAtPath<BuildingTemplate>(path);
                     if(target==null){if(AssetDatabase.LoadMainAssetAtPath(path)!=null)throw new InvalidOperationException("Export path occupied: "+path);AssetDatabase.CreateAsset(draft,path);target=draft;draft=null;}
                 }
+                foreach(var guid in AssetDatabase.FindAssets("t:WorkshopDesign")){
+                    var other=AssetDatabase.LoadAssetAtPath<WorkshopDesign>(AssetDatabase.GUIDToAssetPath(guid));
+                    if(other&&other!=d&&other.worldTemplate==target)
+                        throw new InvalidOperationException("This world template belongs to another Workshop design. Use Save as new to create an independent building.");
+                }
                 if(draft!=null){Undo.RecordObject(target,"Publish Workshop layout");EditorUtility.CopySerialized(draft,target);EditorUtility.SetDirty(target);}
-                Undo.RecordObject(d,"Publish Workshop template");d.worldTemplate=target;
+                Undo.RecordObject(d,"Publish Workshop template");d.worldTemplate=target;d.lastBakedPrefab=prefab;
                 if(d.preserveImportedLayout&&d.importedLayoutHash!=Hash(d))d.preserveImportedLayout=false;
                 EditorUtility.SetDirty(d);AssetDatabase.SaveAssets();return target;
             }finally{if(draft!=null)Object.DestroyImmediate(draft);}

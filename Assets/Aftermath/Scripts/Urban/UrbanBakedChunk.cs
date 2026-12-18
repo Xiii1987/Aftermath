@@ -10,6 +10,7 @@ namespace Aftermath.Prototype
         public UrbanTilePalette palette;
         public UrbanSurfaceLibrary surfaceLibrary;
         [SerializeField] Tile[] navigation;
+        [SerializeField] byte[] boundaryEdges;
         [SerializeField] UrbanSurface[] surface;
         [SerializeField] UrbanSurfaceDefinition[] surfaceOverrides;
         [SerializeField] bool[] floor;
@@ -31,6 +32,7 @@ namespace Aftermath.Prototype
         public static UrbanBakedChunk Capture(UrbanChunk source,UrbanWorldProfile profile){
             var data=CreateInstance<UrbanBakedChunk>();data.seed=source.seed;data.layoutHash=source.LayoutHash();data.palette=profile.palette;data.surfaceLibrary=profile.surfaceLibrary;
             data.navigation=(Tile[])source.navigation.Clone();
+            data.boundaryEdges=(byte[])source.boundaryEdges.Clone();
             data.surface=(UrbanSurface[])source.surface.Clone();
             data.surfaceOverrides=(UrbanSurfaceDefinition[])source.surfaceOverrides.Clone();
             data.floor=(bool[])source.floor.Clone();
@@ -54,6 +56,7 @@ namespace Aftermath.Prototype
             if(version!=Version||plots==null||roads==null)throw new InvalidOperationException("Unsupported baked chunk; regenerate in World Builder.");
             var chunk=new UrbanChunk(seed,Vector2Int.zero);
             Copy(navigation,chunk.navigation);
+            if(boundaryEdges!=null&&boundaryEdges.Length>0)Copy(boundaryEdges,chunk.boundaryEdges);
             Copy(surface,chunk.surface);
             // Older baseline snapshots have no explicit surface overrides.
             if(surfaceOverrides!=null&&surfaceOverrides.Length>0)Copy(surfaceOverrides,chunk.surfaceOverrides);

@@ -12,7 +12,7 @@ namespace Aftermath.Prototype
         {
             public BuildingTemplate asset; public int w,h,weight,side,rear;
             public Vector2Int access,door,interior,exit,min,max;
-            public BuildingPlacement[] pieces; public bool[] floor,blocked;
+            public BuildingPlacement[] pieces; public bool[] floor,blocked; public byte[] boundary;
             public BuildingKind kind; public bool paved;
             public Vector2Int Norm(Vector2Int p){switch(asset.frontage){case Frontage.North:return new Vector2Int(asset.width-1-p.x,asset.height-1-p.y);case Frontage.East:return new Vector2Int(p.y,asset.width-1-p.x);case Frontage.West:return new Vector2Int(asset.height-1-p.y,p.x);default:return p;}}
             public int Turn=>asset.frontage==Frontage.East?1:asset.frontage==Frontage.North?2:asset.frontage==Frontage.West?3:0;
@@ -32,12 +32,20 @@ namespace Aftermath.Prototype
                 if(p.piece.layer!=BuildingLayer.Roof&&p.piece.blocksMovement)d.blocked[i]=true;
                 if(p.piece.layer==BuildingLayer.Structure&&p.piece.isDoor&&q==d.door)door=true;
             }
+            if(BuildingBoundary.Validate(t.boundaries,t.width,t.height)!=null)return null;
+            d.boundary=new byte[d.floor.Length];
+            if(t.boundaries!=null)foreach(var b in t.boundaries)if(b.Blocks)for(int offset=0;offset<b.span;offset++){
+                b.Cells(offset,out var a,out var z);
+                BoundaryTraversal.Block(d.boundary,d.w,d.h,d.Norm(a),d.Norm(z));
+            }
+            bool Fence(Vector2Int a,Vector2Int b)=>BoundaryTraversal.Blocked(d.boundary,d.w,d.h,a,b);
+            if(Fence(d.access,d.access+Vector2Int.down))return null;
             if(!door||d.max.x<0||d.blocked[d.access.x]||d.blocked[d.door.y*d.w+d.door.x]||!d.floor[d.door.y*d.w+d.door.x])return null;
             // Reachability on the authored land. Exterior pavement is accessible only through its marked access point.
             var reachable=new bool[d.floor.Length];var queue=new Queue<Vector2Int>();queue.Enqueue(d.access);reachable[d.access.x]=true;
-            while(queue.Count>0){var p=queue.Dequeue();foreach(var dir in dirs){var n=p+dir;if(n.x<0||n.x>=d.w||n.y<0||n.y>=d.h)continue;int i=n.y*d.w+n.x;if(reachable[i]||d.blocked[i])continue;reachable[i]=true;queue.Enqueue(n);}}
+            while(queue.Count>0){var p=queue.Dequeue();foreach(var dir in dirs){var n=p+dir;if(n.x<0||n.x>=d.w||n.y<0||n.y>=d.h)continue;int i=n.y*d.w+n.x;if(reachable[i]||d.blocked[i]||Fence(p,n))continue;reachable[i]=true;queue.Enqueue(n);}}
             if(!reachable[d.door.y*d.w+d.door.x])return null;
-            bool foundInside=false,foundOutside=false;foreach(var dir in dirs){var n=d.door+dir;if(n.y==-1&&n.x>=0&&n.x<d.w){foundOutside=true;d.exit=n;continue;}if(n.x<0||n.x>=d.w||n.y<0||n.y>=d.h)continue;int i=n.y*d.w+n.x;if(d.blocked[i]||!reachable[i])continue;if(d.floor[i]){if(!foundInside)d.interior=n;foundInside=true;}else{if(!foundOutside)d.exit=n;foundOutside=true;}}
+            bool foundInside=false,foundOutside=false;foreach(var dir in dirs){var n=d.door+dir;if(Fence(d.door,n))continue;if(n.y==-1&&n.x>=0&&n.x<d.w){foundOutside=true;d.exit=n;continue;}if(n.x<0||n.x>=d.w||n.y<0||n.y>=d.h)continue;int i=n.y*d.w+n.x;if(d.blocked[i]||!reachable[i])continue;if(d.floor[i]){if(!foundInside)d.interior=n;foundInside=true;}else{if(!foundOutside)d.exit=n;foundOutside=true;}}
             if(!foundInside||!foundOutside)return null;
             for(int i=0;i<d.floor.Length;i++)if(d.floor[i]&&!d.blocked[i]&&!reachable[i])return null;
             d.pieces=pieces.ToArray();switch(t.category){case BuildingCategory.Shop:d.kind=BuildingKind.Shop;d.paved=true;break;case BuildingCategory.Industrial:d.kind=BuildingKind.Warehouse;d.paved=true;break;default:d.kind=BuildingKind.House;break;}return d;
@@ -123,6 +131,10 @@ namespace Aftermath.Prototype
             foreach(var q in d.pieces){var world=p.At(q.x,q.y);int i=UrbanChunk.I(world);switch(q.piece.layer){case BuildingLayer.Ground:c.groundPieces[i]=q.piece;c.authoredGround[i]=q.groundMaterial!=null;break;case BuildingLayer.Floor:c.floor[i]=true;c.floorPieces[i]=q.piece;c.buildingIds[i]=p.id;c.navigation[i]=Tile.Floor;p.min=Vector2Int.Min(p.min,world);p.max=Vector2Int.Max(p.max,world);break;case BuildingLayer.Structure:c.wallPieces[i]=q.piece;c.wallRotation[i]=(byte)((q.rotation+turn)&3);c.wall[i]=q.piece.isDoor?(c.wallRotation[i]%2==0?UrbanWall.DoorHorizontal:UrbanWall.DoorVertical):(c.wallRotation[i]%2==0?UrbanWall.Horizontal:UrbanWall.Vertical);break;case BuildingLayer.Props:c.propPieces[i]=q.piece;c.propRotation[i]=(byte)((q.rotation+turn)&3);break;case BuildingLayer.Roof:c.roof[i]=true;c.roofPieces[i]=q.piece;break;}}
             // Apply blocking after floor paint (placement list order is arbitrary).
             foreach(var q in d.pieces){int i=UrbanChunk.I(p.At(q.x,q.y));if(q.piece.layer!=BuildingLayer.Roof&&q.piece.blocksMovement)c.navigation[i]=Tile.Wall;else if(q.piece.layer==BuildingLayer.Structure&&q.piece.isDoor&&!d.blocked[q.y*d.w+q.x])c.navigation[i]=Tile.Door;}
+            if(d.asset.boundaries!=null)foreach(var b in d.asset.boundaries)if(b.Blocks)for(int offset=0;offset<b.span;offset++){
+                b.Cells(offset,out var a,out var z);a=d.Norm(a);z=d.Norm(z);
+                BoundaryTraversal.Block(c.boundaryEdges,UrbanChunk.Size,UrbanChunk.Size,p.At(a.x,a.y),p.At(z.x,z.y));
+            }
             p.door=p.At(d.door.x,d.door.y);p.interior=p.At(d.interior.x,d.interior.y);p.exit=p.At(d.exit.x,d.exit.y);c.plots.Add(p);
         }
     }
