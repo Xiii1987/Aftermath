@@ -116,6 +116,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 t.extraRearTiles=Mathf.Clamp(d.extraRearTiles,0,40);t.extraSideTiles=Mathf.Clamp(d.extraSideTiles,0,40);t.expansionGround=d.expansionGround;
                 if(d.surfaceMask!=null)foreach(var cell in d.surfaceMask){
                     if(cell==null||!BuildingSurfaceMaskCell.Contains(cell.x,cell.y,d.width,d.depth))throw new InvalidOperationException("Invalid external surface mask cell.");
+                    if(PartyEdge(d,cell.x,cell.y))continue;
                     t.surfaceMask.Add(cell.Copy());
                 }
                 t.entranceCell=inside;
@@ -213,6 +214,11 @@ namespace Aftermath.BuildingWorkshop.Editor
             }catch{Object.DestroyImmediate(t);throw;}
         }
 
+        internal static bool PartyEdge(WorkshopDesign d,int x,int y){
+            if(x<0||x>=d.width)return d.FindWall(x<0?0:d.width,Mathf.Clamp(y,0,d.depth-1),true)?.partyWall==true;
+            if(y<0||y>=d.depth)return d.FindWall(x,y<0?0:d.depth,false)?.partyWall==true;
+            return false;
+        }
         internal static BuildingTemplate Publish(WorkshopDesign d)
         {
             if(!PrefabMatches(d,d.lastBakedPrefab))throw new InvalidOperationException("Bake a prefab matching this plot and entrance first.");
@@ -241,7 +247,12 @@ namespace Aftermath.BuildingWorkshop.Editor
             paths.Sort(StringComparer.Ordinal);
             foreach(var path in paths){
                 var d=AssetDatabase.LoadAssetAtPath<WorkshopDesign>(path);
-                if(d==null||d.lastBakedPrefab==null||d.worldTemplate!=null)continue;
+                if(d==null||d.lastBakedPrefab==null)continue;
+                if(d.worldTemplate!=null){
+                    if(d.worldTemplate.visualPrefab!=d.lastBakedPrefab)
+                        Debug.LogWarning("Stale publication for "+path+". Keeping previous template until Bake / Publish succeeds.",d);
+                    continue;
+                }
                 try{
                     string starterFolder=WorkshopAssets.Root+"/StarterDesigns/";
                     if(path.StartsWith(starterFolder,StringComparison.Ordinal)){
@@ -259,7 +270,11 @@ namespace Aftermath.BuildingWorkshop.Editor
             // starter templates, and no old sprite prefab enters the normal library.
             paths.Clear();foreach(string guid in AssetDatabase.FindAssets("t:BuildingTemplate"))paths.Add(AssetDatabase.GUIDToAssetPath(guid));
             paths.Sort(StringComparer.Ordinal);var list=new List<BuildingTemplate>();
-            foreach(var path in paths){var t=AssetDatabase.LoadAssetAtPath<BuildingTemplate>(path);if(!StarterBuildings.Retired(t)&&UrbanBuildingVisuals.ValidPrefab(t)&&DesignerPlotPacker.IsSpawnable(t))list.Add(t);}
+            foreach(var path in paths){var t=AssetDatabase.LoadAssetAtPath<BuildingTemplate>(path);
+                if(t==null||StarterBuildings.Retired(t)||t.placementWeight<=0)continue;
+                if(!UrbanBuildingVisuals.ValidPrefab(t))Debug.LogWarning("Invalid visual prefab or entrance: "+path,t);
+                else if(!DesignerPlotPacker.IsSpawnable(t))Debug.LogWarning("Invalid logical layout or access: "+path,t);
+                else list.Add(t);}
             AssetDatabase.SaveAssets();return list.ToArray();
         }
     }

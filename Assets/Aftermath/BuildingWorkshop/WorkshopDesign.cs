@@ -20,12 +20,22 @@ namespace Aftermath.BuildingWorkshop
     public enum WallKind { Solid, Door, Window }
     public enum WallFace { A, B }
     public enum WorkshopOpeningStyle { Plain, Double, GlassDouble, Shutter }
+    [Serializable] public sealed class ShopFront
+    {
+        public int span=5,door=2,doorSpan=1,divisions=2,style;
+        public float recess,fascia=.34f,projection=.09f,pier=.12f,baseHeight=.32f,frame=.05f,cornice=.055f;
+        public bool transom=true,shutters,closed;
+        public Material trim,glass,sign,shutter;
+        public ShopFront Copy()=>(ShopFront)MemberwiseClone();
+    }
     [Serializable] public sealed class WorkshopWall
     {
         public int x, y;
         public bool vertical; // canonical start -> +X or +Y on XY ground
         public bool exterior = true;
         [Tooltip("Solid shared boundary wall; no door or window openings.")] public bool partyWall;
+        public bool hasShop;
+        public ShopFront shop;
         public bool overridePlinth;
         public PlinthOptions localPlinth=new PlinthOptions();
         public WallKind kind;
@@ -79,7 +89,8 @@ namespace Aftermath.BuildingWorkshop
     [Serializable] public sealed class WorkshopRoofDetail
     {
         public WorkshopRoofEdgeStyle edgeStyle;
-        public bool ridge, gutter;
+        public bool ridge, gutter, tileCourses;
+        public float courseSpacing=.32f,courseLip=.02f;
         public float overhang;
         public float edgeWidth=.12f,edgeHeight=.15f,ridgeWidth=.25f,ridgeHeight=.08f,gutterWidth=.12f,gutterDepth=.08f;
         [Min(0)] public float edgeDrop;

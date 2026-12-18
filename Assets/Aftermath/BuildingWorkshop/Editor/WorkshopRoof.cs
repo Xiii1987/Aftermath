@@ -383,7 +383,35 @@ namespace Aftermath.BuildingWorkshop.Editor
                         var a=poly[j];var c=poly[(j+1)%poly.Count];
                         for(int k=i+1;k<planes.Length;k++)if(Mathf.Abs(planes[i].At(a)-planes[k].At(a))<.0005f&&Mathf.Abs(planes[i].At(c)-planes[k].At(c))<.0005f){Ridge(a,c);break;}
                     }
-                    for(int j=1;j+1<poly.Count;j++)Tri(P(poly[0]),P(poly[j]),P(poly[j+1]),Vector3.back,roof,RoofUV(poly[0]),RoofUV(poly[j]),RoofUV(poly[j+1]));
+                    if(poly.Count<3)continue;
+                    if(detail.tileCourses&&(roofType==WorkshopRoofType.GabledTerrace||roofType==WorkshopRoofType.MonoPitch)){
+                        // Split along the pitch. A short steep return creates a hard lower tile edge.
+                        var plane=planes[i];
+                        float spacing=Mathf.Clamp(detail.courseSpacing,.15f,.6f)/Mathf.Sqrt(1+slope*slope);
+                        float lip=Mathf.Clamp(detail.courseLip,.005f,.06f);
+                        float min=float.PositiveInfinity,max=float.NegativeInfinity;
+                        foreach(var pt in poly){min=Mathf.Min(min,plane.At(pt));max=Mathf.Max(max,plane.At(pt));}
+                        void Strip(float start,float finish,float low,float high){
+                            var band=Clip(Clip(poly,new Plane2(0,0,start),plane),plane,new Plane2(0,0,finish));
+                            Vector3 Tile(Vector2 pt)=>P(pt)+Vector3.back*Mathf.Lerp(low,high,Mathf.InverseLerp(start,finish,plane.At(pt)));
+                            for(int edgeIndex=0;edgeIndex<band.Count;edgeIndex++){
+                                var p0=band[edgeIndex];var p1=band[(edgeIndex+1)%band.Count];
+                                if(Mathf.Abs(plane.At(p0)-plane.At(p1))<.00001f)continue;
+                                var outward=new Vector3(p1.y-p0.y,p0.x-p1.x,0);
+                                Vector2 SideUV(Vector3 point)=>new Vector2(Vector2.Dot(new Vector2(point.x,point.y),plane.n),-point.z);
+                                Tri(P(p0),P(p1),Tile(p1),outward,roof,SideUV(P(p0)),SideUV(P(p1)),SideUV(Tile(p1)));
+                                Tri(P(p0),Tile(p1),Tile(p0),outward,roof,SideUV(P(p0)),SideUV(Tile(p1)),SideUV(Tile(p0)));
+                            }
+                            for(int v=1;v+1<band.Count;v++)
+                                Tri(Tile(band[0]),Tile(band[v]),Tile(band[v+1]),Vector3.back,roof,RoofUV(band[0]),RoofUV(band[v]),RoofUV(band[v+1]));
+                        }
+                        int count=Mathf.Max(1,Mathf.RoundToInt((max-min)/spacing));
+                        for(int courseIndex=0;courseIndex<count;courseIndex++){
+                            float start=Mathf.Lerp(min,max,courseIndex/(float)count),end=Mathf.Lerp(min,max,(courseIndex+1f)/count);
+                            float peak=Mathf.Lerp(start,end,.07f);
+                            Strip(start,peak,0,lip);Strip(peak,end,lip,0);
+                        }
+                    }else for(int j=1;j+1<poly.Count;j++)Tri(P(poly[0]),P(poly[j]),P(poly[j+1]),Vector3.back,roof,RoofUV(poly[0]),RoofUV(poly[j]),RoofUV(poly[j+1]));
                 }
                 // Emit a triangle of a roof-relative profile, split on the
                 // same height-field planes as the roof. Linear interpolation

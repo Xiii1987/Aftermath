@@ -97,10 +97,10 @@ namespace Aftermath.BuildingWorkshop.Editor
         static Vector2 WallUV(WorkshopWall w,Vector3 p)=>new Vector2(Vector3.Dot(p,Direction(w)),-p.z/WorkshopDesign.StandardStoreyHeight);
         // A wall strip: face A is left of the canonical direction; both faces have
         // continuous metre-based UVs. End faces can be omitted against a junction.
-        static void Strip(Builder b,WorkshopWall w,float t0,float t1,float half,float h0,float h1,Material a,Material other,Material cap,bool start,bool end,bool bottom,bool top,Pick? surfacePick=null)
+        static void Strip(Builder b,WorkshopWall w,float t0,float t1,float half,float h0,float h1,Material a,Material other,Material cap,bool start,bool end,bool bottom,bool top,Pick? surfacePick=null,float inset=0)
         {
             if(t1-t0<.0001f||h1-h0<.0001f)return;
-            Vector3 p(float t,float s,float h)=>Point(w,t,s,h);var n=Normal(w);var dir=Direction(w);Func<Vector3,Vector2> uv=q=>WallUV(w,q);Pick SurfacePick(WallFace f,bool capFace=false)=>surfacePick??P(w,f,capFace);
+            Vector3 p(float t,float s,float h)=>Point(w,t,s+inset,h);var n=Normal(w);var dir=Direction(w);Func<Vector3,Vector2> uv=q=>WallUV(w,q);Pick SurfacePick(WallFace f,bool capFace=false)=>surfacePick??P(w,f,capFace);
             b.Quad(p(t0,half,h0),p(t1,half,h0),p(t1,half,h1),p(t0,half,h1),n,a,SurfacePick(WallFace.A),uv);
             b.Quad(p(t0,-half,h0),p(t1,-half,h0),p(t1,-half,h1),p(t0,-half,h1),-n,other,SurfacePick(WallFace.B),uv);
             if(start)b.Quad(p(t0,-half,h0),p(t0,half,h0),p(t0,half,h1),p(t0,-half,h1),-dir,cap,SurfacePick(WallFace.A,true),q=>new Vector2(Vector3.Dot(q,n),-q.z));
@@ -204,8 +204,17 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(w.insertPrefab!=null){result.customs.Add(new Custom{prefab=w.insertPrefab,wall=w,name=label,position=Point(w,(l+r)*.5f,0,low),rotation=Orientation(w,WallFace.A)});continue;}
                 float frame=Mathf.Min(.045f,(r-l)*.18f);float depth=Mathf.Min(h,.055f);
                 // Default frame is part of the static shell. Its own cap/side material is uniform.
+                float inset=0;
+                if(w.kind==WallKind.Door){
+                    foreach(var front in d.walls){
+                        if(front==null||!front.hasShop||front.shop==null||front.shop.recess<=0||
+                           WorkshopShopfront.At(d,front,front.shop.door)!=w||!WorkshopShopfront.Intact(d,front,front.shop))continue;
+                        if(new ExteriorTopology(d,d.activeStorey).Outside(w,out var exteriorNormal))
+                            inset=-Vector3.Dot(exteriorNormal,Normal(w))*Mathf.Clamp(front.shop.recess,0,Mathf.Max(0,h-depth));
+                    }
+                }
                 var frameMat=w.openingFrameMaterial!=null?w.openingFrameMaterial:d.frame;
-                void Frame(float x0,float x1,float y0,float y1)=>Strip(b,w,x0,x1,depth,y0,y1,frameMat,frameMat,frameMat,true,true,true,true,new Pick{wall=w,surface=Surface.Frame});
+                void Frame(float x0,float x1,float y0,float y1)=>Strip(b,w,x0,x1,depth,y0,y1,frameMat,frameMat,frameMat,true,true,true,true,new Pick{wall=w,surface=Surface.Frame},inset);
                 Frame(l,l+frame,low,high);Frame(r-frame,r,low,high);Frame(l+frame,r-frame,high-frame,high);
                 float bottom=low;if(w.kind==WallKind.Window){Frame(l+frame,r-frame,low,low+frame);bottom+=frame;}
                 // Multi-segment panels, separate double-door hinges and shutter ribs.
@@ -223,13 +232,14 @@ namespace Aftermath.BuildingWorkshop.Editor
                     if(w.openingStyle==WorkshopOpeningStyle.Shutter){
                         for(float y=.12f;y<hi-lo-.04f;y+=.15f)BoxLocal(leaf,new Vector3(a0-pivotT+.006f,y,thickness-.003f),new Vector3(a1-pivotT-.006f,y+.018f,thickness+.012f),material,pick);
                     }
-                    var part=leaf.Finish(label+suffix);part.matrix=Matrix4x4.TRS(Point(w,pivotT,0,lo),rot,Vector3.one);result.inserts.Add(part);
+                    var part=leaf.Finish(label+suffix);part.matrix=Matrix4x4.TRS(Point(w,pivotT,inset,lo),rot,Vector3.one);result.inserts.Add(part);
                     foreach(var tri in triangles){var t=tri;t.a=part.matrix.MultiplyPoint3x4(t.a);t.b=part.matrix.MultiplyPoint3x4(t.b);t.c=part.matrix.MultiplyPoint3x4(t.c);result.picks.Add(t);}
                 }
                 if(doubleDoor){float mid=(left+right)*.5f;Leaf(left,mid-.006f,left,"_LeftLeaf");Leaf(mid+.006f,right,right,"_RightLeaf");}
                 else Leaf(left,right,w.kind==WallKind.Door?left:(left+right)*.5f,glass?"_Glass":"_Leaf");
             }
             BuildWallDetails(d,b,holesByLine);
+            foreach(var lead in d.walls)if(lead!=null&&lead.hasShop&&lead.shop!=null)BuildShop(d,b,lead);
             result.shell=b.Finish("Combined shell");
             // Only explicitly painted ground is baked; unpainted ground uses the
             // world surface library. The editor may supply a preview fallback.
@@ -373,6 +383,53 @@ namespace Aftermath.BuildingWorkshop.Editor
                     yield return new Vector4(.9f,1,1,1);break;
                 default:yield return new Vector4(0,1,1,1);break;
             }
+        }
+        static void BuildShop(WorkshopDesign d,Builder b,WorkshopWall lead){
+            var s=lead.shop;
+            if(!WorkshopShopfront.Intact(d,lead,s))return;
+            var topology=new ExteriorTopology(d,d.activeStorey);
+            if(!topology.Outside(lead,out var n))return;
+            var axis=Direction(lead);
+            var origin=new Vector3(lead.x,lead.y,0)+n*d.Thickness(lead)*.5f;
+            float reach=n.x>0?d.width-origin.x:n.x<0?origin.x:n.y>0?d.depth-origin.y:origin.y;
+            float H=d.wallHeight,head=H-s.fascia;
+            var trim=s.trim?s.trim:d.frame;
+            void Panel(float a,float c,float low,float high,float depth,Material material){
+                if(c-a<.001f||high-low<.001f)return;
+                float z=Mathf.Min(depth,Mathf.Max(.002f,reach-.002f)*depth/.32f);
+                Vector3 P(float u,float h,float v)=>origin+axis*u+n*v+Vector3.back*h;
+                Vector2 Face(Vector3 p)=>new Vector2((Vector3.Dot(p-origin,axis)-a)/(c-a),(-p.z-low)/(high-low));
+                Vector2 Side(Vector3 p)=>new Vector2(Vector3.Dot(p,n),-p.z);
+                Vector2 Top(Vector3 p)=>new Vector2(Vector3.Dot(p,axis),Vector3.Dot(p,n));
+                var l=P(a,low,z);var r=P(c,low,z);var lt=P(a,high,z);var rt=P(c,high,z);
+                b.Quad(l,r,rt,lt,n,material,default,Face,false);
+                b.Quad(P(a,low,0),l,lt,P(a,high,0),-axis,material,default,Side,false);
+                b.Quad(r,P(c,low,0),P(c,high,0),rt,axis,material,default,Side,false);
+                b.Quad(lt,rt,P(c,high,0),P(a,high,0),Vector3.back,material,default,Top,false);
+                b.Quad(l,r,P(c,low,0),P(a,low,0),Vector3.forward,material,default,Top,false);
+            }
+            float depthFront=s.projection;
+            Panel(0,s.span,head,H,depthFront,s.sign?s.sign:trim);
+            Panel(0,s.span,H-s.cornice,H,depthFront+.04f,trim);
+            foreach(int index in new[]{0,s.door,s.door+s.doorSpan,s.span}){
+                float start=Mathf.Clamp(index-s.pier*.5f,0,s.span-s.pier);
+                Panel(start,start+s.pier,0,head,depthFront+.015f,trim);
+                if(s.style==1)Panel(start-.025f,start+s.pier+.025f,head-.12f,head,depthFront+.035f,trim);
+            }
+            void Display(float start,float end){
+                float a=start+(start==0?s.pier:s.pier*.5f),c=end-(end==s.span?s.pier:s.pier*.5f);
+                Panel(a,c,0,s.baseHeight,depthFront*.8f,trim);
+                if(s.transom)Panel(a,c,head-.34f,head-.34f+s.frame,depthFront*.65f,trim);
+                for(int j=1;j<s.divisions;j++){
+                    float u=Mathf.Lerp(a,c,j/(float)s.divisions);
+                    Panel(u-s.frame*.5f,u+s.frame*.5f,s.baseHeight,head,depthFront*.7f,trim);
+                }
+                if(s.shutters){
+                    Panel(a,c,head-.10f,head,depthFront+.065f,trim);
+                    if(s.closed)Panel(a,c,0,head-.10f,depthFront+.04f,s.shutter?s.shutter:trim);
+                }
+            }
+            Display(0,s.door);Display(s.door+s.doorSpan,s.span);
         }
         static void BuildWallDetails(WorkshopDesign d,Builder b,Dictionary<(bool vertical,int line),List<(float l,float r,float low,float high)>> holes){
             var settings=d.WallDetail;

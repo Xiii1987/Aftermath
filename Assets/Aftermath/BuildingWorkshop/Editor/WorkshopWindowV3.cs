@@ -108,6 +108,18 @@ namespace Aftermath.BuildingWorkshop.Editor
             EditorGUILayout.Space();EditorGUILayout.LabelField("ROOF DETAILING",EditorStyles.boldLabel);
             var detail=(section?.detail??draft.RoofDetail).Copy();var type=section?.type??draft.RoofType;EditorGUI.BeginChangeCheck();
             detail.overhang=EditorGUILayout.Slider("Overhang (m)",detail.overhang,0,.5f);
+            if(type==WorkshopRoofType.GabledTerrace||type==WorkshopRoofType.MonoPitch){
+                detail.tileCourses=EditorGUILayout.Toggle("Overlapping courses",detail.tileCourses);
+                if(detail.tileCourses){
+                    using(new EditorGUILayout.HorizontalScope()){
+                        if(GUILayout.Button("Slate")){detail.courseSpacing=.2f;detail.courseLip=.01f;GUI.changed=true;}
+                        if(GUILayout.Button("Clay")){detail.courseSpacing=.28f;detail.courseLip=.02f;GUI.changed=true;}
+                        if(GUILayout.Button("Concrete")){detail.courseSpacing=.33f;detail.courseLip=.03f;GUI.changed=true;}
+                    }
+                    detail.courseSpacing=EditorGUILayout.Slider("Course spacing (m)",detail.courseSpacing,.15f,.6f);
+                    detail.courseLip=EditorGUILayout.Slider("Lip (m)",detail.courseLip,.005f,.06f);
+                }
+            }
             detail.edgeStyle=(WorkshopRoofEdgeStyle)EditorGUILayout.EnumPopup("Edge profile",detail.edgeStyle);
             if(detail.edgeStyle!=WorkshopRoofEdgeStyle.None){
                 detail.edgeWidth=EditorGUILayout.Slider("Edge width (m)",detail.edgeWidth,.02f,.5f);

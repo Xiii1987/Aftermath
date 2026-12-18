@@ -233,7 +233,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             var save=SaveRect(r);GUI.Box(save,GUIContent.none);
             GUI.Label(new Rect(save.x+5,save.y+4,60,20),dirty?"Unsaved":"Saved",EditorStyles.miniLabel);
             if(GUI.Button(new Rect(save.x+65,save.y+3,58,22),"Save")){SaveDraft();GUIUtility.ExitGUI();}
-            if(GUI.Button(new Rect(save.x+126,save.y+3,95,22),"Bake / Publish")){Bake();GUIUtility.ExitGUI();}
+            if(GUI.Button(new Rect(save.x+126,save.y+3,95,22),"Bake / Publish")){QueuePublish();}
             if(threeD&&GUI.Button(new Rect(save.x+65,save.y+29,156,22),showExterior?"Hide roof":"Show roof"))SetRoofPreview(!showExterior);
             if(ShowAlignment){
                 float y=save.y+(threeD?55:29);
