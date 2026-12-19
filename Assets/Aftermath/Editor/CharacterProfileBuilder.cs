@@ -7,14 +7,14 @@ namespace Aftermath.Prototype
 {
     internal static class CharacterProfileBuilder
     {
-        const string Menu="Aftermath/Characters/Create Zombie 01 Profile from Selected Sheet";
+        const string Menu="Window/Aftermath Utilities/Characters/Create Zombie 01 Profile from Selected Sheet";
         const string Folder="Assets/Aftermath/Resources";
         const string Path=Folder+"/AftermathZombie01.asset";
 
         [MenuItem(Menu,false,20)]
         static void Build()=>BuildProfile(Path,"Zombie 01",false);
 
-        [MenuItem("Aftermath/Characters/Create Male Survivor Profile from Selected Sheet",false,22)]
+        [MenuItem("Window/Aftermath Utilities/Characters/Create Male Survivor Profile from Selected Sheet",false,22)]
         static void BuildMale()=>BuildProfile(Folder+"/AftermathSurvivorMale.asset","Male Survivor",true);
 
         static void BuildProfile(string outputPath,string label,bool survivor)

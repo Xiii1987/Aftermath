@@ -1,14 +1,16 @@
 using UnityEditor;
 using UnityEngine;
 using Aftermath.Prototype.Editor;
+using Aftermath.Prototype;
+using Aftermath.Stylise;
 
 namespace Aftermath.BuildingWorkshop.Editor
 {
     // Keep the existing Workshop window identity so Unity restores saved layouts and drafts.
     public sealed partial class WorkshopWindow
     {
-        internal enum Page { Sandbox, World, Workshop, Materials }
-        static readonly string[] Pages={"Sandbox Manager","World Builder","Building Workshop","Materials Lab"};
+        internal enum Page { Sandbox, World, Workshop, Materials, Lighting }
+        static readonly string[] Pages={"Sandbox Manager","World Builder","Building Workshop","Materials Lab","Stylise / Lighting"};
         [SerializeField] Page page=Page.Workshop;
         [SerializeField] PrototypeTools sandbox;
         [SerializeField] UrbanWorldBuilder world;
@@ -44,6 +46,42 @@ namespace Aftermath.BuildingWorkshop.Editor
         }
         void OnProjectChange(){if(world)world.InvalidateWeights();}
         void Update(){if(lab)LabPanel.Tick();}
+        [SerializeField] int lightingTab;
+        Vector2 lightingScroll;
+        UnityEditor.Editor styleEditor,clockEditor;
+        void ReleaseLightingEditors(){
+            if(styleEditor)DestroyImmediate(styleEditor);
+            if(clockEditor)DestroyImmediate(clockEditor);
+            styleEditor=clockEditor=null;
+        }
+        void DrawLighting(){
+            var game=Object.FindFirstObjectByType<AftermathGame>(FindObjectsInactive.Include);
+            var style=Object.FindFirstObjectByType<StyliseController>(FindObjectsInactive.Include);
+            var clock=Object.FindFirstObjectByType<DayNightController>(FindObjectsInactive.Include);
+            if(!game){
+                ReleaseLightingEditors();
+                EditorGUILayout.HelpBox("Open a town scene to edit its lighting and clock.",MessageType.Info);
+                return;
+            }
+            if(!style||!clock||style.game!=game||clock.game!=game||clock.stylise!=style){
+                EditorGUILayout.HelpBox("Connect the town's lighting and simulation clock.",MessageType.Info);
+                if(GUILayout.Button("Connect lighting to town")){
+                    IlluminationPreview.Connect(game);
+                    GUIUtility.ExitGUI();
+                }
+            }
+            lightingTab=SuiteNavigation.Row(lightingTab,new[]{"Stylise and weather","Day and night"},26);
+            lightingScroll=EditorGUILayout.BeginScrollView(lightingScroll);
+            try{
+                if(lightingTab==0&&style){
+                    UnityEditor.Editor.CreateCachedEditor(style,null,ref styleEditor);
+                    styleEditor.OnInspectorGUI();
+                }else if(lightingTab==1&&clock){
+                    UnityEditor.Editor.CreateCachedEditor(clock,null,ref clockEditor);
+                    clockEditor.OnInspectorGUI();
+                }
+            }finally{EditorGUILayout.EndScrollView();}
+        }
         void DrawSuite(){
             int next=SuiteNavigation.Row((int)page,Pages,32);
             if(next!=(int)page){
@@ -57,6 +95,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 case Page.World: WorldPanel.Draw();break;
                 case Page.Workshop: DrawV2();break;
                 case Page.Materials: LabPanel.Draw();break;
+                case Page.Lighting: DrawLighting();break;
             }
             hasUnsavedChanges=dirty||(lab&&lab.Modified);
         }

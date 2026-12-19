@@ -31,7 +31,7 @@ namespace Aftermath.Prototype.Editor
         };
         public static void PlayDemo(){if(EditorApplication.isPlaying)return;if(!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())return;EnsurePreset();EditorSceneManager.OpenScene(ScenePath);EditorApplication.isPlaying=true;}
         public static void OpenDemo(){if(EditorApplication.isPlaying)return;if(!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())return;EnsurePreset();EditorSceneManager.OpenScene(ScenePath);}
-        [MenuItem("Aftermath/Sandbox Manager",false,2)] public static void Open(){WorkshopWindow.Navigate(WorkshopWindow.Page.Sandbox);}
+        public static void Open(){WorkshopWindow.Navigate(WorkshopWindow.Page.Sandbox);}
         public static void SelectPreset(){Selection.activeObject=EnsurePreset();EditorGUIUtility.PingObject(Selection.activeObject);}
         static void FirstOpen(){EditorApplication.delayCall+=()=>{if(EditorApplication.isPlayingOrWillChangePlaymode||SessionState.GetBool("AftermathDemoOpened",false))return;SessionState.SetBool("AftermathDemoOpened",true);if(AssetDatabase.LoadAssetAtPath<SceneAsset>(ScenePath)==null)return;EnsurePreset();Scene active=SceneManager.GetActiveScene();if(string.IsNullOrEmpty(active.path)&&!active.isDirty)EditorSceneManager.OpenScene(ScenePath);};}
         static SandboxSettings EnsurePreset(){var p=AssetDatabase.LoadAssetAtPath<SandboxSettings>(PresetPath);if(p!=null)return p;if(!AssetDatabase.IsValidFolder("Assets/Aftermath/Resources"))AssetDatabase.CreateFolder("Assets/Aftermath","Resources");p=CreateInstance<SandboxSettings>();AssetDatabase.CreateAsset(p,PresetPath);AssetDatabase.SaveAssets();return p;}

@@ -30,7 +30,7 @@ namespace Aftermath.Stylise
             return p;
         }
 
-        [MenuItem("Aftermath/Stylise/Select illumination controls")]
+        [MenuItem("Window/Aftermath Utilities/Stylise/Select illumination controls")]
         public static void Select()
         {
             var game=Object.FindFirstObjectByType<AftermathGame>();

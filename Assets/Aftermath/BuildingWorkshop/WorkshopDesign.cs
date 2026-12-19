@@ -221,6 +221,7 @@ namespace Aftermath.BuildingWorkshop
         public Vector2Int roadAccessCell=new Vector2Int(-1,-1);
         [Min(0)] public int placementWeight=10;
         public bool allowRearExpansion,allowSideExpansion;
+        public bool allowMirroredPlots;
         [Range(0,40)] public int extraRearTiles,extraSideTiles;
         public BuildingPiece expansionGround;
         public List<BuildingSurfaceMaskCell> surfaceMask=new List<BuildingSurfaceMaskCell>();

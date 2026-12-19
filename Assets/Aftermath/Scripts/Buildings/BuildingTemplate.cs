@@ -20,7 +20,7 @@ namespace Aftermath.Buildings
     {
         public const int Margin=2;
         public int x,y;
-        public Aftermath.Prototype.UrbanSurfaceDefinition surface; // null = default pavement
+        public Aftermath.Prototype.UrbanSurfaceDefinition surface; // null = no override
         public BuildingSurfaceMaskCell Copy()=>new BuildingSurfaceMaskCell{x=x,y=y,surface=surface};
         public static bool Contains(int x,int y,int width,int height)=>x>=-Margin&&y>=-Margin&&x<width+Margin&&y<height+Margin&&(x<0||y<0||x>=width||y>=height);
     }
@@ -31,6 +31,7 @@ namespace Aftermath.Buildings
         public int formatVersion = 2;
         [Min(0)] public int placementWeight = 10;
         public bool allowRearExpansion = true, allowSideExpansion = false;
+        public bool allowMirroredPlots;
         [Min(0)] public int extraRearTiles = 6, extraSideTiles = 0;
         public BuildingPiece expansionGround;
         public string displayName = "New Building";

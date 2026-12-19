@@ -29,7 +29,7 @@ namespace Aftermath.Prototype
         private int startingFrame;
         private Vector2 scroll;
 
-        [MenuItem("Aftermath/Characters/Animation Preview", false, 15)]
+        [MenuItem("Window/Aftermath Utilities/Characters/Animation Preview", false, 15)]
         private static void Open()
         {
             var window = GetWindow<CharacterAnimationPreviewWindow>("Animation Preview");

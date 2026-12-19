@@ -14,7 +14,7 @@ namespace Aftermath.Prototype
     [Serializable] public sealed class UrbanPlot
     {
         public int id,width,depth;public Vector2Int front,away,right,roadAccess,plotAccess,door,interior,exit,min,max;
-        public BuildingKind kind;public bool paved;public string definitionName;
+        public BuildingKind kind;public bool paved,mirrored;public string definitionName;
         // Authored visual reference; intentionally excluded from layout hashing and saves.
         public Aftermath.Buildings.BuildingTemplate template;
         public Vector2Int At(int u,int v)=>front+right*u+away*v;
@@ -45,7 +45,7 @@ namespace Aftermath.Prototype
         public bool IsRoad(Vector2Int p)=>In(p)&&navigation[I(p)]==Tile.Road;
         public bool IsPavement(Vector2Int p)=>In(p)&&navigation[I(p)]==Tile.Pavement;
         public bool Free(Vector2Int p)=>In(p)&&navigation[I(p)]==Tile.Grass&&surface[I(p)]==UrbanSurface.None&&plotIds[I(p)]<0;
-        public int LayoutHash(){unchecked{int h=17;for(int i=0;i<Count;i++){h=h*31+(int)navigation[i];h=h*31+(int)surface[i];h=h*31+(int)wall[i];h=h*31+(floor[i]?1:0);h=h*31+(roof[i]?1:0);h=h*31+plotIds[i];h=h*31+buildingIds[i];}for(int i=0;i<Count;i++)if(boundaryEdges[i]!=0){h=h*31+19381;h=h*31+i;h=h*31+boundaryEdges[i];}foreach(var p in plots){h=h*31+(int)p.kind;h=h*31+I(p.door);h=h*31+I(p.interior);h=h*31+I(p.exit);h=h*31+I(p.roadAccess);h=h*31+p.width;h=h*31+p.depth;foreach(char ch in p.definitionName??"")h=h*31+ch;}return h;}}
+        public int LayoutHash(){unchecked{int h=17;for(int i=0;i<Count;i++){h=h*31+(int)navigation[i];h=h*31+(int)surface[i];h=h*31+(int)wall[i];h=h*31+(floor[i]?1:0);h=h*31+(roof[i]?1:0);h=h*31+plotIds[i];h=h*31+buildingIds[i];}for(int i=0;i<Count;i++)if(boundaryEdges[i]!=0){h=h*31+19381;h=h*31+i;h=h*31+boundaryEdges[i];}foreach(var p in plots){h=h*31+(int)p.kind;h=h*31+I(p.door);h=h*31+I(p.interior);h=h*31+I(p.exit);h=h*31+I(p.roadAccess);h=h*31+p.width;h=h*31+p.depth;if(p.mirrored){h=h*31+78237;}foreach(char ch in p.definitionName??"")h=h*31+ch;}return h;}}
     }
     // Generates geometry in local chunk coordinates. No Unity objects, no NPC state, no mutable global RNG.
     public static class UrbanChunkGenerator

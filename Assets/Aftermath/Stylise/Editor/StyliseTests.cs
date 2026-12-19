@@ -88,7 +88,7 @@ namespace Aftermath.Stylise
             }
         }
 
-        [MenuItem("Aftermath/Stylise/Measure town lighting cache")]
+        [MenuItem("Window/Aftermath Utilities/Stylise/Measure town lighting cache")]
         public static void Measure()
         {
             var style=UnityEngine.Object.FindFirstObjectByType<StyliseController>();
@@ -107,7 +107,7 @@ namespace Aftermath.Stylise
             Debug.Log($"Illumination CPU cache, no mesh or GPU upload: town {townMs} ms, {lamps.Count} lamps {timer.ElapsedMilliseconds-townMs} ms, {(field.Length+surface.Length+pools.Length)*4} texture bytes.");
         }
 
-        [MenuItem("Aftermath/Stylise/Run smoke tests")]
+        [MenuItem("Window/Aftermath Utilities/Stylise/Run smoke tests")]
         public static void Run()
         {
             var chunk = new UrbanChunk(1,Vector2Int.zero);

@@ -19,8 +19,8 @@ namespace Aftermath.Prototype
         readonly HashSet<Vector2Int> sharedPosts=new HashSet<Vector2Int>();
         readonly HashSet<(Vector2Int,Vector2Int)> sharedWalls=new HashSet<(Vector2Int,Vector2Int)>();
         static (Vector2Int,Vector2Int) EdgeKey(Vector2Int a,Vector2Int b)=>a.x<b.x||a.x==b.x&&a.y<b.y?(a,b):(b,a);
-        static Vector2Int Vertex(Vector2Int p,Vector3 position,Quaternion rotation){
-            var v=position+rotation*new Vector3(p.x,p.y,0);
+        static Vector2Int Vertex(Vector2Int p,Vector3 position,Quaternion rotation,Vector3 scale){
+            var v=position+rotation*Vector3.Scale(new Vector3(p.x,p.y,0),scale);
             return new Vector2Int(Mathf.RoundToInt(v.x),Mathf.RoundToInt(v.y));
         }
         void CollectWallEdges(UrbanChunk chunk){
@@ -30,19 +30,19 @@ namespace Aftermath.Prototype
                 var t=plot.template;if(!ValidPrefab(t))continue;
                 var meta=t.visualPrefab.GetComponent<WorkshopBuilding>();
                 if(meta.storeys==null||meta.storeys.Length==0||meta.storeys[0]?.walls==null)continue;
-                Pose(plot,t,out var pos,out var rot);
+                Pose(plot,t,out var pos,out var rot,out var scale);
                 foreach(var wall in meta.storeys[0].walls){
                     if(wall==null)continue;
                     var a=new Vector2Int(wall.x,wall.y);var b=a+(wall.vertical?Vector2Int.up:Vector2Int.right);
-                    sharedWalls.Add(EdgeKey(Vertex(a,pos,rot),Vertex(b,pos,rot)));
+                    sharedWalls.Add(EdgeKey(Vertex(a,pos,rot,scale),Vertex(b,pos,rot,scale)));
                 }
             }
         }
-        void ShareBoundaries(WorkshopBuilding meta,Vector3 position,Quaternion rotation){
+        void ShareBoundaries(WorkshopBuilding meta,Vector3 position,Quaternion rotation,Vector3 scale){
             if(meta.boundaryVisuals==null)return;
             foreach(var part in meta.boundaryVisuals){
                 if(part.visual==null||part.bollard)continue;
-                var a=Vertex(part.a,position,rotation);var b=Vertex(part.b,position,rotation);
+                var a=Vertex(part.a,position,rotation,scale);var b=Vertex(part.b,position,rotation,scale);
                 if(part.post){if(!sharedPosts.Add(a))part.visual.SetActive(false);continue;}
                 // Resolve native 2 m panels per metre, even against staggered neighbours.
                 // A fence always blocks, so an accepted half cannot later lose to a gate.
@@ -85,12 +85,20 @@ namespace Aftermath.Prototype
         // The rotated Urban Grid maps that basis to XZ ground / positive world Y.
         // Apply the SAME continuous-cell transform as DesignerPlotPacker.Norm and At.
         public static void Pose(UrbanPlot p,BuildingTemplate t,out Vector3 localPosition,out Quaternion localRotation)
+            =>Pose(p,t,out localPosition,out localRotation,out _);
+        public static void Pose(UrbanPlot p,BuildingTemplate t,out Vector3 localPosition,out Quaternion localRotation,out Vector3 scale)
         {
             int normalTurn=0;Vector2 offset=Vector2.zero;
             switch(t.frontage){
                 case Frontage.East:normalTurn=1;offset=new Vector2(0,t.width);break;
                 case Frontage.North:normalTurn=2;offset=new Vector2(t.width,t.height);break;
                 case Frontage.West:normalTurn=3;offset=new Vector2(t.height,0);break;
+            }
+            scale=Vector3.one;
+            if(p.mirrored){
+                bool sideways=normalTurn%2!=0;
+                offset.x=(sideways?t.height:t.width)-offset.x;
+                if(sideways)scale.y=-1;else scale.x=-1;
             }
             int plotTurn=p.away==Vector2Int.up?0:p.away==Vector2Int.right?1:p.away==Vector2Int.down?2:3;
             Vector2 corner=(Vector2)p.front+Vector2.one*.5f-((Vector2)p.right+(Vector2)p.away)*.5f;
@@ -109,9 +117,9 @@ namespace Aftermath.Prototype
                 var t=p.template;if(!ValidPrefab(t))continue;
                 // Generated previews are independent scene snapshots; mesh and material assets stay shared.
                 var go=Object.Instantiate(t.visualPrefab,root.transform,false);
-                Pose(p,t,out var position,out var rotation);
+                Pose(p,t,out var position,out var rotation,out var scale);
                 go.name=p.id+" "+t.displayName;
-                go.transform.localPosition=position;go.transform.localRotation=rotation;go.transform.localScale=Vector3.one;
+                go.transform.localPosition=position;go.transform.localRotation=rotation;go.transform.localScale=scale;
                 // V2 authored ground is a separate flat mesh; align only that
                 // child to terrain, leaving the building and interior floor intact.
                 var authoredGround=go.transform.Find("Authored ground");
@@ -129,7 +137,7 @@ namespace Aftermath.Prototype
                 foreach(var body in go.GetComponentsInChildren<Rigidbody>(true)){body.useGravity=false;body.isKinematic=true;}
                 foreach(var body in go.GetComponentsInChildren<Rigidbody2D>(true))body.simulated=false;
                 var meta=go.GetComponent<WorkshopBuilding>();
-                ShareBoundaries(meta,position,rotation);
+                ShareBoundaries(meta,position,rotation,scale);
                 var roof=meta.roof!=null&&meta.roof!=go?meta.roof:MakeRoof(t,go.transform);
                 MakeProps(t,meta,go.transform);
                 if(roof!=null){roof.SetActive(false);roofs.Add(roof);}

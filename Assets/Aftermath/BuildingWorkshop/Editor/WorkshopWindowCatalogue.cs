@@ -77,7 +77,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             return thumb;
         }
         void OnInspectorUpdate(){
-            if(!cataloguePreviewPending)return;
+            if(!cataloguePreviewPending&&page!=Page.Lighting)return;
             cataloguePreviewPending=false;
             Repaint();
         }

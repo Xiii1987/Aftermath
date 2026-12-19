@@ -15,7 +15,7 @@ namespace Aftermath.Prototype.Editor
     {
         const string Folder="Assets/Aftermath/UrbanData", ProfilePath=Folder+"/UrbanWorldProfile.asset", BuildingPath=Folder+"/PlaceholderBuilding.asset", PalettePath=Folder+"/UrbanTilePalette.asset", ScenePath="Assets/Aftermath/Scenes/AftermathUrbanDemo.unity", PresetPath="Assets/Aftermath/Resources/AftermathDefault.asset";
         UrbanWorldProfile profile;SandboxSettings preset;UnityEditor.Editor profileEditor;Vector2 scroll;bool roofs=true,plots,logical;[SerializeField] bool advancedOpen=true,diagnosticsOpen=false;[SerializeField] bool surfaceOpen=true,markingAdvanced,decorationOpen=true;[SerializeField] DefaultAsset decorationFolder;string status="Ready";
-        [MenuItem("Aftermath/World Builder",false,4)] static void Open(){WorkshopWindow.Navigate(WorkshopWindow.Page.World);}
+        static void Open(){WorkshopWindow.Navigate(WorkshopWindow.Page.World);}
         public static void OpenDemo(){if(EditorApplication.isPlayingOrWillChangePlaymode)return;if(AssetDatabase.LoadAssetAtPath<SceneAsset>(ScenePath)==null){Open();Debug.LogWarning("Generate the baseline in World Builder first.");return;}if(EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())EditorSceneManager.OpenScene(ScenePath);}
         public static void PlayDemo(){PlayWithPreset(null);}
         public static void PlayWithPreset(SandboxSettings selected){if(EditorApplication.isPlayingOrWillChangePlaymode)return;var w=WorkshopWindow.Navigate(WorkshopWindow.Page.World).WorldPanel;if(selected!=null)w.preset=selected;var game=FindFirstObjectByType<AftermathGame>();if(game==null||game.bakedChunk==null||game.editorPreview==null){Debug.LogWarning("Open and generate the baked baseline in World Builder first.");return;}if(selected!=null){game.preset=selected;EditorSceneManager.MarkSceneDirty(game.gameObject.scene);}EditorApplication.isPlaying=true;}
@@ -92,8 +92,7 @@ namespace Aftermath.Prototype.Editor
                     case 4:UrbanSurfaceEditor.Draw(profile,ref surfaceOpen,ref markingAdvanced);break;
                     case 5:UrbanDecorationEditor.Draw(profile.surfaceLibrary,ref decorationOpen,ref decorationFolder);break;
                     case 6:
-                        if(GUILayout.Button("Select illumination controls"))
-                            Aftermath.Stylise.IlluminationPreview.Select();
+                        if(GUILayout.Button("Open lighting controls")){WorkshopWindow.Navigate(WorkshopWindow.Page.Lighting);GUIUtility.ExitGUI();}
                         roofs=EditorGUILayout.Toggle("Preview roofs",roofs);plots=EditorGUILayout.Toggle("Plot boundaries",plots);logical=EditorGUILayout.Toggle("Logical navigation overlay",logical);
                         EditorGUILayout.HelpBox("Preview settings apply on Generate. Play shows full buildings and roofs.",MessageType.Info);break;
                     case 7:DrawDiagnostics();break;

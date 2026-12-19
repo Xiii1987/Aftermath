@@ -6,7 +6,7 @@ namespace Aftermath.Stylise {
  static readonly HashSet<string> WorldNames=new HashSet<string>{"Universal Render Pipeline/Lit","Universal Render Pipeline/Simple Lit","Universal Render Pipeline/Unlit","Standard","Unlit/Texture","Unlit/Color"};
  static readonly HashSet<string> SpriteNames=new HashSet<string>{"Sprites/Default","Universal Render Pipeline/2D/Sprite-Lit-Default","Universal Render Pipeline/2D/Sprite-Unlit-Default"};
  Vector2 scroll; bool selectedOnly=true;
- [MenuItem("Aftermath/Stylise/Material Migrator")]
+ [MenuItem("Window/Aftermath Utilities/Stylise/Material Migrator")]
  static void Open()=>GetWindow<MaterialMigrator>("Stylise Migrator");
  static bool Has(Material m,string p)=>m.HasProperty(p);
  static float F(Material m,string p,float fallback)=>Has(m,p)?m.GetFloat(p):fallback;

@@ -82,7 +82,7 @@ namespace Aftermath.Prototype
             }finally{Object.DestroyImmediate(actor);}
         }
 
-        [MenuItem("Aftermath/Characters/Run Visual Checks",false,21)]
+        [MenuItem("Window/Aftermath Utilities/Characters/Run Visual Checks",false,21)]
         static void Run()
         {
             var owned=new List<Object>();

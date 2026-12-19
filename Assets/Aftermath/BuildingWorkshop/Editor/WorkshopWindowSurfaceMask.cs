@@ -16,16 +16,16 @@ namespace Aftermath.BuildingWorkshop.Editor
         bool MaskCell(Vector2Int p)=>BuildingSurfaceMaskCell.Contains(p.x,p.y,draft.width,draft.depth);
         void DrawMaskControls(){
             GUILayout.Label("External surface mask",EditorStyles.boldLabel);
-            EditorGUILayout.HelpBox("Paint the striped two-tile margin. Left-drag paints; Shift-drag erases. Only painted cells are used by World Builder. Plot dimensions and prefab geometry stay unchanged.",MessageType.Info);
-            GUILayout.Label("Brush: "+(maskBrush==null?"Default pavement":maskBrush.name));
-            GUILayout.Label("Painted cells: "+(draft.surfaceMask==null?0:draft.surfaceMask.Count));
+            EditorGUILayout.HelpBox("Paint the striped two-tile margin. Left-drag paints; Shift-drag erases. Painted cells change the texture only where an existing road pavement overlaps. Unpainted cells, grass and asphalt stay unchanged.",MessageType.Info);
+            GUILayout.Label("Brush: "+(maskBrush==null?"No override":maskBrush.name));
+            GUILayout.Label("Painted cells: "+(draft.surfaceMask==null?0:draft.surfaceMask.FindAll(c=>c!=null&&c.surface!=null).Count));
             if(GUILayout.Button("Clear mask")&&draft.surfaceMask!=null&&draft.surfaceMask.Count>0){
                 Change("Clear external surface mask");draft.surfaceMask.Clear();
             }
         }
         void DrawMaskCatalogue(){
             GUILayout.Label("Hard ground surfaces",EditorStyles.boldLabel);
-            if(GUILayout.Button("Default pavement"))maskBrush=null;
+            if(GUILayout.Button("No override"))maskBrush=null;
             var lib=surfaceLibrary;if(lib==null)return;
             var items=new List<UrbanSurfaceDefinition>();
             void Add(UrbanSurfaceDefinition item){if(item!=null&&item!=lib.grass&&item!=lib.soil&&item!=lib.asphalt&&item!=lib.kerb&&!lib.AllowsVegetation(item)&&!items.Contains(item))items.Add(item);}
@@ -42,14 +42,14 @@ namespace Aftermath.BuildingWorkshop.Editor
         void DrawMaskGrid(Rect b,float size,Rect outer){
             int m=BuildingSurfaceMaskCell.Margin;
             var cells=new Dictionary<Vector2Int,BuildingSurfaceMaskCell>();
-            if(draft.surfaceMask!=null)foreach(var cell in draft.surfaceMask)if(cell!=null)cells[new Vector2Int(cell.x,cell.y)]=cell;
+            if(draft.surfaceMask!=null)foreach(var cell in draft.surfaceMask)if(cell!=null&&cell.surface!=null)cells[new Vector2Int(cell.x,cell.y)]=cell;
             var hover=GridPos(b,size,Event.current.mousePosition);var cursor=new Vector2Int(Mathf.FloorToInt(hover.x),Mathf.FloorToInt(hover.y));
             Handles.BeginGUI();
             var previous=Handles.color;
             for(int y=-m;y<draft.depth+m;y++)for(int x=-m;x<draft.width+m;x++){
                 var p=new Vector2Int(x,y);if(!MaskCell(p))continue;
                 var rect=new Rect(b.x+x*size,b.yMax-(y+1)*size,size,size);if(!rect.Overlaps(outer))continue;
-                bool painted=cells.TryGetValue(p,out var cell);var style=painted?(cell.surface!=null?cell.surface:surfaceLibrary==null?null:surfaceLibrary.pavement):null;
+                bool painted=cells.TryGetValue(p,out var cell);var style=painted?cell.surface:null;
                 var color=painted?(style==null?new Color(.56f,.55f,.51f):style.placeholder):new Color(.22f,.24f,.24f);
                 EditorGUI.DrawRect(rect,color);
                 if(painted&&style!=null&&style.texture!=null)GUI.DrawTexture(rect,style.texture,ScaleMode.StretchToFill);
@@ -74,7 +74,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(!MaskCell(p))return;
                 if(draft.surfaceMask==null)draft.surfaceMask=new List<BuildingSurfaceMaskCell>();
                 draft.surfaceMask.RemoveAll(cell=>cell!=null&&cell.x==p.x&&cell.y==p.y);
-                if(!dragErase)draft.surfaceMask.Add(new BuildingSurfaceMaskCell{x=p.x,y=p.y,surface=maskBrush});
+                if(!dragErase&&maskBrush!=null)draft.surfaceMask.Add(new BuildingSurfaceMaskCell{x=p.x,y=p.y,surface=maskBrush});
             }
             if(ev.type==EventType.MouseDown&&ev.button==0&&outer.Contains(ev.mousePosition)&&!OverlayContains(ev.mousePosition,outer)&&MaskCell(q)){
                 GUI.FocusControl(null);dragErase=layerErase||ev.shift;Change(dragErase?"Erase external surface mask":"Paint external surface mask");maskStroke=true;lastMaskCell=q;GUIUtility.hotControl=control;Paint(q);ev.Use();Repaint();

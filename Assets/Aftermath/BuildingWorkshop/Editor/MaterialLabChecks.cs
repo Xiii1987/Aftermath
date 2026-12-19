@@ -8,7 +8,7 @@ namespace Aftermath.BuildingWorkshop.Editor
 {
     internal static class MaterialLabChecks
     {
-        [MenuItem("Aftermath/Tests/Material Lab")]
+        [MenuItem("Window/Aftermath Utilities/Tests/Material Lab")]
         static void Run(){
             WorkshopBrickLab.CheckGenerator();
             var recipe=ScriptableObject.CreateInstance<MaterialLabRecipe>();

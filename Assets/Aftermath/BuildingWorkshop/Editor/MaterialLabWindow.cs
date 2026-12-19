@@ -31,7 +31,6 @@ namespace Aftermath.BuildingWorkshop.Editor
         PreviewRenderUtility preview;
         Material mat;
         Texture2D colour,normal,surface,flat;
-        [MenuItem("Aftermath/Materials Lab")]
         static void Menu()=>Open(null,Selection.activeObject as Material);
         internal static void Open(Action<Material> callback,Material selected=null){
             var w=WorkshopWindow.Navigate(WorkshopWindow.Page.Materials).LabPanel;

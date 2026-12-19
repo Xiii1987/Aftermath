@@ -65,18 +65,39 @@ namespace Aftermath.BuildingWorkshop.Editor
                 }
             }
         }
+        [SerializeField] float materialIconSize=84;
         void DrawAssetGrid<T>(T[] assets,T selected,Action<T> choose,string defaultLabel) where T:Object{
             if(assets==null)assets=Array.Empty<T>();
-            int columns=Mathf.Max(1,Mathf.FloorToInt(PaletteGridWidth/94));
+            bool materialPalette=typeof(T)==typeof(Material);
+            if(materialPalette){
+                using(new EditorGUILayout.HorizontalScope()){
+                    GUILayout.FlexibleSpace();
+                    GUILayout.Label(materialIconSize<=28?"List":"Icon size",EditorStyles.miniLabel);
+                    materialIconSize=GUILayout.HorizontalSlider(materialIconSize,20,144,GUILayout.Width(110));
+                }
+            }
+            float size=materialPalette?Mathf.Max(36,materialIconSize):84;
             int first=defaultLabel==null?0:1;int count=assets.Length+first;
+            if(materialPalette&&materialIconSize<=28){
+                var rowStyle=new GUIStyle(EditorStyles.miniButton){alignment=TextAnchor.MiddleLeft,imagePosition=ImagePosition.ImageLeft};
+                for(int i=0;i<count;i++){
+                    T asset=first==1&&i==0?null:assets[i-first];string label=asset==null?defaultLabel:asset.name;
+                    var old=GUI.backgroundColor;
+                    if(asset==selected)GUI.backgroundColor=new Color(.45f,.8f,.65f);
+                    if(GUILayout.Button(new GUIContent(label,asset?AssetPreview.GetMiniThumbnail(asset):null,label),rowStyle,GUILayout.Height(24)))choose(asset);
+                    GUI.backgroundColor=old;
+                }
+                return;
+            }
+            int columns=Mathf.Max(1,Mathf.FloorToInt(PaletteGridWidth/(size+10)));
             for(int i=0;i<count;){
                 EditorGUILayout.BeginHorizontal();
                 for(int col=0;col<columns&&i<count;col++,i++){
                     T asset=first==1&&i==0?null:assets[i-first];string label=asset==null?defaultLabel:asset.name;
-                    EditorGUILayout.BeginVertical(GUILayout.Width(88));
+                    EditorGUILayout.BeginVertical(GUILayout.Width(size+4));
                     var old=GUI.backgroundColor;if(asset==selected)GUI.backgroundColor=new Color(.45f,.8f,.65f);
-                    if(GUILayout.Button(AssetTileContent(asset,label),GUILayout.Width(84),GUILayout.Height(58)))choose(asset);
-                    GUI.backgroundColor=old;GUILayout.Label(label,EditorStyles.wordWrappedMiniLabel,GUILayout.Width(84));EditorGUILayout.EndVertical();
+                    if(GUILayout.Button(AssetTileContent(asset,label),GUILayout.Width(size),GUILayout.Height(size*.69f)))choose(asset);
+                    GUI.backgroundColor=old;GUILayout.Label(label,EditorStyles.wordWrappedMiniLabel,GUILayout.Width(size));EditorGUILayout.EndVertical();
                 }
                 GUILayout.FlexibleSpace();EditorGUILayout.EndHorizontal();
             }

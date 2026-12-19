@@ -10,7 +10,7 @@ namespace Aftermath.BuildingWorkshop.Editor
 {
     internal static class WorkshopPublishAudit
     {
-        [MenuItem("Aftermath/Diagnostics/Audit Workshop publishing")]
+        [MenuItem("Window/Aftermath Utilities/Diagnostics/Audit Workshop publishing")]
         static void Audit()
         {
             var selected=Selection.activeObject as WorkshopDesign;

@@ -7,7 +7,7 @@ namespace Aftermath.Prototype
     // corner, gap-fill, apron geometry or extra plot reservation remains.
     public static class UrbanSurfaceConnections
     {
-        public static Vector2Int WorldCell(UrbanPlot plot,BuildingTemplate t,int x,int y){
+        public static Vector2Int NormalCell(BuildingTemplate t,int x,int y){
             Vector2Int q;
             switch(t.frontage){
                 case Frontage.North:q=new Vector2Int(t.width-1-x,t.height-1-y);break;
@@ -15,6 +15,11 @@ namespace Aftermath.Prototype
                 case Frontage.West:q=new Vector2Int(t.height-1-y,x);break;
                 default:q=new Vector2Int(x,y);break;
             }
+            return q;
+        }
+        public static Vector2Int WorldCell(UrbanPlot plot,BuildingTemplate t,int x,int y){
+            var q=NormalCell(t,x,y);
+            if(plot.mirrored)q.x=(t.frontage==Frontage.East||t.frontage==Frontage.West?t.height:t.width)-1-q.x;
             return plot.At(q.x,q.y);
         }
         public static int Apply(UrbanChunk c,UrbanSurfaceLibrary library){
@@ -32,10 +37,11 @@ namespace Aftermath.Prototype
                     int i=UrbanChunk.I(q);
                     if(c.plotIds[i]>=0||c.buildingIds[i]>=0||c.floor[i]||c.roof[i]||c.wall[i]!=UrbanWall.None||
                        c.wallPieces[i]!=null||c.propPieces[i]!=null||c.groundPieces[i]!=null||c.authoredGround[i])continue;
-                    if(c.surface[i]!=UrbanSurface.None&&c.surface[i]!=UrbanSurface.Pavement)continue;
-                    if(c.navigation[i]!=Tile.Grass&&c.navigation[i]!=Tile.Pavement)continue;
-                    if(geo!=null&&geo.CellDistance(q.x,q.y)<=.0001f)continue;
-                    c.surface[i]=UrbanSurface.FrontagePaving;c.navigation[i]=Tile.Pavement;
+                    if(cell.surface==null||c.surfaceOverrides[i]!=null)continue;
+                    if(c.surface[i]!=UrbanSurface.Pavement||c.navigation[i]!=Tile.Pavement)continue;
+                    if(geo==null||!geo.TouchesPavement(q))continue;
+                    // Only a material override, consumed by the continuous pavement mesh.
+                    // Do not expand pavement or replace grass/asphalt/plot ground.
                     c.surfaceOverrides[i]=cell.surface;count++;
                 }
             }

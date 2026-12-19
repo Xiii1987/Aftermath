@@ -174,7 +174,7 @@ float3 AMAtmosphere(float3 graded,float3 albedo,float3 world,float3 normal,float
         float2 uv=(p+_AM_Cloud.xy*_AM_VisualTime*_AM_Weather.z)/max(1,_AM_Weather.y);
         float cloud=.7*AMNoise(uv)+.3*AMNoise(uv*2.1);
         float threshold=lerp(.92,.28,_AM_Cloud.w);
-        sunlight-=_AM_Weather.x*smoothstep(threshold-_AM_Cloud.z,threshold+_AM_Cloud.z,cloud);
+        sunlight-=_AM_Weather.x*(1-saturate(_AM_Mist.x*2))*smoothstep(threshold-_AM_Cloud.z,threshold+_AM_Cloud.z,cloud);
     }
     float up=smoothstep(.35,.94,normal.y)*e.outside;
     float ground=terrain*up*(1-smoothstep(.03,.22,h));
@@ -226,7 +226,7 @@ float3 AMAtmosphere(float3 graded,float3 albedo,float3 world,float3 normal,float
         float2 crossSun=float2(-_AM_LightDirection.z,_AM_LightDirection.x);
         float stripe=0;
         if(e.direct*e.enclosure>.001)
-            stripe=AMNoise(float2(dot(p,crossSun)*1.3,_AM_VisualTime*.045));
+            stripe=AMNoise(float2(dot(p,crossSun)*1.3,dot(p,p)*.001));
         float beam=e.direct*e.enclosure*stripe*_AM_Shafts.x*(.25+haze*3)+e.window*_AM_Shafts.y*(.65+_AM_Mist.x);
         graded+=_AM_GlobalTint.rgb*sunlight*beam;
     }

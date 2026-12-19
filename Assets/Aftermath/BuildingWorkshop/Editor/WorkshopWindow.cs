@@ -26,9 +26,9 @@ namespace Aftermath.BuildingWorkshop.Editor
         PreviewRenderUtility preview;WorkshopGeometry.Result geometry;bool rebuild=true;
         bool dragging;int dragControl;Vector2Int dragCell;Edge dragEdge;WallFace dragFace;
         struct Edge {internal int x,y;internal bool vertical;internal WallFace face;}
-        [MenuItem("Aftermath/Building Workshop",false,5)] public static void Open(){Navigate(Page.Workshop);}
+        public static void Open(){Navigate(Page.Workshop);}
         void OnEnable(){titleContent=new GUIContent("Aftermath Suite");minSize=new Vector2(850,550);wantsMouseMove=true;wantsMouseEnterLeaveWindow=true;Undo.undoRedoPerformed+=OnUndo;saveChangesMessage="Save changed Suite drafts before closing? Materials are saved as new copies.";hasUnsavedChanges=dirty||(lab&&lab.Modified);rebuild=true;}
-        void OnDisable(){ReleaseStoreyPreview();Undo.undoRedoPerformed-=OnUndo;geometry?.Dispose();geometry=null;preview?.Cleanup();preview=null;ReleaseV2Preview();}
+        void OnDisable(){ReleaseLightingEditors();ReleaseStoreyPreview();Undo.undoRedoPerformed-=OnUndo;geometry?.Dispose();geometry=null;preview?.Cleanup();preview=null;ReleaseV2Preview();}
         void OnDestroy(){if(lab)DestroyImmediate(lab);if(world)DestroyImmediate(world);if(sandbox)DestroyImmediate(sandbox);if(draft!=null&&!EditorUtility.IsPersistent(draft))DestroyImmediate(draft);}
         public override void SaveChanges(){if(lab&&lab.Modified)lab.SaveChanges();if(dirty&&!SaveDraft())throw new OperationCanceledException("Workshop design was not saved.");base.SaveChanges();}
         public override void DiscardChanges(){dirty=false;hasUnsavedChanges=false;base.DiscardChanges();}
@@ -232,6 +232,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             var access=EditorGUILayout.Vector2IntField("Road access (-1 auto)",draft.roadAccessCell);
             int weight=Mathf.Max(0,EditorGUILayout.IntField(new GUIContent("Placement weight","Relative weight among eligible designs, not a percentage."),draft.placementWeight));
             bool rear=EditorGUILayout.Toggle("Rear expansion",draft.allowRearExpansion),side=EditorGUILayout.Toggle("Side expansion",draft.allowSideExpansion);
+            bool mirror=EditorGUILayout.Toggle(new GUIContent("Mirror plots","Allow a left/right reflected spawn. Adjacent matching plots alternate when both fit."),draft.allowMirroredPlots);
             int re=Mathf.Clamp(EditorGUILayout.IntField("Extra rear tiles",draft.extraRearTiles),0,40),se=Mathf.Clamp(EditorGUILayout.IntField("Extra side tiles",draft.extraSideTiles),0,40);
             var ground=(BuildingPiece)EditorGUILayout.ObjectField("Expansion ground",draft.expansionGround,typeof(BuildingPiece),false);
             bool roof=draft.roofEnabled;
@@ -240,7 +241,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 Change("Edit world generation metadata");draft.category=category;
                 if(frontage!=draft.roadFrontage&&!BuildingTemplate.OnFrontage(access,draft.width,draft.depth,frontage))access=new Vector2Int(-1,-1);
                 draft.roadFrontage=frontage;draft.roadAccessCell=access;draft.placementWeight=weight;
-                draft.allowRearExpansion=rear;draft.allowSideExpansion=side;draft.extraRearTiles=re;draft.extraSideTiles=se;
+                draft.allowRearExpansion=rear;draft.allowSideExpansion=side;draft.allowMirroredPlots=mirror;draft.extraRearTiles=re;draft.extraSideTiles=se;
                 draft.expansionGround=ground;draft.roofEnabled=roof;draft.roofMaterial=roofMat;
             }
             EditorGUILayout.LabelField("Logical plot items: "+draft.plotItems.Count);

@@ -13,21 +13,25 @@ namespace Aftermath.Prototype
             public BuildingTemplate asset; public int w,h,weight,side,rear;
             public Vector2Int access,door,interior,exit,min,max;
             public BuildingPlacement[] pieces; public bool[] floor,blocked; public byte[] boundary;
-            public BuildingKind kind; public bool paved;
-            public Vector2Int Norm(Vector2Int p){switch(asset.frontage){case Frontage.North:return new Vector2Int(asset.width-1-p.x,asset.height-1-p.y);case Frontage.East:return new Vector2Int(p.y,asset.width-1-p.x);case Frontage.West:return new Vector2Int(asset.height-1-p.y,p.x);default:return p;}}
+            public BuildingKind kind; public bool paved,mirrored;
+            public Vector2Int Norm(Vector2Int p){
+                var q=UrbanSurfaceConnections.NormalCell(asset,p.x,p.y);
+                if(mirrored)q.x=w-1-q.x;
+                return q;
+            }
             public int Turn=>asset.frontage==Frontage.East?1:asset.frontage==Frontage.North?2:asset.frontage==Frontage.West?3:0;
         }
         static readonly Vector2Int[] dirs={Vector2Int.up,Vector2Int.right,Vector2Int.down,Vector2Int.left};
-        static Design Prepare(BuildingTemplate t)
+        static Design Prepare(BuildingTemplate t,bool mirrored=false)
         {
             if(t==null||t.placementWeight<=0||t.placements==null||!Enum.IsDefined(typeof(Frontage),t.frontage))return null;
-            var d=new Design{asset=t,weight=Mathf.Clamp(t.placementWeight,1,100000),side=t.allowSideExpansion?Mathf.Clamp(t.extraSideTiles,0,40):0,rear=t.allowRearExpansion?Mathf.Clamp(t.extraRearTiles,0,40):0};
+            var d=new Design{asset=t,mirrored=mirrored,weight=Mathf.Clamp(t.placementWeight,1,100000),side=t.allowSideExpansion?Mathf.Clamp(t.extraSideTiles,0,40):0,rear=t.allowRearExpansion?Mathf.Clamp(t.extraRearTiles,0,40):0};
             bool flip=t.frontage==Frontage.East||t.frontage==Frontage.West;d.w=flip?t.height:t.width;d.h=flip?t.width:t.height;
             if(d.w<1||d.h<1||d.w>100||d.h>100||!BuildingTemplate.OnFrontage(t.accessCell,t.width,t.height,t.frontage)||!t.Contains(t.entranceCell.x,t.entranceCell.y))return null;
             d.access=d.Norm(t.accessCell);d.door=d.Norm(t.entranceCell);d.floor=new bool[d.w*d.h];d.blocked=new bool[d.floor.Length];d.min=new Vector2Int(100,100);d.max=new Vector2Int(-1,-1);var pieces=new List<BuildingPlacement>();bool door=false;
             var seenLayers=new HashSet<int>();
             foreach(var p in t.placements){if(p==null||p.piece==null||!t.Contains(p.x,p.y)||(int)p.piece.layer<0||(int)p.piece.layer>4)return null;var q=d.Norm(new Vector2Int(p.x,p.y));int i=q.y*d.w+q.x;if(!seenLayers.Add(i+(int)p.piece.layer*d.floor.Length))return null;
-                pieces.Add(new BuildingPlacement{x=q.x,y=q.y,piece=p.piece,groundMaterial=p.groundMaterial,rotation=(p.rotation+d.Turn)&3});
+                pieces.Add(new BuildingPlacement{x=q.x,y=q.y,piece=p.piece,groundMaterial=p.groundMaterial,rotation=((d.mirrored?-(p.rotation+d.Turn):p.rotation+d.Turn))&3});
                 if(p.piece.layer==BuildingLayer.Floor){d.floor[i]=true;d.min=Vector2Int.Min(d.min,q);d.max=Vector2Int.Max(d.max,q);}
                 if(p.piece.layer!=BuildingLayer.Roof&&p.piece.blocksMovement)d.blocked[i]=true;
                 if(p.piece.layer==BuildingLayer.Structure&&p.piece.isDoor&&q==d.door)door=true;
@@ -61,11 +65,11 @@ namespace Aftermath.Prototype
             int multiplier=terraceRow&&c.d.asset.category==BuildingCategory.Terraced?5:1;
             if(zone==UrbanZone.LowDensity&&c.d.asset.category!=BuildingCategory.Terraced&&c.d.asset.category!=BuildingCategory.Shop)multiplier=8;
             if(zone==UrbanZone.Industrial)multiplier=Mathf.Clamp(c.d.w*c.d.h/200,1,5);
-            return c.d.weight*multiplier;
+            return c.d.weight*multiplier*(c.d.asset.allowMirroredPlots?1:2);
         }
         public static void Pack(UrbanChunk c,BuildingTemplate[] library,System.Random rng,int maxDepth,int fill,int rearAlley=0,int terraceRowChance=80)
         {
-            var designs=new List<Design>();foreach(var t in library){var d=Prepare(t);if(d!=null)designs.Add(d);else if(t!=null&&t.placementWeight>0)Debug.LogWarning("Aftermath: skipping invalid building template "+t.name+" (check door, floor and road access).");}
+            var designs=new List<Design>();foreach(var t in library){var d=Prepare(t);if(d!=null){designs.Add(d);if(t.allowMirroredPlots){var other=Prepare(t,true);if(other!=null)designs.Add(other);}}else if(t!=null&&t.placementWeight>0)Debug.LogWarning("Aftermath: skipping invalid building template "+t.name+" (check door, floor and road access).");}
             if(designs.Count==0)throw new InvalidOperationException("No spawnable designer templates. Create a reachable building or restore starter designs.");
             int minDepth=100,maxWidth=0;foreach(var d in designs){minDepth=Mathf.Min(minDepth,d.h);maxWidth=Mathf.Max(maxWidth,d.w+d.side);}
             int start=rng.Next(4);for(int k=0;k<4;k++){var away=dirs[(start+k)%4];var right=new Vector2Int(away.y,-away.x);
@@ -105,6 +109,13 @@ namespace Aftermath.Prototype
                             if(shops.Count>0){valid=shops;total=0;foreach(var o in valid)total+=Weight(o,terraceRow,zone);}
                         }
                         if(valid.Count==0){pos++;continue;}double roll=rng.NextDouble()*total;var chosen=valid[valid.Count-1];foreach(var o in valid){roll-=Weight(o,terraceRow,zone);if(roll<0){chosen=o;break;}}
+                        // Alternate adjacent matching designs when the opposite orientation fits.
+                        if(chosen.d.asset.allowMirroredPlots&&c.plots.Count>0){
+                            var previous=c.plots[c.plots.Count-1];
+                            if(previous.template==chosen.d.asset&&previous.away==away&&previous.front+right*previous.width==f+right*pos&&previous.mirrored==chosen.d.mirrored)
+                                foreach(var alternative in valid)
+                                    if(alternative.d.asset==chosen.d.asset&&alternative.d.mirrored!=chosen.d.mirrored&&alternative.w==chosen.w&&alternative.h==chosen.h){chosen=alternative;break;}
+                        }
                         Stamp(c,f+right*pos,away,right,chosen);if(corner&&chosen.d.asset.category==BuildingCategory.Shop)block.cornerUsed=true;pos+=chosen.w;}
                     u+=length;
                 }}
@@ -125,7 +136,7 @@ namespace Aftermath.Prototype
         }
         static void Stamp(UrbanChunk c,Vector2Int f,Vector2Int away,Vector2Int right,Choice choice)
         {
-            var d=choice.d;UrbanChunkGenerator.RoadAccess(c,f+right*d.access.x,away,out var access);var p=new UrbanPlot{id=c.plots.Count,front=f,away=away,right=right,width=choice.w,depth=choice.h,kind=d.kind,paved=d.paved,definitionName=d.asset.displayName,template=d.asset,roadAccess=access,plotAccess=f+right*d.access.x,min=new Vector2Int(UrbanChunk.Size,UrbanChunk.Size),max=new Vector2Int(-1,-1)};
+            var d=choice.d;UrbanChunkGenerator.RoadAccess(c,f+right*d.access.x,away,out var access);var p=new UrbanPlot{id=c.plots.Count,front=f,away=away,right=right,width=choice.w,depth=choice.h,kind=d.kind,paved=d.paved,mirrored=d.mirrored,definitionName=d.asset.displayName,template=d.asset,roadAccess=access,plotAccess=f+right*d.access.x,min=new Vector2Int(UrbanChunk.Size,UrbanChunk.Size),max=new Vector2Int(-1,-1)};
             for(int y=0;y<p.depth;y++)for(int x=0;x<p.width;x++){int i=UrbanChunk.I(p.At(x,y));c.plotIds[i]=p.id;c.surface[i]=d.paved?UrbanSurface.Yard:UrbanSurface.Garden;c.navigation[i]=Tile.Garden;if(x>=d.w||y>=d.h)c.groundPieces[i]=d.asset.expansionGround;}
             int turn=away==Vector2Int.up?0:away==Vector2Int.right?1:away==Vector2Int.down?2:3;
             foreach(var q in d.pieces){var world=p.At(q.x,q.y);int i=UrbanChunk.I(world);switch(q.piece.layer){case BuildingLayer.Ground:c.groundPieces[i]=q.piece;c.authoredGround[i]=q.groundMaterial!=null;break;case BuildingLayer.Floor:c.floor[i]=true;c.floorPieces[i]=q.piece;c.buildingIds[i]=p.id;c.navigation[i]=Tile.Floor;p.min=Vector2Int.Min(p.min,world);p.max=Vector2Int.Max(p.max,world);break;case BuildingLayer.Structure:c.wallPieces[i]=q.piece;c.wallRotation[i]=(byte)((q.rotation+turn)&3);c.wall[i]=q.piece.isDoor?(c.wallRotation[i]%2==0?UrbanWall.DoorHorizontal:UrbanWall.DoorVertical):(c.wallRotation[i]%2==0?UrbanWall.Horizontal:UrbanWall.Vertical);break;case BuildingLayer.Props:c.propPieces[i]=q.piece;c.propRotation[i]=(byte)((q.rotation+turn)&3);break;case BuildingLayer.Roof:c.roof[i]=true;c.roofPieces[i]=q.piece;break;}}
