@@ -7,7 +7,11 @@ namespace Aftermath.Prototype.Editor
     {
         static readonly Color Background=new Color(.17f,.19f,.20f),Grass=new Color(.32f,.43f,.28f),Road=new Color(.34f,.36f,.38f),Paving=new Color(.65f,.64f,.58f);
         static readonly Color[] Zones={new Color(.38f,.65f,.43f),new Color(.36f,.58f,.83f),new Color(.78f,.57f,.32f),new Color(.23f,.43f,.29f)};
-        static Rect Canvas(string caption,float height=108){var r=GUILayoutUtility.GetRect(120,height,GUILayout.ExpandWidth(true));if(Event.current.type==EventType.Repaint)EditorGUI.DrawRect(r,Background);EditorGUILayout.LabelField(caption,EditorStyles.wordWrappedMiniLabel);return r;}
+        const float PreviewSize=250;
+        static Rect Canvas(string caption,float height=PreviewSize){
+            // Map diagrams use the same aspect ratio as the square chunk.
+            // Weight distributions remain horizontal bars.
+            var r=GUILayoutUtility.GetRect(PreviewSize,height,GUILayout.Width(PreviewSize),GUILayout.Height(height));if(Event.current.type==EventType.Repaint)EditorGUI.DrawRect(r,Background);EditorGUILayout.LabelField(caption,EditorStyles.wordWrappedMiniLabel);return r;}
         static void Box(Rect r,float x,float y,float w,float h,Color c){if(Event.current.type==EventType.Repaint&&w>0&&h>0)EditorGUI.DrawRect(new Rect(r.x+x*r.width,r.y+y*r.height,w*r.width,h*r.height),c);}
         static Vector3 P(Rect r,float x,float y)=>new Vector3(r.x+x*r.width,r.y+y*r.height,0);
         static void Line(Rect r,Color c,float width,params Vector2[] points){
@@ -46,7 +50,7 @@ namespace Aftermath.Prototype.Editor
         internal static void ZoneLayout(UrbanWorldProfile p){
             var r=Canvas("Example blocks: industrial clustering groups industrial areas; blue corner squares represent shops; small separated houses represent low-density residential.");
             if(!p.enableZoning)return;
-            for(int y=0;y<4;y++)for(int x=0;x<10;x++){int i=y*10+x;float sample=Mathf.Lerp(R(i,14),R((x/3)+(y/2)*4,14),p.industrialClustering/100f);int z=Zone(p,sample);float a=x*.1f+.006f,b=y*.25f+.012f;Box(r,a,b,.088f,.226f,Zones[z]);if(z==0){if(R(i,15)<p.lowDensityResidentialChance/100f){Box(r,a+.015f,b+.07f,.018f,.085f,Paving);Box(r,a+.052f,b+.07f,.018f,.085f,Paving);}else Box(r,a+.012f,b+.075f,.064f,.075f,Paving);if(R(i,16)<p.residentialCornerShopChance/100f)Box(r,a,b,.025f,.075f,Zones[1]);}}
+            for(int y=0;y<8;y++)for(int x=0;x<8;x++){int i=y*8+x;float sample=Mathf.Lerp(R(i,14),R((x/2)+(y/2)*4,14),p.industrialClustering/100f);int z=Zone(p,sample);float a=x*.125f+.006f,b=y*.125f+.006f;Box(r,a,b,.113f,.113f,Zones[z]);if(z==0){if(R(i,15)<p.lowDensityResidentialChance/100f){Box(r,a+.015f,b+.032f,.018f,.048f,Paving);Box(r,a+.052f,b+.032f,.018f,.048f,Paving);}else Box(r,a+.012f,b+.035f,.078f,.048f,Paving);if(R(i,16)<p.residentialCornerShopChance/100f)Box(r,a,b,.025f,.035f,Zones[1]);}}
         }
         internal static void Plots(UrbanWorldProfile p){
             var r=Canvas("Road frontage examples: depth controls how far plots extend; fill controls occupied frontage; terrace chance groups neighbouring houses.");
@@ -70,7 +74,7 @@ namespace Aftermath.Prototype.Editor
                 GUILayout.Label(t==null?"Empty":t.name,EditorStyles.wordWrappedMiniLabel,GUILayout.Width(72));EditorGUILayout.EndVertical();GUI.backgroundColor=old;
             }GUILayout.FlexibleSpace();EditorGUILayout.EndHorizontal();}
         }
-        internal static void TexturePreview(Texture2D tex){if(tex==null)return;var rect=GUILayoutUtility.GetRect(100,110,GUILayout.ExpandWidth(true));if(Event.current.type==EventType.Repaint){EditorGUI.DrawRect(rect,Background);GUI.DrawTexture(rect,tex,ScaleMode.ScaleToFit,true);}}
+        internal static void TexturePreview(Texture2D tex){if(tex==null)return;var rect=GUILayoutUtility.GetRect(PreviewSize,PreviewSize,GUILayout.Width(PreviewSize),GUILayout.Height(PreviewSize));if(Event.current.type==EventType.Repaint){EditorGUI.DrawRect(rect,Background);GUI.DrawTexture(rect,tex,ScaleMode.ScaleToFit,true);}}
         internal static string[] Tabs(string[] labels,int columns,ref int selected){
             selected=Mathf.Clamp(selected,0,labels.Length-1);
             for(int i=0;i<labels.Length;){EditorGUILayout.BeginHorizontal();for(int j=0;j<columns&&i<labels.Length;j++,i++){var color=GUI.backgroundColor;if(selected==i)GUI.backgroundColor=new Color(.48f,.72f,.52f);if(GUILayout.Button(labels[i],EditorStyles.miniButton,GUILayout.Height(24)))selected=i;GUI.backgroundColor=color;}EditorGUILayout.EndHorizontal();}return labels;

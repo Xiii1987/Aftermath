@@ -31,6 +31,15 @@ namespace Aftermath.Stylise
                 if(i==6) Check(p.clouds==1,"Missing overcast.");
                 if(i==9) Check(p.snow==1 && p.frost>0,"Missing snow or frost.");
             }
+            // Weather fades are frame-rate independent, gradual and reversible.
+            Check(DayNightController.WeatherBlend(0,4)==0,"Paused weather transition advanced.");
+            float fade=0, reverse=1;
+            for(int k=0;k<240;k++){
+                float blend=DayNightController.WeatherBlend(1f/60,4);
+                fade=Mathf.Lerp(fade,1,blend);reverse=Mathf.Lerp(reverse,0,blend);
+                if(k==0)Check(fade>0&&fade<.05f,"Weather onset snapped.");
+            }
+            Check(fade>.94f&&fade<.96f&&reverse>.04f&&reverse<.06f,"Weather fade duration incorrect.");
             var rates=new SurfaceRates();
             var state=new SurfaceWeather();
             state.Advance(rates,WeatherKind.Rain,.6f,4,.25f);

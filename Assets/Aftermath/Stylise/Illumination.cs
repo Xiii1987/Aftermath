@@ -31,7 +31,8 @@ namespace Aftermath.Stylise
         public Color colour = new Color(.68f,.74f,.79f);
         [Range(0,1)] public float density = .48f;
         [Range(.2f,12)] public float height = 3;
-        [Range(0,3)] public float speed = .32f;
+        // Retained for serialized scene compatibility. Ground fog is spatially static.
+        [HideInInspector] public float speed = .32f;
         [Range(2,60)] public float noiseScale = 14;
         [Range(0,2)] public float intensity = 1;
     }

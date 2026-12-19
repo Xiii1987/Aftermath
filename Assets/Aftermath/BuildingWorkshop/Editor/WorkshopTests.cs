@@ -24,6 +24,15 @@ namespace Aftermath.BuildingWorkshop.Editor
                 Check(WorkshopShopfront.Intact(d,first,settings)&&d.walls[2].kind==WallKind.Door,"Frontage lost logical door");
                 Check(WorkshopShopfront.Validate(d,first,settings)!=null,"Frontage overlap permitted");
                 using(var result=WorkshopGeometry.Build(d,material))MeshCheck(result.shell.mesh);
+                var covered=WorkshopShopfront.CoveredWalls(d);
+                Check(covered.Count==settings.span&&covered.Contains(first),"Shop plinth suppression must cover the complete frontage");
+                int before;
+                using(var result=WorkshopGeometry.Build(d,material))before=result.shell.mesh.vertexCount;
+                d.WallDetail=new WorkshopWallDetail{plinth=true};
+                using(var result=WorkshopGeometry.Build(d,material)){
+                    MeshCheck(result.shell.mesh);
+                    Check(result.shell.mesh.vertexCount==before,"Masonry plinth overlaps shop base panels");
+                }
                 d.walls.Add(new WorkshopWall{x=0,y=2,vertical=true,partyWall=true});
                 Check(WorkshopWorldLibrary.PartyEdge(d,-1,2)&&!WorkshopWorldLibrary.PartyEdge(d,-1,1),"Party edge masking");
             }finally{Object.DestroyImmediate(d);}

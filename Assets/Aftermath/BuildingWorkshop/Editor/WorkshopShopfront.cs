@@ -20,6 +20,15 @@ namespace Aftermath.BuildingWorkshop.Editor
             }
             return true;
         }
+        internal static System.Collections.Generic.HashSet<WorkshopWall> CoveredWalls(WorkshopDesign d){
+            var covered=new System.Collections.Generic.HashSet<WorkshopWall>();
+            var topology=new WorkshopGeometry.ExteriorTopology(d,d.activeStorey);
+            foreach(var lead in d.walls){
+                if(lead==null||!lead.hasShop||lead.shop==null||!Intact(d,lead,lead.shop)||!topology.Outside(lead,out _))continue;
+                for(int i=0;i<lead.shop.span;i++)covered.Add(At(d,lead,i));
+            }
+            return covered;
+        }
         internal static string Validate(WorkshopDesign d,WorkshopWall first,ShopFront s){
             if(s.span<3||s.door<1||s.door+s.doorSpan>=s.span)return "Leave a display bay on each side.";
             var topology=new WorkshopGeometry.ExteriorTopology(d,d.activeStorey);

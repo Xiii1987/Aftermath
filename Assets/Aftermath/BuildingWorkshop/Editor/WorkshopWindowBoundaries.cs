@@ -31,7 +31,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             }
         }
         void DrawBoundaryControls(){
-            var next=(BoundaryAction)GUILayout.Toolbar((int)boundaryAction,new[]{"Draw","Select","Gate","Bollard"});
+            var next=(BoundaryAction)SuiteNavigation.Row((int)boundaryAction,new[]{"Draw","Select","Gate","Bollard"},24);
             if(next!=boundaryAction){boundaryAction=next;layerErase=false;selectedBoundary=-1;}
             boundaryBrush=(BoundaryStyle)EditorGUILayout.ObjectField("Style",boundaryBrush,typeof(BoundaryStyle),false);
             if(boundaryBrush!=null&&GUILayout.Button("Inspect style"))Selection.activeObject=boundaryBrush;

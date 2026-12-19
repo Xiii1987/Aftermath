@@ -31,6 +31,17 @@ namespace Aftermath.Prototype
         [Range(0,1)] public float cloudyMultiplier = .75f;
         [Range(0,1)] public float rainMultiplier = .5f;
         [Range(0,1)] public float stormMultiplier = .3f;
+        [Min(.1f),Tooltip("Real seconds for environmental effects to fade between simulation weather states while running.")]
+        public float weatherTransitionSeconds=4f;
+        WorldSimulation previousSimulation;
+        bool weatherInitialised;
+        float previousAtmosphereTime;
+        Vector4 displayedWeather;
+        SurfaceWeather displayedSurfaces;
+
+        // Exponential smoothing reaches about 95% of the new state in the configured time.
+        public static float WeatherBlend(float seconds,float duration)=>
+            1-Mathf.Exp(-3*Mathf.Max(0,seconds)/Mathf.Max(.1f,duration));
         [Header("Stylise")]
         public StyliseController stylise;
         public AnimationCurve worldBrightness = Curve(.23f,.65f,1f);
@@ -50,7 +61,7 @@ namespace Aftermath.Prototype
                 new[]{new GradientAlphaKey(1,0),new GradientAlphaKey(1,1)});
             return g;
         }
-        void OnEnable() { Resolve(); }
+        void OnEnable() { weatherInitialised=false; Resolve(); }
         void Resolve()
         {
             if (!game) game = GetComponent<AftermathGame>();
@@ -87,13 +98,33 @@ namespace Aftermath.Prototype
                 }
             // Affect Weather controls exposure. Precipitation and surface state follow the sim.
             if(!affectWeather&&!preview)weather=1;
+            var surfaces=sim!=null?sim.surfaces:default;
+            if(Application.isPlaying&&sim!=null&&!preview){
+                var target=new Vector4(weather,rain,clouds,fog);
+                float now=game.AtmosphereSeconds;
+                if(!weatherInitialised||previousSimulation!=sim||now<previousAtmosphereTime){
+                    displayedWeather=target;displayedSurfaces=surfaces;
+                    weatherInitialised=true;
+                }else{
+                    // Pause freezes transitions, but faster simulation speeds still get a smooth visual fade.
+                    float dt=now>previousAtmosphereTime?Mathf.Min(Time.unscaledDeltaTime,.1f):0;
+                    float blend=WeatherBlend(dt,weatherTransitionSeconds);
+                    displayedWeather=Vector4.Lerp(displayedWeather,target,blend);
+                    displayedSurfaces.wetness=Mathf.Lerp(displayedSurfaces.wetness,surfaces.wetness,blend);
+                    displayedSurfaces.snow=Mathf.Lerp(displayedSurfaces.snow,surfaces.snow,blend);
+                    displayedSurfaces.frost=Mathf.Lerp(displayedSurfaces.frost,surfaces.frost,blend);
+                }
+                previousSimulation=sim;previousAtmosphereTime=now;
+                weather=displayedWeather.x;rain=displayedWeather.y;clouds=displayedWeather.z;fog=displayedWeather.w;
+                surfaces=displayedSurfaces;
+            }else weatherInitialised=false;
             float brightness = Mathf.Max(0,worldBrightness.Evaluate(t))*Mathf.Lerp(.45f,1f,weather);
             float elevation = Mathf.Sin((t-.25f)*Mathf.PI*2);
             Vector3 direction = Sun(t,sunAzimuth);
             float daylight = Mathf.SmoothStep(0,1,Mathf.Clamp01((elevation+.08f)*2));
             stylise.ApplyFrame(worldTint.Evaluate(t),brightness,direction,daylight,
                 overrideTime && sim == null ? stylise.previewRain : rain,clouds,t*24,fog,
-                sim != null ? sim.surfaces : default);
+                surfaces);
         }
         void OnDisable() { if (stylise && stylise.isActiveAndEnabled) stylise.Apply(); }
     }

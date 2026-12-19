@@ -108,7 +108,6 @@ namespace Aftermath.BuildingWorkshop.Editor
             Queue();
         }
         [SerializeField] float sourceWidth=165,propertiesWidth=330;
-        [SerializeField] bool hideSource,hideProperties;
         string baseline;
         bool DiscardOK()=>!r||!hasUnsavedChanges||EditorUtility.DisplayDialog("Discard unsaved material changes?",labName,"Discard","Cancel");
         internal WorkshopWindow host;
@@ -138,63 +137,63 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(e.type==EventType.MouseDown&&area.Contains(e.mousePosition)&&e.button==0){GUIUtility.hotControl=id;e.Use();}
             if(GUIUtility.hotControl!=id)return;
             if(e.type==EventType.MouseDrag){
-                if(first)sourceWidth=Mathf.Clamp(sourceWidth+e.delta.x,130,host.position.width-propertiesWidth-245);
-                else propertiesWidth=Mathf.Clamp(propertiesWidth-e.delta.x,280,host.position.width-sourceWidth-245);
+                if(first)sourceWidth=Mathf.Clamp(sourceWidth+e.delta.x,155,Mathf.Max(155,host.position.width-propertiesWidth-245));
+                else propertiesWidth=Mathf.Clamp(propertiesWidth-e.delta.x,280,Mathf.Max(280,host.position.width-sourceWidth-245));
                 Repaint();e.Use();
             }
             if(e.type==EventType.MouseUp){GUIUtility.hotControl=0;e.Use();}
         }
         internal void Draw(){
-            using(new HorizontalScope(EditorStyles.toolbar)){
-                hideSource=!GUILayout.Toggle(!hideSource,"Sources",EditorStyles.toolbarButton);
-                hideProperties=!GUILayout.Toggle(!hideProperties,"Properties",EditorStyles.toolbarButton);
-                GUILayout.Label(target?"Editing copy of "+target.output?.name:"New material");
-            }
-            sourceWidth=Mathf.Clamp(sourceWidth,130,host.position.width-525);
-            propertiesWidth=Mathf.Clamp(propertiesWidth,280,host.position.width-sourceWidth-245);
+            sourceWidth=Mathf.Clamp(sourceWidth,155,Mathf.Max(155,host.position.width-540));
+            propertiesWidth=Mathf.Clamp(propertiesWidth,280,Mathf.Max(280,host.position.width-sourceWidth-245));
             using(new HorizontalScope()){
-                if(!hideSource)using(new VerticalScope(GUILayout.Width(sourceWidth))){
+                using(new VerticalScope(GUILayout.Width(sourceWidth))){
                     left=BeginScrollView(left);
-                    LabelField("Source",EditorStyles.boldLabel);
-                    foreach(LabSource s in Enum.GetValues(typeof(LabSource)))
-                        if(GUILayout.Toggle(s==r.source,s==LabSource.Imported?"Imported albedo":s.ToString(),"Button")&&s!=r.source)Choose(s);
-                    Space();LabelField("Load definition");
-                    var next=(R)ObjectField(target,typeof(R),false);
-                    if(next!=target&&DiscardOK())Load(next);
-                    LabelField("Load material");
-                    var m=(Material)ObjectField(null,typeof(Material),false);
-                    if(m&&DiscardOK())LoadMaterial(m);
-                    if(target&&target.output)LabelField(target.output.name,EditorStyles.wordWrappedLabel);
-                    EndScrollView();
+                    try{
+                        LabelField("Material",EditorStyles.boldLabel);
+                        labName=TextField(labName);
+                        if(GUILayout.Button("New material")&&DiscardOK()){Load(null);GUI.FocusControl(null);}
+                        Space();
+                        LabelField("Load definition");
+                        var next=(R)ObjectField(target,typeof(R),false);
+                        if(next!=target&&DiscardOK())Load(next);
+                        LabelField("Load material");
+                        var m=(Material)ObjectField(null,typeof(Material),false);
+                        if(m&&DiscardOK())LoadMaterial(m);
+                        if(target&&target.output)LabelField("Editing copy of "+target.output.name,EditorStyles.wordWrappedMiniLabel);
+                        Space();
+                        if(GUILayout.Button("Regenerate"))Refresh(false);
+                        if(GUILayout.Button("Randomise")){r.brick.seed=Guid.NewGuid().GetHashCode();Queue();}
+                        if(GUILayout.Button("Full resolution"))Refresh(true);
+                        Space();
+                        if(GUILayout.Button(target?"Save as new":"Create material",GUILayout.Height(30)))Save(true);
+                        if(target&&GUILayout.Button("Update original…"))Save(false);
+                    }finally{EndScrollView();}
                 }
-                if(!hideSource)Divider(true);
+                Divider(true);
                 using(new VerticalScope()){Preview();}
-                if(!hideProperties)Divider(false);
-                if(!hideProperties)using(new VerticalScope(GUILayout.Width(propertiesWidth))){
+                Divider(false);
+                using(new VerticalScope(GUILayout.Width(propertiesWidth))){
                     scroll=BeginScrollView(scroll);
                     float old=EditorGUIUtility.labelWidth;
-                    try{EditorGUIUtility.labelWidth=136;Controls();}
-                    finally{EditorGUIUtility.labelWidth=old;EndScrollView();}
+                    try{
+                        EditorGUIUtility.labelWidth=136;
+                        LabelField("Material properties",EditorStyles.boldLabel);
+                        var next=(LabSource)Popup("Source",(int)r.source,new[]{"Brick","Concrete","Wood","Metal","Plastic","Render","Roofing","Imported albedo"});
+                        if(next!=r.source)Choose(next);
+                        Controls();
+                    }finally{EditorGUIUtility.labelWidth=old;EndScrollView();}
                 }
             }
-            using(new HorizontalScope(EditorStyles.toolbar)){
-                if(GUILayout.Button("New",EditorStyles.toolbarButton)&&DiscardOK()){Load(null);hideSource=false;hideProperties=false;GUI.FocusControl(null);}
-                if(GUILayout.Button("Randomise",EditorStyles.toolbarButton)){r.brick.seed=Guid.NewGuid().GetHashCode();Queue();}
-                if(GUILayout.Button("Regenerate",EditorStyles.toolbarButton))Refresh(false);
-                if(GUILayout.Button("Full resolution",EditorStyles.toolbarButton))Refresh(true);
-                labName=TextField(labName,GUILayout.MinWidth(120));
-                if(GUILayout.Button(target?"Save as new":"Create material",EditorStyles.toolbarButton))Save(true);
-                if(target&&GUILayout.Button("Update original…",EditorStyles.toolbarButton))Save(false);
-                if(Event.current.type==EventType.Repaint)hasUnsavedChanges=baseline!=EditorJsonUtility.ToJson(r)+labName;
-            }
+            hasUnsavedChanges=baseline!=EditorJsonUtility.ToJson(r)+labName;
         }
         Texture2D Input(string label,Texture2D value)=>(Texture2D)ObjectField(label,value,typeof(Texture2D),false);
         void Controls(){
             var b=r.brick;
             EditorGUI.BeginChangeCheck();
+            if(r.Imported)r.albedo=Input("Albedo",r.albedo);
             b.seed=IntField("Seed",b.seed);
             if(r.Imported){
-                r.albedo=Input("Albedo",r.albedo);
                 var kind=(SurfaceClass)EnumPopup("Surface class",r.classification);
                 if(kind!=r.classification)r.Defaults(kind);
                 r.heightMap=Input("Height",r.heightMap);
@@ -324,19 +323,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             return flat=Texture(pixels,true);
         }
         void Preview(){
-            view=GUILayout.Toolbar(view,new[]{"Flat","Plane","Sphere","Cube","Mesh"});
-            using(new HorizontalScope()){
-                GUILayout.Label("Tiles X",GUILayout.Width(42));
-                float x=Mathf.Clamp(FloatField(repeat.x,GUILayout.MinWidth(32)),.05f,32);
-                GUILayout.Label("Y",GUILayout.Width(12));
-                float y=Mathf.Clamp(FloatField(repeat.y,GUILayout.MinWidth(32)),.05f,32);
-                if(linked){
-                    float k=x!=repeat.x?x/repeat.x:y/repeat.y;
-                    repeat*=Mathf.Clamp(k,.05f/Mathf.Min(repeat.x,repeat.y),32/Mathf.Max(repeat.x,repeat.y));
-                }else repeat=new Vector2(x,y);
-                linked=GUILayout.Toggle(linked,"Link",GUILayout.Width(46));
-                if(GUILayout.Button("Reset",GUILayout.Width(48)))repeat=Vector2.one;
-            }
+            view=SuiteNavigation.Row(view,new[]{"Flat","Plane","Sphere","Cube","Mesh"},24);
             if(view==0){
                 var next=(LabMap)EnumPopup(map);
                 if(next!=map){map=next;if(flat)DestroyImmediate(flat);flat=null;}
@@ -349,18 +336,44 @@ namespace Aftermath.BuildingWorkshop.Editor
             }
             if(!string.IsNullOrEmpty(error))HelpBox(error,MessageType.Warning);
             Rect rect=GUILayoutUtility.GetRect(50,80,GUILayout.ExpandWidth(true),GUILayout.ExpandHeight(true));
-            if(bake==null||!colour)return;
-            LabelField(bake.w+" × "+bake.h+" preview");
+            if(bake!=null)LabelField(bake.w+" × "+bake.h+" preview");
+            else LabelField("Preview");
+            float width=Mathf.Min(174,Mathf.Max(110,rect.width-12));
+            var overlay=new Rect(rect.xMax-width-6,rect.y+6,width,104);
             var e=Event.current;
-            if(view!=0&&rect.Contains(e.mousePosition)){
+            // Give overlay controls their own hit area before viewport orbit/pan.
+            if(e.type!=EventType.Repaint)DrawTiling(overlay);
+            if(view!=0&&rect.Contains(e.mousePosition)&&!overlay.Contains(e.mousePosition)&&GUIUtility.hotControl==0){
                 if(e.type==EventType.MouseDrag){orbit.x+=e.delta.x;orbit.y=Mathf.Clamp(orbit.y+e.delta.y,-89,89);e.Use();Repaint();}
                 if(e.type==EventType.ScrollWheel){zoom=Mathf.Clamp(zoom*Mathf.Exp(e.delta.y*.05f),.4f,4);e.Use();Repaint();}
             }
-            if(e.type!=EventType.Repaint||rect.width<2||rect.height<2)return;
+            if(e.type!=EventType.Repaint)return;
+            if(rect.width>=2&&rect.height>=2)RenderPreview(rect);
+            DrawTiling(overlay);
+        }
+        void DrawTiling(Rect area){
+            if(Event.current.type==EventType.Repaint)EditorGUI.DrawRect(area,new Color(.18f,.18f,.18f,.95f));
+            GUI.Box(area,GUIContent.none,EditorStyles.helpBox);
+            EditorGUI.LabelField(new Rect(area.x+6,area.y+3,area.width-12,18),"Preview tiling",EditorStyles.miniBoldLabel);
+            float old=EditorGUIUtility.labelWidth;
+            EditorGUIUtility.labelWidth=16;
+            try{
+                float x=EditorGUI.Slider(new Rect(area.x+6,area.y+24,area.width-12,18),"X",repeat.x,.1f,2f);
+                float y=EditorGUI.Slider(new Rect(area.x+6,area.y+44,area.width-12,18),"Y",repeat.y,.1f,2f);
+                if(linked){float k=!Mathf.Approximately(x,repeat.x)?x/repeat.x:y/repeat.y;
+                    repeat*=Mathf.Clamp(k,.1f/Mathf.Min(repeat.x,repeat.y),2f/Mathf.Max(repeat.x,repeat.y));}
+                else repeat=new Vector2(x,y);
+                linked=GUI.Toggle(new Rect(area.x+6,area.y+65,area.width*.5f,20),linked,"Link");
+                if(GUI.Button(new Rect(area.xMax-62,area.y+65,56,20),"Reset"))repeat=Vector2.one;
+                EditorGUI.LabelField(new Rect(area.x+6,area.y+85,area.width-12,15),"Preview only",EditorStyles.miniLabel);
+            }finally{EditorGUIUtility.labelWidth=old;}
+        }
+        void RenderPreview(Rect rect){
+            if(bake==null||!colour)return;
             if(view==0){
                 var t=Flat();
                 if(t){
-                    float ratio=t.width*repeat.x/(t.height*repeat.y);
+                    float ratio=(float)t.width/t.height;
                     var size=new Vector2(Mathf.Min(rect.width,rect.height*ratio),Mathf.Min(rect.height,rect.width/ratio));
                     GUI.DrawTextureWithTexCoords(new Rect(rect.center-size*.5f,size),t,new Rect(Vector2.zero,repeat),false);
                 }

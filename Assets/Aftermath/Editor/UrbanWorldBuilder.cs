@@ -48,7 +48,7 @@ namespace Aftermath.Prototype.Editor
                 section=Mathf.Clamp(section,0,Sections.Length-1);
                 EditorGUILayout.BeginHorizontal();
                 EditorGUILayout.BeginVertical(GUILayout.Width(105));
-                for(int i=0;i<Sections.Length;i++){var color=GUI.backgroundColor;if(section==i)GUI.backgroundColor=new Color(.48f,.72f,.52f);if(GUILayout.Button(Sections[i],GUILayout.Height(28))){section=i;scroll=Vector2.zero;}GUI.backgroundColor=color;}
+                for(int i=0;i<Sections.Length;i++){if(SuiteNavigation.Button(Sections[i],section==i,GUILayout.Height(28))){section=i;scroll=Vector2.zero;}}
                 EditorGUILayout.EndVertical();
                 scroll=EditorGUILayout.BeginScrollView(scroll,GUILayout.ExpandHeight(true));
                 EditorGUILayout.LabelField(Sections[section],EditorStyles.boldLabel);

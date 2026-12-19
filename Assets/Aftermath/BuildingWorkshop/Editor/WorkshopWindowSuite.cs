@@ -45,7 +45,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         void OnProjectChange(){if(world)world.InvalidateWeights();}
         void Update(){if(lab)LabPanel.Tick();}
         void DrawSuite(){
-            int next=GUILayout.Toolbar((int)page,Pages,EditorStyles.toolbarButton,GUILayout.Height(22));
+            int next=SuiteNavigation.Row((int)page,Pages,32);
             if(next!=(int)page){
                 GUI.FocusControl(null);
                 page=(Page)next;

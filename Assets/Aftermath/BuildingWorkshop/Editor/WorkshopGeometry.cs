@@ -466,16 +466,19 @@ namespace Aftermath.BuildingWorkshop.Editor
             }
             float H=d.wallHeight;
 
+            // The shopfront supplies its own stall risers, plinth and pilasters.
+            // Suppress overlapping masonry plinths only for intact storefronts.
+            var shopWalls=WorkshopShopfront.CoveredWalls(d);
             float course=settings.stringCourse&&d.activeStorey+1<d.StoreyCount?Mathf.Clamp(settings.courseHeight,.03f,H*.25f):0;
             // Subtract all aligned opening intervals intersecting the detail's
             // vertical range, including openings shifted into adjacent cells.
-            List<Vector2> Solid(WorkshopWall w,float start,float end,float low,float high){
+            List<Vector2> Solid(WorkshopWall w,float start,float end,float low,float high,float clearance=0){
                 var result=new List<Vector2>{new Vector2(start,end)};
                 if(!holes.TryGetValue((w.vertical,w.vertical?w.x:w.y),out var line))return result;
                 float origin=WorkshopOpenings.Along(w);
                 foreach(var hole in line){
-                    if(hole.high<=low+.0001f||hole.low>=high-.0001f)continue;
-                    float l=hole.l-origin,r=hole.r-origin;
+                    if(hole.high+clearance<=low+.0001f||hole.low-clearance>=high-.0001f)continue;
+                    float l=hole.l-origin-clearance,r=hole.r-origin+clearance;
                     for(int i=result.Count-1;i>=0;i--){
                         var span=result[i];if(r<=span.x||l>=span.y)continue;
                         result.RemoveAt(i);if(l>span.x+.0001f)result.Add(new Vector2(span.x,Mathf.Min(l,span.y)));
@@ -515,30 +518,34 @@ namespace Aftermath.BuildingWorkshop.Editor
                     }
                 }
                 var opt=settings.PlinthFor(w);
+                bool shop=shopWalls.Contains(w);
                 float plinth=Mathf.Min(opt.Top,H-course);
-                if(opt.enabled&&plinth>opt.Bottom){
+                if(!shop&&opt.enabled&&plinth>opt.Bottom){
                     Outside(w,out var n);
                     var dir=Direction(w);
                     var origin=new Vector3(w.x,w.y,0);
                     float half=d.Thickness(w)*.5f,depth=Projection(w,n,opt.projection);
                     var mat=opt.material??d.cap??d.brick;
-                    // Split at opening heights so a tall plinth continues below low windows.
+                    // Split just outside the opening heights. A 2 mm reveal avoids
+                    // coplanar sill ledges when the user sets the plinth to window height.
+                    const float reveal=.002f;
                     var cuts=new SortedSet<float>{opt.Bottom,plinth};
                     if(holes.TryGetValue((w.vertical,w.vertical?w.x:w.y),out var openings))
                         foreach(var opening in openings){
-                            if(opening.low>opt.Bottom&&opening.low<plinth)cuts.Add(opening.low);
-                            if(opening.high>opt.Bottom&&opening.high<plinth)cuts.Add(opening.high);
+                            float lo=opening.low-reveal,hi=opening.high+reveal;
+                            if(lo>opt.Bottom&&lo<plinth)cuts.Add(lo);
+                            if(hi>opt.Bottom&&hi<plinth)cuts.Add(hi);
                         }
                     float lower=opt.Bottom;
                     foreach(float upper in cuts){
                         if(upper<=lower)continue;
-                        foreach(var span in Solid(w,0,1,lower,upper)){
+                        foreach(var span in Solid(w,0,1,lower,upper,reveal)){
                             float Join(Vector2Int point,float fraction){
                                 if(!Corner(point,out var horizontal,out var vertical))return 0;
                                 var other=w.vertical?horizontal:vertical;
                                 var adjacent=settings.PlinthFor(other);
                                 float extra=0;
-                                if(adjacent.enabled&&adjacent.profile==opt.profile&&adjacent.Top==opt.Top&&adjacent.Bottom==opt.Bottom&&Outside(other,out var normal))
+                                if(!shopWalls.Contains(other)&&adjacent.enabled&&adjacent.profile==opt.profile&&adjacent.Top==opt.Top&&adjacent.Bottom==opt.Bottom&&Outside(other,out var normal))
                                     extra=Projection(other,normal,adjacent.projection)*fraction;
                                 return d.Thickness(other)*.5f+extra;
                             }

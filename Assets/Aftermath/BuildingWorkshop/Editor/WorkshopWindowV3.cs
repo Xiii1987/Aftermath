@@ -79,9 +79,9 @@ namespace Aftermath.BuildingWorkshop.Editor
         void DrawStoreyToolbar(){
             EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);
             GUILayout.Label("Storeys",EditorStyles.miniLabel,GUILayout.Width(48));
-            for(int i=0;i<draft.StoreyCount;i++){var color=GUI.backgroundColor;if(draft.activeStorey==i)GUI.backgroundColor=new Color(.38f,.75f,1f);if(GUILayout.Toggle(draft.activeStorey==i,i==0?"Ground":i==1?"First":i==2?"Second":"Level "+i,EditorStyles.toolbarButton)&&draft.activeStorey!=i){
+            for(int i=0;i<draft.StoreyCount;i++){if(SuiteNavigation.Button(i==0?"Ground":i==1?"First":i==2?"Second":"Level "+i,draft.activeStorey==i,GUILayout.Height(22))&&draft.activeStorey!=i){
                 draft.activeStorey=i;ClearSelection();ReleaseMaterialInspector();roofPalette=tool==Tool.Roof?1:0;showExterior=tool==Tool.Roof&&threeD;previewCut=0;previewPan=Vector3.zero;rebuild=true;if(!UpperTool(tool)&&i>0)tool=Tool.Select;Repaint();
-            }GUI.backgroundColor=color;}
+            }}
             using(new EditorGUI.DisabledScope(draft.StoreyCount>=4||draft.FloorsAt(draft.StoreyCount-1).Count==0)){
                 if(GUILayout.Button("+ Storey",EditorStyles.toolbarButton)){Change("Add upper storey");draft.AddStorey();draft.activeStorey=draft.StoreyCount-1;ClearSelection();showExterior=false;previewCut=0;tool=Tool.Exterior;layerErase=false;threeD=false;GUIUtility.ExitGUI();}
             }
@@ -166,7 +166,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         }
         [SerializeField] int roofSettingsTab;
         bool DrawRoofSettingsTabs(){
-            int next=GUILayout.Toolbar(Mathf.Clamp(roofSettingsTab,0,1),new[]{"Shape & materials","Fascia & gutters"});
+            int next=SuiteNavigation.Row(Mathf.Clamp(roofSettingsTab,0,1),new[]{"Shape & materials","Fascia & gutters"},24);
             if(next!=roofSettingsTab){roofSettingsTab=next;scrollRight=Vector2.zero;Repaint();}
             return next==1;
         }
@@ -399,7 +399,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         }
         void DrawManualRoofSettings(){
             EditorGUILayout.HelpBox("Draw, select or cut rectangles in Floor plan. Shift-drag cuts. Blue = roof, white line = gable ridge, red = blocked by upper footprint. Separate roofs may touch but not overlap.",MessageType.None);
-            roofAction=(RoofAction)GUILayout.Toolbar((int)roofAction,new[]{"Draw","Select","Cut"});
+            roofAction=(RoofAction)SuiteNavigation.Row((int)roofAction,new[]{"Draw","Select","Cut"},24);
             var names=new string[draft.RoofSections.Count+1];names[0]="New section defaults";
             for(int i=0;i<draft.RoofSections.Count;i++){var r=draft.RoofSections[i].rect;names[i+1]=$"{i+1}: {draft.RoofSections[i].type} ({r.width}×{r.height} m)";}
             selectedRoofIndex=EditorGUILayout.Popup("Section",Mathf.Clamp(selectedRoofIndex+1,0,names.Length-1),names)-1;

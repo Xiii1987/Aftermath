@@ -215,8 +215,9 @@ float3 AMAtmosphere(float3 graded,float3 albedo,float3 world,float3 normal,float
     float haze=0;
     if(_AM_Mist.x>.001)
     {
-        float2 uv=(p+float2(.81,.42)*_AM_VisualTime*_AM_Mist.z)/max(1,_AM_Mist.w);
-        float noise=AMNoise(uv)*.7+AMNoise(uv*2.7-_AM_VisualTime*.02)*.3;
+        // World-anchored fog: density changes with weather, spatial noise stays fixed.
+        float2 uv=p/max(1,_AM_Mist.w);
+        float noise=AMNoise(uv)*.7+AMNoise(uv*2.7)*.3;
         haze=min(.62,_AM_Mist.x*(.34+noise)*(1-smoothstep(0,max(.1,_AM_Mist.y),h))*e.outside);
         graded=lerp(graded,_AM_MistColour.rgb*_AM_GlobalTint.rgb*_AM_Exposure+e.lamp*.58,haze);
     }

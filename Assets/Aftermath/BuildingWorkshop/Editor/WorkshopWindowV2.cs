@@ -84,7 +84,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 using(new EditorGUI.DisabledScope(librarySelection==null))if(GUILayout.Button("Load Building",GUILayout.Height(36))){Load(librarySelection);GUIUtility.ExitGUI();}
                 EditorGUILayout.EndHorizontal();
                 EditorGUILayout.BeginHorizontal();GUILayout.Label("Saved designs",EditorStyles.boldLabel);GUILayout.FlexibleSpace();if(GUILayout.Button("Refresh"))RefreshAssets();EditorGUILayout.EndHorizontal();
-                libraryScroll=EditorGUILayout.BeginScrollView(libraryScroll,GUILayout.Height(Mathf.Min(280,(position.height-22)*.5f)));
+                libraryScroll=EditorGUILayout.BeginScrollView(libraryScroll,GUILayout.Height(Mathf.Min(280,(position.height-SuiteNavigation.HeaderHeight)*.5f)));
                 foreach(var d in designs){
                     if(d==null)continue;
                     // Old stock remains available on disk but not in the normal library.
@@ -115,7 +115,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(e.type==EventType.MouseDown&&e.button==0&&rect.Contains(e.mousePosition)){GUIUtility.hotControl=id;e.Use();}
             else if(e.type==EventType.MouseDrag&&GUIUtility.hotControl==id){
                 if(vertical)inspectorWidth=Mathf.Clamp(inspectorWidth-e.delta.x,260,Mathf.Max(260,position.width-420));
-                else paletteHeight=Mathf.Clamp(paletteHeight-e.delta.y,125,Mathf.Max(125,(position.height-22)-330));
+                else paletteHeight=Mathf.Clamp(paletteHeight-e.delta.y,125,Mathf.Max(125,(position.height-SuiteNavigation.HeaderHeight)-330));
                 e.Use();Repaint();
             }else if(e.type==EventType.MouseUp&&GUIUtility.hotControl==id){GUIUtility.hotControl=0;e.Use();}
         }
@@ -132,18 +132,18 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(GUILayout.Button("Save as new",EditorStyles.toolbarButton)){var old=source;source=null;if(!SaveDraft())source=old;}
             EditorGUILayout.EndHorizontal();
             inspectorWidth=Mathf.Clamp(inspectorWidth,260,Mathf.Max(260,position.width-420));
-            paletteHeight=Mathf.Clamp(paletteHeight,125,Mathf.Max(125,(position.height-22)-330));
+            paletteHeight=Mathf.Clamp(paletteHeight,125,Mathf.Max(125,(position.height-SuiteNavigation.HeaderHeight)-330));
             // The viewport and inspector share the upper row. The asset palette
             // gets its own bounded row below, so it cannot overlap the inspector.
             // Bound the upper row explicitly. IMGUI's nested stretchable scroll
             // views can otherwise shrink to their calculated minimum height.
             float statusHeight=Mathf.Max(38,EditorStyles.helpBox.CalcHeight(new GUIContent(status),Mathf.Max(100,position.width-56))+10);
-            float workspaceHeight=Mathf.Max(180,(position.height-22)-paletteHeight-statusHeight-40);
+            float workspaceHeight=Mathf.Max(180,(position.height-SuiteNavigation.HeaderHeight)-paletteHeight-statusHeight-40);
             EditorGUILayout.BeginHorizontal(GUILayout.Height(workspaceHeight),GUILayout.ExpandHeight(false));
             EditorGUILayout.BeginVertical(GUILayout.ExpandWidth(true),GUILayout.Height(workspaceHeight),GUILayout.ExpandHeight(false));
             EditorGUILayout.BeginHorizontal();
             int mode=tool==Tool.Paint?2:threeD?1:0;
-            int next=GUILayout.Toolbar(mode,new[]{"Floor plan","3D preview","Painting"});
+            int next=SuiteNavigation.Row(mode,new[]{"Floor plan","3D preview","Painting"},24);
             if(next!=mode){ReleaseMaterialInspector();if(next==2){SwitchTool(Tool.Paint);threeD=true;}else if(tool==Tool.Roof){threeD=next==1;SetRoofPreview(threeD);}else{threeD=next==1;if(tool==Tool.Paint||!threeD&&tool==Tool.Anchor||threeD&&tool!=Tool.Door&&tool!=Tool.Window&&tool!=Tool.Erase&&tool!=Tool.Select)SwitchTool(Tool.Select);}Repaint();}
             if(GUILayout.Button("Undo",GUILayout.Width(48)))Undo.PerformUndo();if(GUILayout.Button("Redo",GUILayout.Width(48)))Undo.PerformRedo();
             EditorGUILayout.EndHorizontal();
@@ -202,7 +202,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             var layers=LayerRect(r);GUI.Box(layers,GUIContent.none);
             if(GUI.Button(new Rect(layers.x+3,layers.y+2,layers.width-6,20),layersOpen?"Layers  ▾":"Layers  ▸"))layersOpen=!layersOpen;
             if(layersOpen)for(int i=0;i<Layers.Length;i++){
-                var t=Layers[i];var old=GUI.backgroundColor;if(t==tool)GUI.backgroundColor=new Color(.45f,.8f,.65f);
+                var t=Layers[i];var old=GUI.backgroundColor;if(t==tool)GUI.backgroundColor=SuiteNavigation.Selected;
                 bool clicked;using(new EditorGUI.DisabledScope(draft.activeStorey>0&&!UpperTool(t)))clicked=GUI.Button(new Rect(layers.x+3+(i/LayerRows(r))*126,layers.y+24+(i%LayerRows(r))*20,120,19),t==Tool.Select?"Building properties":ToolName(t));
                 if(clicked){
                     if(t==Tool.Select){
@@ -216,7 +216,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             float buttonWidth=compact?(controls.width-12)/3:120;
             for(int i=0;i<2;i++){
                 var t=i==0?Tool.Select:Tool.Erase;
-                var old=GUI.backgroundColor;if(tool==t||t==Tool.Erase&&layerErase)GUI.backgroundColor=new Color(.45f,.8f,.65f);
+                var old=GUI.backgroundColor;if(tool==t||t==Tool.Erase&&layerErase)GUI.backgroundColor=SuiteNavigation.Selected;
                 if(GUI.Button(new Rect(controls.x+3+(compact?i*(buttonWidth+3):0),controls.y+3+(compact?0:i*32),buttonWidth,28),t==Tool.Erase&&layerErase?"Erase: ON":ToolName(t))){if(t==Tool.Erase&&LayerCanErase(tool)){layerErase=!layerErase;Repaint();}else SwitchTool(t);}
                 GUI.backgroundColor=old;
             }
@@ -285,7 +285,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 showSurfaceMask=EditorGUILayout.Toggle("Show external mask",showSurfaceMask);
                 GUILayout.Label("Logical surfaces",EditorStyles.miniBoldLabel);
                 foreach(var p in pieces)if(p!=null&&p.layer==BuildingLayer.Ground){
-                    var old=GUI.backgroundColor;if(p==plotBrush)GUI.backgroundColor=new Color(.45f,.8f,.65f);
+                    var old=GUI.backgroundColor;if(p==plotBrush)GUI.backgroundColor=SuiteNavigation.Selected;
                     if(GUILayout.Button(p.Label)){plotBrush=p;groundBrush=null;}GUI.backgroundColor=old;
                 }
                 GUILayout.Label("Shift-drag to erase.",EditorStyles.miniLabel);
@@ -296,7 +296,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             }else if(tool==Tool.Door||tool==Tool.Window){
                 DrawOpeningSettings();DrawImportControls(OpeningCategoryFolder,tool==Tool.Door?"Door":"Window",ChooseOpeningModel);
             }else if(tool==Tool.Anchor){
-                anchorSlot=GUILayout.Toolbar(anchorSlot,new[]{"1/3","1/2","2/3"});
+                anchorSlot=SuiteNavigation.Row(anchorSlot,new[]{"1/3","1/2","2/3"},24);
                 if(attachmentBrush!=null){GUILayout.Label(attachmentBrush.name,EditorStyles.boldLabel);GUILayout.Label("Click a wall to place the selected attachment.",EditorStyles.wordWrappedMiniLabel);if(GUILayout.Button("Clear selection")){attachmentBrush=null;replaceAttachment=false;}}
                 else GUILayout.Label("Select an attachment on the right before placing it.",EditorStyles.wordWrappedMiniLabel);
                 DrawImportControls(AttachmentFolder,"Attachment",AssignAttachment);
@@ -305,7 +305,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             else if(tool==Tool.Paint)GUILayout.Label("Hover to highlight. Click or drag to paint. Alt-click to sample.",EditorStyles.wordWrappedMiniLabel);
             else if(tool==Tool.Access)GUILayout.Label("Click the outer plot boundary to set road frontage and access together.",EditorStyles.wordWrappedMiniLabel);
             else if(tool==Tool.Entrance)GUILayout.Label("Select the exterior face of a door.",EditorStyles.wordWrappedMiniLabel);
-            else if(tool==Tool.Floor){GUILayout.Label("Logical floor pieces",EditorStyles.miniBoldLabel);if(GUILayout.Button("Category default"))floorPieceBrush=null;foreach(var p in pieces)if(p!=null&&p.layer==BuildingLayer.Floor){var old=GUI.backgroundColor;if(p==floorPieceBrush)GUI.backgroundColor=new Color(.45f,.8f,.65f);if(GUILayout.Button(p.Label))floorPieceBrush=p;GUI.backgroundColor=old;}GUILayout.Label(draft.activeStorey>0?"Edit the supported upper footprint; visible floor is optional.":"Drag a rectangle of floor cells.",EditorStyles.wordWrappedMiniLabel);GUILayout.Label("Shift-drag or Erase to remove floor cells only.",EditorStyles.wordWrappedMiniLabel);}
+            else if(tool==Tool.Floor){GUILayout.Label("Logical floor pieces",EditorStyles.miniBoldLabel);if(GUILayout.Button("Category default"))floorPieceBrush=null;foreach(var p in pieces)if(p!=null&&p.layer==BuildingLayer.Floor){var old=GUI.backgroundColor;if(p==floorPieceBrush)GUI.backgroundColor=SuiteNavigation.Selected;if(GUILayout.Button(p.Label))floorPieceBrush=p;GUI.backgroundColor=old;}GUILayout.Label(draft.activeStorey>0?"Edit the supported upper footprint; visible floor is optional.":"Drag a rectangle of floor cells.",EditorStyles.wordWrappedMiniLabel);GUILayout.Label("Shift-drag or Erase to remove floor cells only.",EditorStyles.wordWrappedMiniLabel);}
             else GUILayout.Label("Draw or select grid edges. Materials are applied in Painting mode.",EditorStyles.wordWrappedMiniLabel);
             DrawCatalogueAssetViewer(SelectedCatalogueAsset());
             EditorGUILayout.EndScrollView();

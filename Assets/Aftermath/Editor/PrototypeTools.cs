@@ -12,23 +12,78 @@ namespace Aftermath.Prototype.Editor
     {
         const string ScenePath="Assets/Aftermath/Scenes/AftermathDemo.unity";
         const string PresetPath="Assets/Aftermath/Resources/AftermathDefault.asset";
-        SandboxSettings preset; UnityEditor.Editor presetEditor; Vector2 scroll;
+        [SerializeField] SandboxSettings preset;
+        [SerializeField] int section;
+        Vector2 scroll;
+        static readonly string[] Sections={"Overview","Time & Calendar","Weather","Survivors","Zombies","Needs","Loot","World Systems","Combat & Navigation","Diagnostics"};
+        // Explicit groups retain the existing serialized settings and their property drawers.
+        static readonly string[][] FieldsBySection={
+            new[]{"seed","startDay","initialCondition","initialLoot","initialVegetation","initialPower","initialWater"},
+            new[]{"startDay","startHour","realMinutesPerDay"},
+            new[]{"weather","rainChancePerHour","stormChancePerHour","lightningChancePerHour"},
+            new[]{"survivors","survivorSpeed","randomizeNamesEachRun","maleFirstNames","femaleFirstNames","surnames"},
+            new[]{"visibleZombieCap","zombiesPerRegion","zombieSpeed","zombieGrouping","zombieDetection","zombieGatherRadius","zombieGroupSpacing","zombieSeparationEnabled","zombieSeparation","zombieSeparationStrength","zombieNeighborRadius","zombieColonySpawnRadius","population","migrationPerHour"},
+            new[]{"hungerPerHour","thirstPerHour","fatiguePerHour"},
+            new[]{"loot","initialLoot","lootLossPerDay","foodSpoilagePerDay","lootTables"},
+            new[]{"decay","vegetation","infrastructure","fire","contamination","wildlife","factions","decayPerDay","growthPerDay","powerFailurePerDay","contaminationPerDay","fireSpreadPerTenMinutes","fireDamagePerTenMinutes"},
+            new[]{"survivorCombat","threatAvoidance","survivorAttackDamage","zombieAttackDamage","survivorAttackCooldown","zombieAttackCooldown","meleeRange","threatDetection","avoidanceRadius","retreatHealth","threatCost","repathInterval"},
+            new string[0]
+        };
         public static void PlayDemo(){if(EditorApplication.isPlaying)return;if(!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())return;EnsurePreset();EditorSceneManager.OpenScene(ScenePath);EditorApplication.isPlaying=true;}
         public static void OpenDemo(){if(EditorApplication.isPlaying)return;if(!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())return;EnsurePreset();EditorSceneManager.OpenScene(ScenePath);}
         [MenuItem("Aftermath/Sandbox Manager",false,2)] public static void Open(){WorkshopWindow.Navigate(WorkshopWindow.Page.Sandbox);}
         public static void SelectPreset(){Selection.activeObject=EnsurePreset();EditorGUIUtility.PingObject(Selection.activeObject);}
         static void FirstOpen(){EditorApplication.delayCall+=()=>{if(EditorApplication.isPlayingOrWillChangePlaymode||SessionState.GetBool("AftermathDemoOpened",false))return;SessionState.SetBool("AftermathDemoOpened",true);if(AssetDatabase.LoadAssetAtPath<SceneAsset>(ScenePath)==null)return;EnsurePreset();Scene active=SceneManager.GetActiveScene();if(string.IsNullOrEmpty(active.path)&&!active.isDirty)EditorSceneManager.OpenScene(ScenePath);};}
         static SandboxSettings EnsurePreset(){var p=AssetDatabase.LoadAssetAtPath<SandboxSettings>(PresetPath);if(p!=null)return p;if(!AssetDatabase.IsValidFolder("Assets/Aftermath/Resources"))AssetDatabase.CreateFolder("Assets/Aftermath","Resources");p=CreateInstance<SandboxSettings>();AssetDatabase.CreateAsset(p,PresetPath);AssetDatabase.SaveAssets();return p;}
-        void OnEnable(){preset=EnsurePreset();}
-        void OnDisable(){if(presetEditor!=null)DestroyImmediate(presetEditor);}
-        internal void Draw(WorkshopWindow host){EditorGUILayout.LabelField("AFTERMATH • Sandbox Manager",EditorStyles.boldLabel);EditorGUILayout.HelpBox("Press Play Demo to generate the visible town. The in-game Sandbox tab controls the live simulation. Values here are starting defaults for the next run.",MessageType.Info);
-            EditorGUILayout.BeginHorizontal();if(GUILayout.Button("Play Urban Demo"))UrbanWorldBuilder.PlayWithPreset(preset);if(GUILayout.Button("Open Urban Demo"))UrbanWorldBuilder.OpenDemo();EditorGUILayout.EndHorizontal();
-            if(GUILayout.Button("Run simulation smoke tests")){Tests();V12Tests.RunActors();}
-            var next=(SandboxSettings)EditorGUILayout.ObjectField("Preset",preset,typeof(SandboxSettings),false);if(next!=preset){preset=next;if(presetEditor!=null)DestroyImmediate(presetEditor);presetEditor=null;}if(preset==null)return;
-            EditorGUILayout.BeginHorizontal();if(GUILayout.Button("Day Zero"))Apply(0,.98f,.98f,.02f,.99f,.99f);if(GUILayout.Button("6 Months"))Apply(180,.68f,.48f,.3f,.4f,.55f);if(GUILayout.Button("Years Later"))Apply(730,.35f,.18f,.85f,.04f,.12f);EditorGUILayout.EndHorizontal();
-            if(GUILayout.Button("Use this preset as game default")){var dest=EnsurePreset();if(dest!=preset){Undo.RecordObject(dest,"Change sandbox defaults");EditorUtility.CopySerialized(preset,dest);EditorUtility.SetDirty(dest);AssetDatabase.SaveAssets();}Selection.activeObject=dest;}
-            scroll=EditorGUILayout.BeginScrollView(scroll);if(presetEditor==null)presetEditor=UnityEditor.Editor.CreateEditor(preset);if(presetEditor!=null)presetEditor.OnInspectorGUI();EditorGUILayout.EndScrollView();
-            if(EditorApplication.isPlaying){var game=FindFirstObjectByType<AftermathGame>();if(game!=null&&game.Simulation!=null){EditorGUILayout.LabelField("Live: "+game.Simulation.Clock+" | "+game.Simulation.ZombieTotal()+" zombies");host.Repaint();}}}
+        void OnEnable(){if(!preset)preset=EnsurePreset();}
+        internal void Draw(WorkshopWindow host){
+            EditorGUILayout.LabelField("AFTERMATH / SANDBOX MANAGER",EditorStyles.boldLabel);
+            using(new EditorGUILayout.HorizontalScope()){
+                if(GUILayout.Button("Play Urban Demo",GUILayout.Height(28)))UrbanWorldBuilder.PlayWithPreset(preset);
+                if(GUILayout.Button("Open Urban Demo",GUILayout.Height(28)))UrbanWorldBuilder.OpenDemo();
+            }
+            preset=(SandboxSettings)EditorGUILayout.ObjectField("Preset",preset,typeof(SandboxSettings),false);
+            if(!preset)return;
+            section=Mathf.Clamp(section,0,Sections.Length-1);
+            using(new EditorGUILayout.HorizontalScope()){
+                using(new EditorGUILayout.VerticalScope(GUILayout.Width(142))){
+                    for(int i=0;i<Sections.Length;i++)
+                        if(SuiteNavigation.Button(Sections[i],section==i,GUILayout.Height(28))){section=i;scroll=Vector2.zero;}
+                }
+                scroll=EditorGUILayout.BeginScrollView(scroll);
+                try{
+                    EditorGUILayout.LabelField(Sections[section],EditorStyles.boldLabel);
+                    if(section==0){
+                        EditorGUILayout.HelpBox("Defaults for the next run. Live settings remain in the in-game Sandbox tab.",MessageType.Info);
+                        using(new EditorGUILayout.HorizontalScope()){
+                            if(GUILayout.Button("Day Zero"))Apply(0,.98f,.98f,.02f,.99f,.99f);
+                            if(GUILayout.Button("6 Months"))Apply(180,.68f,.48f,.3f,.4f,.55f);
+                            if(GUILayout.Button("Years Later"))Apply(730,.35f,.18f,.85f,.04f,.12f);
+                        }
+                        if(GUILayout.Button("Use this preset as game default")){
+                            var dest=EnsurePreset();
+                            if(dest!=preset){Undo.RecordObject(dest,"Change sandbox defaults");EditorUtility.CopySerialized(preset,dest);EditorUtility.SetDirty(dest);AssetDatabase.SaveAssets();}
+                            Selection.activeObject=dest;
+                        }
+                    }
+                    if(section==Sections.Length-1&&GUILayout.Button("Run simulation smoke tests")){Tests();V12Tests.RunActors();}
+                    var so=new SerializedObject(preset);
+                    so.Update();
+                    foreach(string field in FieldsBySection[section]){
+                        var property=so.FindProperty(field);
+                        if(property!=null)EditorGUILayout.PropertyField(property,true);
+                    }
+                    so.ApplyModifiedProperties();
+                }finally{EditorGUILayout.EndScrollView();}
+            }
+            if(EditorApplication.isPlaying){
+                var game=FindFirstObjectByType<AftermathGame>();
+                if(game&&game.Simulation!=null){
+                    EditorGUILayout.LabelField("Live: "+game.Simulation.Clock+" | "+game.Simulation.weather+" | "+game.Simulation.ZombieTotal()+" zombies");
+                    host.Repaint();
+                }
+            }
+        }
         void Apply(int day,float condition,float loot,float vegetation,float power,float water){Undo.RecordObject(preset,"Apply scenario");preset.startDay=day;preset.initialCondition=condition;preset.initialLoot=loot;preset.initialVegetation=vegetation;preset.initialPower=power;preset.initialWater=water;EditorUtility.SetDirty(preset);AssetDatabase.SaveAssets();}
         public static void Tests(){var s=CreateInstance<SandboxSettings>();int n=0;try{Action<bool,string> check=(ok,name)=>{if(!ok)throw new Exception("FAILED: "+name);n++;Debug.Log("Aftermath PASS: "+name);};
                 for(int seed=0;seed<20;seed++){var t=Town.Generate(s,seed);check(t.buildings.Count>=20,"Seed "+seed+" generates at least 20 buildings");check(t.Colony.colony,"Seed "+seed+" has a colony");var nav=new Navigation(t);var path=new List<Vector2>();foreach(var b in t.buildings){if(!nav.Find(Town.Center(t.Colony.Interior),b.Interior,path))throw new Exception("Unreachable building "+b.id+" seed "+seed);foreach(var p in path){var c=Town.Cell(p);if(!t.Walk(c.x,c.y))throw new Exception("Path enters a wall");}}}check(true,"All tested plots reachable; paths avoid walls");

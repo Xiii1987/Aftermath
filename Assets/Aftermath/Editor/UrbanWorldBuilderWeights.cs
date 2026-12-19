@@ -44,21 +44,32 @@ namespace Aftermath.Prototype.Editor
                 Rect bar=GUILayoutUtility.GetRect(10,22,GUILayout.ExpandWidth(true));
                 EditorGUI.DrawRect(bar,new Color(.12f,.12f,.12f));
                 float left=bar.x;
+                var labelStyle=new GUIStyle(EditorStyles.boldLabel){alignment=TextAnchor.MiddleCenter,clipping=TextClipping.Clip};
                 for(int i=0;i<group.Count;i++){
                     var t=group[i];
                     float share=total==0?0:Weight(t)/(float)total;
                     string label=t.displayName+"  "+share.ToString("P1");
                     var segment=new Rect(left,bar.y,bar.width*share,bar.height);
                     if(share>0){
-                        EditorGUI.DrawRect(segment,Swatch(i));
-                        GUI.Label(segment,new GUIContent(segment.width>EditorStyles.boldLabel.CalcSize(new GUIContent(label)).x?label:"",label),EditorStyles.boldLabel);
+                        var colour=Swatch(i);
+                        EditorGUI.DrawRect(segment,colour);
+                        // Compare WCAG relative luminance against the black/white crossover.
+                        var linear=colour.linear;
+                        float luminance=.2126f*linear.r+.7152f*linear.g+.0722f*linear.b;
+                        labelStyle.normal.textColor=luminance>.179f?Color.black:Color.white;
+                        string shortLabel=share.ToString("P1");
+                        string visible=segment.width>labelStyle.CalcSize(new GUIContent(label)).x+4?label:
+                            segment.width>labelStyle.CalcSize(new GUIContent(shortLabel)).x+4?shortLabel:"";
+                        GUI.Label(segment,new GUIContent(visible,label),labelStyle);
                         left=segment.xMax;
                     }
                     using(new EditorGUILayout.HorizontalScope()){
                         EditorGUI.DrawRect(GUILayoutUtility.GetRect(14,14,GUILayout.Width(14)),Swatch(i));
                         if(GUILayout.Button(t.displayName,EditorStyles.linkLabel))Selection.activeObject=t;
                         GUILayout.Label(share.ToString("P1"),GUILayout.Width(64));
-                        int value=Mathf.Clamp(EditorGUILayout.IntField(t.placementWeight,GUILayout.Width(78)),0,100000);
+                        int quick=Mathf.Clamp(t.placementWeight,0,100);
+                        int moved=Mathf.RoundToInt(GUILayout.HorizontalSlider(quick,0,100,GUILayout.MinWidth(60),GUILayout.MaxWidth(150)));
+                        int value=Mathf.Clamp(EditorGUILayout.IntField(moved==quick?t.placementWeight:moved,GUILayout.Width(68)),0,100000);
                         if(value!=t.placementWeight){
                             Undo.RecordObject(t,"Change spawn weight");
                             t.placementWeight=value;
