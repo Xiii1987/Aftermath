@@ -8,6 +8,8 @@ namespace Aftermath.Buildings
     public sealed class BoundaryStyle : ScriptableObject
     {
         public GameObject panel, twoMetrePanel, post, gateLeaf, bollard;
+        [Tooltip("Local model correction after grid alignment. Use 0 for Unity Y-up models.")]
+        [Range(-180,180)] public float modelRotationX=-90f;
         public bool usePosts=true; // Disable for continuous masonry walls.
         [Range(0,.25f)] public float hingeInset=.05f;
     }

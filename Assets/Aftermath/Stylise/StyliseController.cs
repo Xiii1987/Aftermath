@@ -55,15 +55,18 @@ namespace Aftermath.Stylise
         [Range(0,1),Tooltip("Fallback rain when no simulation or environment preview is active.")] public float previewRain = 0;
         [Range(0,1)] public float wetDarkening = .22f;
 
+        // A saved Scene view preview must not override a live game.
+        [System.NonSerialized] public bool debugPreviewInPlay;
+        public bool UsePreview=>preview.enabled&&(!Application.isPlaying||debugPreviewInPlay);
         StyliseShadowField shadowField;
         float nextSearch;
         // Public for the day/night driver; the user's base settings remain untouched.
         public void Apply()
         {
-            float hour = preview.enabled ? preview.hour : 12;
+            float hour = UsePreview ? preview.hour : 12;
             float elevation = Mathf.Sin((hour-6)*Mathf.PI/12);
             float day = Mathf.SmoothStep(0,1,Mathf.Clamp01((elevation+.08f)*2));
-            Vector3 sun = preview.enabled ? DayNightController.Sun(hour/24,30) : lightDirection;
+            Vector3 sun = UsePreview ? DayNightController.Sun(hour/24,30) : lightDirection;
             ApplyFrame(Color.Lerp(new Color(.55f,.68f,1),Color.white,day),Mathf.Lerp(.23f,1,day),
                 sun,day,previewRain,0,hour);
         }
@@ -106,7 +109,7 @@ namespace Aftermath.Stylise
             Shader.SetGlobalFloat("_AM_Bands",steps);
             Shader.SetGlobalVector("_AM_Art",new Vector4(levels,p,ink,rim));
             Shader.SetGlobalVector("_AM_Print",new Vector4(dots,grain,0,0));
-            if (preview.enabled)
+            if (UsePreview)
             {
                 rainfall = preview.rain;
                 cloudCover = preview.clouds;
@@ -114,7 +117,7 @@ namespace Aftermath.Stylise
                 surfaces = new SurfaceWeather { wetness=preview.wetness, snow=preview.snow, frost=preview.frost };
             }
             bool lit = streets.Active(hour);
-            if (preview.enabled && preview.lamps != EnvironmentPreview.Switch.Clock)
+            if (UsePreview && preview.lamps != EnvironmentPreview.Switch.Clock)
                 lit = streets.enabled && preview.lamps == EnvironmentPreview.Switch.On;
             Shader.SetGlobalVector("_AM_Lamp",new Vector4(streets.colour.r,streets.colour.g,streets.colour.b,
                 lit ? streets.intensity : 0));
@@ -130,7 +133,8 @@ namespace Aftermath.Stylise
                 Mathf.Max(1,cloudSize),cloudSpeed,rainEffects ? rainfall : 0));
             Shader.SetGlobalVector("_AM_Cover",new Vector4(rainEffects ? surfaces.wetness : 0,
                 ice.enabled ? surfaces.snow*ice.snowOpacity : 0,ice.enabled ? surfaces.frost*ice.frostOpacity : 0,wetDarkening));
-            Shader.SetGlobalFloat("_AM_VisualTime",Time.realtimeSinceStartup);
+            bool live=Application.isPlaying&&!UsePreview&&game&&game.Simulation!=null;
+            Shader.SetGlobalFloat("_AM_VisualTime",live?game.AtmosphereSeconds:Time.realtimeSinceStartup);
             Shader.SetGlobalVector("_AM_ShadowSettings",fakeShadows ?
                 new Vector4(castStrength*daylight,contactStrength,castDistance,contactRadius) : Vector4.zero);
             Shader.SetGlobalFloat("_AM_Alley",fakeShadows ? alleyOcclusion : 0);

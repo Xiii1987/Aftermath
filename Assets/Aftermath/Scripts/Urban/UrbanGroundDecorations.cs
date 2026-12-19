@@ -96,7 +96,7 @@ namespace Aftermath.Prototype
                 if(p.category==1||p.category==2||p.category==5){
                     // Retain the seeded centre as the plant's base. Transform the camera
                     // basis into the existing XY mesh space (local -Z is world height).
-                    Vector3 basePoint=new Vector3(p.center.x,p.center.y,0);
+                    Vector3 basePoint=new Vector3(p.center.x,p.center.y,p.category==5?0f:-.015f);
                     Vector3 half=billboardRight*(p.size.x*.5f),rise=billboardUp*p.size.y;
                     // Keep generated vertices inside the chunk without moving the plant.
                     float scale=1;

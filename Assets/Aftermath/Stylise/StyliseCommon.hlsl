@@ -147,7 +147,7 @@ AMEnvironment AMTown(float3 world,float3 normal)
 
 float AMRainLayer(float2 pixel,float2 size,float speed,float seed)
 {
-    float2 r=float2(pixel.x+pixel.y*.21,pixel.y+speed*_AM_VisualTime)/size+seed;
+    float2 r=float2(pixel.x+pixel.y*.21,pixel.y-speed*_AM_VisualTime)/size+seed;
     float2 cell=floor(r), f=frac(r);
     float streak=(1-smoothstep(.008,.052,abs(f.x-AMHash(cell))))*
         smoothstep(.04,.15,f.y)*(1-smoothstep(.22,.46,f.y));

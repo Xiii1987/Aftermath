@@ -26,11 +26,11 @@ namespace Aftermath.BuildingWorkshop.Editor
         PreviewRenderUtility preview;WorkshopGeometry.Result geometry;bool rebuild=true;
         bool dragging;int dragControl;Vector2Int dragCell;Edge dragEdge;WallFace dragFace;
         struct Edge {internal int x,y;internal bool vertical;internal WallFace face;}
-        [MenuItem("Aftermath/Building Workshop",false,5)] public static void Open(){var w=GetWindow<WorkshopWindow>("Building Workshop");w.minSize=new Vector2(850,520);w.Show();}
-        void OnEnable(){minSize=new Vector2(850,520);wantsMouseMove=true;wantsMouseEnterLeaveWindow=true;Undo.undoRedoPerformed+=OnUndo;saveChangesMessage="Save the editable Building Workshop design before closing?";hasUnsavedChanges=dirty;rebuild=true;}
+        [MenuItem("Aftermath/Building Workshop",false,5)] public static void Open(){Navigate(Page.Workshop);}
+        void OnEnable(){titleContent=new GUIContent("Aftermath Suite");minSize=new Vector2(850,550);wantsMouseMove=true;wantsMouseEnterLeaveWindow=true;Undo.undoRedoPerformed+=OnUndo;saveChangesMessage="Save changed Suite drafts before closing? Materials are saved as new copies.";hasUnsavedChanges=dirty||(lab&&lab.Modified);rebuild=true;}
         void OnDisable(){ReleaseStoreyPreview();Undo.undoRedoPerformed-=OnUndo;geometry?.Dispose();geometry=null;preview?.Cleanup();preview=null;ReleaseV2Preview();}
-        void OnDestroy(){if(draft!=null&&!EditorUtility.IsPersistent(draft))DestroyImmediate(draft);}
-        public override void SaveChanges(){if(!SaveDraft())throw new OperationCanceledException("Workshop design was not saved.");base.SaveChanges();}
+        void OnDestroy(){if(lab)DestroyImmediate(lab);if(world)DestroyImmediate(world);if(sandbox)DestroyImmediate(sandbox);if(draft!=null&&!EditorUtility.IsPersistent(draft))DestroyImmediate(draft);}
+        public override void SaveChanges(){if(lab&&lab.Modified)lab.SaveChanges();if(dirty&&!SaveDraft())throw new OperationCanceledException("Workshop design was not saved.");base.SaveChanges();}
         public override void DiscardChanges(){dirty=false;hasUnsavedChanges=false;base.DiscardChanges();}
         void OnUndo(){if(draft!=null){draft.activeStorey=Mathf.Clamp(draft.activeStorey,0,draft.StoreyCount-1);ClearSelection();dirty=true;hasUnsavedChanges=true;}rebuild=true;Repaint();}
         void Change(string name){Undo.RegisterCompleteObjectUndo(draft,name);dirty=true;hasUnsavedChanges=true;rebuild=true;Repaint();}
@@ -84,7 +84,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 Report(ex);
             }finally{draft.activeStorey=previous;}
         }
-        void OnGUI(){DrawV2();}
+        void OnGUI(){DrawSuite();}
         static Color ColorOf(Material m,Color fallback){if(m==null)return fallback;if(m.HasProperty("_BaseColor"))return m.GetColor("_BaseColor");if(m.HasProperty("_Color"))return m.GetColor("_Color");return fallback;}
         Vector2 PlanPos(Rect b,float size,float x,float y)=>new Vector2(b.x+x*size,b.yMax-y*size);
         Vector2 GridPos(Rect b,float size,Vector2 p)=>new Vector2((p.x-b.x)/size,(b.yMax-p.y)/size);

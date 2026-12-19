@@ -26,7 +26,7 @@ namespace Aftermath.Prototype
         public bool controlSkyTint = true;
         public bool controlSkyRotation;
         public float skyRotationOffset;
-        [Header("Weather")]
+        [Header("Weather"),Tooltip("Apply weather to exposure. The Stylise effects have individual switches.")]
         public bool affectWeather = true;
         [Range(0,1)] public float cloudyMultiplier = .75f;
         [Range(0,1)] public float rainMultiplier = .5f;
@@ -67,8 +67,8 @@ namespace Aftermath.Prototype
             if (!stylise || !game) Resolve();
             if (!stylise || !stylise.isActiveAndEnabled) return;
             stylise.driver = this;
-            if (game && !stylise.game) stylise.game = game;
-            bool preview = stylise.preview.enabled;
+            if (game && stylise.game!=game) stylise.game = game;
+            bool preview = stylise.UsePreview;
             var sim = game ? game.Simulation : null;
             if (!preview && !overrideTime && sim == null) { stylise.Apply(); return; }
             float minute = preview ? stylise.preview.hour * 60 : overrideTime ? previewHour * 60 : sim.minute;
@@ -76,7 +76,7 @@ namespace Aftermath.Prototype
             float weather = 1;
             float rain = 0, clouds = 0, fog = 0;
             if (preview) weather = Mathf.Lerp(1,cloudyMultiplier,stylise.preview.clouds)*Mathf.Lerp(1,rainMultiplier,stylise.preview.rain);
-            else if (affectWeather && sim != null && sim.settings.IsEnabled(Module.Weather))
+            else if (sim != null && sim.settings.IsEnabled(Module.Weather))
                 switch(sim.weather)
                 {
                     case WeatherKind.Cloudy: weather = cloudyMultiplier; clouds = 1; break;
@@ -85,13 +85,15 @@ namespace Aftermath.Prototype
                     case WeatherKind.Snow: fog = .35f; weather = rainMultiplier; clouds = 1; break;
                     case WeatherKind.Storm: weather = stormMultiplier; rain = sim.rain; fog = .48f; clouds = 1; break;
                 }
+            // Affect Weather controls exposure. Precipitation and surface state follow the sim.
+            if(!affectWeather&&!preview)weather=1;
             float brightness = Mathf.Max(0,worldBrightness.Evaluate(t))*Mathf.Lerp(.45f,1f,weather);
             float elevation = Mathf.Sin((t-.25f)*Mathf.PI*2);
             Vector3 direction = Sun(t,sunAzimuth);
             float daylight = Mathf.SmoothStep(0,1,Mathf.Clamp01((elevation+.08f)*2));
             stylise.ApplyFrame(worldTint.Evaluate(t),brightness,direction,daylight,
                 overrideTime && sim == null ? stylise.previewRain : rain,clouds,t*24,fog,
-                affectWeather && sim != null ? sim.surfaces : default);
+                sim != null ? sim.surfaces : default);
         }
         void OnDisable() { if (stylise && stylise.isActiveAndEnabled) stylise.Apply(); }
     }

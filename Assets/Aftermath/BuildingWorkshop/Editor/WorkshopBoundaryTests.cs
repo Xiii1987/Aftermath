@@ -56,7 +56,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 var longPanel=new BuildingBoundary{x=0,y=2,style=style,span=2};
                 t.boundaries.Add(longPanel);
                 Check(BuildingBoundary.Validate(t.boundaries,4,4)==null,"Native internal 2 m panel rejected");
-                longPanel.y=4;Check(BuildingBoundary.Validate(t.boundaries,4,4)!=null,"Shared border accepted unsplittable 2 m panel");
+                longPanel.y=4;Check(BuildingBoundary.Validate(t.boundaries,4,4)==null,"Shared border rejected native 2 m panel");
                 t.boundaries.RemoveAt(1);
                 // Test the exact authored cell transform on all plot/template orientations.
                 foreach(Frontage frontage in Enum.GetValues(typeof(Frontage))){
@@ -81,6 +81,10 @@ namespace Aftermath.BuildingWorkshop.Editor
                     var parts=new List<WorkshopBoundaryModels.Part>(WorkshopBoundaryModels.Parts(design));
                     Check(parts.FindAll(p=>p.post).Count==4,"Shared corner/straight post duplicated");
                     Check(parts.FindAll(p=>!p.post).Count==3,"Panel missing");
+                    Check(Quaternion.Angle(parts[0].rotation,Quaternion.Euler(-180,0,0))<.1f,"Imported panel correction missing");
+                    style.modelRotationX=0;
+                    parts=new List<WorkshopBoundaryModels.Part>(WorkshopBoundaryModels.Parts(design));
+                    Check(Quaternion.Angle(parts[0].rotation,Quaternion.Euler(-90,0,0))<.1f,"Unity Y-up override ignored");
                 }finally{Object.DestroyImmediate(design);}
             }finally{Object.DestroyImmediate(model);Object.DestroyImmediate(style);Object.DestroyImmediate(t);Object.DestroyImmediate(floor);Object.DestroyImmediate(door);}
         }

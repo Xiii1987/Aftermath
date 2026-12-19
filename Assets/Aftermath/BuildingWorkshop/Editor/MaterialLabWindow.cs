@@ -7,7 +7,7 @@ using static UnityEditor.EditorGUILayout;
 
 namespace Aftermath.BuildingWorkshop.Editor
 {
-    internal sealed class MaterialLabWindow:EditorWindow
+    internal sealed class MaterialLabWindow:ScriptableObject
     {
         static readonly string[][] Styles={
             null,new[]{"Smooth","Rough","Precast"},new[]{"Continuous","Planks"},
@@ -19,7 +19,9 @@ namespace Aftermath.BuildingWorkshop.Editor
         Action<Material> saved;
         Vector2 scroll,left,orbit=new Vector2(25,-15);
         int view=2,light=1;
-        float zoom=1,tiling=1,angle=35;
+        float zoom=1,angle=35;
+        Vector2 repeat=Vector2.one;
+        bool linked;
         Mesh model;
         LabMap map;
         Wear add;
@@ -32,12 +34,11 @@ namespace Aftermath.BuildingWorkshop.Editor
         [MenuItem("Aftermath/Materials Lab")]
         static void Menu()=>Open(null,Selection.activeObject as Material);
         internal static void Open(Action<Material> callback,Material selected=null){
-            var w=GetWindow<MaterialLabWindow>("Materials Lab");
-            w.minSize=new Vector2(850,490);
+            var w=WorkshopWindow.Navigate(WorkshopWindow.Page.Materials).LabPanel;
             w.saved=callback;
             var recipe=MaterialLabAssets.Find(selected);
             if(recipe&&recipe!=w.target&&w.DiscardOK())w.Load(recipe);
-            w.Show();
+
         }
         void OnEnable(){if(!r)Load(null);Queue();}
         void OnDisable(){Clear();preview?.Cleanup();preview=null;if(mat)DestroyImmediate(mat);}
@@ -48,7 +49,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         }
         void Load(R recipe){
             if(r)DestroyImmediate(r);
-            saveChangesMessage="Save a new copy of this material before closing?";
+
             target=recipe;r=recipe?Instantiate(recipe):CreateInstance<R>();
             r.hideFlags=HideFlags.HideAndDontSave;
             labName=recipe&&recipe.output?recipe.output.name:"New material";Remember();
@@ -68,11 +69,11 @@ namespace Aftermath.BuildingWorkshop.Editor
             labName=m.name+" copy";
         }
         void Queue(){due=EditorApplication.timeSinceStartup+.18;error=null;}
-        void Update(){if(due>0&&EditorApplication.timeSinceStartup>=due)Refresh(false);}
+        internal void Tick(){if(due>0&&EditorApplication.timeSinceStartup>=due)Refresh(false);}
         Texture2D Texture(Color32[] data,bool linear){
             if(data==null)return null;
             var tex=new Texture2D(bake.w,bake.h,TextureFormat.RGBA32,false,linear){
-                hideFlags=HideFlags.HideAndDontSave,wrapMode=r.Imported?TextureWrapMode.Clamp:TextureWrapMode.Repeat};
+                hideFlags=HideFlags.HideAndDontSave,wrapMode=TextureWrapMode.Repeat};
             tex.SetPixels32(data);tex.Apply();return tex;
         }
         void Refresh(bool full){
@@ -94,7 +95,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 target=recipe;labName=recipe.output.name;Remember();
                 Selection.activeObject=recipe.output;
                 if(saved!=null&&(!(saved.Target is UnityEngine.Object owner)||owner))saved(recipe.output);
-                ShowNotification(new GUIContent("Saved "+labName));
+                host.ShowNotification(new GUIContent("Saved "+labName));
             }catch(Exception ex){error=ex.Message;Debug.LogException(ex);}
         }
         void Choose(LabSource source){
@@ -110,10 +111,14 @@ namespace Aftermath.BuildingWorkshop.Editor
         [SerializeField] bool hideSource,hideProperties;
         string baseline;
         bool DiscardOK()=>!r||!hasUnsavedChanges||EditorUtility.DisplayDialog("Discard unsaved material changes?",labName,"Discard","Cancel");
-        public override void SaveChanges(){
+        internal WorkshopWindow host;
+        [SerializeField] bool hasUnsavedChanges;
+        internal bool Modified=>hasUnsavedChanges;
+        void Repaint(){if(host)host.Repaint();}
+        internal void SaveChanges(){
             Save(true);
             if(hasUnsavedChanges)throw new OperationCanceledException("Material was not saved.");
-            base.SaveChanges();
+
         }
         void Remember(){
             baseline=EditorJsonUtility.ToJson(r)+labName;
@@ -121,27 +126,32 @@ namespace Aftermath.BuildingWorkshop.Editor
         }
         void Divider(bool first){
             var area=GUILayoutUtility.GetRect(7,7,GUILayout.Width(7),GUILayout.ExpandHeight(true));
-            EditorGUI.DrawRect(area,new Color(.45f,.45f,.45f,.4f));
+
             EditorGUIUtility.AddCursorRect(area,MouseCursor.ResizeHorizontal);
             var e=Event.current;
             int id=GUIUtility.GetControlID(FocusType.Passive);
+            if(e.type==EventType.Repaint){
+                bool active=GUIUtility.hotControl==id||area.Contains(e.mousePosition);
+                EditorGUI.DrawRect(area,active?new Color(.35f,.65f,.80f):new Color(.32f,.33f,.34f));
+                EditorGUI.DrawRect(new Rect(area.center.x-1,area.center.y-14,2,28),new Color(.68f,.72f,.74f));
+            }
             if(e.type==EventType.MouseDown&&area.Contains(e.mousePosition)&&e.button==0){GUIUtility.hotControl=id;e.Use();}
             if(GUIUtility.hotControl!=id)return;
             if(e.type==EventType.MouseDrag){
-                if(first)sourceWidth=Mathf.Clamp(sourceWidth+e.delta.x,130,position.width-propertiesWidth-245);
-                else propertiesWidth=Mathf.Clamp(propertiesWidth-e.delta.x,280,position.width-sourceWidth-245);
+                if(first)sourceWidth=Mathf.Clamp(sourceWidth+e.delta.x,130,host.position.width-propertiesWidth-245);
+                else propertiesWidth=Mathf.Clamp(propertiesWidth-e.delta.x,280,host.position.width-sourceWidth-245);
                 Repaint();e.Use();
             }
             if(e.type==EventType.MouseUp){GUIUtility.hotControl=0;e.Use();}
         }
-        void OnGUI(){
+        internal void Draw(){
             using(new HorizontalScope(EditorStyles.toolbar)){
                 hideSource=!GUILayout.Toggle(!hideSource,"Sources",EditorStyles.toolbarButton);
                 hideProperties=!GUILayout.Toggle(!hideProperties,"Properties",EditorStyles.toolbarButton);
                 GUILayout.Label(target?"Editing copy of "+target.output?.name:"New material");
             }
-            sourceWidth=Mathf.Clamp(sourceWidth,130,position.width-525);
-            propertiesWidth=Mathf.Clamp(propertiesWidth,280,position.width-sourceWidth-245);
+            sourceWidth=Mathf.Clamp(sourceWidth,130,host.position.width-525);
+            propertiesWidth=Mathf.Clamp(propertiesWidth,280,host.position.width-sourceWidth-245);
             using(new HorizontalScope()){
                 if(!hideSource)using(new VerticalScope(GUILayout.Width(sourceWidth))){
                     left=BeginScrollView(left);
@@ -315,6 +325,18 @@ namespace Aftermath.BuildingWorkshop.Editor
         }
         void Preview(){
             view=GUILayout.Toolbar(view,new[]{"Flat","Plane","Sphere","Cube","Mesh"});
+            using(new HorizontalScope()){
+                GUILayout.Label("Tiles X",GUILayout.Width(42));
+                float x=Mathf.Clamp(FloatField(repeat.x,GUILayout.MinWidth(32)),.05f,32);
+                GUILayout.Label("Y",GUILayout.Width(12));
+                float y=Mathf.Clamp(FloatField(repeat.y,GUILayout.MinWidth(32)),.05f,32);
+                if(linked){
+                    float k=x!=repeat.x?x/repeat.x:y/repeat.y;
+                    repeat*=Mathf.Clamp(k,.05f/Mathf.Min(repeat.x,repeat.y),32/Mathf.Max(repeat.x,repeat.y));
+                }else repeat=new Vector2(x,y);
+                linked=GUILayout.Toggle(linked,"Link",GUILayout.Width(46));
+                if(GUILayout.Button("Reset",GUILayout.Width(48)))repeat=Vector2.one;
+            }
             if(view==0){
                 var next=(LabMap)EnumPopup(map);
                 if(next!=map){map=next;if(flat)DestroyImmediate(flat);flat=null;}
@@ -322,7 +344,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(view==4)model=(Mesh)ObjectField(model,typeof(Mesh),false);
                 light=Popup(light,new[]{"Neutral","Day","Night","Sodium","World globals"});
                 angle=Slider("Light angle",angle,-180,180);
-                if(!r.Imported)tiling=Slider("Tiling",tiling,1,8);
+
                 if(GUILayout.Button("Reset orbit and zoom")){orbit=new Vector2(25,-15);zoom=1;}
             }
             if(!string.IsNullOrEmpty(error))HelpBox(error,MessageType.Warning);
@@ -337,7 +359,11 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(e.type!=EventType.Repaint||rect.width<2||rect.height<2)return;
             if(view==0){
                 var t=Flat();
-                if(t)EditorGUI.DrawPreviewTexture(rect,t,null,ScaleMode.ScaleToFit);
+                if(t){
+                    float ratio=t.width*repeat.x/(t.height*repeat.y);
+                    var size=new Vector2(Mathf.Min(rect.width,rect.height*ratio),Mathf.Min(rect.height,rect.width/ratio));
+                    GUI.DrawTextureWithTexCoords(new Rect(rect.center-size*.5f,size),t,new Rect(Vector2.zero,repeat),false);
+                }
                 else GUI.Label(rect,"Enable normal generation to inspect this map.");
                 return;
             }
@@ -346,7 +372,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(preview==null)preview=new PreviewRenderUtility();
             if(!mat)mat=new Material(MaterialLabAssets.World){hideFlags=HideFlags.HideAndDontSave};
             MaterialLabAssets.Apply(mat,r,colour,normal,r.packed?surface:null);
-            mat.SetTextureScale("_BaseMap",Vector2.one*(r.Imported?1:tiling));
+            mat.SetTextureScale("_BaseMap",repeat);
             float a=angle*Mathf.Deg2Rad;
             mat.SetVector("_LabLight",new Vector4(Mathf.Sin(a),.55f,-Mathf.Cos(a),light==2?.18f:1));
             mat.SetVector("_LabPreview",light==4?Vector4.zero:light==2?new Vector4(1,.15f,.21f,.4f):

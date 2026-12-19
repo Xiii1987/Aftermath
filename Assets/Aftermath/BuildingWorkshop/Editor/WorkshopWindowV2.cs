@@ -84,7 +84,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 using(new EditorGUI.DisabledScope(librarySelection==null))if(GUILayout.Button("Load Building",GUILayout.Height(36))){Load(librarySelection);GUIUtility.ExitGUI();}
                 EditorGUILayout.EndHorizontal();
                 EditorGUILayout.BeginHorizontal();GUILayout.Label("Saved designs",EditorStyles.boldLabel);GUILayout.FlexibleSpace();if(GUILayout.Button("Refresh"))RefreshAssets();EditorGUILayout.EndHorizontal();
-                libraryScroll=EditorGUILayout.BeginScrollView(libraryScroll,GUILayout.Height(Mathf.Min(280,position.height*.5f)));
+                libraryScroll=EditorGUILayout.BeginScrollView(libraryScroll,GUILayout.Height(Mathf.Min(280,(position.height-22)*.5f)));
                 foreach(var d in designs){
                     if(d==null)continue;
                     // Old stock remains available on disk but not in the normal library.
@@ -115,7 +115,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(e.type==EventType.MouseDown&&e.button==0&&rect.Contains(e.mousePosition)){GUIUtility.hotControl=id;e.Use();}
             else if(e.type==EventType.MouseDrag&&GUIUtility.hotControl==id){
                 if(vertical)inspectorWidth=Mathf.Clamp(inspectorWidth-e.delta.x,260,Mathf.Max(260,position.width-420));
-                else paletteHeight=Mathf.Clamp(paletteHeight-e.delta.y,125,Mathf.Max(125,position.height-330));
+                else paletteHeight=Mathf.Clamp(paletteHeight-e.delta.y,125,Mathf.Max(125,(position.height-22)-330));
                 e.Use();Repaint();
             }else if(e.type==EventType.MouseUp&&GUIUtility.hotControl==id){GUIUtility.hotControl=0;e.Use();}
         }
@@ -132,13 +132,13 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(GUILayout.Button("Save as new",EditorStyles.toolbarButton)){var old=source;source=null;if(!SaveDraft())source=old;}
             EditorGUILayout.EndHorizontal();
             inspectorWidth=Mathf.Clamp(inspectorWidth,260,Mathf.Max(260,position.width-420));
-            paletteHeight=Mathf.Clamp(paletteHeight,125,Mathf.Max(125,position.height-330));
+            paletteHeight=Mathf.Clamp(paletteHeight,125,Mathf.Max(125,(position.height-22)-330));
             // The viewport and inspector share the upper row. The asset palette
             // gets its own bounded row below, so it cannot overlap the inspector.
             // Bound the upper row explicitly. IMGUI's nested stretchable scroll
             // views can otherwise shrink to their calculated minimum height.
             float statusHeight=Mathf.Max(38,EditorStyles.helpBox.CalcHeight(new GUIContent(status),Mathf.Max(100,position.width-56))+10);
-            float workspaceHeight=Mathf.Max(180,position.height-paletteHeight-statusHeight-40);
+            float workspaceHeight=Mathf.Max(180,(position.height-22)-paletteHeight-statusHeight-40);
             EditorGUILayout.BeginHorizontal(GUILayout.Height(workspaceHeight),GUILayout.ExpandHeight(false));
             EditorGUILayout.BeginVertical(GUILayout.ExpandWidth(true),GUILayout.Height(workspaceHeight),GUILayout.ExpandHeight(false));
             EditorGUILayout.BeginHorizontal();

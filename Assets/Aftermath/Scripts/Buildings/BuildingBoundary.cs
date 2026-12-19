@@ -52,8 +52,6 @@ namespace Aftermath.Buildings
                 if(b.span<1||b.span>2||b.kind==BoundaryKind.Gate&&b.span!=1||b.x<0||b.y<0||b.x>width||b.y>depth||
                     b.End.x>width||b.End.y>depth)
                     return "Boundary outside plot or unsupported module length.";
-                // Shared plot borders use unit modules so partial overlaps never duplicate geometry.
-                if(b.span==2&&b.OnPerimeter(width,depth))return "Use 1 m modules on shared plot borders.";
                 if(b.style.usePosts&&b.style.post==null)return "Boundary style needs a post model.";
                 if(b.kind==BoundaryKind.Gate&&(float.IsNaN(b.style.hingeInset)||b.style.hingeInset<0||b.style.hingeInset>.25f))
                     return "Invalid gate hinge inset.";

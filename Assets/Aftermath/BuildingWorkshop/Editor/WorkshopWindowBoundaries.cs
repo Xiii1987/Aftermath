@@ -48,13 +48,23 @@ namespace Aftermath.BuildingWorkshop.Editor
             }
             if(boundaryAction==BoundaryAction.Draw)preferTwoMetres=EditorGUILayout.Toggle("Prefer 2 m panels",preferTwoMetres);
             if(boundaryAction==BoundaryAction.Gate){newGateOpen=EditorGUILayout.Toggle("Gate open",newGateOpen);newGateReverse=EditorGUILayout.Toggle("Reverse swing",newGateReverse);}
-            GUILayout.Label("Floor plan: drag straight runs. Shift-drag or Erase removes complete modules. 2 m panels are used inside the plot; shared borders use 1 m modules.",EditorStyles.wordWrappedMiniLabel);
+            GUILayout.Label("Floor plan: drag straight runs. Shift-drag or Erase removes complete modules. 2 m panels work on shared borders. Odd runs need a 1 m panel.",EditorStyles.wordWrappedMiniLabel);
         }
         void DrawBoundaryInspector(){
             EditorGUILayout.LabelField("BOUNDARIES",EditorStyles.boldLabel);
             EditorGUILayout.LabelField("Modules / gates / bollards",Boundaries.Count.ToString());
             if(threeD&&GUILayout.Button("Edit in floor plan"))threeD=false;
             var b=SelectedBoundary;
+            var rotationStyle=b!=null?b.style:boundaryBrush;
+            if(rotationStyle){
+                float angle=EditorGUILayout.Slider("Style X rotation",rotationStyle.modelRotationX,-180,180);
+                if(angle!=rotationStyle.modelRotationX){
+                    Undo.RecordObject(rotationStyle,"Rotate boundary models");
+                    rotationStyle.modelRotationX=angle;
+                    EditorUtility.SetDirty(rotationStyle);
+                    rebuild=true;Repaint();
+                }
+            }
             if(b==null){EditorGUILayout.HelpBox("Select a boundary from the floor plan to edit it.",MessageType.None);return;}
             EditorGUILayout.LabelField(b.kind+" at "+b.Start);
             EditorGUILayout.LabelField("Length",b.kind==BoundaryKind.Bollard?"Standalone":b.span+" m");
@@ -125,7 +135,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             for(int i=0;i<run.Count;i++){
                 var edge=run[i];if(BoundaryAt(edge)!=null)continue;
                 var b=new BuildingBoundary{x=edge.x,y=edge.y,vertical=edge.vertical,style=boundaryBrush};
-                if(preferTwoMetres&&boundaryBrush.twoMetrePanel!=null&&!b.OnPerimeter(draft.width,draft.depth)&&
+                if((preferTwoMetres||boundaryBrush.panel==null)&&boundaryBrush.twoMetrePanel!=null&&
                     i+1<run.Count&&BoundaryAt(run[i+1])==null){b.span=2;i++;}
                 candidate.Add(b);last=b;
             }

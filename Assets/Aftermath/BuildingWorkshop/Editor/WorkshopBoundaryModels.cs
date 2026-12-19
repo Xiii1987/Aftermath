@@ -52,16 +52,16 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(b==null||b.Model==null)continue;
                 if(b.kind==BoundaryKind.Bollard){
                     yield return new Part{model=b.Model,a=b.Start,b=b.Start,bollard=true,
-                        position=Position((Vector2)b.Start+Vector2.one*.5f),rotation=Basis(false)};
+                        position=Position((Vector2)b.Start+Vector2.one*.5f),rotation=Basis(false)*Quaternion.Euler(b.style.modelRotationX,0,0)};
                     continue;
                 }
                 var rotation=Basis(b.vertical);
                 Vector2 anchor=(Vector2)b.Start+(Vector2)b.Direction*(b.kind==BoundaryKind.Gate?b.style.hingeInset:b.span*.5f);
                 if(b.kind==BoundaryKind.Gate&&b.open)rotation*=Quaternion.AngleAxis(b.reverseSwing?90:-90,Vector3.up);
-                yield return new Part{model=b.Model,a=b.Start,b=b.End,position=Position(anchor),rotation=rotation,blocks=b.Blocks};
+                yield return new Part{model=b.Model,a=b.Start,b=b.End,position=Position(anchor),rotation=rotation*Quaternion.Euler(b.style.modelRotationX,0,0),blocks=b.Blocks};
                 // Corner, straight and end posts use the same reusable model.
                 foreach(var v in new[]{b.Start,b.End})if(b.style.usePosts&&b.style.post!=null&&posts.Add(v))
-                    yield return new Part{model=b.style.post,a=v,b=v,post=true,position=Position(v),rotation=Basis(b.vertical)};
+                    yield return new Part{model=b.style.post,a=v,b=v,post=true,position=Position(v),rotation=Basis(b.vertical)*Quaternion.Euler(b.style.modelRotationX,0,0)};
             }
         }
 

@@ -49,6 +49,7 @@ namespace Aftermath.Stylise
             if(GUILayout.Button("Return to simulation") || index>=0)
             {
                 Undo.RecordObject(controller,"Lighting preview");
+                controller.debugPreviewInPlay=Application.isPlaying&&index>=0;
                 thaw=index==10;
                 animate=index>=0;
                 last=EditorApplication.timeSinceStartup;
@@ -60,7 +61,14 @@ namespace Aftermath.Stylise
                 SceneView.RepaintAll();
             }
             EditorGUILayout.PropertyField(serializedObject.FindProperty("preview"),new GUIContent("Environment preview"),true);
-            if(controller.preview.enabled)
+            if(Application.isPlaying){
+                if(controller.preview.enabled)controller.debugPreviewInPlay=EditorGUILayout.Toggle("Override simulation",controller.debugPreviewInPlay);
+                var sim=controller.game?controller.game.Simulation:null;
+                EditorGUILayout.LabelField("Environment source",controller.UsePreview?"Debug preview":
+                    sim==null?"Waiting for simulation":!sim.settings.IsEnabled(Aftermath.Prototype.Module.Weather)?"Weather module disabled":
+                    $"Simulation • {sim.weather} • rain {sim.rain:P0}");
+            }
+            if(controller.UsePreview)
             {
                 animate=EditorGUILayout.Toggle("Animate in Scene view",animate);
                 if(thaw && GUILayout.Button("Pause drying and thawing")) thaw=false;

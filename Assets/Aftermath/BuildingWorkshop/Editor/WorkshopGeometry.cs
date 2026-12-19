@@ -65,15 +65,30 @@ namespace Aftermath.BuildingWorkshop.Editor
             internal BoundaryFit(WorkshopDesign d):this(d,d.walls){}
             internal BoundaryFit(WorkshopDesign d,List<WorkshopWall> walls){
                 width=d.width;depth=d.depth;half=.02f;
+                west=east=south=north=false;
+                foreach(var w in walls){
+                    if(w==null||!w.hasShop||w.shop==null)continue;
+                    if(w.vertical){if(w.x==0)west=true;if(w.x==width)east=true;}
+                    else {if(w.y==0)south=true;if(w.y==depth)north=true;}
+                }
                 foreach(var w in walls)if(w!=null)half=Mathf.Max(half,d.Thickness(w)*.5f);
             }
-            float Axis(float p,float extent){
+            // Reserve space on shop edges for projected trim. Keep the opening centre
+            // and the inner half of the wall fixed so glass, hinges and picks still agree.
+            internal const float ShopAllowance=.08f;
+            readonly bool west,east,south,north;
+            float Edge(float p,bool shop){
                 float scale=(half-BoundaryClearance)/(2*half);
-                if(p<half)return BoundaryClearance+(p+half)*scale;
-                if(p>extent-half)return extent-BoundaryClearance+(p-extent-half)*scale;
+                if(shop&&p< -half*.5f)
+                    return BoundaryClearance+(p+half+ShopAllowance)*scale*(half*.5f)/(half*.5f+ShopAllowance);
+                return BoundaryClearance+(p+half)*scale;
+            }
+            float Axis(float p,float extent,bool low,bool high){
+                if(p<half)return Edge(p,low);
+                if(p>extent-half)return extent-Edge(extent-p,high);
                 return p;
             }
-            internal Vector3 Map(Vector3 p)=>new Vector3(Axis(p.x,width),Axis(p.y,depth),p.z);
+            internal Vector3 Map(Vector3 p)=>new Vector3(Axis(p.x,width,west,east),Axis(p.y,depth,south,north),p.z);
             internal float InsertDepthScale(Vector3 p,Vector3 normal){
                 bool boundary=Mathf.Abs(normal.x)>.5f?(p.x<half||p.x>width-half):(p.y<half||p.y>depth-half);
                 return boundary?(half-BoundaryClearance)/(2*half):1;
@@ -393,10 +408,12 @@ namespace Aftermath.BuildingWorkshop.Editor
             var origin=new Vector3(lead.x,lead.y,0)+n*d.Thickness(lead)*.5f;
             float reach=n.x>0?d.width-origin.x:n.x<0?origin.x:n.y>0?d.depth-origin.y:origin.y;
             float H=d.wallHeight,head=H-s.fascia;
+            float depthFront=Mathf.Max(.03f,s.projection);
+            float available=reach<0?BoundaryFit.ShopAllowance:Mathf.Max(.002f,reach-BoundaryClearance);
             var trim=s.trim?s.trim:d.frame;
             void Panel(float a,float c,float low,float high,float depth,Material material){
                 if(c-a<.001f||high-low<.001f)return;
-                float z=Mathf.Min(depth,Mathf.Max(.002f,reach-.002f)*depth/.32f);
+                float z=Mathf.Min(depth,available*depth/(depthFront+.065f));
                 Vector3 P(float u,float h,float v)=>origin+axis*u+n*v+Vector3.back*h;
                 Vector2 Face(Vector3 p)=>new Vector2((Vector3.Dot(p-origin,axis)-a)/(c-a),(-p.z-low)/(high-low));
                 Vector2 Side(Vector3 p)=>new Vector2(Vector3.Dot(p,n),-p.z);
@@ -408,8 +425,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 b.Quad(lt,rt,P(c,high,0),P(a,high,0),Vector3.back,material,default,Top,false);
                 b.Quad(l,r,P(c,low,0),P(a,low,0),Vector3.forward,material,default,Top,false);
             }
-            float depthFront=s.projection;
-            Panel(0,s.span,head,H,depthFront,s.sign?s.sign:trim);
+            Panel(0,s.span,head,H-s.cornice,depthFront,s.sign?s.sign:trim);
             Panel(0,s.span,H-s.cornice,H,depthFront+.04f,trim);
             foreach(int index in new[]{0,s.door,s.door+s.doorSpan,s.span}){
                 float start=Mathf.Clamp(index-s.pier*.5f,0,s.span-s.pier);

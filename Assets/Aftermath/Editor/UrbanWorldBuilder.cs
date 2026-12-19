@@ -11,14 +11,14 @@ using Aftermath.BuildingWorkshop.Editor;
 
 namespace Aftermath.Prototype.Editor
 {
-    public sealed class UrbanWorldBuilder : EditorWindow
+    public sealed partial class UrbanWorldBuilder : ScriptableObject
     {
         const string Folder="Assets/Aftermath/UrbanData", ProfilePath=Folder+"/UrbanWorldProfile.asset", BuildingPath=Folder+"/PlaceholderBuilding.asset", PalettePath=Folder+"/UrbanTilePalette.asset", ScenePath="Assets/Aftermath/Scenes/AftermathUrbanDemo.unity", PresetPath="Assets/Aftermath/Resources/AftermathDefault.asset";
         UrbanWorldProfile profile;SandboxSettings preset;UnityEditor.Editor profileEditor;Vector2 scroll;bool roofs=true,plots,logical;[SerializeField] bool advancedOpen=true,diagnosticsOpen=false;[SerializeField] bool surfaceOpen=true,markingAdvanced,decorationOpen=true;[SerializeField] DefaultAsset decorationFolder;string status="Ready";
-        [MenuItem("Aftermath/World Builder",false,4)] static void Open(){var w=GetWindow<UrbanWorldBuilder>("World Builder");w.minSize=new Vector2(360,440);}
-        public static void OpenDemo(){if(EditorApplication.isPlayingOrWillChangePlaymode)return;if(AssetDatabase.LoadAssetAtPath<SceneAsset>(ScenePath)==null){GetWindow<UrbanWorldBuilder>("World Builder");Debug.LogWarning("Generate the baseline in World Builder first.");return;}if(EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())EditorSceneManager.OpenScene(ScenePath);}
+        [MenuItem("Aftermath/World Builder",false,4)] static void Open(){WorkshopWindow.Navigate(WorkshopWindow.Page.World);}
+        public static void OpenDemo(){if(EditorApplication.isPlayingOrWillChangePlaymode)return;if(AssetDatabase.LoadAssetAtPath<SceneAsset>(ScenePath)==null){Open();Debug.LogWarning("Generate the baseline in World Builder first.");return;}if(EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())EditorSceneManager.OpenScene(ScenePath);}
         public static void PlayDemo(){PlayWithPreset(null);}
-        public static void PlayWithPreset(SandboxSettings selected){if(EditorApplication.isPlayingOrWillChangePlaymode)return;var w=GetWindow<UrbanWorldBuilder>("World Builder");if(selected!=null)w.preset=selected;var game=FindFirstObjectByType<AftermathGame>();if(game==null||game.bakedChunk==null||game.editorPreview==null){Debug.LogWarning("Open and generate the baked baseline in World Builder first.");return;}if(selected!=null){game.preset=selected;EditorSceneManager.MarkSceneDirty(game.gameObject.scene);}EditorApplication.isPlaying=true;}
+        public static void PlayWithPreset(SandboxSettings selected){if(EditorApplication.isPlayingOrWillChangePlaymode)return;var w=WorkshopWindow.Navigate(WorkshopWindow.Page.World).WorldPanel;if(selected!=null)w.preset=selected;var game=FindFirstObjectByType<AftermathGame>();if(game==null||game.bakedChunk==null||game.editorPreview==null){Debug.LogWarning("Open and generate the baked baseline in World Builder first.");return;}if(selected!=null){game.preset=selected;EditorSceneManager.MarkSceneDirty(game.gameObject.scene);}EditorApplication.isPlaying=true;}
         static void FolderIfNeeded(string path){if(AssetDatabase.IsValidFolder(path))return;string parent=Path.GetDirectoryName(path).Replace('\\','/');FolderIfNeeded(parent);AssetDatabase.CreateFolder(parent,Path.GetFileName(path));}
         static T Asset<T>(string path) where T:ScriptableObject{var a=AssetDatabase.LoadAssetAtPath<T>(path);if(a!=null)return a;a=CreateInstance<T>();AssetDatabase.CreateAsset(a,path);return a;}
         static UrbanTilePalette Palette(){var p=AssetDatabase.LoadAssetAtPath<UrbanTilePalette>(PalettePath);if(p!=null&&p.Complete)return p;
@@ -38,7 +38,9 @@ namespace Aftermath.Prototype.Editor
         void Fields(params string[] names){
             var so=new SerializedObject(profile);so.Update();foreach(var name in names){var p=so.FindProperty(name);if(p!=null)EditorGUILayout.PropertyField(p,true);}so.ApplyModifiedProperties();
         }
-        void OnGUI(){
+        internal WorkshopWindow host;
+        void Repaint(){if(host)host.Repaint();}
+        internal void Draw(){
             EditorGUILayout.LabelField("AFTERMATH / WORLD BUILDER",EditorStyles.boldLabel);
             EditorGUILayout.LabelField("Baseline chunk  •  "+UrbanChunk.Size+" × "+UrbanChunk.Size+" m",EditorStyles.miniLabel);
             using(new EditorGUI.DisabledScope(EditorApplication.isPlayingOrWillChangePlaymode||buildRoutine!=null)){
@@ -83,7 +85,8 @@ namespace Aftermath.Prototype.Editor
                         UrbanInspectorVisuals.Plots(profile);
                         EditorGUILayout.LabelField("Published templates: "+(profile.templates==null?0:profile.templates.Length));
                         EditorGUILayout.HelpBox("The published library is refreshed automatically on Generate.",MessageType.Info);
-                        if(GUILayout.Button("Open Building Workshop"))WorkshopWindow.Open();
+                        if(GUILayout.Button("Open Building Workshop")){WorkshopWindow.Open();GUIUtility.ExitGUI();}
+                        DrawWeights();
                         buildingCatalogueOpen=EditorGUILayout.Foldout(buildingCatalogueOpen,"Published building catalogue",true,EditorStyles.foldoutHeader);
                         if(buildingCatalogueOpen){DrawBuildingCatalogue();Fields("buildings");}break;
                     case 4:UrbanSurfaceEditor.Draw(profile,ref surfaceOpen,ref markingAdvanced);break;
@@ -107,7 +110,7 @@ namespace Aftermath.Prototype.Editor
         }
         void DrawBuildingCatalogue(){
             if(profile.templates==null)return;
-            int columns=Mathf.Max(1,Mathf.FloorToInt((position.width-140)/100));
+            int columns=Mathf.Max(1,Mathf.FloorToInt((host.position.width-140)/100));
             for(int i=0;i<profile.templates.Length;){
                 EditorGUILayout.BeginHorizontal();
                 for(int j=0;j<columns&&i<profile.templates.Length;j++,i++){

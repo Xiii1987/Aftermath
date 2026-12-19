@@ -44,14 +44,30 @@ namespace Aftermath.Prototype
                 if(part.visual==null||part.bollard)continue;
                 var a=Vertex(part.a,position,rotation);var b=Vertex(part.b,position,rotation);
                 if(part.post){if(!sharedPosts.Add(a))part.visual.SetActive(false);continue;}
+                // Resolve native 2 m panels per metre, even against staggered neighbours.
+                // A fence always blocks, so an accepted half cannot later lose to a gate.
+                if((b-a).sqrMagnitude==4){
+                    var mid=(a+b)/2;
+                    bool left=Claim(a,mid,part),right=Claim(mid,b,part);
+                    if(!left&&!right)part.visual.SetActive(false);
+                    else if(left!=right){
+                        var tr=part.visual.transform;
+                        var offset=(Vector2)(part.b-part.a)*(left?-.25f:.25f);
+                        tr.localPosition+=new Vector3(offset.x,offset.y,0);
+                        tr.localScale=Vector3.Scale(tr.localScale,new Vector3(.5f,1,1));
+                    }
+                }else if(!Claim(a,b,part))part.visual.SetActive(false);
+            }
+        }
+        bool Claim(Vector2Int a,Vector2Int b,WorkshopBuilding.BoundaryVisual part){
                 var key=EdgeKey(a,b);
-                if(sharedWalls.Contains(key)){part.visual.SetActive(false);continue;}
+                if(sharedWalls.Contains(key))return false;
                 if(sharedBoundary.TryGetValue(key,out var existing)){
                     // A solid boundary wins over an open gate: navigation is an OR of the two plots.
                     if(part.blocks&&!existing.blocks){existing.visual.SetActive(false);sharedBoundary[key]=part;}
-                    else part.visual.SetActive(false);
+                    else return false;
                 }else sharedBoundary.Add(key,part);
-            }
+                return true;
         }
         Material defaultRoof,defaultProp,commercialProp;
         bool roofVisible;
