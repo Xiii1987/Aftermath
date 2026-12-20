@@ -44,8 +44,8 @@ Shader "Aftermath/Stylise/World" {
  float _BumpScale,_ShadeWeight,_Cutoff,_AlphaClip,_Cull,_SrcBlend,_DstBlend,_ZWrite;
  CBUFFER_END
  struct A { float4 positionOS:POSITION; float3 normalOS:NORMAL; float4 tangentOS:TANGENT; float2 uv:TEXCOORD0; float2 cutawayMask:TEXCOORD1; UNITY_VERTEX_INPUT_INSTANCE_ID };
- struct V { float4 positionCS:SV_POSITION; float2 uv:TEXCOORD0; float3 n:TEXCOORD1; float4 t:TEXCOORD2; float3 world:TEXCOORD3; float cutawayMask:TEXCOORD4; UNITY_VERTEX_OUTPUT_STEREO };
- V vert(A a) { V o=(V)0; UNITY_SETUP_INSTANCE_ID(a); UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o); o.positionCS=TransformObjectToHClip(a.positionOS.xyz); o.world=TransformObjectToWorld(a.positionOS.xyz); o.uv=TRANSFORM_TEX(a.uv,_BaseMap); o.cutawayMask=a.cutawayMask.x; o.n=TransformObjectToWorldNormal(a.normalOS); o.t=float4(TransformObjectToWorldDir(a.tangentOS.xyz),a.tangentOS.w*GetOddNegativeScale()); return o; }
+ struct V { float4 positionCS:SV_POSITION; float2 uv:TEXCOORD0; float3 n:TEXCOORD1; float4 t:TEXCOORD2; float3 world:TEXCOORD3; float cutawayMask:TEXCOORD4; float2 shellPlane:TEXCOORD5; UNITY_VERTEX_OUTPUT_STEREO };
+ V vert(A a) { V o=(V)0; UNITY_SETUP_INSTANCE_ID(a); UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o); o.positionCS=TransformObjectToHClip(a.positionOS.xyz); o.world=TransformObjectToWorld(a.positionOS.xyz); o.uv=TRANSFORM_TEX(a.uv,_BaseMap); o.cutawayMask=a.cutawayMask.x; o.shellPlane=float2(a.positionOS.z,abs(a.normalOS.z)); o.n=TransformObjectToWorldNormal(a.normalOS); o.t=float4(TransformObjectToWorldDir(a.tangentOS.xyz),a.tangentOS.w*GetOddNegativeScale()); return o; }
  float _AMHidden, _AMCutawayKind;
  StructuredBuffer<float4> _AMSurvivors;
  int _AMSurvivorCount;
@@ -53,8 +53,7 @@ Shader "Aftermath/Stylise/World" {
  float _AMRoofCut;
  float AMCutaway(float3 p,float3 n,float mask) {
     if(_AMCutawayKind<.5 || (_AMCutawayKind>2.5 && _AMRoofCut<=0)) return 0;
-    // Ground floor surfaces share a renderer with the walls in older bakes.
-    if(_AMCutawayKind<1.5 && (mask<-.5 || (mask<.5 && p.y<.08 && abs(n.y)>.9))) return 0;
+    // The fragment stage excludes ground-floor surfaces before either dissolve path.
     float radius=_AMCutawayKind>2.5?_AMRoofCut:(_AMCutawayKind>1.5?_AMWallCut.z:_AMWallCut.x);
     float edge=_AMCutawayKind>1.5&&_AMCutawayKind<2.5?_AMWallCut.w:_AMWallCut.y;
     if(radius<=0) return 0;
@@ -72,7 +71,13 @@ Shader "Aftermath/Stylise/World" {
     return hide;
  }
  half4 frag(V i):SV_Target {
- float hidden=max(_AMHidden,AMCutaway(i.world,normalize(i.n),i.cutawayMask));
+ // Existing bakes may have arbitrary UV2 data. Identify the actual floor plane
+ // in Workshop shell coordinates as well as the explicit mask on new bakes.
+ // Floor protection applies before both the radial cutaway and the timed dissolve.
+ bool groundFloor=_AMCutawayKind>.5 && _AMCutawayKind<1.5 &&
+     (i.cutawayMask<-.5 || (abs(i.shellPlane.x)<.08 && i.shellPlane.y>.9) ||
+      (i.world.y<.08 && abs(normalize(i.n).y)>.9));
+ float hidden=groundFloor?0:max(_AMHidden,AMCutaway(i.world,normalize(i.n),i.cutawayMask));
  if(hidden>0)clip(frac(52.9829189*frac(dot(floor(i.positionCS.xy),float2(.06711056,.00583715))))-hidden);
  half4 c=SAMPLE_TEXTURE2D(_BaseMap,sampler_BaseMap,i.uv)*_BaseColor;
  #ifdef _ALPHATEST_ON
