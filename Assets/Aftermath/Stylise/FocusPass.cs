@@ -55,8 +55,8 @@ namespace Aftermath.Prototype
             int width=desc.width,height=desc.height;
             material.SetVector("_AMOutputSize",new Vector4(width,height,1f/width,1f/height));
             // Match the actual render graph camera projection, including the render-target flip.
-            var cameraData=frame.Get<UniversalCameraData>();
-            material.SetMatrix("_AMInvViewProjection",(cameraData.GetGPUProjectionMatrix()*cameraData.GetViewMatrix()).inverse);
+            var projection=GL.GetGPUProjectionMatrix(camera.projectionMatrix,true);
+            material.SetMatrix("_AMInvViewProjection",(projection*camera.worldToCameraMatrix).inverse);
             desc.bindTextureMS=false;
             desc.clearBuffer=false;
             desc.name="Aftermath focus";

@@ -11,13 +11,14 @@ Shader "Aftermath/Stylise/World" {
  _BumpScale("Normal strength",Range(0,2))=1
  _ShadeWeight("Directional shading",Range(0,1))=1
  _Cutoff("Alpha cutoff",Range(0,1))=.5
- [Toggle(_ALPHATEST_ON)] _AlphaClip("Alpha clip",Float)=0
+ _Opacity("Opacity",Range(0,1))=1
+ [HideInInspector] _AlphaClip("Alpha clip",Float)=0
  [Enum(UnityEngine.Rendering.CullMode)] _Cull("Cull",Float)=2
- [Enum(UnityEngine.Rendering.BlendMode)] _SrcBlend("Source blend",Float)=1
- [Enum(UnityEngine.Rendering.BlendMode)] _DstBlend("Destination blend",Float)=0
+ [HideInInspector] _SrcBlend("Source blend",Float)=1
+ [HideInInspector] _DstBlend("Destination blend",Float)=0
  [HideInInspector] _AMHidden("Visibility dissolve",Float)=0
  [HideInInspector] _AMCutawayKind("Cutaway category",Float)=0
- [Toggle] _ZWrite("Depth write",Float)=1
+ [HideInInspector] _ZWrite("Depth write",Float)=1
  }
  SubShader {
  Tags { "RenderPipeline"="UniversalPipeline" "RenderType"="Opaque" "Queue"="Geometry" }
@@ -30,7 +31,7 @@ Shader "Aftermath/Stylise/World" {
  #pragma target 4.5
  #pragma vertex vert
  #pragma fragment frag
- #pragma shader_feature_local_fragment _ALPHATEST_ON
+ #pragma multi_compile_local_fragment _ _ALPHATEST_ON
  #pragma multi_compile_instancing
  #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
  #define AM_URP_TEXTURES 1
@@ -41,7 +42,7 @@ Shader "Aftermath/Stylise/World" {
  CBUFFER_START(UnityPerMaterial)
  float4 _LabValues, _LabEmission, _LabPreview, _LabLight;
  float4 _BaseMap_ST, _BaseColor;
- float _BumpScale,_ShadeWeight,_Cutoff,_AlphaClip,_Cull,_SrcBlend,_DstBlend,_ZWrite;
+ float _BumpScale,_ShadeWeight,_Cutoff,_AlphaClip,_Cull,_SrcBlend,_DstBlend,_ZWrite,_Opacity;
  CBUFFER_END
  struct A { float4 positionOS:POSITION; float3 normalOS:NORMAL; float4 tangentOS:TANGENT; float2 uv:TEXCOORD0; float2 cutawayMask:TEXCOORD1; UNITY_VERTEX_INPUT_INSTANCE_ID };
  struct V { float4 positionCS:SV_POSITION; float2 uv:TEXCOORD0; float3 n:TEXCOORD1; float4 t:TEXCOORD2; float3 world:TEXCOORD3; float cutawayMask:TEXCOORD4; float2 shellPlane:TEXCOORD5; UNITY_VERTEX_OUTPUT_STEREO };
@@ -82,6 +83,8 @@ Shader "Aftermath/Stylise/World" {
  half4 c=SAMPLE_TEXTURE2D(_BaseMap,sampler_BaseMap,i.uv)*_BaseColor;
  #ifdef _ALPHATEST_ON
  clip(c.a-_Cutoff);
+ #else
+ if(_AlphaClip>.5)clip(c.a-_Cutoff);
  #endif
  float3 geom=normalize(i.n+float3(0,.000001,0)); float3 n=geom; float3 t=i.t.xyz;
  if(dot(t,t)>.01 && abs(i.t.w)>.01) { t=normalize(t-n*dot(t,n)); float3 b=cross(n,t)*i.t.w; float3 m=UnpackNormalScale(SAMPLE_TEXTURE2D(_BumpMap,sampler_BumpMap,i.uv),_BumpScale); n=normalize(t*m.x+b*m.y+n*m.z); }
@@ -102,8 +105,9 @@ Shader "Aftermath/Stylise/World" {
  float glint=pow(saturate(dot(n,halfDir)),lerp(6,72,props.g));
  graded=graded*props.b+labPower*glint*props.g*lerp(float3(.08,.08,.08),c.rgb,props.r)+c.rgb*_LabEmission.rgb;
  #endif
- return half4(_LabPreview.x>.5?graded:AMVisibility(graded,i.world),c.a); }
+ return half4(_LabPreview.x>.5?graded:AMVisibility(graded,i.world),c.a*_Opacity); }
  ENDHLSL
  }
  }
+ CustomEditor "Aftermath.Stylise.WorldShaderGUI"
 }

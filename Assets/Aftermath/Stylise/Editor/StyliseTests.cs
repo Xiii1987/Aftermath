@@ -126,6 +126,21 @@ namespace Aftermath.Stylise
             Check(pixels[center+10].g==255,"Far terrain has nonzero contact shadow.");
             Check(chunk.LayoutHash()==hash,"Shadow field changed the simulation layout.");
             CheckAtmosphere();
+            var worldShader=Shader.Find("Aftermath/Stylise/World");
+            Check(worldShader!=null,"Missing World shader.");
+            var material=new Material(worldShader);
+            try{
+                WorldShaderGUI.SetMode(material,WorldSurfaceMode.Transparent);
+                Check(WorldShaderGUI.Mode(material)==WorldSurfaceMode.Transparent && material.GetFloat("_ZWrite")==0 && material.renderQueue==3050 &&
+                    material.GetFloat("_SrcBlend")==(float)UnityEngine.Rendering.BlendMode.SrcAlpha && material.GetFloat("_DstBlend")==(float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha,"Transparent blend/depth/queue state incorrect.");
+                WorldShaderGUI.SetMode(material,WorldSurfaceMode.Cutout);
+                Check(WorldShaderGUI.Mode(material)==WorldSurfaceMode.Cutout && material.GetFloat("_ZWrite")==1 && material.renderQueue==2450 &&
+                    material.IsKeywordEnabled("_ALPHATEST_ON"),"Cutout state incorrect.");
+                WorldShaderGUI.SetMode(material,WorldSurfaceMode.Opaque);
+                Check(WorldShaderGUI.Mode(material)==WorldSurfaceMode.Opaque && material.GetFloat("_ZWrite")==1 && material.renderQueue==2000 &&
+                    !material.IsKeywordEnabled("_ALPHATEST_ON"),"Opaque state incorrect.");
+            }finally{UnityEngine.Object.DestroyImmediate(material);}
+
             foreach(var name in new[]{"Aftermath/Stylise/Atmosphere","Aftermath/Stylise/World","Aftermath/Stylise/Sprite","Aftermath/Urban Surface Unlit"})
             {
                 var shader = Shader.Find(name);

@@ -175,6 +175,21 @@ namespace Aftermath.BuildingWorkshop.Editor
                 bool next=EditorGUILayout.Toggle(label,before);
                 if(next!=before){Edit();m.SetFloat(name,next?1:0);}
             }
+            if(shader.name=="Aftermath/Stylise/World"){
+                EditorGUILayout.Space();EditorGUILayout.LabelField("Surface options",EditorStyles.boldLabel);
+                var mode=Aftermath.Stylise.WorldShaderGUI.Mode(m);
+                var next=(Aftermath.Stylise.WorldSurfaceMode)EditorGUILayout.Popup("Surface type",(int)mode,Aftermath.Stylise.WorldShaderGUI.SurfaceNames);
+                if(next!=mode){Edit();Aftermath.Stylise.WorldShaderGUI.SetMode(m,next);mode=next;}
+                Choice("_Cull","Render face",new[]{"Front","Back","Both"},new[]{2,1,0});
+                if(mode==Aftermath.Stylise.WorldSurfaceMode.Transparent){
+                    Toggle("_AlphaClip","Alpha clipping");
+                    if(changed){
+                        if(m.GetFloat("_AlphaClip")>.5f)m.EnableKeyword("_ALPHATEST_ON");else m.DisableKeyword("_ALPHATEST_ON");
+                    }
+                }
+                if(mode!=Aftermath.Stylise.WorldSurfaceMode.Cutout&&m.GetFloat("_AlphaClip")<=.5f)rendered.Add("_Cutoff");
+                if(mode!=Aftermath.Stylise.WorldSurfaceMode.Transparent)rendered.Add("_Opacity");
+            }
             if(shader.name.StartsWith("Universal Render Pipeline/",System.StringComparison.Ordinal)){
                 EditorGUILayout.Space();EditorGUILayout.LabelField("Surface options",EditorStyles.boldLabel);
                 Choice("_Surface","Surface type",new[]{"Opaque","Transparent"},new[]{0,1});

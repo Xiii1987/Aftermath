@@ -28,8 +28,10 @@ namespace Aftermath.BuildingWorkshop.Editor
             m.SetColor("_LabEmission",r.emission);
             m.EnableKeyword("_AM_LAB");
             if(packed)m.EnableKeyword("_AM_PACKED");else m.DisableKeyword("_AM_PACKED");
-            if(r.Imported&&r.clipAlpha)m.EnableKeyword("_ALPHATEST_ON");else m.DisableKeyword("_ALPHATEST_ON");
-            m.SetFloat("_AlphaClip",m.IsKeywordEnabled("_ALPHATEST_ON")?1:0);
+            // Keep a previously configured glass material transparent on regeneration.
+            var current=Aftermath.Stylise.WorldShaderGUI.Mode(m);
+            if(current!=Aftermath.Stylise.WorldSurfaceMode.Transparent)
+                Aftermath.Stylise.WorldShaderGUI.SetMode(m,r.Imported&&r.clipAlpha?Aftermath.Stylise.WorldSurfaceMode.Cutout:Aftermath.Stylise.WorldSurfaceMode.Opaque);
         }
         static Texture2D Write(string path,Color32[] pixels,MaterialLabBake b,bool data,bool normal,bool atlas){
             var temp=new Texture2D(b.w,b.h,TextureFormat.RGBA32,false,data);
