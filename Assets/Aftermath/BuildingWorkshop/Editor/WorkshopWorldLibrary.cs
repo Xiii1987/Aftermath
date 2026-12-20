@@ -46,6 +46,8 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(d.roofExcluded!=null)foreach(var p in d.roofExcluded){Add(p.x);Add(p.y);}
                 if(d.plotItems!=null)foreach(var p in d.plotItems){
                     if(p==null){Add(-1);continue;}Add(p.x);Add(p.y);Add(p.rotation);
+                    var link=p.prefab?p.prefab.GetComponent<PropInstance>():null;
+                    if(link&&link.definition)foreach(var cell in link.definition.extraCells){Add(971);Add(cell.x);Add(cell.y);}
                     if(p.piece!=null){foreach(char c in AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(p.piece)))Add(c);Add((int)p.piece.layer);Add(p.piece.blocksMovement?1:0);}
                 }
                 return h;
@@ -169,7 +171,12 @@ namespace Aftermath.BuildingWorkshop.Editor
                     if(d.plotItems!=null)foreach(var p in d.plotItems){
                         if(p==null||p.piece==null)continue;
                         if(p.piece.layer!=BuildingLayer.Ground&&p.piece.layer!=BuildingLayer.Props)throw new InvalidOperationException("Plot items must use Ground or Props pieces.");
-                        Add(new Vector2Int(p.x,p.y),p.piece,p.rotation);
+                        var origin=new Vector2Int(p.x,p.y);
+                        Add(origin,p.piece,p.rotation);
+                        var link=p.prefab?p.prefab.GetComponent<PropInstance>():null;
+                        if(link&&link.definition&&p.piece.layer==BuildingLayer.Props)
+                            foreach(var cell in link.definition.extraCells)
+                                Add(origin+PropDefinition.Turn(cell,p.rotation),p.piece,p.rotation);
                     }
                     protectedCell[Index(d,access)]=true;
                     // Reserve both sides of every door before placing coarse wall cells.

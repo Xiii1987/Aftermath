@@ -51,9 +51,16 @@ namespace Aftermath.BuildingWorkshop.Editor
         }
         void ChooseFurnitureModel(GameObject asset){
             if(asset==null)return;propPrefab=asset;
-            if(replaceFurniture&&SelectedProp!=null){Change("Replace furniture model");SelectedProp.prefab=asset;plotBrush=SelectedProp.piece;replaceFurniture=false;}
+            if(replaceFurniture&&SelectedProp!=null){Change("Replace furniture model");SelectedProp.prefab=asset;
+                var link=asset.GetComponent<PropInstance>();
+                if(link&&link.definition&&link.definition.logicalPiece)SelectedProp.piece=link.definition.logicalPiece;
+                plotBrush=SelectedProp.piece;replaceFurniture=false;}
             else plotBrush=null;
-            status="Selected "+asset.name+". Choose a logical furniture type before placing.";
+            var wrapper=asset.GetComponent<PropInstance>();
+            if(wrapper&&wrapper.definition&&wrapper.definition.logicalPiece){
+                plotBrush=wrapper.definition.logicalPiece;
+                status="Selected "+asset.name;
+            }else status="Selected "+asset.name+". Choose a logical furniture type before placing.";
         }
         void DrawFurnitureSettings(){
             if(propPrefab==null&&plotBrush==null){GUILayout.Label("Choose furniture from the catalogue.",EditorStyles.wordWrappedMiniLabel);return;}

@@ -26,7 +26,19 @@ namespace Aftermath.BuildingWorkshop
         public float recess,fascia=.34f,projection=.09f,pier=.12f,baseHeight=.32f,frame=.05f,cornice=.055f;
         public bool transom=true,shutters,closed;
         public Material trim,glass,sign,shutter;
-        public ShopFront Copy()=>(ShopFront)MemberwiseClone();
+        public bool lettering;
+        public string fixedName;
+        public Color ink=Color.white;
+        public List<Color> inkOptions=new List<Color>();
+        public List<string> endings=new List<string>();
+        public List<Font> fonts=new List<Font>();
+        public ShopFront Copy(){
+            var copy=(ShopFront)MemberwiseClone();
+            copy.endings=endings==null?new List<string>():new List<string>(endings);
+            copy.inkOptions=inkOptions==null?new List<Color>():new List<Color>(inkOptions);
+            copy.fonts=fonts==null?new List<Font>():new List<Font>(fonts);
+            return copy;
+        }
     }
     [Serializable] public sealed class WorkshopWall
     {

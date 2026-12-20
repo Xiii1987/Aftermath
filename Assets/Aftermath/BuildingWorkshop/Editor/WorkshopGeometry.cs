@@ -399,6 +399,29 @@ namespace Aftermath.BuildingWorkshop.Editor
                 default:yield return new Vector4(0,1,1,1);break;
             }
         }
+        internal static void BakeSigns(WorkshopDesign d,Transform parent){
+            var fit=new BoundaryFit(d);
+            var topology=new ExteriorTopology(d,d.activeStorey);
+            foreach(var lead in d.walls){
+                if(lead==null||!lead.hasShop||lead.shop==null||!lead.shop.lettering)continue;
+                var s=lead.shop;
+                if(!WorkshopShopfront.Intact(d,lead,s)||!topology.Outside(lead,out var n))continue;
+                var origin=new Vector3(lead.x,lead.y,0)+n*d.Thickness(lead)*.5f;
+                float reach=n.x>0?d.width-origin.x:n.x<0?origin.x:n.y>0?d.depth-origin.y:origin.y;
+                float depth=Mathf.Max(.03f,s.projection);
+                float available=reach<0?BoundaryFit.ShopAllowance:Mathf.Max(.002f,reach-BoundaryClearance);
+                float z=Mathf.Min(depth,available*depth/(depth+.065f));
+                var centre=origin+Direction(lead)*(s.span*.5f)+n*z+Vector3.back*(d.wallHeight-(s.fascia+s.cornice)*.5f);
+                var go=new GameObject("Shop lettering");
+                UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(go,parent.gameObject.scene);
+                go.transform.SetParent(parent,false);
+                go.transform.localPosition=fit.Map(centre)+n*.0015f;
+                go.transform.localRotation=Quaternion.LookRotation(-n,Vector3.back);
+                var sign=go.AddComponent<ShopSign>();
+                sign.settings=s.Copy();
+                sign.size=new Vector2(s.span-.24f,Mathf.Max(.04f,(s.fascia-s.cornice)*.8f));
+            }
+        }
         static void BuildShop(WorkshopDesign d,Builder b,WorkshopWall lead){
             var s=lead.shop;
             if(!WorkshopShopfront.Intact(d,lead,s))return;

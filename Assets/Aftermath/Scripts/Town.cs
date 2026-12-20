@@ -8,6 +8,8 @@ namespace Aftermath.Prototype
     public enum Tile : byte { Grass, Road, Garden, Floor, Wall, Door, Divider, Pavement }
     [Serializable] public sealed class BuildingState
     {
+        public string businessName;
+        public string DisplayName=>string.IsNullOrEmpty(businessName)?kind+" #"+id:businessName;
         public int id,x,y,w,h,doorX,doorY,region,interiorX,interiorY,exitX,exitY;
         public BuildingKind kind;
         public float condition=1,lootPotential=1,fire;
@@ -66,7 +68,7 @@ namespace Aftermath.Prototype
             if(geometry==null)throw new ArgumentNullException(nameof(geometry));
             var t=new Town(geometry);var rng=new System.Random(geometry.seed);
             for(int i=0;i<RegionCols*RegionRows;i++)t.regions.Add(new RegionState{id=i,zombies=s.zombiesPerRegion==0?0:rng.Next(Mathf.Max(1,s.zombiesPerRegion/2),Mathf.Max(2,s.zombiesPerRegion*2+1)),survivors=rng.Next(0,6),wildlife=rng.Next(3,14),factionStock=rng.Next(8,25),vegetation=s.initialVegetation,power=s.initialPower,water=s.initialWater});
-            foreach(var p in geometry.plots)t.buildings.Add(new BuildingState{id=p.id,x=p.min.x,y=p.min.y,w=p.max.x-p.min.x+1,h=p.max.y-p.min.y+1,doorX=p.door.x,doorY=p.door.y,interiorX=p.interior.x,interiorY=p.interior.y,exitX=p.exit.x,exitY=p.exit.y,region=RegionAt(p.interior.x,p.interior.y),kind=p.kind,condition=s.initialCondition,lootPotential=s.initialLoot});
+            foreach(var p in geometry.plots)t.buildings.Add(new BuildingState{id=p.id,businessName=p.businessName,x=p.min.x,y=p.min.y,w=p.max.x-p.min.x+1,h=p.max.y-p.min.y+1,doorX=p.door.x,doorY=p.door.y,interiorX=p.interior.x,interiorY=p.interior.y,exitX=p.exit.x,exitY=p.exit.y,region=RegionAt(p.interior.x,p.interior.y),kind=p.kind,condition=s.initialCondition,lootPotential=s.initialLoot});
             if(t.buildings.Count==0)throw new InvalidOperationException("No valid road-connected plots. Increase plot fill or use smaller building definitions.");
             float best=float.MaxValue;bool foundHouse=false;
             foreach(var b in t.buildings){bool house=b.kind==BuildingKind.House;if(foundHouse&&!house)continue;float d=Vector2.Distance(b.Interior,new Vector2(Width*.5f,Height*.5f));if((house&&!foundHouse)||d<best){best=d;t.colonyId=b.id;foundHouse=house;}}

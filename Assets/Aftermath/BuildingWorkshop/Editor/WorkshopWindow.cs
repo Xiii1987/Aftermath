@@ -28,11 +28,11 @@ namespace Aftermath.BuildingWorkshop.Editor
         struct Edge {internal int x,y;internal bool vertical;internal WallFace face;}
         public static void Open(){Navigate(Page.Workshop);}
         void OnEnable(){titleContent=new GUIContent("Aftermath Suite");minSize=new Vector2(850,550);wantsMouseMove=true;wantsMouseEnterLeaveWindow=true;Undo.undoRedoPerformed+=OnUndo;saveChangesMessage="Save changed Suite drafts before closing? Materials are saved as new copies.";hasUnsavedChanges=dirty||(lab&&lab.Modified);rebuild=true;}
-        void OnDisable(){ReleaseLightingEditors();ReleaseStoreyPreview();Undo.undoRedoPerformed-=OnUndo;geometry?.Dispose();geometry=null;preview?.Cleanup();preview=null;ReleaseV2Preview();}
+        void OnDisable(){ReleasePropPreview();ReleaseLightingEditors();ReleaseStoreyPreview();Undo.undoRedoPerformed-=OnUndo;geometry?.Dispose();geometry=null;preview?.Cleanup();preview=null;ReleaseV2Preview();}
         void OnDestroy(){if(lab)DestroyImmediate(lab);if(world)DestroyImmediate(world);if(sandbox)DestroyImmediate(sandbox);if(draft!=null&&!EditorUtility.IsPersistent(draft))DestroyImmediate(draft);}
         public override void SaveChanges(){if(lab&&lab.Modified)lab.SaveChanges();if(dirty&&!SaveDraft())throw new OperationCanceledException("Workshop design was not saved.");base.SaveChanges();}
         public override void DiscardChanges(){dirty=false;hasUnsavedChanges=false;base.DiscardChanges();}
-        void OnUndo(){if(draft!=null){draft.activeStorey=Mathf.Clamp(draft.activeStorey,0,draft.StoreyCount-1);ClearSelection();dirty=true;hasUnsavedChanges=true;}rebuild=true;Repaint();}
+        void OnUndo(){ReleasePropPreview();if(draft!=null){draft.activeStorey=Mathf.Clamp(draft.activeStorey,0,draft.StoreyCount-1);ClearSelection();dirty=true;hasUnsavedChanges=true;}rebuild=true;Repaint();}
         void Change(string name){Undo.RegisterCompleteObjectUndo(draft,name);dirty=true;hasUnsavedChanges=true;rebuild=true;Repaint();}
         bool Confirm()=>!dirty||EditorUtility.DisplayDialog("Unsaved workshop design","Discard unsaved design changes?","Discard","Keep editing");
         void ClearSelection(){selectedBoundary=-1;selectedRoofIndex=-1;selectedCorner=new Vector2Int(-1,-1);selectedX=selectedY=selectedAnchor=-1;selectedFloor=false;selectedPropX=selectedPropY=-1;}

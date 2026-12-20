@@ -106,6 +106,38 @@ namespace Aftermath.BuildingWorkshop.Editor
             s.recess=EditorGUILayout.Slider("Door inset (m)",s.recess,0,Mathf.Max(0,draft.Thickness(first)*.5f-.055f));
             s.trim=WorkshopMaterialField("Trim",s.trim);
             s.sign=WorkshopMaterialField("Fascia / sign",s.sign);
+            s.lettering=EditorGUILayout.Toggle("Shop lettering",s.lettering);
+            if(s.lettering){
+                s.fixedName=EditorGUILayout.TextField("Fixed name (optional)",s.fixedName??"");
+                s.ink=EditorGUILayout.ColorField("Letter colour",s.ink);
+                for(int i=0;i<s.inkOptions.Count;i++){
+                    using(new EditorGUILayout.HorizontalScope()){
+                        s.inkOptions[i]=EditorGUILayout.ColorField("Alternative",s.inkOptions[i]);
+                        if(GUILayout.Button("−",GUILayout.Width(26))){s.inkOptions.RemoveAt(i);GUI.changed=true;break;}
+                    }
+                }
+                if(GUILayout.Button("+ Alternative colour")){s.inkOptions.Add(s.ink);GUI.changed=true;}
+                if(string.IsNullOrWhiteSpace(s.fixedName)){
+                    GUILayout.Label("Business endings",EditorStyles.boldLabel);
+                    for(int i=0;i<s.endings.Count;i++){
+                        using(new EditorGUILayout.HorizontalScope()){
+                            s.endings[i]=EditorGUILayout.TextField(s.endings[i]??"");
+                            if(GUILayout.Button("−",GUILayout.Width(26))){s.endings.RemoveAt(i);GUI.changed=true;break;}
+                        }
+                    }
+                    if(GUILayout.Button("+ Ending")){s.endings.Add("");GUI.changed=true;}
+                    var sample=ShopSign.Choose(s,new System.Random(37),new System.Collections.Generic.HashSet<string>());
+                    EditorGUILayout.HelpBox(sample==null?"Add an ending to generate a name.":"Example — "+sample,MessageType.Info);
+                }
+                GUILayout.Label("Random fonts • empty uses Unity default",EditorStyles.wordWrappedMiniLabel);
+                for(int i=0;i<s.fonts.Count;i++){
+                    using(new EditorGUILayout.HorizontalScope()){
+                        s.fonts[i]=(Font)EditorGUILayout.ObjectField(s.fonts[i],typeof(Font),false);
+                        if(GUILayout.Button("−",GUILayout.Width(26))){s.fonts.RemoveAt(i);GUI.changed=true;break;}
+                    }
+                }
+                if(GUILayout.Button("+ Font")){s.fonts.Add(null);GUI.changed=true;}
+            }
             s.projection=EditorGUILayout.Slider("Projection",s.projection,.03f,.18f);
             s.cornice=EditorGUILayout.Slider("Cornice",s.cornice,0,.1f);
             s.divisions=EditorGUILayout.IntSlider("Panes per bay",s.divisions,1,6);

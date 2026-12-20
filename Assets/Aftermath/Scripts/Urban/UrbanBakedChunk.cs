@@ -74,7 +74,7 @@ namespace Aftermath.Prototype
             Copy(plotIds,chunk.plotIds);
             Copy(buildingIds,chunk.buildingIds);
             Copy(roadOverlap,chunk.roadOverlap);
-            foreach(var p in plots){if(p==null||p.id!=chunk.plots.Count)throw new InvalidOperationException("Invalid baked plot sequence.");chunk.plots.Add(new UrbanPlot{id=p.id,width=p.width,depth=p.depth,front=p.front,away=p.away,right=p.right,roadAccess=p.roadAccess,plotAccess=p.plotAccess,door=p.door,interior=p.interior,exit=p.exit,min=p.min,max=p.max,kind=p.kind,paved=p.paved,mirrored=p.mirrored,definitionName=p.definitionName,template=p.template});}
+            foreach(var p in plots){if(p==null||p.id!=chunk.plots.Count)throw new InvalidOperationException("Invalid baked plot sequence.");chunk.plots.Add(new UrbanPlot{id=p.id,width=p.width,depth=p.depth,front=p.front,away=p.away,right=p.right,roadAccess=p.roadAccess,plotAccess=p.plotAccess,door=p.door,interior=p.interior,exit=p.exit,min=p.min,max=p.max,kind=p.kind,paved=p.paved,mirrored=p.mirrored,definitionName=p.definitionName,businessName=p.businessName,template=p.template});}
             foreach(var road in roads)chunk.roads.Add(new UrbanRoad((Vector2Int[])road.points.Clone(),road.radius));
             if(chunk.LayoutHash()!=layoutHash)throw new InvalidOperationException("Baked layout hash mismatch; regenerate in World Builder.");
             return chunk;

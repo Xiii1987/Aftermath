@@ -103,6 +103,14 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(p==null||p.piece==null||p.x<0||p.y<0||p.x>=d.width||p.y>=d.depth)return "Invalid logical plot item.";
                 var layer=p.piece.layer;if(layer!=Aftermath.Buildings.BuildingLayer.Ground&&layer!=Aftermath.Buildings.BuildingLayer.Props)return "Plot items must be ground or props.";
                 if(!items.Add(new Vector3Int(p.x,p.y,(int)layer)))return "Duplicate logical plot item.";
+                var wrapper=p.prefab?p.prefab.GetComponent<PropInstance>():null;
+                if(wrapper&&wrapper.definition){
+                    foreach(var extra in wrapper.definition.extraCells){
+                        var q=new Vector2Int(p.x,p.y)+PropDefinition.Turn(extra,p.rotation);
+                        if(q.x<0||q.y<0||q.x>=d.width||q.y>=d.depth)return "Furniture footprint outside plot at "+q;
+                        if(!items.Add(new Vector3Int(q.x,q.y,(int)layer)))return "Overlapping furniture at "+q;
+                    }
+                }
                 if(p.prefab!=null&&(layer!=Aftermath.Buildings.BuildingLayer.Props||!PrefabUtility.IsPartOfPrefabAsset(p.prefab)))return "Prop visuals must be prefab assets.";
             }
             if(d.roofExcluded!=null)foreach(var p in d.roofExcluded)if(p.x<0||p.y<0||p.x>=d.width||p.y>=d.depth)return "Roof exclusion outside plot.";
@@ -160,7 +168,11 @@ namespace Aftermath.BuildingWorkshop.Editor
                     var obj=PrefabUtility.InstantiatePrefab(p.prefab,scene) as GameObject;if(obj==null)throw new InvalidOperationException("Unable to instantiate prop "+p.prefab.name);
                     obj.transform.SetParent(root.transform,false);obj.transform.localPosition=WorkshopGeometry.PropPosition(p);
                     obj.transform.localRotation=WorkshopGeometry.PropRotation(p);obj.transform.localScale=Vector3.Scale(obj.transform.localScale,WorkshopGeometry.SafeScale(p.visualScale));
-                    propCells.Add(new Vector2Int(p.x,p.y));
+                    var origin=new Vector2Int(p.x,p.y);
+                    propCells.Add(origin);
+                    var link=p.prefab.GetComponent<PropInstance>();
+                    if(link&&link.definition)foreach(var cell in link.definition.extraCells)
+                        propCells.Add(origin+PropDefinition.Turn(cell,p.rotation));
                 }
                 meta.visualPropCells=propCells.ToArray();
                 WorkshopBoundaryModels.Bake(d,scene,root.transform,meta);
@@ -185,6 +197,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                                 foreach(var custom in upper.customs)BakeCustomOpening(scene,storey.transform,custom);
                             }
                         }
+                        WorkshopGeometry.BakeSigns(d,level==0?root.transform:storey.transform);
                         if(level>0)BakeAttachments(d,scene,storey.transform,null);
                         using(var roof=WorkshopRoof.Build(d,level))PersistPart(storey.transform,roof);
                     }

@@ -9,8 +9,8 @@ namespace Aftermath.BuildingWorkshop.Editor
     // Keep the existing Workshop window identity so Unity restores saved layouts and drafts.
     public sealed partial class WorkshopWindow
     {
-        internal enum Page { Sandbox, World, Workshop, Materials, Lighting }
-        static readonly string[] Pages={"Sandbox Manager","World Builder","Building Workshop","Materials Lab","Stylise / Lighting"};
+        internal enum Page { Sandbox, World, Workshop, Materials, Lighting, Props }
+        static readonly string[] Pages={"Sandbox Manager","World Builder","Building Workshop","Materials Lab","Stylise / Lighting","Prop Workshop"};
         [SerializeField] Page page=Page.Workshop;
         [SerializeField] PrototypeTools sandbox;
         [SerializeField] UrbanWorldBuilder world;
@@ -44,7 +44,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             Undo.RecordObject(draft,"Change spawn weight");
             draft.placementWeight=value;
         }
-        void OnProjectChange(){if(world)world.InvalidateWeights();}
+        void OnProjectChange(){propLibrary=null;if(world)world.InvalidateWeights();}
         void Update(){if(lab)LabPanel.Tick();}
         [SerializeField] int lightingTab;
         Vector2 lightingScroll;
@@ -86,6 +86,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             int next=SuiteNavigation.Row((int)page,Pages,32);
             if(next!=(int)page){
                 GUI.FocusControl(null);
+                if(page==Page.Props)ReleasePropPreview();
                 page=(Page)next;
                 Repaint();
                 GUIUtility.ExitGUI();
@@ -96,6 +97,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 case Page.Workshop: DrawV2();break;
                 case Page.Materials: LabPanel.Draw();break;
                 case Page.Lighting: DrawLighting();break;
+                case Page.Props: DrawPropWorkshop();break;
             }
             hasUnsavedChanges=dirty||(lab&&lab.Modified);
         }

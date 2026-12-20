@@ -194,7 +194,7 @@ namespace Aftermath.Prototype
                     if(a.work<1.3f)return;var b=town.buildings[s.targetBuilding];sim.Reveal(b);int capacity=18-s.CarryTotal;Resource[] order=town.Colony.stock[1]<town.Colony.stock[0]?new[]{Resource.Water,Resource.Food,Resource.Medicine,Resource.Materials,Resource.Fuel}:new[]{Resource.Food,Resource.Water,Resource.Medicine,Resource.Materials,Resource.Fuel};
                     // Split the carry load between essential resources first.
                     foreach(var r in order){int n=sim.Take(b,r,Mathf.Min(capacity,r==Resource.Food||r==Resource.Water?9:4));s.carried[(int)r]+=n;capacity-=n;}
-                    sim.Note(s.name+" searched "+b.kind+" #"+b.id+" (carrying "+s.CarryTotal+").");sim.Submit(new WorldRequest(RequestKind.Noise,b.region,.12f));if(town.Colony.fire<.15f)Route(a,Activity.Return,town.Colony.Interior,town.colonyId,a.manual);else {s.activity=Activity.Idle;a.manual=false;}return;
+                    sim.Note(s.name+" searched "+b.DisplayName+" (carrying "+s.CarryTotal+").");sim.Submit(new WorldRequest(RequestKind.Noise,b.region,.12f));if(town.Colony.fire<.15f)Route(a,Activity.Return,town.Colony.Interior,town.colonyId,a.manual);else {s.activity=Activity.Idle;a.manual=false;}return;
                 case Activity.Return:for(int i=0;i<s.carried.Length;i++){town.Colony.stock[i]+=s.carried[i];s.carried[i]=0;}sim.dirty=true;break;
                 case Activity.Eat:Consume(s,Resource.Food);break;case Activity.Drink:Consume(s,Resource.Water);break;}
             s.activity=Activity.Idle;a.manual=false;a.think=0;a.arrived=false;}

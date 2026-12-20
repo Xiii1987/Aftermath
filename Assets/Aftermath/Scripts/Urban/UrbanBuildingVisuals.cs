@@ -113,6 +113,8 @@ namespace Aftermath.Prototype
             spawned=new bool[chunk.plots.Count];
             root=new GameObject("3D buildings");root.transform.SetParent(grid,false);
             CollectWallEdges(chunk);
+            var usedNames=new HashSet<string>(System.StringComparer.OrdinalIgnoreCase);
+            var fonts=new Dictionary<Font,Material>();
             foreach(var p in chunk.plots){
                 var t=p.template;if(!ValidPrefab(t))continue;
                 // Generated previews are independent scene snapshots; mesh and material assets stay shared.
@@ -120,6 +122,18 @@ namespace Aftermath.Prototype
                 Pose(p,t,out var position,out var rotation,out var scale);
                 go.name=p.id+" "+t.displayName;
                 go.transform.localPosition=position;go.transform.localRotation=rotation;go.transform.localScale=scale;
+                // Independent per-plot visual streams leave town layout and simulation RNG untouched.
+                int seed=unchecked(chunk.seed*486187739+p.id*16777619+p.front.x*397+p.front.y);
+                var rng=new System.Random(seed);
+                p.businessName=null;
+                foreach(var sign in go.GetComponentsInChildren<ShopSign>(true)){
+                    if(sign.settings==null||!sign.settings.lettering)continue;
+                    if(string.IsNullOrEmpty(p.businessName))p.businessName=ShopSign.Choose(sign.settings,rng,usedNames);
+                    sign.Letter(p.businessName,p.mirrored,rng,fonts,owned);
+                }
+                int index=0;
+                foreach(var prop in go.GetComponentsInChildren<PropInstance>(true))
+                    prop.Populate(unchecked(seed+7919*(++index)));
                 // V2 authored ground is a separate flat mesh; align only that
                 // child to terrain, leaving the building and interior floor intact.
                 var authoredGround=go.transform.Find("Authored ground");
