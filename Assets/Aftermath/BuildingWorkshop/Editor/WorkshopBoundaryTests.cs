@@ -73,6 +73,27 @@ namespace Aftermath.BuildingWorkshop.Editor
                         Check(BoundaryTraversal.Blocked(mask,UrbanChunk.Size,UrbanChunk.Size,wa,wb),"Rotated edge not blocked");
                     }
                 }
+                foreach(bool vertical in new[]{false,true})foreach(int offset in new[]{0,1})foreach(bool native in new[]{false,true}){
+                    style.panel=native?model:null;
+                    var fence=new BuildingBoundary{x=1,y=1,span=2,style=style,vertical=vertical};
+                    var point=fence.Start+fence.Direction*offset;
+                    var replacement=new BuildingBoundary{x=point.x,y=point.y,vertical=vertical,style=style,kind=BoundaryKind.Gate,open=true};
+                    var list=new List<BuildingBoundary>{fence};
+                    Check(BuildingBoundary.ReplaceWithGate(list,replacement)==null,"Gate replacement failed");
+                    Check(list.Count==2&&list[0].span==1&&list[0].Start==fence.Start+fence.Direction*(1-offset),"Incorrect residual fence edge");
+                    Check(list[0].style==fence.style&&list[0].Blocks&&!replacement.Blocks,"Fence/gate traversal changed");
+                    Check(list[0].Model==model&&Mathf.Approximately(list[0].ModelScale.x,native?1:.5f),"Incorrect 1 m replacement model scale");
+                    Check(BuildingBoundary.Validate(list,4,4)==null,"Gate replacement failed validation");
+                    var testDesign=ScriptableObject.CreateInstance<WorkshopDesign>();
+                    try{
+                        testDesign.boundaries=list;
+                        var parts=new List<WorkshopBoundaryModels.Part>(WorkshopBoundaryModels.Parts(testDesign));
+                        Check(parts.FindAll(p=>!p.post).Count==2,"Replaced panel still rendered");
+                        Check(parts.FindAll(p=>p.post).Count==3,"Gate split did not share middle post");
+                        Check(Mathf.Approximately(parts[0].scale.x,native?1:.5f),"Preview/bake scale differs from residual panel");
+                    }finally{Object.DestroyImmediate(testDesign);}
+                }
+                style.panel=model;
                 var design=ScriptableObject.CreateInstance<WorkshopDesign>();
                 try{
                     design.boundaries.Add(new BuildingBoundary{x=0,y=0,style=style});

@@ -25,22 +25,37 @@ namespace Aftermath.BuildingWorkshop
         public ShopFront settings;
         static readonly string[] Prefixes={"Dave's","Whitehouse","Harris","Bennett's","Wilson","Clarke's","Midland","Taylor's","Oakley","Smith's","Brookfield","Evans","Turner's","Morris","Patel's","Edwards","Cooper's","Jones","Baker's","Davies","Robinson","Hughes","Shaw","Weston","Harrison","Dunn's","Walters","Hill","Fletcher's","Powell","Wood","Green's"};
         public static string Choose(ShopFront s,System.Random rng,HashSet<string> used){
-            if(!string.IsNullOrWhiteSpace(s.fixedName)){var value=s.fixedName.Trim();used.Add(value);return value;}
-            if(s.endings==null||s.endings.Count==0)return null;
-            int first=rng.Next(Prefixes.Length),last=rng.Next(s.endings.Count);
-            string fallback=null;
-            for(int j=0;j<s.endings.Count;j++){
-                var ending=s.endings[(last+j)%s.endings.Count];
-                if(string.IsNullOrWhiteSpace(ending))continue;
+            // Pick between the two available pools, keeping authored complete names unique.
+            var fixedChoices=new List<string>();
+            var unique=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            void AddFixed(string name){
+                if(string.IsNullOrWhiteSpace(name))return;
+                var value=name.Trim();
+                if(!used.Contains(value)&&unique.Add(value))fixedChoices.Add(value);
+            }
+            AddFixed(s.fixedName); // Old prefabs remain readable.
+            if(s.fixedNames!=null)foreach(var name in s.fixedNames)AddFixed(name);
+            var endings=new List<string>();
+            if(s.endings!=null)foreach(var ending in s.endings)
+                if(!string.IsNullOrWhiteSpace(ending))endings.Add(ending.Trim());
+            string ChooseFixed(){
+                if(fixedChoices.Count==0)return null;
+                var value=fixedChoices[rng.Next(fixedChoices.Count)];
+                used.Add(value);return value;
+            }
+            if(fixedChoices.Count>0&&(endings.Count==0||rng.Next(2)==0))return ChooseFixed();
+            if(endings.Count==0)return null;
+            int first=rng.Next(Prefixes.Length),last=rng.Next(endings.Count);
+            for(int j=0;j<endings.Count;j++){
+                var ending=endings[(last+j)%endings.Count];
                 for(int i=0;i<Prefixes.Length;i++){
                     var prefix=Prefixes[(first+i)%Prefixes.Length];
-                    if(ending.TrimStart().StartsWith("&")&&prefix.EndsWith("'s"))prefix=prefix.Substring(0,prefix.Length-2);
-                    var value=prefix+" "+ending.Trim();
-                    if(fallback==null)fallback=value;
+                    if(ending.StartsWith("&")&&prefix.EndsWith("'s"))prefix=prefix.Substring(0,prefix.Length-2);
+                    var value=prefix+" "+ending;
                     if(used.Add(value))return value;
                 }
             }
-            return fallback;
+            return ChooseFixed(); // Exhausted pools leave the sign blank, rather than duplicating a name.
         }
         public void Letter(string value,bool mirrored,System.Random rng,Dictionary<Font,Material> materials,List<UnityEngine.Object> owned){
             if(string.IsNullOrWhiteSpace(value))return;
@@ -79,7 +94,8 @@ namespace Aftermath.BuildingWorkshop
             }
             float k=Mathf.Min(size.x/Mathf.Max(.001f,b.size.x),size.y/Mathf.Max(.001f,b.size.y));
             label.transform.localScale=new Vector3(mirrored?-k:k,k,k);
-            label.transform.localPosition=-Vector3.Scale(b.center,label.transform.localScale);
+            // Center only in the lettering plane; keep depth independent of font bounds.
+            label.transform.localPosition=new Vector3(-b.center.x*label.transform.localScale.x,-b.center.y*k,-.008f-Mathf.Max(0,b.max.z*k));
         }
     }
 }

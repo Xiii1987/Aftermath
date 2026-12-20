@@ -48,7 +48,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             }
             if(boundaryAction==BoundaryAction.Draw)preferTwoMetres=EditorGUILayout.Toggle("Prefer 2 m panels",preferTwoMetres);
             if(boundaryAction==BoundaryAction.Gate){newGateOpen=EditorGUILayout.Toggle("Gate open",newGateOpen);newGateReverse=EditorGUILayout.Toggle("Reverse swing",newGateReverse);}
-            GUILayout.Label("Floor plan: drag straight runs. Shift-drag or Erase removes complete modules. 2 m panels work on shared borders. Odd runs need a 1 m panel.",EditorStyles.wordWrappedMiniLabel);
+            GUILayout.Label("Floor plan: drag straight runs. Shift-drag or Erase removes complete modules. 2 m panels work on shared borders. Odd runs use the native 1 m panel, or a shortened 2 m panel if none is assigned.",EditorStyles.wordWrappedMiniLabel);
         }
         void DrawBoundaryInspector(){
             EditorGUILayout.LabelField("BOUNDARIES",EditorStyles.boldLabel);
@@ -68,6 +68,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(b==null){EditorGUILayout.HelpBox("Select a boundary from the floor plan to edit it.",MessageType.None);return;}
             EditorGUILayout.LabelField(b.kind+" at "+b.Start);
             EditorGUILayout.LabelField("Length",b.kind==BoundaryKind.Bollard?"Standalone":b.span+" m");
+            if(b.UsesShortenedPanel)EditorGUILayout.HelpBox("Using the 2 m model at half width. Assign a native 1 m model to the style to replace it.",MessageType.Info);
             EditorGUI.BeginChangeCheck();
             var style=(BoundaryStyle)EditorGUILayout.ObjectField("Style",b.style,typeof(BoundaryStyle),false);
             bool open=b.open,reverse=b.reverseSwing;
@@ -87,6 +88,23 @@ namespace Aftermath.BuildingWorkshop.Editor
             string error=WorkshopBoundaryModels.Validate(draft,next,draft.width,draft.depth);
             if(error!=null&&!(next.Count<Boundaries.Count&&next.TrueForAll(b=>Boundaries.Contains(b)))){status=error;return false;}
             Change(undo);draft.boundaries=next;status=error??undo;return true;
+        }
+        Edge BoundaryTarget(Vector2 point){
+            var target=NearestEdge(point);
+            if(boundaryAction!=BoundaryAction.Gate||BoundaryAt(target)!=null)return target;
+            float best=.22f*.22f;
+            foreach(var item in Boundaries){
+                if(item==null||item.kind==BoundaryKind.Bollard)continue;
+                Vector2 relative=point-(Vector2)item.Start;
+                float along=Vector2.Dot(relative,item.Direction);
+                float distance=(relative-(Vector2)item.Direction*Mathf.Clamp(along,0,item.span)).sqrMagnitude;
+                if(distance>=best)continue;
+                best=distance;
+                int offset=Mathf.Clamp(Mathf.FloorToInt(along),0,item.span-1);
+                var cell=item.Start+item.Direction*offset;
+                target=new Edge{x=cell.x,y=cell.y,vertical=item.vertical,face=target.face};
+            }
+            return target;
         }
         BuildingBoundary BoundaryAt(Edge edge)=>Boundaries.Find(b=>b!=null&&b.Covers(edge.x,edge.y,edge.vertical));
         BuildingBoundary BollardAt(Vector2Int p)=>Boundaries.Find(b=>b!=null&&b.kind==BoundaryKind.Bollard&&b.Start==p);
@@ -114,21 +132,12 @@ namespace Aftermath.BuildingWorkshop.Editor
             }
             if(boundaryAction==BoundaryAction.Gate){
                 var edge=dragEdge;var existing=BoundaryAt(edge);
-                var style=boundaryBrush!=null?boundaryBrush:existing?.style;
-                if(style==null||style.gateLeaf==null){status="Choose a style with a gate leaf.";return;}
-                if(existing!=null){
-                    candidate.Remove(existing);
-                    // Replacing half of a 2 m panel needs the corresponding native 1 m panel.
-                    if(existing.span==2){
-                        if(existing.style.panel==null){status="Erase the 2 m panel first, or add its 1 m variant.";return;}
-                        var rest=existing.Copy();rest.span=1;
-                        if(existing.Start==new Vector2Int(edge.x,edge.y)){rest.x+=rest.vertical?0:1;rest.y+=rest.vertical?1:0;}
-                        candidate.Add(rest);
-                    }
-                }
+                var style=boundaryBrush!=null&&boundaryBrush.gateLeaf?boundaryBrush:existing?.style;
                 var gate=new BuildingBoundary{x=edge.x,y=edge.y,vertical=edge.vertical,kind=BoundaryKind.Gate,
                     style=style,open=newGateOpen,reverseSwing=newGateReverse};
-                candidate.Add(gate);if(AcceptBoundaries(candidate,"Place gate"))selectedBoundary=candidate.IndexOf(gate);return;
+                var error=BuildingBoundary.ReplaceWithGate(candidate,gate);
+                if(error!=null){status=error;return;}
+                if(AcceptBoundaries(candidate,"Place gate"))selectedBoundary=candidate.IndexOf(gate);return;
             }
             if(boundaryBrush==null){status="Choose a boundary style.";return;}
             BuildingBoundary last=null;
@@ -161,8 +170,8 @@ namespace Aftermath.BuildingWorkshop.Editor
             var gp=GridPos(b,size,ev.mousePosition);
             Handles.color=dragErase&&dragging||ev.shift||layerErase?new Color(1,.3f,.2f):Color.cyan;
             if(boundaryAction==BoundaryAction.Bollard){var cell=Cell(gp);Handles.DrawWireDisc(PlanPos(b,size,cell.x+.5f,cell.y+.5f),Vector3.forward,Mathf.Max(3,size*.18f));return;}
-            var edge=dragging?dragEdge:NearestEdge(gp);
-            foreach(var item in Run(edge,gp)){
+            var edge=dragging?dragEdge:BoundaryTarget(gp);
+            foreach(var item in boundaryAction==BoundaryAction.Gate&&!dragErase?new[]{edge}:Run(edge,gp)){
                 var a=PlanPos(b,size,item.x,item.y);var z=PlanPos(b,size,item.x+(item.vertical?0:1),item.y+(item.vertical?1:0));
                 Handles.DrawAAPolyLine(2,a,z);
                 if(boundaryAction!=BoundaryAction.Draw&&!dragErase)break;

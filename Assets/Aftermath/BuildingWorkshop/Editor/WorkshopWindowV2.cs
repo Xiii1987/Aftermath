@@ -380,7 +380,9 @@ namespace Aftermath.BuildingWorkshop.Editor
         }
         void SamplePaint(WorkshopGeometry.Pick p){
             Material m=null;
-            if(p.wall!=null){var w=draft.OpeningLeader(p.wall);m=p.surface==WorkshopGeometry.Surface.Frame?(w.openingFrameMaterial!=null?w.openingFrameMaterial:draft.frame):p.surface==WorkshopGeometry.Surface.Insert?(w.openingInsertMaterial!=null?w.openingInsertMaterial:w.kind==WallKind.Window||w.openingStyle==WorkshopOpeningStyle.GlassDouble?draft.glass:draft.door):p.cap?w.cap:p.face==WallFace.A?w.faceA:w.faceB;}
+            var shop=WorkshopShopfront.Leader(draft,p.wall);
+            if(shop!=null&&(int)p.surface>=(int)WorkshopGeometry.Surface.ShopFascia)m=WorkshopShopfront.SectionMaterial(draft,shop.shop,p.surface);
+            else if(p.wall!=null){var w=draft.OpeningLeader(p.wall);m=p.surface==WorkshopGeometry.Surface.Frame?(w.openingFrameMaterial!=null?w.openingFrameMaterial:draft.frame):p.surface==WorkshopGeometry.Surface.Insert?(w.openingInsertMaterial!=null?w.openingInsertMaterial:w.kind==WallKind.Window||w.openingStyle==WorkshopOpeningStyle.GlassDouble?draft.glass:draft.door):p.cap?w.cap:p.face==WallFace.A?w.faceA:w.faceB;}
             else if(p.floor!=null)m=p.floor.material??draft.floor;
             else if(p.ground!=null)m=p.ground.material;
             if(m!=null){brush=m;if(Array.IndexOf(materials,m)>=0)InspectMaterial(m);status="Sampled "+m.name;}else status="This surface uses its default material.";

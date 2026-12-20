@@ -37,6 +37,60 @@ namespace Aftermath.BuildingWorkshop.Editor
                 Check(WorkshopWorldLibrary.PartyEdge(d,-1,2)&&!WorkshopWorldLibrary.PartyEdge(d,-1,1),"Party edge masking");
             }finally{Object.DestroyImmediate(d);}
         }
+        static void ShopfrontUpdateRegression(Material frame,Material fascia){
+            var rng=new System.Random(37);
+            var used=new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var names=new ShopFront{fixedName="Pillar Box News"};
+            names.fixedNames.Add("The Corner Paper & Post");
+            names.fixedNames.Add(" pillar box news ");
+            var copy=names.Copy();
+            Check(copy.fixedNames.Count==2&&string.IsNullOrEmpty(copy.fixedName),"Legacy full name migration failed");
+            Check(ShopSign.Choose(copy,rng,used)!=null&&ShopSign.Choose(copy,rng,used)!=null,"Complete names missing");
+            Check(ShopSign.Choose(copy,rng,used)==null&&used.Count==2,"Duplicate complete name returned");
+            copy.endings.Add("Newsagents");
+            for(int i=0;i<32;i++)Check(ShopSign.Choose(copy,rng,used).EndsWith("Newsagents"),"Procedural fallback missing");
+            Check(ShopSign.Choose(copy,rng,used)==null,"Exhausted name pool repeated a name");
+            bool complete=false,generated=false;
+            for(int seed=0;seed<30;seed++){
+                var name=ShopSign.Choose(copy,new System.Random(seed),new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase));
+                if(name.EndsWith("Newsagents"))generated=true;else complete=true;
+            }
+            Check(complete&&generated,"Mixed name pools not both eligible");
+            foreach(bool vertical in new[]{false,true})foreach(bool highSide in new[]{false,true})foreach(bool perimeter in new[]{false,true}){
+                var d=ScriptableObject.CreateInstance<WorkshopDesign>();
+                var root=new GameObject("Shopfront regression");
+                try{
+                    d.width=d.depth=8;
+                    d.brick=d.plaster=d.cap=d.floor=d.frame=d.glass=d.door=frame;
+                    int line=highSide?(perimeter?8:7):(perimeter?0:1);
+                    for(int i=1;i<=5;i++){
+                        int x=vertical?line:i,y=vertical?i:line;
+                        d.walls.Add(new WorkshopWall{x=x,y=y,vertical=vertical});
+                        d.floors.Add(new WorkshopFloor{x=x-(vertical&&highSide?1:0),y=y-(!vertical&&highSide?1:0)});
+                    }
+                    var proposal=new ShopFront{lettering=true,projection=.18f};
+                    var lead=WorkshopShopfront.FindRun(d,d.walls[4],proposal,out var fitted);
+                    Check(lead==d.walls[0]&&fitted.span==5,"Create shopfront from last wall did not find the run");
+                    WorkshopShopfront.Apply(d,lead,fitted);
+                    Check(WorkshopShopfront.Leader(d,d.walls[2])==lead,"Selecting a shop bay did not find its lead");
+                    WorkshopShopfront.PaintSection(d,lead,WorkshopGeometry.Surface.ShopFascia,fascia);
+                    Check(lead.shop.sign==fascia&&lead.shop.trim==proposal.trim,"Fascia paint changed trim");
+                    foreach(float projection in new[]{.03f,.09f,.18f}){
+                        lead.shop.projection=projection;
+                        WorkshopGeometry.BakeSigns(d,root.transform);
+                        var sign=root.GetComponentInChildren<ShopSign>();
+                        using(var geo=WorkshopGeometry.Build(d,frame)){
+                            var normal=-sign.transform.forward;
+                            var ray=new Ray(sign.transform.position+normal*.5f,-normal);
+                            Check(geo.Raycast(ray,out var hit,out float distance)&&hit.surface==WorkshopGeometry.Surface.ShopFascia,"Sign does not face the fascia");
+                            Near(distance,.5015f,"Sign anchor not outside fitted fascia");
+                            Check(Array.IndexOf(geo.shell.materials,fascia)>=0,"Fascia paint missing from baked material buckets");
+                        }
+                        Object.DestroyImmediate(sign.gameObject);
+                    }
+                }finally{Object.DestroyImmediate(root);Object.DestroyImmediate(d);}
+            }
+        }
         static void BoundaryRegression(Material material){
             var d=ScriptableObject.CreateInstance<WorkshopDesign>();
             try{
@@ -552,7 +606,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             using(var geo=WorkshopGeometry.Build(d,b)){MeshCheck(geo.shell.mesh);Check(geo.Raycast(new Ray(new Vector3(2,1,-4),Vector3.forward),out _),"T-junction has no cap");Check(geo.Raycast(new Ray(new Vector3(1.5f,1.5f,-4),Vector3.forward),out var hit)&&hit.floor!=null,"Floor picking");}
             var anchor=WorkshopGeometry.AnchorPosition(d,w,WallFace.A,.5f,1.2f);Near(anchor.x,1.5f,"Anchor along wall");Near(anchor.z,-1.2f,"Anchor height axis");Check(anchor.y>1.1f,"Anchor outside wall face");
             d.walls.Add(new WorkshopWall{x=1,y=1});Check(WorkshopAssets.Validate(d)!=null,"Duplicate edge not rejected");
-            HighStreetRegression(a);BoundaryRegression(a);OpeningRegression(a);CustomOpeningRegression(a);AlignmentRegression(a);StoreyRegression(a);WorkshopV31Regression(a);RoofFitRegression(a);RoofDetailRegression(a,b);WallDetailRegression(a,b);WorkshopBrickLab.CheckGenerator();MonoPitchCornerRegression(a,b);FasciaProfileRegression(a,b);CornerWindowRegression(a,b);UVCheckerRegression(a);ManualRoofAndCornerRegression(a,b);RoofOrientationAndCheckerRegression(a);ExternalGutterRegression(a,b);
+            HighStreetRegression(a);ShopfrontUpdateRegression(a,b);BoundaryRegression(a);OpeningRegression(a);CustomOpeningRegression(a);AlignmentRegression(a);StoreyRegression(a);WorkshopV31Regression(a);RoofFitRegression(a);RoofDetailRegression(a,b);WallDetailRegression(a,b);WorkshopBrickLab.CheckGenerator();MonoPitchCornerRegression(a,b);FasciaProfileRegression(a,b);CornerWindowRegression(a,b);UVCheckerRegression(a);ManualRoofAndCornerRegression(a,b);RoofOrientationAndCheckerRegression(a);ExternalGutterRegression(a,b);
             const string msg="Geometry checks passed: multi-segment openings, double leaves, paint picking, adjacent plot clearance, party-wall rules, fitted door/window inserts, thin walls, normals/UVs, material buckets, face picking, open doors/windows, separate inserts, T-junction, floors, anchor orientation, duplicate-edge validation, roof profiles, corner-window clearance and UV checker defaults. Inspect the example and bake in Unity for visual/asset verification.";Debug.Log(msg);EditorUtility.DisplayDialog("Building Workshop checks",msg,"OK");
         }catch(Exception ex){Debug.LogException(ex);EditorUtility.DisplayDialog("Building Workshop checks",ex.Message,"OK");}finally{Object.DestroyImmediate(d);if(a!=null)Object.DestroyImmediate(a);if(b!=null)Object.DestroyImmediate(b);}}
     }

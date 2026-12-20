@@ -16,9 +16,10 @@ namespace Aftermath.BuildingWorkshop.Editor
             public GameObject model;
             public Vector2Int a,b; // grid vertices; bollard uses cell (and is not shared)
             public Vector3 position;
+            public Vector3 scale;
             public Quaternion rotation;
             public bool post, bollard, blocks;
-            public Matrix4x4 Matrix=>Matrix4x4.TRS(position,rotation,model.transform.localScale);
+            public Matrix4x4 Matrix=>Matrix4x4.TRS(position,rotation,scale);
         }
         static Quaternion Basis(bool vertical)=>Quaternion.AngleAxis(vertical?90:0,Vector3.forward)*Quaternion.Euler(-90,0,0);
         static Vector3 Position(Vector2 p)=>new Vector3(p.x,p.y,WorldPlane.TerrainLocalZ);
@@ -51,17 +52,17 @@ namespace Aftermath.BuildingWorkshop.Editor
             foreach(var b in d.boundaries){
                 if(b==null||b.Model==null)continue;
                 if(b.kind==BoundaryKind.Bollard){
-                    yield return new Part{model=b.Model,a=b.Start,b=b.Start,bollard=true,
+                    yield return new Part{model=b.Model,scale=b.ModelScale,a=b.Start,b=b.Start,bollard=true,
                         position=Position((Vector2)b.Start+Vector2.one*.5f),rotation=Basis(false)*Quaternion.Euler(b.style.modelRotationX,0,0)};
                     continue;
                 }
                 var rotation=Basis(b.vertical);
                 Vector2 anchor=(Vector2)b.Start+(Vector2)b.Direction*(b.kind==BoundaryKind.Gate?b.style.hingeInset:b.span*.5f);
                 if(b.kind==BoundaryKind.Gate&&b.open)rotation*=Quaternion.AngleAxis(b.reverseSwing?90:-90,Vector3.up);
-                yield return new Part{model=b.Model,a=b.Start,b=b.End,position=Position(anchor),rotation=rotation*Quaternion.Euler(b.style.modelRotationX,0,0),blocks=b.Blocks};
+                yield return new Part{model=b.Model,scale=b.ModelScale,a=b.Start,b=b.End,position=Position(anchor),rotation=rotation*Quaternion.Euler(b.style.modelRotationX,0,0),blocks=b.Blocks};
                 // Corner, straight and end posts use the same reusable model.
                 foreach(var v in new[]{b.Start,b.End})if(b.style.usePosts&&b.style.post!=null&&posts.Add(v))
-                    yield return new Part{model=b.style.post,a=v,b=v,post=true,position=Position(v),rotation=Basis(b.vertical)*Quaternion.Euler(b.style.modelRotationX,0,0)};
+                    yield return new Part{model=b.style.post,scale=b.style.post.transform.localScale,a=v,b=v,post=true,position=Position(v),rotation=Basis(b.vertical)*Quaternion.Euler(b.style.modelRotationX,0,0)};
             }
         }
 
@@ -73,7 +74,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 var go=PrefabUtility.InstantiatePrefab(part.model,scene) as GameObject;
                 if(go==null)throw new InvalidOperationException("Unable to instantiate boundary "+part.model.name);
                 go.transform.SetParent(group.transform,false);
-                go.transform.localPosition=part.position;go.transform.localRotation=part.rotation;go.transform.localScale=part.model.transform.localScale;
+                go.transform.localPosition=part.position;go.transform.localRotation=part.rotation;go.transform.localScale=part.scale;
                 foreach(var body in go.GetComponentsInChildren<Rigidbody>(true)){body.useGravity=false;body.isKinematic=true;}
                 foreach(var body in go.GetComponentsInChildren<Rigidbody2D>(true))body.simulated=false;
                 records.Add(new WorkshopBuilding.BoundaryVisual{a=part.a,b=part.b,post=part.post,bollard=part.bollard,blocks=part.blocks,visual=go});

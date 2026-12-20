@@ -11,7 +11,7 @@ namespace Aftermath.Buildings
     {
         public int x,y;
         public bool vertical;
-        public int span=1; // Native module length; never stretch a model.
+        public int span=1; // Logical length in metres; a missing 1 m variant can use half-scale 2 m artwork.
         public BoundaryKind kind;
         public BoundaryStyle style;
         public bool open, reverseSwing;
@@ -36,7 +36,27 @@ namespace Aftermath.Buildings
             a=b-(vertical?Vector2Int.right:Vector2Int.up);
         }
         public GameObject Model=>style==null?null:kind==BoundaryKind.Bollard?style.bollard:
-            kind==BoundaryKind.Gate?style.gateLeaf:span==2?style.twoMetrePanel:style.panel;
+            kind==BoundaryKind.Gate?style.gateLeaf:span==2?style.twoMetrePanel:style.panel?style.panel:style.twoMetrePanel;
+        public bool UsesShortenedPanel=>kind==BoundaryKind.Fence&&span==1&&style&&!style.panel&&style.twoMetrePanel;
+        public Vector3 ModelScale=>Model?Vector3.Scale(Model.transform.localScale,UsesShortenedPanel?new Vector3(.5f,1,1):Vector3.one):Vector3.one;
+
+        // Transactional replacement of the clicked unit edge. Retain the old fence
+        // style and geometry for the residual metre on either half of either axis.
+        public static string ReplaceWithGate(List<BuildingBoundary> candidate,BuildingBoundary gate){
+            if(candidate==null||gate==null||gate.kind!=BoundaryKind.Gate||gate.span!=1||!gate.Model)
+                return "Choose a style with a 1 m gate leaf.";
+            var existing=candidate.Find(b=>b!=null&&b.Covers(gate.x,gate.y,gate.vertical));
+            BuildingBoundary remainder=null;
+            if(existing!=null&&existing.span==2){
+                remainder=existing.Copy();remainder.span=1;
+                if(existing.Start==gate.Start){remainder.x+=existing.Direction.x;remainder.y+=existing.Direction.y;}
+                if(!remainder.Model)return "The remaining metre needs a fence model.";
+            }
+            if(existing!=null)candidate.Remove(existing);
+            if(remainder!=null)candidate.Add(remainder);
+            candidate.Add(gate);
+            return null;
+        }
 
         public static string Validate(IList<BuildingBoundary> items,int width,int depth){
             if(items==null)return null;

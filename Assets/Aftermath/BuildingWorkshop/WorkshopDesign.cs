@@ -26,14 +26,22 @@ namespace Aftermath.BuildingWorkshop
         public float recess,fascia=.34f,projection=.09f,pier=.12f,baseHeight=.32f,frame=.05f,cornice=.055f;
         public bool transom=true,shutters,closed;
         public Material trim,glass,sign,shutter;
+        public Material corniceMaterial,pilasterMaterial,stallriserMaterial,shutterHousingMaterial;
         public bool lettering;
-        public string fixedName;
+        [HideInInspector] public string fixedName; // retained for legacy published prefabs
+        public List<string> fixedNames=new List<string>();
         public Color ink=Color.white;
         public List<Color> inkOptions=new List<Color>();
         public List<string> endings=new List<string>();
         public List<Font> fonts=new List<Font>();
         public ShopFront Copy(){
             var copy=(ShopFront)MemberwiseClone();
+            copy.fixedNames=fixedNames==null?new List<string>():new List<string>(fixedNames);
+            if(!string.IsNullOrWhiteSpace(copy.fixedName)){
+                string legacy=copy.fixedName.Trim();
+                if(!copy.fixedNames.Exists(n=>string.Equals(n?.Trim(),legacy,StringComparison.OrdinalIgnoreCase)))copy.fixedNames.Add(legacy);
+                copy.fixedName=null;
+            }
             copy.endings=endings==null?new List<string>():new List<string>(endings);
             copy.inkOptions=inkOptions==null?new List<Color>():new List<Color>(inkOptions);
             copy.fonts=fonts==null?new List<Font>():new List<Font>(fonts);

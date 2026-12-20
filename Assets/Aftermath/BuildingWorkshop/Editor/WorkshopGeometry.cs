@@ -8,7 +8,7 @@ namespace Aftermath.BuildingWorkshop.Editor
 {
     internal static class WorkshopGeometry
     {
-        internal enum Surface { Shell, Frame, Insert }
+        internal enum Surface { Shell, Frame, Insert, ShopFascia, ShopCornice, ShopPilaster, ShopStallriser, ShopFrame, ShopShutter, ShopHousing }
         internal struct Pick { public Surface surface; public WorkshopWall wall; public WorkshopFloor floor; public WorkshopPlotItem ground,prop; public WorkshopAnchor anchor; public WallFace face; public bool cap; }
         internal sealed class Part : IDisposable
         {
@@ -399,6 +399,12 @@ namespace Aftermath.BuildingWorkshop.Editor
                 default:yield return new Vector4(0,1,1,1);break;
             }
         }
+        // Both the sign and the mesh use this exact facade projection before boundary fitting.
+        static float ShopDepth(WorkshopDesign d,ShopFront s,Vector3 origin,Vector3 n,float depth){
+            float reach=n.x>0?d.width-origin.x:n.x<0?origin.x:n.y>0?d.depth-origin.y:origin.y;
+            float available=reach<0?BoundaryFit.ShopAllowance:Mathf.Max(.002f,reach-BoundaryClearance);
+            return Mathf.Min(depth,available*depth/(Mathf.Max(.03f,s.projection)+.065f));
+        }
         internal static void BakeSigns(WorkshopDesign d,Transform parent){
             var fit=new BoundaryFit(d);
             var topology=new ExteriorTopology(d,d.activeStorey);
@@ -407,10 +413,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 var s=lead.shop;
                 if(!WorkshopShopfront.Intact(d,lead,s)||!topology.Outside(lead,out var n))continue;
                 var origin=new Vector3(lead.x,lead.y,0)+n*d.Thickness(lead)*.5f;
-                float reach=n.x>0?d.width-origin.x:n.x<0?origin.x:n.y>0?d.depth-origin.y:origin.y;
-                float depth=Mathf.Max(.03f,s.projection);
-                float available=reach<0?BoundaryFit.ShopAllowance:Mathf.Max(.002f,reach-BoundaryClearance);
-                float z=Mathf.Min(depth,available*depth/(depth+.065f));
+                float z=ShopDepth(d,s,origin,n,Mathf.Max(.03f,s.projection));
                 var centre=origin+Direction(lead)*(s.span*.5f)+n*z+Vector3.back*(d.wallHeight-(s.fascia+s.cornice)*.5f);
                 var go=new GameObject("Shop lettering");
                 UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(go,parent.gameObject.scene);
@@ -429,43 +432,42 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(!topology.Outside(lead,out var n))return;
             var axis=Direction(lead);
             var origin=new Vector3(lead.x,lead.y,0)+n*d.Thickness(lead)*.5f;
-            float reach=n.x>0?d.width-origin.x:n.x<0?origin.x:n.y>0?d.depth-origin.y:origin.y;
             float H=d.wallHeight,head=H-s.fascia;
             float depthFront=Mathf.Max(.03f,s.projection);
-            float available=reach<0?BoundaryFit.ShopAllowance:Mathf.Max(.002f,reach-BoundaryClearance);
             var trim=s.trim?s.trim:d.frame;
-            void Panel(float a,float c,float low,float high,float depth,Material material){
+            void Panel(float a,float c,float low,float high,float depth,Material material,Surface surface){
                 if(c-a<.001f||high-low<.001f)return;
-                float z=Mathf.Min(depth,available*depth/(depthFront+.065f));
+                float z=ShopDepth(d,s,origin,n,depth);
+                var pick=new Pick{wall=lead,surface=surface,face=Vector3.Dot(n,Normal(lead))>0?WallFace.A:WallFace.B};
                 Vector3 P(float u,float h,float v)=>origin+axis*u+n*v+Vector3.back*h;
                 Vector2 Face(Vector3 p)=>new Vector2((Vector3.Dot(p-origin,axis)-a)/(c-a),(-p.z-low)/(high-low));
                 Vector2 Side(Vector3 p)=>new Vector2(Vector3.Dot(p,n),-p.z);
                 Vector2 Top(Vector3 p)=>new Vector2(Vector3.Dot(p,axis),Vector3.Dot(p,n));
                 var l=P(a,low,z);var r=P(c,low,z);var lt=P(a,high,z);var rt=P(c,high,z);
-                b.Quad(l,r,rt,lt,n,material,default,Face,false);
-                b.Quad(P(a,low,0),l,lt,P(a,high,0),-axis,material,default,Side,false);
-                b.Quad(r,P(c,low,0),P(c,high,0),rt,axis,material,default,Side,false);
-                b.Quad(lt,rt,P(c,high,0),P(a,high,0),Vector3.back,material,default,Top,false);
-                b.Quad(l,r,P(c,low,0),P(a,low,0),Vector3.forward,material,default,Top,false);
+                b.Quad(l,r,rt,lt,n,material,pick,Face);
+                b.Quad(P(a,low,0),l,lt,P(a,high,0),-axis,material,pick,Side);
+                b.Quad(r,P(c,low,0),P(c,high,0),rt,axis,material,pick,Side);
+                b.Quad(lt,rt,P(c,high,0),P(a,high,0),Vector3.back,material,pick,Top);
+                b.Quad(l,r,P(c,low,0),P(a,low,0),Vector3.forward,material,pick,Top);
             }
-            Panel(0,s.span,head,H-s.cornice,depthFront,s.sign?s.sign:trim);
-            Panel(0,s.span,H-s.cornice,H,depthFront+.04f,trim);
+            Panel(0,s.span,head,H-s.cornice,depthFront,s.sign?s.sign:trim,Surface.ShopFascia);
+            Panel(0,s.span,H-s.cornice,H,depthFront+.04f,s.corniceMaterial?s.corniceMaterial:trim,Surface.ShopCornice);
             foreach(int index in new[]{0,s.door,s.door+s.doorSpan,s.span}){
                 float start=Mathf.Clamp(index-s.pier*.5f,0,s.span-s.pier);
-                Panel(start,start+s.pier,0,head,depthFront+.015f,trim);
-                if(s.style==1)Panel(start-.025f,start+s.pier+.025f,head-.12f,head,depthFront+.035f,trim);
+                Panel(start,start+s.pier,0,head,depthFront+.015f,s.pilasterMaterial?s.pilasterMaterial:trim,Surface.ShopPilaster);
+                if(s.style==1)Panel(start-.025f,start+s.pier+.025f,head-.12f,head,depthFront+.035f,s.pilasterMaterial?s.pilasterMaterial:trim,Surface.ShopPilaster);
             }
             void Display(float start,float end){
                 float a=start+(start==0?s.pier:s.pier*.5f),c=end-(end==s.span?s.pier:s.pier*.5f);
-                Panel(a,c,0,s.baseHeight,depthFront*.8f,trim);
-                if(s.transom)Panel(a,c,head-.34f,head-.34f+s.frame,depthFront*.65f,trim);
+                Panel(a,c,0,s.baseHeight,depthFront*.8f,s.stallriserMaterial?s.stallriserMaterial:trim,Surface.ShopStallriser);
+                if(s.transom)Panel(a,c,head-.34f,head-.34f+s.frame,depthFront*.65f,trim,Surface.ShopFrame);
                 for(int j=1;j<s.divisions;j++){
                     float u=Mathf.Lerp(a,c,j/(float)s.divisions);
-                    Panel(u-s.frame*.5f,u+s.frame*.5f,s.baseHeight,head,depthFront*.7f,trim);
+                    Panel(u-s.frame*.5f,u+s.frame*.5f,s.baseHeight,head,depthFront*.7f,trim,Surface.ShopFrame);
                 }
                 if(s.shutters){
-                    Panel(a,c,head-.10f,head,depthFront+.065f,trim);
-                    if(s.closed)Panel(a,c,0,head-.10f,depthFront+.04f,s.shutter?s.shutter:trim);
+                    Panel(a,c,head-.10f,head,depthFront+.065f,s.shutterHousingMaterial?s.shutterHousingMaterial:trim,Surface.ShopHousing);
+                    if(s.closed)Panel(a,c,0,head-.10f,depthFront+.04f,s.shutter?s.shutter:trim,Surface.ShopShutter);
                 }
             }
             Display(0,s.door);Display(s.door+s.doorSpan,s.span);
