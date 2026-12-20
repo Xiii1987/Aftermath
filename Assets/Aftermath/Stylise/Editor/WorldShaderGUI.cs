@@ -83,7 +83,7 @@ namespace Aftermath.Stylise
                 EditorGUI.showMixedValue=false;
             }
             foreach(var prop in props){
-                if((prop.flags&MaterialProperty.PropFlags.HideInInspector)!=0)continue;
+                if((prop.propertyFlags&ShaderPropertyFlags.HideInInspector)!=0)continue;
                 if(prop.name=="_Cutoff"&&!showCutoff)continue;
                 if(prop.name=="_Opacity"&&!mixed&&mode!=WorldSurfaceMode.Transparent)continue;
                 editor.ShaderProperty(prop,prop.displayName);
