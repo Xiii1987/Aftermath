@@ -82,7 +82,7 @@ namespace Aftermath.Prototype
             bool preview = stylise.UsePreview;
             var sim = game ? game.Simulation : null;
             if (!preview && !overrideTime && sim == null) { stylise.Apply(); return; }
-            float minute = preview ? stylise.preview.hour * 60 : overrideTime ? previewHour * 60 : sim.minute;
+            float minute = preview ? stylise.preview.hour * 60 : overrideTime ? previewHour * 60 : game.VisualMinute;
             float t = Mathf.Repeat(minute,1440)/1440f;
             float weather = 1;
             float rain = 0, clouds = 0, fog = 0;

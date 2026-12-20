@@ -78,6 +78,8 @@ namespace Aftermath.Prototype
         string SavePath=>Path.Combine(Application.persistentDataPath,"AftermathPrototype_urban_v154.json");
         public Town CurrentTown=>town; public WorldSimulation Simulation=>sim;
         public float AtmosphereSeconds {get;private set;}
+        // Render-only fraction of the next minute; simulation continues to step in whole minutes.
+        public float VisualMinute=>sim==null?0:sim.minute+Mathf.Clamp01(minuteAccumulator);
         // The supplied scene has no dependencies. If the component was removed, this is a fallback.
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)] static void Bootstrap(){if(SceneManager.GetActiveScene().name=="AftermathDemo"&&FindFirstObjectByType<AftermathGame>()==null)new GameObject("Aftermath Game").AddComponent<AftermathGame>();}
         void Start(){Application.targetFrameRate=60;Application.runInBackground=true;white=new Texture2D(1,1);white.SetPixel(0,0,Color.white);white.Apply();avatarFallback=CreateAvatarFallback();cameraRig=AftermathCamera.Resolve(gameObject,gameplayCamera,out _);cam=cameraRig.ViewCamera;gameplayCamera=cam;settings=preset!=null?Instantiate(preset):ScriptableObject.CreateInstance<SandboxSettings>();if(preset==null){var asset=Resources.Load<SandboxSettings>("AftermathDefault");if(asset!=null){Destroy(settings);settings=Instantiate(asset);}}if(bakedChunk==null||editorPreview==null){Debug.LogError("Aftermath: no baked baseline. Generate it in World Builder before Play.",this);return;}try{settings.seed=bakedChunk.seed;seedText=settings.seed.ToString();NewWorld(settings.seed,null);}catch(Exception ex){Debug.LogException(ex,this);}}

@@ -18,7 +18,7 @@ namespace Aftermath.Prototype.Editor
                 var geo=UrbanRoadGeometry.For(c);
                 Check(Mathf.Abs(geo.routes[0].Half-1.5f)<.001f&&Mathf.Abs(geo.routes[1].Half-2.5f)<.001f,"Physical widths must be 3 and 5 tiles");Check(Mathf.Abs(geo.pavementWidth-1)<.001f,"Pavement width changed");
                 var tee=new UrbanChunk(1,Vector2Int.zero);tee.roads.Add(new UrbanRoad(new[]{new Vector2Int(0,50),new Vector2Int(UrbanChunk.Size-1,50)},1));tee.roads.Add(new UrbanRoad(new[]{new Vector2Int(50,0),new Vector2Int(50,50)},2));var teeGeo=UrbanRoadGeometry.For(tee);Check(UrbanRoadVisuals.InspectMarkings(tee,lib).approaches==1,"A terminating street must give way to the through road even when wider");for(int x=42;x<=58;x++)Check(Mathf.Abs(teeGeo.Distance(new Vector2(x+.5f,52f)))<.002f,"T-junction bulges into far kerb");
-                // Explicit mask coordinates, no automatic extension.
+                // Only connected painted exterior cells become complete paving tiles.
                 var maskTemplate=ScriptableObject.CreateInstance<Aftermath.Buildings.BuildingTemplate>();owned.Add(maskTemplate);
                 maskTemplate.width=4;maskTemplate.height=5;
                 var maskStyle=ScriptableObject.CreateInstance<UrbanSurfaceDefinition>();owned.Add(maskStyle);
@@ -28,7 +28,7 @@ namespace Aftermath.Prototype.Editor
                 var fp=new UrbanPlot{id=0,front=new Vector2Int(10,24),away=Vector2Int.up,right=Vector2Int.right,width=4,depth=5,template=maskTemplate};frontage.plots.Add(fp);
                 for(int yy=0;yy<fp.depth;yy++)for(int xx=0;xx<fp.width;xx++){int i=UrbanChunk.I(fp.At(xx,yy));frontage.plotIds[i]=0;frontage.surface[i]=UrbanSurface.Yard;frontage.navigation[i]=Tile.Garden;}
                 Check(UrbanSurfaceConnections.Apply(frontage,lib)==0,"Unpainted plot generated automatic paving");
-                foreach(var q in new[]{new Vector2Int(0,-1),new Vector2Int(0,-2),new Vector2Int(-1,-1),new Vector2Int(2,-2),new Vector2Int(3,-2),new Vector2Int(1,0),new Vector2Int(0,-3)})
+                foreach(var q in new[]{new Vector2Int(0,-1),new Vector2Int(0,-2),new Vector2Int(-1,-1),new Vector2Int(2,-2),new Vector2Int(3,-2),new Vector2Int(1,0),new Vector2Int(0,-3),new Vector2Int(-1,2)})
                     maskTemplate.surfaceMask.Add(new Aftermath.Buildings.BuildingSurfaceMaskCell{x=q.x,y=q.y,surface=maskStyle});
                 maskTemplate.surfaceMask.Add(new Aftermath.Buildings.BuildingSurfaceMaskCell{x=1,y=-2,surface=null});
                 int blocked=UrbanChunk.I(fp.At(2,-2));frontage.plotIds[blocked]=1;
@@ -36,18 +36,25 @@ namespace Aftermath.Prototype.Editor
                 var beforeSurface=(UrbanSurface[])frontage.surface.Clone();var beforeNav=(Tile[])frontage.navigation.Clone();
                 int painted=UrbanChunk.I(fp.At(0,-2));
                 Check(beforeSurface[painted]==UrbanSurface.Pavement&&beforeNav[painted]==Tile.Pavement,"Test fixture must overlap pavement");
-                Check(UrbanSurfaceConnections.Apply(frontage,lib)==1,"Only explicit overlapping pavement may be overridden");
+                var expected=new HashSet<int>{painted,UrbanChunk.I(fp.At(0,-1)),UrbanChunk.I(fp.At(-1,-1))};
+                Check(UrbanSurfaceConnections.Apply(frontage,lib)==expected.Count,"Connected painted tiles were not fully paved");
                 for(int i=0;i<beforeSurface.Length;i++){
-                    Check(frontage.surface[i]==beforeSurface[i]&&frontage.navigation[i]==beforeNav[i],"Surface mask changed ground or navigation");
-                    Check(frontage.surfaceOverrides[i]==(i==painted?maskStyle:null),"Unexpected surface override");
+                    bool connected=expected.Contains(i);
+                    Check(frontage.surface[i]==(connected?UrbanSurface.FrontagePaving:beforeSurface[i])&&
+                          frontage.navigation[i]==(connected?Tile.Pavement:beforeNav[i]),"Mask changed disconnected, unpainted or occupied ground");
+                    Check(frontage.surfaceOverrides[i]==(connected?maskStyle:null),"Unexpected surface override");
                 }
                 Check(UrbanSurfaceConnections.Apply(frontage,lib)==0,"Mask application not idempotent");
                 var maskRoot=new GameObject("Mask mesh test");maskRoot.transform.SetParent(root.transform,false);
                 UrbanRoadVisuals.Build(frontage,lib,maskRoot.transform,material,owned);
                 var overrideMesh=Array.Find(maskRoot.GetComponentsInChildren<MeshFilter>(),m=>m.name.Contains("Pavement override"));
                 Check(overrideMesh!=null&&overrideMesh.sharedMesh.vertexCount>0,"Missing painted pavement geometry");
-                var tileWorld=fp.At(0,-2);
-                foreach(var v in overrideMesh.sharedMesh.vertices)Check(v.x>=tileWorld.x-.001f&&v.x<=tileWorld.x+1.001f&&v.y>=tileWorld.y-.001f&&v.y<=tileWorld.y+1.001f,"Mask mesh escaped painted tile");
+                foreach(var v in overrideMesh.sharedMesh.vertices){
+                    bool inside=false;
+                    foreach(int i in expected){int x=i%UrbanChunk.Size,y=i/UrbanChunk.Size;
+                        if(v.x>=x-.001f&&v.x<=x+1.001f&&v.y>=y-.001f&&v.y<=y+1.001f){inside=true;break;}}
+                    Check(inside,"Mask mesh escaped painted tiles");
+                }
                 foreach(Aftermath.Buildings.Frontage facing in Enum.GetValues(typeof(Aftermath.Buildings.Frontage))){
                     maskTemplate.frontage=facing;
                     foreach(var away in new[]{Vector2Int.up,Vector2Int.right,Vector2Int.down,Vector2Int.left}){

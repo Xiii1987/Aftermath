@@ -84,11 +84,11 @@ namespace Aftermath.Prototype
             if(!lib.showCentreLines)return;float dl=Mathf.Clamp(lib.centreDashLength,.4f,3),dg=Mathf.Clamp(lib.centreDashGap,.4f,4);for(int i=0;i<routes.Count;i++){var r=routes[i];if(r.road.radius<2&&!lib.centreLinesOnMinorRoads)continue;for(float s=.2f;s+dl<=r.Length-.2f;s+=dl+dg){bool clear=true;foreach(var block in blocks)if(block.route==i&&s+dl>=block.a&&s<=block.b){clear=false;break;}if(!clear)continue;for(float t=s;t<=s+dl+.01f;t+=.15f){var p=r.Point(Mathf.Min(t,s+dl));if(Other(routes,i,p,.55f)){clear=false;break;}}if(!clear||Other(routes,i,r.Point(s+dl),.55f))continue;Strip(centre,r,s,s+dl,line,true);stats.centreDashes++;}}
         }
         static void Render(string name,Geometry g,Transform parent,int order,Material baseMaterial,Texture2D tex,Color tint,List<Object> owned){if(g.Count==0)return;var mesh=g.Make(name+" Mesh",tint);owned.Add(mesh);var mat=new Material(baseMaterial){name=name+" Material"};owned.Add(mat);if(mat.HasProperty("_MainTex"))mat.SetTexture("_MainTex",tex!=null?tex:Texture2D.whiteTexture);if(mat.HasProperty("_BaseMap"))mat.SetTexture("_BaseMap",tex!=null?tex:Texture2D.whiteTexture);if(mat.HasProperty("_Color"))mat.SetColor("_Color",Color.white);if(mat.HasProperty("_BaseColor"))mat.SetColor("_BaseColor",Color.white);if(mat.HasProperty("_RendererColor"))mat.SetColor("_RendererColor",Color.white);var go=new GameObject(name);go.transform.SetParent(parent,false);go.transform.localPosition=new Vector3(0,0,WorldPlane.GroundOverlayLocalZ(order));go.AddComponent<MeshFilter>().sharedMesh=mesh;var renderer=go.AddComponent<MeshRenderer>();renderer.sharedMaterial=mat;renderer.sortingOrder=order;renderer.shadowCastingMode=ShadowCastingMode.Off;renderer.receiveShadows=false;}
-        // Partition only pavement triangles touched by authored overrides. The original
+        // Partition pavement triangles touched by authored full-cell overrides. The original
         // contour, asphalt and kerb meshes remain exactly where they were.
         static Dictionary<UrbanSurfaceDefinition,Geometry> SplitPavement(UrbanChunk c,Geometry pavement,float defaultRepeat){
             var groups=new Dictionary<UrbanSurfaceDefinition,Geometry>();
-            bool any=false;for(int i=0;i<c.surfaceOverrides.Length;i++)if(c.surface[i]==UrbanSurface.Pavement&&c.surfaceOverrides[i]!=null){any=true;break;}
+            bool any=false;for(int i=0;i<c.surfaceOverrides.Length;i++)if(UrbanSurfaceConnections.IsPaintedPavement(c,i)){any=true;break;}
             if(!any)return groups;
             var keep=new List<int>(pavement.indices.Count);
             int originalCount=pavement.indices.Count;
@@ -111,7 +111,7 @@ namespace Aftermath.Prototype
                 int y0=Mathf.Clamp(Mathf.FloorToInt(lo.y),0,N-1),y1=Mathf.Clamp(Mathf.CeilToInt(hi.y)-1,y0,N-1);
                 bool hit=false;
                 for(int y=y0;y<=y1&&!hit;y++)for(int x=x0;x<=x1;x++)
-                    if(c.surface[y*N+x]==UrbanSurface.Pavement&&c.surfaceOverrides[y*N+x]!=null){hit=true;break;}
+                    if(UrbanSurfaceConnections.IsPaintedPavement(c,y*N+x)){hit=true;break;}
                 if(!hit){keep.Add(ia);keep.Add(ib);keep.Add(ic);continue;}
                 for(int y=y0;y<=y1;y++)for(int x=x0;x<=x1;x++){
                     one.Clear();one.Add(a);one.Add(d);one.Add(b); // Poly expects counter-clockwise input.
@@ -120,7 +120,7 @@ namespace Aftermath.Prototype
                     if(one.Count<3)continue;
                     float area=0;for(int k=0;k<one.Count;k++)area+=Cross(one[k]-one[0],one[(k+1)%one.Count]-one[0]);
                     if(Mathf.Abs(area)<1e-9f)continue;
-                    var style=c.surface[y*N+x]==UrbanSurface.Pavement?c.surfaceOverrides[y*N+x]:null;
+                    var style=UrbanSurfaceConnections.IsPaintedPavement(c,y*N+x)?c.surfaceOverrides[y*N+x]:null;
                     if(style==null)pavement.Poly(one,defaultRepeat);
                     else{
                         if(!groups.TryGetValue(style,out var mesh)){mesh=new Geometry();groups.Add(style,mesh);}

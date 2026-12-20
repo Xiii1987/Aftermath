@@ -215,10 +215,14 @@ float3 AMAtmosphere(float3 graded,float3 albedo,float3 world,float3 normal,float
     float haze=0;
     if(_AM_Mist.x>.001)
     {
-        // World-anchored fog: density changes with weather, spatial noise stays fixed.
-        float2 uv=p/max(1,_AM_Mist.w);
+        // A continuous world-space mist layer, with a nonzero density across all outdoor ground.
+        // VisualTime advances each frame, independently of the simulation's whole-minute updates.
+        float2 wind=_AM_Cloud.xy;
+        if(dot(wind,wind)<.001) wind=float2(.8,.6);
+        float2 uv=(p-wind*_AM_VisualTime*_AM_Mist.z)/max(1,_AM_Mist.w);
         float noise=AMNoise(uv)*.7+AMNoise(uv*2.7)*.3;
-        haze=min(.62,_AM_Mist.x*(.34+noise)*(1-smoothstep(0,max(.1,_AM_Mist.y),h))*e.outside);
+        float heightFade=1-smoothstep(.15,max(.25,_AM_Mist.y),h);
+        haze=min(.72,_AM_Mist.x*(.82+.36*noise)*heightFade*e.outside);
         graded=lerp(graded,_AM_MistColour.rgb*_AM_GlobalTint.rgb*_AM_Exposure+e.lamp*.58,haze);
     }
     if(_AM_Shafts.x+_AM_Shafts.y>.001)

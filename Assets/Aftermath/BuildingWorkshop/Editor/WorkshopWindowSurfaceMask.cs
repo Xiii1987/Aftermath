@@ -16,7 +16,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         bool MaskCell(Vector2Int p)=>BuildingSurfaceMaskCell.Contains(p.x,p.y,draft.width,draft.depth);
         void DrawMaskControls(){
             GUILayout.Label("External surface mask",EditorStyles.boldLabel);
-            EditorGUILayout.HelpBox("Paint the striped two-tile margin. Left-drag paints; Shift-drag erases. Painted cells change the texture only where an existing road pavement overlaps. Unpainted cells, grass and asphalt stay unchanged.",MessageType.Info);
+            EditorGUILayout.HelpBox("Paint the striped two-tile margin. Left-drag paints; Shift-drag erases. Painted exterior cells fill with the chosen surface when connected to existing road pavement. Disconnected or unpainted ground, neighbouring plots and asphalt stay unchanged.",MessageType.Info);
             GUILayout.Label("Brush: "+(maskBrush==null?"No override":maskBrush.name));
             GUILayout.Label("Painted cells: "+(draft.surfaceMask==null?0:draft.surfaceMask.FindAll(c=>c!=null&&c.surface!=null).Count));
             if(GUILayout.Button("Clear mask")&&draft.surfaceMask!=null&&draft.surfaceMask.Count>0){
