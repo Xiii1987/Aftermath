@@ -30,7 +30,8 @@ namespace Aftermath.BuildingWorkshop.Editor
                 var restored=baked.Restore();Check(restored.LayoutHash()==chunk.LayoutHash(),"Baked fence hash changed");
                 Check(BoundaryTraversal.Blocked(restored.boundaryEdges,UrbanChunk.Size,UrbanChunk.Size,a,b),"Baked fence lost");
             }finally{Object.DestroyImmediate(baked);}
-            Array.Clear(chunk.boundaryEdges,0,chunk.boundaryEdges.Length);
+            BoundaryTraversal.Clear(chunk.boundaryEdges,UrbanChunk.Size,UrbanChunk.Size,a,b);
+            Check(!BoundaryTraversal.Blocked(chunk.boundaryEdges,UrbanChunk.Size,UrbanChunk.Size,b,a),"Cleared edge remained blocked in reverse");
             Check(chunk.LayoutHash()==before&&town.CanTraverse(a,b),"Empty masks changed legacy hash");
         }
         static void LayoutTests(){
@@ -109,8 +110,57 @@ namespace Aftermath.BuildingWorkshop.Editor
                 }finally{Object.DestroyImmediate(design);}
             }finally{Object.DestroyImmediate(model);Object.DestroyImmediate(style);Object.DestroyImmediate(t);Object.DestroyImmediate(floor);Object.DestroyImmediate(door);}
         }
+        static void WallOverlapTests(){
+            var fenceTemplate=ScriptableObject.CreateInstance<BuildingTemplate>();
+            var wallTemplate=ScriptableObject.CreateInstance<BuildingTemplate>();
+            var style=ScriptableObject.CreateInstance<BoundaryStyle>();
+            var fenceRoot=new GameObject("Fence fixture");
+            var wallRoot=new GameObject("Wall fixture");
+            var grid=new GameObject("World fixture");
+            var owned=new List<Object>();
+            try{
+                WorkshopBuilding Setup(BuildingTemplate t,GameObject root){
+                    t.width=t.height=4;t.frontage=Frontage.South;t.visualPrefab=root;
+                    var m=root.AddComponent<WorkshopBuilding>();
+                    m.plotSize=new Vector2Int(4,4);m.entrance=root.transform;
+                    m.storeys=new[]{new WorkshopStorey()};
+                    return m;
+                }
+                var fence=Setup(fenceTemplate,fenceRoot);
+                var wall=Setup(wallTemplate,wallRoot);
+                style.panel=style.twoMetrePanel=style.post=fenceRoot;
+                fenceTemplate.boundaries.Add(new BuildingBoundary{x=4,y=0,vertical=true,style=style});
+                fenceTemplate.boundaries.Add(new BuildingBoundary{x=4,y=1,vertical=true,style=style,span=2});
+                fence.bakedBoundaries=fenceTemplate.boundaries.ToArray();
+                var parts=new List<WorkshopBuilding.BoundaryVisual>();
+                void Part(string name,int a,int b,bool post){
+                    var visual=new GameObject(name);visual.transform.SetParent(fenceRoot.transform,false);
+                    visual.transform.localPosition=new Vector3(4,(a+b)*.5f,0);
+                    parts.Add(new WorkshopBuilding.BoundaryVisual{a=new Vector2Int(4,a),b=new Vector2Int(4,b),post=post,blocks=!post,visual=visual});
+                }
+                Part("Covered panel",0,1,false);Part("Half panel",1,3,false);
+                Part("Post 0",0,0,true);Part("Post 1",1,1,true);Part("Post 3",3,3,true);
+                fence.boundaryVisuals=parts.ToArray();
+                wall.storeys[0].walls.Add(new WorkshopWall{x=0,y=0,vertical=true});
+                wall.storeys[0].walls.Add(new WorkshopWall{x=0,y=1,vertical=true});
+                var chunk=new UrbanChunk(7,Vector2Int.zero);
+                chunk.plots.Add(new UrbanPlot{id=0,front=new Vector2Int(10,10),away=Vector2Int.up,right=Vector2Int.right,template=fenceTemplate});
+                chunk.plots.Add(new UrbanPlot{id=1,front=new Vector2Int(14,10),away=Vector2Int.up,right=Vector2Int.right,template=wallTemplate});
+                new UrbanBuildingVisuals(chunk,grid.transform,owned);
+                var baked=grid.transform.Find("3D buildings").GetChild(0);
+                Check(!baked.Find("Covered panel").gameObject.activeSelf,"Wall did not replace fence panel");
+                Check(!baked.Find("Post 0").gameObject.activeSelf&&!baked.Find("Post 1").gameObject.activeSelf,"Wall left orphaned posts");
+                Check(baked.Find("Post 3").gameObject.activeSelf,"Surviving fence lost its end post");
+                var half=baked.Find("Half panel");
+                Check(half.gameObject.activeSelf&&Mathf.Approximately(half.localScale.x,.5f)&&Mathf.Approximately(half.localPosition.y,2.5f),"Partial overlap lost the remaining metre");
+            }finally{
+                Object.DestroyImmediate(grid);Object.DestroyImmediate(fenceRoot);Object.DestroyImmediate(wallRoot);
+                foreach(var item in owned)if(item)Object.DestroyImmediate(item);
+                Object.DestroyImmediate(fenceTemplate);Object.DestroyImmediate(wallTemplate);Object.DestroyImmediate(style);
+            }
+        }
         internal static void Run(UrbanWorldProfile profile,SandboxSettings preset){
-            LayoutTests();NavigationTests(profile,preset);
+            LayoutTests();WallOverlapTests();NavigationTests(profile,preset);
             Debug.Log("Boundary checks passed: shared posts, authored modules, blocked/open frontage, 16 orientations, diagonal movement, A* detour and baked round-trip.");
         }
     }

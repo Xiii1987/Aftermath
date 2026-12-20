@@ -181,13 +181,16 @@ float3 AMAtmosphere(float3 graded,float3 albedo,float3 world,float3 normal,float
     float pavement=e.hard*ground;
     float wet=_AM_Cover.x*e.outside;
     float puddle=0, ripple=0;
-    if(wet>.001)
+    if(wet>0)
     {
         graded*=1-wet*_AM_Cover.w*lerp(.35,1.25,up*lerp(.7,1,pavement));
-        if(pavement>.2 && wet>.28)
+        if(pavement>0)
         {
             float basin=.76*AMNoise(p*.69)+.24*AMNoise(p*2.65);
-            puddle=smoothstep(.88,.98,basin+wet*.44)*pavement;
+            // Water retreats into the deepest parts of each basin and fades
+            // continuously, including below the old hard wetness cutoff.
+            float retained=smoothstep(.02,.48,wet);
+            puddle=smoothstep(.88,.98,basin+wet*.44)*retained*pavement;
             float2 cell=p*1.65;
             float phase=frac(_AM_VisualTime*1.6+AMHash(floor(cell)));
             ripple=(1-smoothstep(.008,.045,abs(length(frac(cell)-.5)-phase*.46)))*(1-phase)*_AM_Weather.w;
@@ -207,7 +210,7 @@ float3 AMAtmosphere(float3 graded,float3 albedo,float3 world,float3 normal,float
     graded*=sunlight*(1-e.shadow);
     graded*=_AM_GlobalTint.rgb*max(0,_AM_Exposure);
     graded+=e.lamp*(albedo+.075)*(1+snow*.35);
-    if(wet>.001 && pavement>.05 && _AM_Lamp.w>.001)
+    if(wet>0 && pavement>0 && _AM_Lamp.w>.001)
     {
         float streak=AMNoise(float2(dot(p,float2(.866,-.5))*8,dot(p,float2(.5,.866))*.48));
         graded+=e.lamp*wet*(1-snow)*(.09*pavement+puddle*(streak*.8+ripple));
@@ -220,9 +223,17 @@ float3 AMAtmosphere(float3 graded,float3 albedo,float3 world,float3 normal,float
         float2 wind=_AM_Cloud.xy;
         if(dot(wind,wind)<.001) wind=float2(.8,.6);
         float2 uv=(p-wind*_AM_VisualTime*_AM_Mist.z)/max(1,_AM_Mist.w);
-        float noise=AMNoise(uv)*.7+AMNoise(uv*2.7)*.3;
+        // Broad banks plus differently oriented and drifting wisps. No
+        // building proximity or lamp is required for the base coverage.
+        float broad=AMNoise(uv*.37+float2(19.3,8.7));
+        float2 skew=float2(dot(uv,float2(.8,.6)),dot(uv,float2(-.6,.8)));
+        float flow=_AM_VisualTime*_AM_Mist.z/max(1,_AM_Mist.w);
+        float wisps=AMNoise(skew*float2(.85,2.15)+float2(5.4,27.1)+float2(flow*.13,-flow*.17));
+        float detail=AMNoise(skew*2.9+float2(41.8,13.2));
+        float banks=smoothstep(.22,.8,broad*.58+wisps*.29+detail*.13);
         float heightFade=1-smoothstep(.15,max(.25,_AM_Mist.y),h);
-        haze=min(.72,_AM_Mist.x*(.82+.36*noise)*heightFade*e.outside);
+        float density=.9+1.15*banks+.10*e.enclosure;
+        haze=min(.72,_AM_Mist.x*density*heightFade*e.outside);
         graded=lerp(graded,_AM_MistColour.rgb*_AM_GlobalTint.rgb*_AM_Exposure+e.lamp*.58,haze);
     }
     if(_AM_Shafts.x+_AM_Shafts.y>.001)

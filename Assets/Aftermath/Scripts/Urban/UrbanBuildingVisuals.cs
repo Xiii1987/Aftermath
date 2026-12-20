@@ -16,14 +16,14 @@ namespace Aftermath.Prototype
         readonly List<Object> owned;
         readonly GameObject root;
         readonly Dictionary<(Vector2Int,Vector2Int),WorkshopBuilding.BoundaryVisual> sharedBoundary=new Dictionary<(Vector2Int,Vector2Int),WorkshopBuilding.BoundaryVisual>();
-        readonly HashSet<Vector2Int> sharedPosts=new HashSet<Vector2Int>();
+        readonly List<(Vector2Int vertex,GameObject visual)> pendingPosts=new List<(Vector2Int,GameObject)>();
         readonly HashSet<(Vector2Int,Vector2Int)> sharedWalls=new HashSet<(Vector2Int,Vector2Int)>();
         static (Vector2Int,Vector2Int) EdgeKey(Vector2Int a,Vector2Int b)=>a.x<b.x||a.x==b.x&&a.y<b.y?(a,b):(b,a);
         static Vector2Int Vertex(Vector2Int p,Vector3 position,Quaternion rotation,Vector3 scale){
             var v=position+rotation*Vector3.Scale(new Vector3(p.x,p.y,0),scale);
             return new Vector2Int(Mathf.RoundToInt(v.x),Mathf.RoundToInt(v.y));
         }
-        void CollectWallEdges(UrbanChunk chunk){
+        static void VisitWallEdges(UrbanChunk chunk,System.Action<Vector2Int,Vector2Int,WorkshopWall> visit){
             // No extra wall scan for legacy worlds without authored fences.
             if(!chunk.plots.Exists(p=>p.template!=null&&p.template.boundaries!=null&&p.template.boundaries.Count>0))return;
             foreach(var plot in chunk.plots){
@@ -34,16 +34,31 @@ namespace Aftermath.Prototype
                 foreach(var wall in meta.storeys[0].walls){
                     if(wall==null)continue;
                     var a=new Vector2Int(wall.x,wall.y);var b=a+(wall.vertical?Vector2Int.up:Vector2Int.right);
-                    sharedWalls.Add(EdgeKey(Vertex(a,pos,rot,scale),Vertex(b,pos,rot,scale)));
+                    visit(Vertex(a,pos,rot,scale),Vertex(b,pos,rot,scale),wall);
                 }
             }
+        }
+        void CollectWallEdges(UrbanChunk chunk)=>VisitWallEdges(chunk,(a,b,wall)=>sharedWalls.Add(EdgeKey(a,b)));
+        // The generated navigation must not retain a hidden fence across a door.
+        // Solid walls keep their existing logical barrier even when the visual
+        // fence is redundant.
+        internal static void ReconcileDoorBoundaries(UrbanChunk chunk){
+            VisitWallEdges(chunk,(a,b,wall)=>{
+                if(wall.kind!=WallKind.Door&&!wall.hasShop)return;
+                var key=EdgeKey(a,b);
+                var cell=key.Item1;
+                var other=cell-(key.Item2.x==cell.x?Vector2Int.right:Vector2Int.up);
+                if((UrbanChunk.In(cell)&&chunk.navigation[UrbanChunk.I(cell)]==Tile.Door)||
+                   (UrbanChunk.In(other)&&chunk.navigation[UrbanChunk.I(other)]==Tile.Door))
+                    BoundaryTraversal.Clear(chunk.boundaryEdges,UrbanChunk.Size,UrbanChunk.Size,cell,other);
+            });
         }
         void ShareBoundaries(WorkshopBuilding meta,Vector3 position,Quaternion rotation,Vector3 scale){
             if(meta.boundaryVisuals==null)return;
             foreach(var part in meta.boundaryVisuals){
                 if(part.visual==null||part.bollard)continue;
                 var a=Vertex(part.a,position,rotation,scale);var b=Vertex(part.b,position,rotation,scale);
-                if(part.post){if(!sharedPosts.Add(a))part.visual.SetActive(false);continue;}
+                if(part.post){pendingPosts.Add((a,part.visual));continue;}
                 // Resolve native 2 m panels per metre, even against staggered neighbours.
                 // A fence always blocks, so an accepted half cannot later lose to a gate.
                 if((b-a).sqrMagnitude==4){
@@ -58,6 +73,17 @@ namespace Aftermath.Prototype
                     }
                 }else if(!Claim(a,b,part))part.visual.SetActive(false);
             }
+        }
+        void FinishBoundaryPosts(){
+            // A wall can replace an entire run, including the posts. Wait until all
+            // plots have claimed their surviving panels/gates, including half panels.
+            var needed=new HashSet<Vector2Int>();
+            foreach(var edge in sharedBoundary.Keys){
+                needed.Add(edge.Item1);needed.Add(edge.Item2);
+            }
+            foreach(var post in pendingPosts)
+                if(!needed.Remove(post.vertex))post.visual.SetActive(false);
+            pendingPosts.Clear();
         }
         bool Claim(Vector2Int a,Vector2Int b,WorkshopBuilding.BoundaryVisual part){
                 var key=EdgeKey(a,b);
@@ -157,6 +183,7 @@ namespace Aftermath.Prototype
                 if(roof!=null){roof.SetActive(false);roofs.Add(roof);}
                 spawned[p.id]=true;Count++;
             }
+            FinishBoundaryPosts();
         }
 
         // Bind existing baked objects, including Workshop upper storeys and roofs.

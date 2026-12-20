@@ -16,7 +16,7 @@ namespace Aftermath.Prototype
         public GameObject Root {get;}
         public UrbanRoadVisuals.MarkingStats Markings {get;}
         public UrbanGroundDecorations.Stats Decorations {get;}
-        public UrbanTileView(Town town,Transform parent,UrbanTilePalette palette,bool showRoofs,bool showPlots,UrbanSurfaceLibrary library,List<Object> owned,float viewYaw=AftermathCamera.DefaultYaw,float viewPitch=AftermathCamera.DefaultPitch,bool showLogical=false){this.town=town;this.palette=palette;this.library=library;textureTiles=new UrbanSurfaceTiles(palette.solid,owned);Root=new GameObject("Urban Grid ("+UrbanChunk.Size+" x "+UrbanChunk.Size+")");Root.transform.SetParent(parent,false);Root.transform.localRotation=WorldPlane.GridRotation;Root.AddComponent<Grid>();ground=Layer("00 Ground",-20);using(UrbanGenerationProfile.Measure("Road and pavement visuals"))Markings=UrbanRoadVisuals.Build(town.Geometry,library,Root.transform,palette.material,owned,viewYaw);using(UrbanGenerationProfile.Measure("Ground details and transitions"))Decorations=UrbanGroundDecorations.Build(town.Geometry,library,Root.transform,owned,viewYaw,viewPitch);town.Geometry.roadGeometry?.ReleaseVisualSamples();surfaces=Layer("07 Plot surfaces",-15);surfaces.transform.localPosition=ground.transform.localPosition;floors=Layer("03 Structures - Floors",4);walls=Layer("04 Structures - Walls",5);props=Layer("05 Objects",6);plotLines=Layer("Plot boundaries (debug)",7);roofs=Layer("07 Structures - Roofs",20);
+        public UrbanTileView(Town town,Transform parent,UrbanTilePalette palette,bool showRoofs,bool showPlots,UrbanSurfaceLibrary library,List<Object> owned,float viewYaw=AftermathCamera.DefaultYaw,float viewPitch=AftermathCamera.DefaultPitch,bool showLogical=false){this.town=town;this.palette=palette;this.library=library;textureTiles=new UrbanSurfaceTiles(palette.solid,owned);Root=new GameObject("Urban Grid ("+UrbanChunk.Size+" x "+UrbanChunk.Size+")");Root.transform.SetParent(parent,false);Root.transform.localRotation=WorldPlane.GridRotation;Root.AddComponent<Grid>();ground=Layer("00 Ground",-20);using(UrbanGenerationProfile.Measure("Road and pavement visuals"))Markings=UrbanRoadVisuals.Build(town.Geometry,library,Root.transform,palette.material,owned,viewYaw);using(UrbanGenerationProfile.Measure("Ground details and transitions"))Decorations=UrbanGroundDecorations.Build(town.Geometry,library,Root.transform,owned,viewYaw,viewPitch);town.Geometry.roadGeometry?.ReleaseVisualSamples();surfaces=Layer("07 Plot surfaces",-15);surfaces.transform.localPosition=ground.transform.localPosition;BindTerrainWeather(owned);floors=Layer("03 Structures - Floors",4);walls=Layer("04 Structures - Walls",5);props=Layer("05 Objects",6);plotLines=Layer("Plot boundaries (debug)",7);roofs=Layer("07 Structures - Roofs",20);
             var geo=town.Geometry;using(UrbanGenerationProfile.Measure("Instantiate 3D building prefabs"))models=new UrbanBuildingVisuals(geo,Root.transform,owned);var g=new TileBase[UrbanChunk.Count];var s=new TileBase[g.Length];var f=new TileBase[g.Length];var w=new TileBase[g.Length];var roof=new TileBase[g.Length];var lines=new TileBase[g.Length];var objects=new TileBase[g.Length];
             using(UrbanGenerationProfile.Measure("Prepare Tilemap arrays"))for(int i=0;i<g.Length;i++){g[i]=textureTiles.TileAt(library==null?null:library.grass,town.seed,i%Town.Width,i/Town.Width);if(geo.surface[i]!=UrbanSurface.None&&geo.surface[i]!=UrbanSurface.Pavement){s[i]=textureTiles.TileAt(PlotSurface(i),town.seed,i%Town.Width,i/Town.Width);g[i]=null;if(geo.authoredGround[i]&&models.HasModel(geo.plotIds[i]))s[i]=null;}if(!models.HasModel(geo.plotIds[i])){if(geo.floor[i])f[i]=palette.solid;if(geo.roof[i])roof[i]=palette.solid;switch(geo.wall[i]){case UrbanWall.Horizontal:case UrbanWall.DoorHorizontal:w[i]=palette.horizontal;break;case UrbanWall.Vertical:case UrbanWall.DoorVertical:w[i]=palette.vertical;break;case UrbanWall.Cross:w[i]=palette.cross;break;}if(geo.wallPieces[i]!=null)w[i]=palette.solid;if(geo.propPieces[i]!=null)objects[i]=palette.solid;}int id=geo.plotIds[i],x=i%Town.Width,y=i/Town.Width;if(id>=0&&(x==0||geo.plotIds[i-1]!=id||y==0||geo.plotIds[i-Town.Width]!=id||x==Town.Width-1||geo.plotIds[i+1]!=id||y==Town.Height-1||geo.plotIds[i+Town.Width]!=id))lines[i]=palette.solid;}
             var bounds=new BoundsInt(0,0,0,Town.Width,Town.Height,1);using(UrbanGenerationProfile.Measure("Upload Tilemap blocks")){ground.SetTilesBlock(bounds,g);surfaces.SetTilesBlock(bounds,s);floors.SetTilesBlock(bounds,f);walls.SetTilesBlock(bounds,w);props.SetTilesBlock(bounds,objects);roofs.SetTilesBlock(bounds,roof);plotLines.SetTilesBlock(bounds,lines);}
@@ -29,10 +29,29 @@ namespace Aftermath.Prototype
             Root=grid.gameObject;
             Tilemap Bind(string name){var child=grid.Find(name);var map=child==null?null:child.GetComponent<Tilemap>();if(map==null)throw new System.InvalidOperationException("Baked tilemap missing: "+name);return map;}
             ground=Bind("00 Ground");surfaces=Bind("07 Plot surfaces");floors=Bind("03 Structures - Floors");walls=Bind("04 Structures - Walls");props=Bind("05 Objects");plotLines=Bind("Plot boundaries (debug)");roofs=Bind("07 Structures - Roofs");
+            BindTerrainWeather(owned);
             models=new UrbanBuildingVisuals(town.Geometry,grid);
             var overlay=grid.Find("Logical navigation (debug)");logical=overlay==null?null:overlay.GetComponent<Tilemap>();
             // Normal Play shows the complete building, irrespective of editor debug overlays.
             SetRoofs(true);SetPlots(false);SetLogical(false);Paint();
+        }
+        void BindTerrainWeather(List<Object> owned){
+            // Persisted palettes can predate Stylise. Ensure open ground participates
+            // in weather even when its original palette still uses a legacy shader.
+            var shader=Shader.Find("Aftermath/Stylise/Sprite");
+            if(!shader||!shader.isSupported)return;
+            Material weather=null;
+            foreach(var map in new[]{ground,surfaces}){
+                var renderer=map.GetComponent<TilemapRenderer>();
+                var original=renderer.sharedMaterial;
+                if(original&&(original.shader==shader||original.shader.name=="Aftermath/Urban Surface Unlit"))continue;
+                if(!weather){
+                    weather=new Material(shader){name="Weather-aware terrain material"};
+                    if(original&&original.HasProperty("_Color"))weather.SetColor("_Color",original.GetColor("_Color"));
+                    owned.Add(weather);
+                }
+                renderer.sharedMaterial=weather;
+            }
         }
         UrbanSurfaceDefinition PlotSurface(int i){var geo=town.Geometry;if(geo.surfaceOverrides[i]!=null)return geo.surfaceOverrides[i];if(library==null)return null;var piece=geo.groundPieces[i];if(piece!=null)return library.ForPiece(piece);switch(geo.surface[i]){case UrbanSurface.Garden:return library.grass;case UrbanSurface.Yard:return library.concrete;case UrbanSurface.Path:case UrbanSurface.FrontagePaving:return library.pavement;default:return null;}}
         static void PaintPiece(Tilemap map,Vector3Int pos,Aftermath.Buildings.BuildingPiece p,int turn){map.SetColor(pos,p.placeholderColor);var size=p.SafeVisualSize;map.SetTransformMatrix(pos,Matrix4x4.TRS(Vector3.zero,Quaternion.Euler(0,0,-90*turn),new Vector3(size.x,size.y,1)));}

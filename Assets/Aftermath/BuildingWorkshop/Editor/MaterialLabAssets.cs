@@ -43,12 +43,32 @@ namespace Aftermath.BuildingWorkshop.Editor
             importer.sRGBTexture=!data;
             importer.npotScale=TextureImporterNPOTScale.None;
             importer.maxTextureSize=Mathf.Max(128,Mathf.NextPowerOfTwo(Mathf.Max(b.w,b.h)));
-            importer.wrapMode=atlas?TextureWrapMode.Clamp:TextureWrapMode.Repeat;
+            importer.wrapMode=TextureWrapMode.Repeat;
             importer.mipmapEnabled=!atlas;
             importer.alphaSource=data?TextureImporterAlphaSource.None:TextureImporterAlphaSource.FromInput;
             importer.textureCompression=atlas?TextureImporterCompression.Uncompressed:TextureImporterCompression.CompressedHQ;
             importer.SaveAndReimport();
             return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+        }
+        // Repair only maps owned by existing Lab definitions, never the source textures.
+        [MenuItem("Window/Aftermath Utilities/Materials Lab/Repair generated texture wrapping")]
+        static void RepairGeneratedWrapping(){
+            int changed=0;
+            foreach(var guid in AssetDatabase.FindAssets("t:MaterialLabRecipe")){
+                var recipe=AssetDatabase.LoadAssetAtPath<R>(AssetDatabase.GUIDToAssetPath(guid));
+                if(!recipe||!recipe.output||string.IsNullOrEmpty(recipe.folder))continue;
+                if(AssetDatabase.GetAssetPath(recipe)!=recipe.folder+"/Definition.asset")continue;
+                if(!recipe.folder.StartsWith(Root+"/",StringComparison.Ordinal))continue;
+                foreach(var name in new[]{"Albedo","Normal","Surface","Height"}){
+                    var path=recipe.folder+"/"+name+".png";
+                    if(!(AssetImporter.GetAtPath(path) is TextureImporter importer))continue;
+                    if(importer.wrapModeU==TextureWrapMode.Repeat&&importer.wrapModeV==TextureWrapMode.Repeat)continue;
+                    importer.wrapMode=TextureWrapMode.Repeat;
+                    importer.SaveAndReimport();
+                    changed++;
+                }
+            }
+            Debug.Log("Materials Lab: repaired wrapping on "+changed+" generated maps.");
         }
         internal static R Save(R r,R target,string title){
             if(!World)throw new Exception("Aftermath World shader missing.");

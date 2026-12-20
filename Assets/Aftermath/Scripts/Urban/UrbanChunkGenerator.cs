@@ -102,7 +102,7 @@ namespace Aftermath.Prototype
                 using(UrbanGenerationProfile.Measure("Detect and allocate town zones"))UrbanZoning.Plan(c,profile);
             if(zonesOnly)return c;
             if(profile!=null&&profile.templates!=null&&profile.templates.Length>0){
-                using(UrbanGenerationProfile.Measure("Designer plot packing"))DesignerPlotPacker.Pack(c,profile.templates,random,Mathf.Clamp(profile.maximumPlotDepth,8,40),Mathf.Clamp(profile.plotFillPercent,0,100),Mathf.Clamp(profile.rearAlleyWidth,0,2),Mathf.Clamp(profile.terraceRowChance,0,100));FinalizeRoads(c,profile==null?null:profile.surfaceLibrary);using(UrbanGenerationProfile.Measure("Rear alleys"))DesignerPlotPacker.PaintRearAlleys(c,Mathf.Clamp(profile.rearAlleyWidth,0,2));return c;
+                using(UrbanGenerationProfile.Measure("Designer plot packing"))DesignerPlotPacker.Pack(c,profile.templates,random,Mathf.Clamp(profile.maximumPlotDepth,8,40),Mathf.Clamp(profile.plotFillPercent,0,100),Mathf.Clamp(profile.rearAlleyWidth,0,2),Mathf.Clamp(profile.terraceRowChance,0,100));FinalizeRoads(c,profile==null?null:profile.surfaceLibrary);using(UrbanGenerationProfile.Measure("Rear alleys"))DesignerPlotPacker.PaintRearAlleys(c,Mathf.Clamp(profile.rearAlleyWidth,0,2));UrbanBuildingVisuals.ReconcileDoorBoundaries(c);return c;
             }
             UrbanBuildingDefinition temp=null;var defs=new List<UrbanBuildingDefinition>();
             try{

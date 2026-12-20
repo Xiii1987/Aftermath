@@ -134,7 +134,13 @@ namespace Aftermath.Prototype
         }
         static Color Tint(UrbanSurfaceDefinition s,Color fallback)=>s==null?fallback:s.texture==null?s.placeholder:s.tint;
         static Texture2D Tex(UrbanSurfaceDefinition s)=>s==null?null:s.texture;
-        public static MarkingStats Build(UrbanChunk c,UrbanSurfaceLibrary lib,Transform parent,Material material,List<Object> owned,float viewYaw=AftermathCamera.DefaultYaw){if(lib==null){lib=ScriptableObject.CreateInstance<UrbanSurfaceLibrary>();owned.Add(lib);}if(lib.roadMaterial!=null)material=lib.roadMaterial;else{var shader=Shader.Find("Aftermath/Urban Surface Unlit");if(shader!=null&&shader.isSupported){material=new Material(shader){name="Runtime road material"};owned.Add(material);}}
+        public static MarkingStats Build(UrbanChunk c,UrbanSurfaceLibrary lib,Transform parent,Material material,List<Object> owned,float viewYaw=AftermathCamera.DefaultYaw){if(lib==null){lib=ScriptableObject.CreateInstance<UrbanSurfaceLibrary>();owned.Add(lib);}if(lib.roadMaterial!=null)material=lib.roadMaterial;
+            // All generated road, pavement and decal meshes need the weather
+            // receiver, including worlds with a saved legacy road material.
+            var shader=Shader.Find("Aftermath/Urban Surface Unlit");
+            if(shader!=null&&shader.isSupported&&(!material||material.shader!=shader)){
+                material=new Material(shader){name="Weather-aware road material"};owned.Add(material);
+            }
             var geo=UrbanRoadGeometry.For(c);Field field;using(UrbanGenerationProfile.Measure("Road distance field sampling"))field=new Field(geo,lib.roadMeshSpacing);var a=new Geometry();var p=new Geometry();var k=new Geometry();var f=new Geometry();var edges=new List<Edge>();using(UrbanGenerationProfile.Measure("Pavement and asphalt triangulation")){field.Mesh(p,geo.pavementWidth,Repeat(lib.pavement),null);field.Mesh(a,0,Repeat(lib.asphalt),edges);}using(UrbanGenerationProfile.Measure("Directional kerb geometry"))Kerbs(field,edges,lib,k,f,viewYaw);
             using(UrbanGenerationProfile.Measure("Upload road surface meshes")){
             var masks=SplitPavement(c,p,Repeat(lib.pavement));

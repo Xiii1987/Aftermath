@@ -13,6 +13,11 @@ namespace Aftermath.Prototype
             if(In(a,w,h))masks[a.y*w+a.x]|=bit;
             if(In(b,w,h))masks[b.y*w+b.x]|=Bit(a-b);
         }
+        public static void Clear(byte[] masks,int w,int h,Vector2Int a,Vector2Int b){
+            byte bit=Bit(b-a);if(bit==0)return;
+            if(In(a,w,h))masks[a.y*w+a.x]&=(byte)~bit;
+            if(In(b,w,h))masks[b.y*w+b.x]&=(byte)~Bit(a-b);
+        }
         // Permits checking an edge with one endpoint outside an authored plot, for frontage validation.
         public static bool Blocked(byte[] masks,int w,int h,Vector2Int a,Vector2Int b){
             byte bit=Bit(b-a);if(bit==0)return false;
