@@ -102,7 +102,7 @@ Shader "Aftermath/Stylise/World" {
  float glint=pow(saturate(dot(n,halfDir)),lerp(6,72,props.g));
  graded=graded*props.b+labPower*glint*props.g*lerp(float3(.08,.08,.08),c.rgb,props.r)+c.rgb*_LabEmission.rgb;
  #endif
- return half4(graded,c.a); }
+ return half4(_LabPreview.x>.5?graded:AMVisibility(graded,i.world),c.a); }
  ENDHLSL
  }
  }

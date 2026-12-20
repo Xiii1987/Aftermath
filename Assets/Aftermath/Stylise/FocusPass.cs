@@ -28,34 +28,17 @@ namespace Aftermath.Prototype
             RenderPipelineManager.beginCameraRendering+=Begin;
         }
 
-        static Vector4 Ground(Camera cam,float x,float y)
-        {
-            Ray r=cam.ViewportPointToRay(new Vector3(x,y,0));
-            Vector3 p=r.GetPoint(-r.origin.y/r.direction.y);
-            return new Vector4(p.x,p.z,0,0);
-        }
         public bool enabled;
-        bool blur;
-        public void Update(VisibilityOptions options,ComputeBuffer eyes,int count)
+        public void Update(VisibilityOptions options)
         {
-            enabled=options.mode!=ObservationMode.Omniscient && material;
-            if(!enabled)return;
-            blur=options.blur>0.0001f;
-            material.SetBuffer("_AMEyes",eyes);
-            material.SetInteger("_AMCount",count);
-            material.SetFloat("_AMSpread",options.blur);
-            material.SetVector("_AMRange",new Vector4(options.clearRadius,options.Outer,
-                options.desaturation,options.mode==ObservationMode.Debug?1:0));
+            // World shaders already handle colour. Only enqueue optional blur.
+            enabled=options.mode!=ObservationMode.Omniscient && material && options.blur>0.0001f;
+            if(enabled)material.SetFloat("_AMSpread",options.blur);
         }
         void Begin(ScriptableRenderContext context,Camera cam)
         {
-            if(enabled && cam==camera){
-                var origin=Ground(cam,0,0);
-                material.SetVector("_AMOrigin",origin);
-                material.SetVector("_AMRight",Ground(cam,1,0)-origin);
-                material.SetVector("_AMUp",Ground(cam,0,1)-origin);
+            if(enabled && cam==camera)
                 cam.GetUniversalAdditionalCameraData().scriptableRenderer.EnqueuePass(this);
-            }
         }
         public void Dispose()
         {
@@ -71,15 +54,13 @@ namespace Aftermath.Prototype
             desc.msaaSamples=MSAASamples.None;
             int width=desc.width,height=desc.height;
             material.SetVector("_AMOutputSize",new Vector4(width,height,1f/width,1f/height));
+            // Match the actual render graph camera projection, including the render-target flip.
+            var cameraData=frame.Get<UniversalCameraData>();
+            material.SetMatrix("_AMInvViewProjection",(cameraData.GetGPUProjectionMatrix()*cameraData.GetViewMatrix()).inverse);
             desc.bindTextureMS=false;
             desc.clearBuffer=false;
             desc.name="Aftermath focus";
             var output=graph.CreateTexture(desc);
-            if(!blur){
-                graph.AddBlitPass(new RenderGraphUtils.BlitMaterialParameters(source,output,material,4),"Survivor desaturation");
-                resources.cameraColor=output;
-                return;
-            }
             desc.width=Mathf.Max(1,desc.width/4);
             desc.height=Mathf.Max(1,desc.height/4);
             material.SetVector("_AMTexel",new Vector4(1f/width,1f/height,1f/desc.width,1f/desc.height));

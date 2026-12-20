@@ -43,19 +43,19 @@ Shader "Aftermath/Stylise/Atmosphere"
                 if(_Mode>1.5)
                 {
                     float2 d=i.uv*2-1;
-                    return half4(.015,.02,.035,_AM_Enabled*_AM_Actor*(1-smoothstep(.04,1,dot(d,d))));
+                    return half4(AMVisibility(float3(.015,.02,.035),i.world),_AM_Enabled*_AM_Actor*(1-smoothstep(.04,1,dot(d,d))));
                 }
                 float3 p=mul(_AM_ShadowWorldToGrid,float4(i.world,1)).xyz;
                 float4 lamp=_AM_Lamp;
                 if(_Mode>.5)
                 {
                     float bulb=step(_AM_LampShape.x-.17,-p.z)*(1-step(_AM_LampShape.x-.055,-p.z));
-                    return half4(float3(.14,.16,.17)*_AM_Exposure+lamp.rgb*lamp.w*bulb,1);
+                    return half4(AMVisibility(float3(.14,.16,.17)*_AM_Exposure+lamp.rgb*lamp.w*bulb,i.world),1);
                 }
                 float h=AMField(floor(p.xy)+.5).r*16;
                 clip(-p.z-h);
                 float fade=(1-smoothstep(.08,.5,abs(i.uv.x-.5)))*smoothstep(0,.68,i.uv.y);
-                return half4(lamp.rgb,saturate(fade*lamp.w*_AM_Shafts.z*_AM_Mist.x*2));
+                return half4(AMVisibility(lamp.rgb,i.world),saturate(fade*lamp.w*_AM_Shafts.z*_AM_Mist.x*2));
             }
             ENDHLSL
         }

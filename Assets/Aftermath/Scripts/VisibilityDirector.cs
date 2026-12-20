@@ -52,6 +52,11 @@ namespace Aftermath.Prototype
         readonly VisibilityOptions defaults=new();
         VisibilityOptions options;
         int count;
+        Texture2D coverageMask;
+        readonly byte[] coveragePixels=new byte[Town.Width*Town.Height];
+        Vector4[] maskEyes=System.Array.Empty<Vector4>();
+        int maskCount=-1;
+        float maskRadius=-1,maskOuter=-1;
 
         public VisibilityDirector(Camera camera,Town town,LocalActors actors,Transform preview)
         {
@@ -93,6 +98,54 @@ namespace Aftermath.Prototype
                 r.SetPropertyBlock(block);
             }
         }
+        // Rasterise the union of every survivor's circle into the logical town grid.
+        // Texel centres are tile centres, and bilinear sampling keeps the edge smooth.
+        void UpdateCoverageMask()
+        {
+            bool active=options.mode!=ObservationMode.Omniscient;
+            Shader.SetGlobalVector("_AM_VisibilitySettings",new Vector4(active?1:0,
+                Mathf.Clamp01(options.desaturation),options.mode==ObservationMode.Debug?1:0,0));
+            if(!active)return;
+            if(!coverageMask){
+                coverageMask=new Texture2D(Town.Width,Town.Height,TextureFormat.R8,false,true){
+                    name="Aftermath survivor visibility",filterMode=FilterMode.Bilinear,wrapMode=TextureWrapMode.Clamp
+                };
+                Shader.SetGlobalTexture("_AM_VisibilityMask",coverageMask);
+                Shader.SetGlobalVector("_AM_VisibilityGrid",new Vector4(1f/Town.Width,1f/Town.Height,0,0));
+                maskCount=-1;
+            }
+            float inner=Mathf.Max(0,options.clearRadius),outer=Mathf.Max(inner+.01f,options.Outer);
+            bool dirty=count!=maskCount||inner!=maskRadius||outer!=maskOuter;
+            if(!dirty)for(int i=0;i<count;i++)if(eyes[i]!=maskEyes[i]){dirty=true;break;}
+            if(!dirty)return;
+            if(maskEyes.Length<count)System.Array.Resize(ref maskEyes,eyes.Length);
+            System.Array.Copy(eyes,maskEyes,count);
+            maskCount=count;maskRadius=inner;maskOuter=outer;
+            System.Array.Clear(coveragePixels,0,coveragePixels.Length);
+            float inner2=inner*inner,outer2=outer*outer,invFeather=1/(outer-inner);
+            for(int i=0;i<count;i++){
+                Vector4 eye=eyes[i];
+                int minX=Mathf.Max(0,Mathf.FloorToInt(eye.x-outer));
+                int maxX=Mathf.Min(Town.Width-1,Mathf.CeilToInt(eye.x+outer));
+                int minY=Mathf.Max(0,Mathf.FloorToInt(eye.y-outer));
+                int maxY=Mathf.Min(Town.Height-1,Mathf.CeilToInt(eye.y+outer));
+                byte peak=(byte)Mathf.RoundToInt(255*Mathf.Clamp01(eye.z));
+                for(int y=minY;y<=maxY;y++){
+                    float dy=y+.5f-eye.y;
+                    for(int x=minX;x<=maxX;x++){
+                        int index=y*Town.Width+x;
+                        if(coveragePixels[index]>=peak)continue;
+                        float dx=x+.5f-eye.x,d2=dx*dx+dy*dy;
+                        if(d2>=outer2)continue;
+                        float t=d2<=inner2?0:(Mathf.Sqrt(d2)-inner)*invFeather;
+                        byte value=(byte)Mathf.Clamp(Mathf.RoundToInt(peak*(1-t*t*(3-2*t))),0,255);
+                        if(value>coveragePixels[index])coveragePixels[index]=value;
+                    }
+                }
+            }
+            coverageMask.SetPixelData(coveragePixels,0);
+            coverageMask.Apply(false,false);
+        }
         public void Tick()
         {
             options=controller?controller.visibility??defaults:defaults;
@@ -126,7 +179,8 @@ namespace Aftermath.Prototype
             Shader.SetGlobalInt("_AMSurvivorCount",livingCount);
             Shader.SetGlobalFloat("_AMRoofCut",options.cutRoofs?Mathf.Max(.1f,options.wallRadius):0);
             Shader.SetGlobalVector("_AMWallCut",new Vector4(options.cutWalls?options.wallRadius:0,options.wallFalloff,options.cutCanopies?options.canopyRadius:0,options.canopyFalloff));
-            pass.Update(options,eyeBuffer,count);
+            UpdateCoverageMask();
+            pass.Update(options);
             count=livingCount;
             buildings.Update(options,eyes,count);
             float step=Time.unscaledDeltaTime/Mathf.Max(.05f,options.fadeSeconds);
@@ -154,6 +208,8 @@ namespace Aftermath.Prototype
         {
             actors.fadeOnUnload=null;
             Shader.SetGlobalInt("_AMSurvivorCount",0);
+            Shader.SetGlobalVector("_AM_VisibilitySettings",Vector4.zero);
+            if(coverageMask)Object.Destroy(coverageMask);
             pass.Dispose();
             eyeBuffer?.Release();eyeBuffer=null;
             buildings.Dispose();

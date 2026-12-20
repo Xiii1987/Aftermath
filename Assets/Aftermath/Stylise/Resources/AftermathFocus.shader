@@ -9,9 +9,9 @@ Shader "Hidden/Aftermath/Focus"
         #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
         #include "Packages/com.unity.render-pipelines.core/Runtime/Utilities/Blit.hlsl"
         TEXTURE2D_X(_AMSoft);
-        float4 _AMTexel, _AMOrigin, _AMRight, _AMUp, _AMRange, _AMOutputSize;
-        StructuredBuffer<float4> _AMEyes;
-        int _AMCount;
+        TEXTURE2D(_AM_VisibilityMask);
+        float4 _AMTexel, _AMOutputSize, _AM_VisibilityGrid, _AM_VisibilitySettings;
+        float4x4 _AMInvViewProjection;
         float _AMSpread;
         half4 sampleWorld(float2 uv){
             return SAMPLE_TEXTURE2D_X_LOD(_BlitTexture,sampler_LinearClamp,uv,0);
@@ -30,28 +30,28 @@ Shader "Hidden/Aftermath/Focus"
         }
         half4 horizontal(Varyings i):SV_Target { return gaussian(i.texcoord,float2(1,0)); }
         half4 vertical(Varyings i):SV_Target { return gaussian(i.texcoord,float2(0,1)); }
-        half4 composite(Varyings i, bool blurred) {
+        half4 compose(Varyings i):SV_Target {
+            // The optional blur is sampled on the ground plane in world space.
             float2 uv=i.positionCS.xy*_AMOutputSize.zw;
-            #if UNITY_UV_STARTS_AT_TOP
-                uv.y=1-uv.y;
+            #if UNITY_REVERSED_Z
+                float nearDepth=1,farDepth=0;
+            #else
+                float nearDepth=UNITY_NEAR_CLIP_VALUE,farDepth=1;
             #endif
-            float2 p=_AMOrigin.xy+uv.x*_AMRight.xy+uv.y*_AMUp.xy;
-            float seen=0;
-            [loop] for(int k=0;k<_AMCount;k++){
-                float2 delta=p-_AMEyes[k].xy;
-                seen=max(seen,(1-smoothstep(_AMRange.x,_AMRange.y,length(delta)))*_AMEyes[k].z);
-            }
-            float fog=1-seen;
+            float3 a=ComputeWorldSpacePosition(uv,nearDepth,_AMInvViewProjection);
+            float3 b=ComputeWorldSpacePosition(uv,farDepth,_AMInvViewProjection);
+            float3 ray=b-a;
             half4 scene=sampleWorld(i.texcoord);
-            half3 soft=scene.rgb;
-            if(blurred)soft=SAMPLE_TEXTURE2D_X_LOD(_AMSoft,sampler_LinearClamp,i.texcoord,0).rgb;
-            soft=lerp(soft,dot(soft,half3(.2126,.7152,.0722)).xxx,_AMRange.z);
-            scene.rgb=lerp(scene.rgb,soft,fog);
-            if(_AMRange.w>0) scene.rgb=lerp(scene.rgb,lerp(float3(0,.65,.3),float3(.8,.15,.03),fog),.4);
+            if(abs(ray.y)<.00001)return scene;
+            float2 maskUV=(a-ray*(a.y/ray.y)).xz*_AM_VisibilityGrid.xy;
+            float seen=0;
+            if(all(maskUV>=0)&&all(maskUV<=1))
+                seen=SAMPLE_TEXTURE2D_LOD(_AM_VisibilityMask,sampler_LinearClamp,maskUV,0).r;
+            half3 soft=SAMPLE_TEXTURE2D_X_LOD(_AMSoft,sampler_LinearClamp,i.texcoord,0).rgb;
+            soft=lerp(soft,dot(soft,half3(.2126,.7152,.0722)).xxx,(1-seen)*_AM_VisibilitySettings.y);
+            scene.rgb=lerp(scene.rgb,soft,1-seen);
             return scene;
         }
-        half4 compose(Varyings i):SV_Target { return composite(i,true); }
-        half4 desaturate(Varyings i):SV_Target { return composite(i,false); }
         ENDHLSL
         Pass
         {
@@ -79,13 +79,6 @@ Shader "Hidden/Aftermath/Focus"
             HLSLPROGRAM
             #pragma vertex Vert
             #pragma fragment compose
-            ENDHLSL
-        }
-        Pass
-        {
-            HLSLPROGRAM
-            #pragma vertex Vert
-            #pragma fragment desaturate
             ENDHLSL
         }
     }

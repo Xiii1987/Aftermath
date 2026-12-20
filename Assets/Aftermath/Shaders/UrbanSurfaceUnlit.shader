@@ -13,7 +13,7 @@ Shader "Aftermath/Urban Surface Unlit"
     {
         float4 c = tex2D(_MainTex,i.uv)*i.color;
         // Generated surfaces have no reliable normals; preserve their authored shading.
-        return float4(AMGrade(c.rgb,float3(0,1,0),0,i.world,i.pos.xy,0,AMCardNormal(i.world),1),c.a);
+        return float4(AMVisibility(AMGrade(c.rgb,float3(0,1,0),0,i.world,i.pos.xy,0,AMCardNormal(i.world),1),i.world),c.a);
     }
     ENDCG
     SubShader

@@ -14,6 +14,35 @@ sampler2D _AM_ShadowField;
 #endif
 
 float AMLuma(float3 c) { return dot(c,float3(.2126,.7152,.0722)); }
+
+// Observer coverage is a simulation-space texture, not a camera-space effect.
+// x = enabled, y = desaturation, z = debug, w is unused.
+float4 _AM_VisibilitySettings;
+float4 _AM_VisibilityGrid;
+#ifdef AM_URP_TEXTURES
+TEXTURE2D(_AM_VisibilityMask);
+SAMPLER(sampler_AM_VisibilityMask);
+#else
+sampler2D _AM_VisibilityMask;
+#endif
+float3 AMVisibility(float3 c,float3 worldPos)
+{
+    if(_AM_VisibilitySettings.x<.5) return c;
+    float2 uv=worldPos.xz*_AM_VisibilityGrid.xy;
+    float seen=0;
+    if(all(uv>=0)&&all(uv<=1))
+    {
+        #ifdef AM_URP_TEXTURES
+        seen=SAMPLE_TEXTURE2D_LOD(_AM_VisibilityMask,sampler_AM_VisibilityMask,uv,0).r;
+        #else
+        seen=tex2Dlod(_AM_VisibilityMask,float4(uv,0,0)).r;
+        #endif
+    }
+    c=lerp(c,AMLuma(c).xxx,(1-seen)*_AM_VisibilitySettings.y);
+    if(_AM_VisibilitySettings.z>.5)
+        c=lerp(c,lerp(float3(.8,.15,.03),float3(0,.65,.3),seen),.4);
+    return c;
+}
 float AMHash(float2 p)
 {
     return frac(sin(dot(p,float2(127.1,311.7)))*43758.5453);

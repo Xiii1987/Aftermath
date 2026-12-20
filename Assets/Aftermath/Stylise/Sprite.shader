@@ -21,7 +21,7 @@ Shader "Aftermath/Stylise/Sprite" {
  struct V { float4 p:SV_POSITION; float2 uv:TEXCOORD0; float4 color:COLOR; float3 world:TEXCOORD1; };
  V vert(A a) { V o; a.p.xy *= _Flip.xy; o.p=TransformObjectToHClip(a.p.xyz); o.world=TransformObjectToWorld(a.p.xyz); o.uv=a.uv; o.color=a.color*_Color*_RendererColor; return o; }
  float _AMHidden;
- half4 frag(V i):SV_Target { half4 c=SAMPLE_TEXTURE2D(_MainTex,sampler_MainTex,i.uv)*i.color; return half4(AMGrade(c.rgb,float3(0,1,0),0,i.world,i.p.xy,0,AMCardNormal(i.world),1),c.a*(1-_AMHidden)); }
+ half4 frag(V i):SV_Target { half4 c=SAMPLE_TEXTURE2D(_MainTex,sampler_MainTex,i.uv)*i.color; return half4(AMVisibility(AMGrade(c.rgb,float3(0,1,0),0,i.world,i.p.xy,0,AMCardNormal(i.world),1),i.world),c.a*(1-_AMHidden)); }
  ENDHLSL
  }
  }
