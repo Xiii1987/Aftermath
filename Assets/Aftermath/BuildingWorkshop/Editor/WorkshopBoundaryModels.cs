@@ -57,6 +57,9 @@ namespace Aftermath.BuildingWorkshop.Editor
                     continue;
                 }
                 var rotation=Basis(b.vertical);
+                // Reverse the panel around its centre before applying the import correction.
+                if(b.kind==BoundaryKind.Fence&&b.flipDirection)
+                    rotation*=Quaternion.AngleAxis(180,Vector3.up);
                 Vector2 anchor=(Vector2)b.Start+(Vector2)b.Direction*(b.kind==BoundaryKind.Gate?b.style.hingeInset:b.span*.5f);
                 if(b.kind==BoundaryKind.Gate&&b.open)rotation*=Quaternion.AngleAxis(b.reverseSwing?90:-90,Vector3.up);
                 yield return new Part{model=b.Model,scale=b.ModelScale,a=b.Start,b=b.End,position=Position(anchor),rotation=rotation*Quaternion.Euler(b.style.modelRotationX,0,0),blocks=b.Blocks};

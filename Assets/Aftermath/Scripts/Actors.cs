@@ -211,11 +211,17 @@ namespace Aftermath.Prototype
                 float v=40-Vector2.Distance(s.position,Town.Center(b.Door))*.7f-town.regions[b.region].zombies*.12f;
                 if(b.kind==BuildingKind.Shop||b.kind==BuildingKind.House||b.kind==BuildingKind.Warehouse)v+=10;if(b.revealed){v+=Mathf.Min(18,b.stock[0]+b.stock[1]);if(s.thirst>70&&b.stock[1]==0)v-=22;}else v+=b.lootPotential*8;if(v>score){score=v;best=b;}}
             if(best!=null)Route(a,Activity.Scavenge,best.Interior,best.id);}
+        internal Func<ZombieActor,bool> fadeOnUnload;
+        internal bool MarkerMode=>zombieMarkers;
+        internal void ReturnView(GameObject view){
+            view.SetActive(false);
+            zombiePool.Push(view);
+        }
         int CountRegion(int id){int n=0;foreach(var z in zombies)if(z.region==id)n++;return n;}
         bool ActiveRegion(int id,Vector2 focus){if(DistanceRegion(id,focus)<43)return true;foreach(var a in survivors)if(a.state.health>0&&DistanceRegion(id,a.state.position)<24)return true;return false;}
         public void Reconcile(Vector2 focus){int cap=Mathf.Clamp(settings.visibleZombieCap,0,100);int[] actual=new int[town.regions.Count];foreach(var z in zombies)actual[z.region]++;
             // Do not despawn a group just because it crosses an abstract region boundary.
-            for(int i=zombies.Count-1;i>=0;i--){var z=zombies[i];if(ActiveRegion(z.region,focus)&&actual[z.region]<=town.regions[z.region].zombies&&zombies.Count<=cap)continue;actual[z.region]--;z.view.SetActive(false);zombiePool.Push(z.view);zombies.RemoveAt(i);}
+            for(int i=zombies.Count-1;i>=0;i--){var z=zombies[i];if(ActiveRegion(z.region,focus)&&actual[z.region]<=town.regions[z.region].zombies&&zombies.Count<=cap)continue;actual[z.region]--;if(fadeOnUnload?.Invoke(z)!=true)ReturnView(z.view);zombies.RemoveAt(i);}
             var ids=new List<int>();for(int i=0;i<actual.Length;i++)ids.Add(i);ids.Sort((a,b)=>DistanceRegion(a,focus).CompareTo(DistanceRegion(b,focus)));
             foreach(int id in ids){if(!ActiveRegion(id,focus))continue;int target=Mathf.Min(town.regions[id].zombies,6);while(actual[id]<target&&zombies.Count<cap){if(!SpawnZombie(id))break;actual[id]++;}if(zombies.Count>=cap)break;}}
         float DistanceRegion(int id,Vector2 p){int x=id%Town.RegionCols,y=id/Town.RegionCols;return Vector2.Distance(p,new Vector2(Mathf.Min(Town.Width-1,x*Town.RegionSize+10),Mathf.Min(Town.Height-1,y*Town.RegionSize+10)));}

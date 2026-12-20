@@ -104,6 +104,21 @@ namespace Aftermath.BuildingWorkshop.Editor
                     Check(parts.FindAll(p=>p.post).Count==4,"Shared corner/straight post duplicated");
                     Check(parts.FindAll(p=>!p.post).Count==3,"Panel missing");
                     Check(Quaternion.Angle(parts[0].rotation,Quaternion.Euler(-180,0,0))<.1f,"Imported panel correction missing");
+                    foreach(int index in new[]{0,2}){
+                        var originalPanel=design.boundaries[index];
+                        var reversed=originalPanel.Copy();reversed.flipDirection=true;
+                        Check(!BuildingBoundary.Same(originalPanel,reversed)&&reversed.Copy().flipDirection,"Flip lost during editing");
+                        design.boundaries[index]=reversed;
+                        var turned=new List<WorkshopBoundaryModels.Part>(WorkshopBoundaryModels.Parts(design));
+                        Check(turned.Count==parts.Count,"Flip changed module count");
+                        for(int k=0;k<parts.Count;k++){
+                            var beforePart=parts[k];var afterPart=turned[k];
+                            Check(beforePart.position==afterPart.position&&beforePart.scale==afterPart.scale&&beforePart.blocks==afterPart.blocks,"Flip changed anchor, scale or blocking");
+                            bool changed=!beforePart.post&&beforePart.a==originalPanel.Start;
+                            Check(Mathf.Abs(Quaternion.Angle(beforePart.rotation,afterPart.rotation)-(changed?180:0))<.1f,"Flip rotated the wrong part");
+                        }
+                        design.boundaries[index]=originalPanel;
+                    }
                     style.modelRotationX=0;
                     parts=new List<WorkshopBoundaryModels.Part>(WorkshopBoundaryModels.Parts(design));
                     Check(Quaternion.Angle(parts[0].rotation,Quaternion.Euler(-90,0,0))<.1f,"Unity Y-up override ignored");

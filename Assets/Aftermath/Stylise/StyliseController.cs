@@ -6,6 +6,7 @@ namespace Aftermath.Stylise
     [ExecuteAlways, DisallowMultipleComponent]
     public sealed class StyliseController : MonoBehaviour
     {
+        public VisibilityOptions visibility = new VisibilityOptions();
         public enum VisualStyle { Original, GraphicNovel, SaturdayMorning, Painted, Noir, Custom }
         [Header("Choose a look")]
         public VisualStyle style = VisualStyle.Original;

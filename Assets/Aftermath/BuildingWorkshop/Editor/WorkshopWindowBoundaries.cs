@@ -71,10 +71,12 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(b.UsesShortenedPanel)EditorGUILayout.HelpBox("Using the 2 m model at half width. Assign a native 1 m model to the style to replace it.",MessageType.Info);
             EditorGUI.BeginChangeCheck();
             var style=(BoundaryStyle)EditorGUILayout.ObjectField("Style",b.style,typeof(BoundaryStyle),false);
-            bool open=b.open,reverse=b.reverseSwing;
+            bool open=b.open,reverse=b.reverseSwing,flip=b.flipDirection;
+            if(b.kind==BoundaryKind.Fence)
+                flip=EditorGUILayout.Toggle(new GUIContent("Flip Direction","Turn this panel 180° without moving its posts."),flip);
             if(b.kind==BoundaryKind.Gate){open=EditorGUILayout.Toggle("Open",open);reverse=EditorGUILayout.Toggle("Reverse swing",reverse);}
             if(EditorGUI.EndChangeCheck()){
-                var copy=b.Copy();copy.style=style;copy.open=open;copy.reverseSwing=reverse;
+                var copy=b.Copy();copy.style=style;copy.open=open;copy.reverseSwing=reverse;copy.flipDirection=flip;
                 var candidate=new List<BuildingBoundary>(Boundaries);candidate[selectedBoundary]=copy;
                 if(AcceptBoundaries(candidate,"Edit boundary"))selectedBoundary=candidate.IndexOf(copy);
             }
