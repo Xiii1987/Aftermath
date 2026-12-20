@@ -40,7 +40,7 @@ namespace Aftermath.Stylise
                     using (UrbanGenerationProfile.Measure("Illumination footprint and exposure"))
                     {
                         layout = Application.isPlaying && game.CurrentTown!=null ? game.CurrentTown.Geometry : source.Restore();
-                        pixels = BuildPixels(layout);
+                        pixels = BuildPixels(layout,grid);
                         field = Build(pixels,"Height and owner");
                         surfaces = Build(TownLighting.BakeSurfaces(layout,pixels),"Enclosure and openings");
                     }
@@ -71,7 +71,7 @@ namespace Aftermath.Stylise
 
         // Distance transform with diagonal neighbours (chamfer approximation).
         // R = height, G = distance to occupied footprint, BA = 16-bit owner (zero outside).
-        public static Color32[] BuildPixels(UrbanChunk chunk)
+        public static Color32[] BuildPixels(UrbanChunk chunk,Transform visualGrid=null)
         {
             int n = UrbanChunk.Size;
             var pixels = new Color32[UrbanChunk.Count];
@@ -95,6 +95,32 @@ namespace Aftermath.Stylise
                 // Small plot features contribute contact without casting a storey-high shadow.
                 distance[i] = occupied || chunk.propPieces[i] ? 0 : MaxDistance+2;
                 pixels[i] = new Color32((byte)Mathf.RoundToInt(height/MaxHeight*255),0,(byte)(owner&255),(byte)(owner>>8));
+            }
+            // Tree silhouettes cast an approximate height-field shadow without
+            // real-time shadow casters. The trunk alone participates in navigation.
+            void TreeCell(Vector2Int cell,float height){
+                if(!UrbanChunk.In(cell))return;
+                int i=UrbanChunk.I(cell);
+                var old=pixels[i];
+                if(old.r!=0)return;
+                pixels[i]=new Color32((byte)Mathf.RoundToInt(Mathf.Clamp01(height/MaxHeight)*255),0,254,255);
+                distance[i]=0;
+            }
+            foreach(var tree in chunk.trees)if(tree!=null)TreeCell(tree.cell,tree.height);
+            if(visualGrid){
+                var modelsRoot=visualGrid.Find("3D buildings");
+                if(modelsRoot)foreach(Transform building in modelsRoot)
+                    foreach(Transform prop in building){
+                        if(prop.name=="Upper storeys and roofs")continue;
+                        float height=0;
+                        foreach(var renderer in prop.GetComponentsInChildren<Renderer>(true)){
+                            bool canopy=false;
+                            for(var t=renderer.transform;t&&t!=building;t=t.parent)
+                                if(t.name.IndexOf("canopy",StringComparison.OrdinalIgnoreCase)>=0){canopy=true;break;}
+                            if(canopy)height=Mathf.Max(height,renderer.bounds.max.y-prop.position.y);
+                        }
+                        if(height>0)TreeCell(Town.Cell(WorldPlane.ToLogical(prop.position)),height);
+                    }
             }
             const float diagonal = 1.41421356f;
             for(int y=0;y<n;y++) for(int x=0;x<n;x++)

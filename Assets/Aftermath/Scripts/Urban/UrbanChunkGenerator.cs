@@ -38,6 +38,7 @@ namespace Aftermath.Prototype
         public readonly List<UrbanRoad> roads=new List<UrbanRoad>();
         public readonly List<UrbanPlot> plots=new List<UrbanPlot>();
         public int[] blockIds;
+        public readonly List<UrbanTreePlacement> trees=new List<UrbanTreePlacement>();
         public readonly List<UrbanBlock> blocks=new List<UrbanBlock>();
         public UrbanChunk(int seed,Vector2Int coordinate){this.seed=seed;this.coordinate=coordinate;for(int i=0;i<Count;i++)plotIds[i]=buildingIds[i]=-1;}
         public static bool In(Vector2Int p)=>p.x>=0&&p.y>=0&&p.x<Size&&p.y<Size;
@@ -110,7 +111,8 @@ namespace Aftermath.Prototype
                 else {temp=UrbanBuildingDefinition.Default();temp.name="Placeholder building";defs.Add(temp);}
                 using(UrbanGenerationProfile.Measure("Fallback plot packing"))Pack(c,defs,random,profile==null?40:Mathf.Clamp(profile.maximumPlotDepth,8,40),profile==null?100:Mathf.Clamp(profile.plotFillPercent,0,100));
             }finally{if(temp!=null){if(Application.isPlaying)UnityEngine.Object.Destroy(temp);else UnityEngine.Object.DestroyImmediate(temp);}}
-            FinalizeRoads(c,profile==null?null:profile.surfaceLibrary);return c;
+            FinalizeRoads(c,profile==null?null:profile.surfaceLibrary);
+            UrbanTrees.Plan(c,profile==null?null:profile.surfaceLibrary);return c;
         }
         static void FinalizeRoads(UrbanChunk c,UrbanSurfaceLibrary library){
             using(UrbanGenerationProfile.Measure("Finalize navigation and plot surfaces"))for(int y=0;y<N;y++)for(int x=0;x<N;x++){int i=y*N+x;bool plot=c.plotIds[i]>=0;float d=c.roadGeometry.CellDistance(x,y);

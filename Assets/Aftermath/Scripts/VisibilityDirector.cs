@@ -10,14 +10,19 @@ namespace Aftermath.Prototype
     public sealed class VisibilityOptions
     {
         public ObservationMode mode;
-        [Min(1)] public float clearRadius=30;
+        [Min(1)] public float clearRadius=35;
         [Min(.1f)] public float feather=10;
-        [Range(.5f,3)] public float blur=1.8f;
-        [Range(0,1)] public float desaturation=.24f;
+        [Range(0,3)] public float blur=0;
+        [Range(0,1)] public float desaturation=1;
         [Range(.05f,1)] public float fadeSeconds=.3f;
         [Min(0)] public float doorwayRadius=2;
         [Min(0)] public float exitBuffer=2;
         public bool cutRoofs=true;
+        [Min(.05f)] public float roofFadeSeconds=1;
+        [Min(0)] public float roofRestoreDelay=.5f;
+        public bool cutWalls=true,cutCanopies=true;
+        [Min(.1f)] public float wallRadius=4,wallFalloff=1.4f;
+        [Min(.1f)] public float canopyRadius=4,canopyFalloff=1.4f;
         public float Outer=>clearRadius+Mathf.Max(.1f,feather);
     }
 
@@ -38,7 +43,11 @@ namespace Aftermath.Prototype
         readonly LocalActors actors;
         readonly FocusPass pass;
         readonly BuildingFocus buildings;
-        readonly Vector4[] eyes=new Vector4[64];
+        Vector4[] eyes=new Vector4[16];
+        ComputeBuffer eyeBuffer;
+        readonly Dictionary<int,Vector4> lastEyes=new();
+        readonly HashSet<int> living=new();
+        readonly List<int> expired=new();
         readonly StyliseController controller;
         readonly VisibilityOptions defaults=new();
         VisibilityOptions options;
@@ -87,13 +96,38 @@ namespace Aftermath.Prototype
         public void Tick()
         {
             options=controller?controller.visibility??defaults:defaults;
-            count=0;
+            count=0;living.Clear();
             foreach(var a in actors.survivors){
                 if(a.state.health<=0)continue;
-                if(count==eyes.Length)break;
-                eyes[count++]=a.state.position;
+                if(count==eyes.Length)System.Array.Resize(ref eyes,eyes.Length*2);
+                var pos=a.state.position;
+                var eye=new Vector4(pos.x,pos.y,1,0);
+                living.Add(a.state.id);lastEyes[a.state.id]=eye;
+                eyes[count++]=eye;
             }
-            pass.Update(options,eyes,count);
+            int livingCount=count;
+            expired.Clear();
+            // Collect expired survivors before modifying the dictionary.
+            foreach(var pair in lastEyes)if(!living.Contains(pair.Key))expired.Add(pair.Key);
+            foreach(int id in expired){
+                var eye=lastEyes[id];
+                eye.z=Mathf.Max(0,eye.z-Time.unscaledDeltaTime/Mathf.Max(.05f,options.fadeSeconds));
+                if(eye.z<=0){lastEyes.Remove(id);continue;}
+                lastEyes[id]=eye;
+                if(count==eyes.Length)System.Array.Resize(ref eyes,eyes.Length*2);
+                eyes[count++]=eye;
+            }
+            if(eyeBuffer==null||eyeBuffer.count<eyes.Length){
+                eyeBuffer?.Release();
+                eyeBuffer=new ComputeBuffer(eyes.Length,16);
+            }
+            if(count>0)eyeBuffer.SetData(eyes,0,0,count);
+            Shader.SetGlobalBuffer("_AMSurvivors",eyeBuffer);
+            Shader.SetGlobalInt("_AMSurvivorCount",livingCount);
+            Shader.SetGlobalFloat("_AMRoofCut",options.cutRoofs?Mathf.Max(.1f,options.wallRadius):0);
+            Shader.SetGlobalVector("_AMWallCut",new Vector4(options.cutWalls?options.wallRadius:0,options.wallFalloff,options.cutCanopies?options.canopyRadius:0,options.canopyFalloff));
+            pass.Update(options,eyeBuffer,count);
+            count=livingCount;
             buildings.Update(options,eyes,count);
             float step=Time.unscaledDeltaTime/Mathf.Max(.05f,options.fadeSeconds);
             foreach(var z in actors.zombies){
@@ -119,7 +153,9 @@ namespace Aftermath.Prototype
         public void Dispose()
         {
             actors.fadeOnUnload=null;
+            Shader.SetGlobalInt("_AMSurvivorCount",0);
             pass.Dispose();
+            eyeBuffer?.Release();eyeBuffer=null;
             buildings.Dispose();
             foreach(var z in retiring)if(z.view)actors.ReturnView(z.view);
             foreach(var pair in leases){

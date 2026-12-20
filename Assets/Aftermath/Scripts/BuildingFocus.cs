@@ -12,6 +12,8 @@ namespace Aftermath.Prototype
             public int id;
             public GameObject roof;
             public bool roofWasActive,open;
+            public float dissolve,restoreDelay;
+            public Renderer[] roofParts;
             public int propState=-1;
             public Bounds bounds;
             public readonly List<(GameObject root,bool inside,bool batched)> props=new();
@@ -45,6 +47,31 @@ namespace Aftermath.Prototype
         readonly List<Component> components=new();
         readonly List<MeshRenderer> meshes=new();
         readonly Transform root;
+        readonly MaterialPropertyBlock block=new();
+        readonly Dictionary<Renderer,MaterialPropertyBlock> originals=new();
+        static readonly int Hidden=Shader.PropertyToID("_AMHidden"),Cutaway=Shader.PropertyToID("_AMCutawayKind");
+        void Mark(Renderer renderer,float kind){
+            if(!renderer)return;
+            if(!originals.ContainsKey(renderer)){
+                var original=new MaterialPropertyBlock();
+                renderer.GetPropertyBlock(original);
+                originals.Add(renderer,original);
+            }
+            renderer.GetPropertyBlock(block);block.SetFloat(Cutaway,kind);renderer.SetPropertyBlock(block);
+        }
+        static bool Canopy(Transform t,Transform stop){
+            for(;t&&t!=stop;t=t.parent)
+                if(t.name.IndexOf("canopy",System.StringComparison.OrdinalIgnoreCase)>=0)return true;
+            return false;
+        }
+        void Fade(House house,float value){
+            if(house.roofParts==null)return;
+            foreach(var renderer in house.roofParts)if(renderer){
+                renderer.GetPropertyBlock(block);
+                block.SetFloat(Hidden,value);
+                renderer.SetPropertyBlock(block);
+            }
+        }
 
         bool Interior(int id,Vector2 position)
         {
@@ -60,6 +87,9 @@ namespace Aftermath.Prototype
             this.camera=camera;
             root=preview.Find($"Urban Grid ({UrbanChunk.Size} x {UrbanChunk.Size})/3D buildings");
             if(!root)return;
+            var grid=root.parent;
+            foreach(var renderer in grid.GetComponentsInChildren<Renderer>(true))
+                if(Canopy(renderer.transform,grid))Mark(renderer,2);
             foreach(Transform child in root){
                 int space=child.name.IndexOf(' ');
                 if(space<1||!int.TryParse(child.name.Substring(0,space),out int id)
@@ -71,6 +101,14 @@ namespace Aftermath.Prototype
                 var h=new House{id=id,roof=roof,roofWasActive=roof&&roof.activeSelf,
                     bounds=new Bounds(new Vector3(b.x+b.w*.5f,3,b.y+b.h*.5f),new Vector3(b.w+6,12,b.h+6))};
                 houses.Add(h);
+                var shell=child.Find("Static shell");
+                if(shell)foreach(var renderer in shell.GetComponentsInChildren<Renderer>(true))Mark(renderer,1);
+                if(roof){
+                    h.roofParts=roof.GetComponentsInChildren<Renderer>(true);
+                    h.dissolve=h.roofWasActive?0:1;
+                    foreach(var renderer in h.roofParts)Mark(renderer,3);
+                    Fade(h,h.dissolve);
+                }
                 foreach(var prop in child.GetComponentsInChildren<PropInstance>(false)){
                     var t=prop.transform;
                     if(t==child||t.parent.GetComponentInParent<PropInstance>()||
@@ -139,9 +177,21 @@ namespace Aftermath.Prototype
                     }
                 }
                 h.open=open;
-                if(h.roof && h.roof.activeSelf==open)h.roof.SetActive(!open);
+                if(h.roof){
+                    float delta=Time.unscaledDeltaTime;
+                    if(open)h.restoreDelay=options.roofRestoreDelay;
+                    else h.restoreDelay=Mathf.Max(0,h.restoreDelay-delta);
+                    bool hide=open||h.restoreDelay>0;
+                    float target=hide?1:0;
+                    if(h.dissolve!=target){
+                        h.dissolve=Mathf.MoveTowards(h.dissolve,target,delta/Mathf.Max(.05f,options.roofFadeSeconds));
+                        Fade(h,h.dissolve);
+                    }
+                    bool show=h.dissolve<1;
+                    if(h.roof.activeSelf!=show)h.roof.SetActive(show);
+                }
                 bool visible=GeometryUtility.TestPlanesAABB(planes,h.bounds);
-                bool interior=open||!h.roof;
+                bool interior=open||!h.roof||h.dissolve>0;
                 int state=!visible?0:interior?2:1;
                 if(state!=h.propState){
                     h.propState=state;
@@ -162,6 +212,7 @@ namespace Aftermath.Prototype
                 if(h.roof)h.roof.SetActive(h.roofWasActive);
                 foreach(var p in h.props)if(p.root)p.root.SetActive(true);
             }
+            foreach(var pair in originals)if(pair.Key)pair.Key.SetPropertyBlock(pair.Value);
             foreach(var m in copies.Values)Object.Destroy(m);
         }
     }

@@ -35,15 +35,13 @@ namespace Aftermath.Prototype
             return new Vector4(p.x,p.z,0,0);
         }
         public bool enabled;
-        public void Update(VisibilityOptions options,Vector4[] eyes,int count)
+        bool blur;
+        public void Update(VisibilityOptions options,ComputeBuffer eyes,int count)
         {
             enabled=options.mode!=ObservationMode.Omniscient && material;
             if(!enabled)return;
-            var origin=Ground(camera,0,0);
-            material.SetVector("_AMOrigin",origin);
-            material.SetVector("_AMRight",Ground(camera,1,0)-origin);
-            material.SetVector("_AMUp",Ground(camera,0,1)-origin);
-            material.SetVectorArray("_AMEyes",eyes);
+            blur=options.blur>0.0001f;
+            material.SetBuffer("_AMEyes",eyes);
             material.SetInteger("_AMCount",count);
             material.SetFloat("_AMSpread",options.blur);
             material.SetVector("_AMRange",new Vector4(options.clearRadius,options.Outer,
@@ -51,8 +49,13 @@ namespace Aftermath.Prototype
         }
         void Begin(ScriptableRenderContext context,Camera cam)
         {
-            if(enabled && cam==camera)
+            if(enabled && cam==camera){
+                var origin=Ground(cam,0,0);
+                material.SetVector("_AMOrigin",origin);
+                material.SetVector("_AMRight",Ground(cam,1,0)-origin);
+                material.SetVector("_AMUp",Ground(cam,0,1)-origin);
                 cam.GetUniversalAdditionalCameraData().scriptableRenderer.EnqueuePass(this);
+            }
         }
         public void Dispose()
         {
@@ -67,10 +70,16 @@ namespace Aftermath.Prototype
             var desc=graph.GetTextureDesc(source);
             desc.msaaSamples=MSAASamples.None;
             int width=desc.width,height=desc.height;
+            material.SetVector("_AMOutputSize",new Vector4(width,height,1f/width,1f/height));
             desc.bindTextureMS=false;
             desc.clearBuffer=false;
             desc.name="Aftermath focus";
             var output=graph.CreateTexture(desc);
+            if(!blur){
+                graph.AddBlitPass(new RenderGraphUtils.BlitMaterialParameters(source,output,material,4),"Survivor desaturation");
+                resources.cameraColor=output;
+                return;
+            }
             desc.width=Mathf.Max(1,desc.width/4);
             desc.height=Mathf.Max(1,desc.height/4);
             material.SetVector("_AMTexel",new Vector4(1f/width,1f/height,1f/desc.width,1f/desc.height));

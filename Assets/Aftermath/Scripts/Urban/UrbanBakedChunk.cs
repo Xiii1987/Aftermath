@@ -29,6 +29,7 @@ namespace Aftermath.Prototype
         [SerializeField] bool[] roadOverlap;
         [SerializeField] UrbanPlot[] plots;
         [SerializeField] UrbanRoad[] roads;
+        [SerializeField] UrbanTreePlacement[] trees;
         public static UrbanBakedChunk Capture(UrbanChunk source,UrbanWorldProfile profile){
             var data=CreateInstance<UrbanBakedChunk>();data.seed=source.seed;data.layoutHash=source.LayoutHash();data.palette=profile.palette;data.surfaceLibrary=profile.surfaceLibrary;
             data.navigation=(Tile[])source.navigation.Clone();
@@ -49,7 +50,7 @@ namespace Aftermath.Prototype
             data.plotIds=(int[])source.plotIds.Clone();
             data.buildingIds=(int[])source.buildingIds.Clone();
             data.roadOverlap=(bool[])source.roadOverlap.Clone();
-            data.plots=source.plots.ToArray();data.roads=source.roads.ToArray();return data;
+            data.trees=source.trees.ToArray();data.plots=source.plots.ToArray();data.roads=source.roads.ToArray();return data;
         }
         static void Copy<T>(T[] source,T[] dest){if(source==null||source.Length!=dest.Length)throw new InvalidOperationException("Invalid baked chunk array; regenerate in World Builder.");Array.Copy(source,dest,dest.Length);}
         public UrbanChunk Restore(){
@@ -75,6 +76,7 @@ namespace Aftermath.Prototype
             Copy(buildingIds,chunk.buildingIds);
             Copy(roadOverlap,chunk.roadOverlap);
             foreach(var p in plots){if(p==null||p.id!=chunk.plots.Count)throw new InvalidOperationException("Invalid baked plot sequence.");chunk.plots.Add(new UrbanPlot{id=p.id,width=p.width,depth=p.depth,front=p.front,away=p.away,right=p.right,roadAccess=p.roadAccess,plotAccess=p.plotAccess,door=p.door,interior=p.interior,exit=p.exit,min=p.min,max=p.max,kind=p.kind,paved=p.paved,mirrored=p.mirrored,definitionName=p.definitionName,businessName=p.businessName,template=p.template});}
+            if(trees!=null)chunk.trees.AddRange(trees);
             foreach(var road in roads)chunk.roads.Add(new UrbanRoad((Vector2Int[])road.points.Clone(),road.radius));
             if(chunk.LayoutHash()!=layoutHash)throw new InvalidOperationException("Baked layout hash mismatch; regenerate in World Builder.");
             return chunk;

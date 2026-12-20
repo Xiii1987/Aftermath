@@ -43,6 +43,19 @@ namespace Aftermath.Prototype
         public Category longGrass=Category.Default(.13f,.65f,.6f);
         public Category shortGrass=Category.Default(.20f,.43f,.2f);
         public Category weeds=Category.Default(.09f,.45f,.7f);
+        [Header("Green Zone trees")]
+        public bool enableTrees=true;
+        [Range(0,.025f),Tooltip("Chance per eligible square metre. Default is roughly one tree per 200 m² before spacing checks.")]
+        public float treeDensity=.005f;
+        [Min(1)] public float treeSpacing=8;
+        [Min(0)] public int treeClearance=2;
+        [Min(.1f)] public float treeMinScale=.85f,treeMaxScale=1.15f;
+        public TreeVariant[] trees=new TreeVariant[0];
+        [Serializable] public sealed class TreeVariant {
+            public GameObject prefab;
+            [Min(0)] public float weight=1;
+            [Min(.1f)] public float height=8;
+        }
         [Header("Material transitions")]
         public bool enableTransitions=true;
         [Tooltip("Also blend grass inside plots against paths, yards and buildings. Does not place wild vegetation there.")]

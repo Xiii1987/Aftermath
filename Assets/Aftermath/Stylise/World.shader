@@ -15,6 +15,8 @@ Shader "Aftermath/Stylise/World" {
  [Enum(UnityEngine.Rendering.CullMode)] _Cull("Cull",Float)=2
  [Enum(UnityEngine.Rendering.BlendMode)] _SrcBlend("Source blend",Float)=1
  [Enum(UnityEngine.Rendering.BlendMode)] _DstBlend("Destination blend",Float)=0
+ [HideInInspector] _AMHidden("Visibility dissolve",Float)=0
+ [HideInInspector] _AMCutawayKind("Cutaway category",Float)=0
  [Toggle] _ZWrite("Depth write",Float)=1
  }
  SubShader {
@@ -25,7 +27,7 @@ Shader "Aftermath/Stylise/World" {
  HLSLPROGRAM
  #pragma shader_feature_local_fragment _AM_LAB
  #pragma shader_feature_local_fragment _AM_PACKED
- #pragma target 3.5
+ #pragma target 4.5
  #pragma vertex vert
  #pragma fragment frag
  #pragma shader_feature_local_fragment _ALPHATEST_ON
@@ -41,12 +43,37 @@ Shader "Aftermath/Stylise/World" {
  float4 _BaseMap_ST, _BaseColor;
  float _BumpScale,_ShadeWeight,_Cutoff,_AlphaClip,_Cull,_SrcBlend,_DstBlend,_ZWrite;
  CBUFFER_END
- struct A { float4 positionOS:POSITION; float3 normalOS:NORMAL; float4 tangentOS:TANGENT; float2 uv:TEXCOORD0; UNITY_VERTEX_INPUT_INSTANCE_ID };
- struct V { float4 positionCS:SV_POSITION; float2 uv:TEXCOORD0; float3 n:TEXCOORD1; float4 t:TEXCOORD2; float3 world:TEXCOORD3; UNITY_VERTEX_OUTPUT_STEREO };
- V vert(A a) { V o=(V)0; UNITY_SETUP_INSTANCE_ID(a); UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o); o.positionCS=TransformObjectToHClip(a.positionOS.xyz); o.world=TransformObjectToWorld(a.positionOS.xyz); o.uv=TRANSFORM_TEX(a.uv,_BaseMap); o.n=TransformObjectToWorldNormal(a.normalOS); o.t=float4(TransformObjectToWorldDir(a.tangentOS.xyz),a.tangentOS.w*GetOddNegativeScale()); return o; }
- float _AMHidden;
+ struct A { float4 positionOS:POSITION; float3 normalOS:NORMAL; float4 tangentOS:TANGENT; float2 uv:TEXCOORD0; float2 cutawayMask:TEXCOORD1; UNITY_VERTEX_INPUT_INSTANCE_ID };
+ struct V { float4 positionCS:SV_POSITION; float2 uv:TEXCOORD0; float3 n:TEXCOORD1; float4 t:TEXCOORD2; float3 world:TEXCOORD3; float cutawayMask:TEXCOORD4; UNITY_VERTEX_OUTPUT_STEREO };
+ V vert(A a) { V o=(V)0; UNITY_SETUP_INSTANCE_ID(a); UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o); o.positionCS=TransformObjectToHClip(a.positionOS.xyz); o.world=TransformObjectToWorld(a.positionOS.xyz); o.uv=TRANSFORM_TEX(a.uv,_BaseMap); o.cutawayMask=a.cutawayMask.x; o.n=TransformObjectToWorldNormal(a.normalOS); o.t=float4(TransformObjectToWorldDir(a.tangentOS.xyz),a.tangentOS.w*GetOddNegativeScale()); return o; }
+ float _AMHidden, _AMCutawayKind;
+ StructuredBuffer<float4> _AMSurvivors;
+ int _AMSurvivorCount;
+ float4 _AMWallCut;
+ float _AMRoofCut;
+ float AMCutaway(float3 p,float3 n,float mask) {
+    if(_AMCutawayKind<.5 || (_AMCutawayKind>2.5 && _AMRoofCut<=0)) return 0;
+    // Ground floor surfaces share a renderer with the walls in older bakes.
+    if(_AMCutawayKind<1.5 && (mask<-.5 || (mask<.5 && p.y<.08 && abs(n.y)>.9))) return 0;
+    float radius=_AMCutawayKind>2.5?_AMRoofCut:(_AMCutawayKind>1.5?_AMWallCut.z:_AMWallCut.x);
+    float edge=_AMCutawayKind>1.5&&_AMCutawayKind<2.5?_AMWallCut.w:_AMWallCut.y;
+    if(radius<=0) return 0;
+    float3 toward=GetWorldSpaceNormalizeViewDir(p);
+    float hide=0;
+    [loop] for(int k=0;k<_AMSurvivorCount;k++){
+        float2 q=_AMSurvivors[k].xy;
+        float3 delta=float3(q.x,.85,q.y)-p;
+        float depth=dot(delta,toward);
+        if(depth>=0) continue;
+        float dist=length(delta-depth*toward);
+        hide=max(hide,1-smoothstep(radius,radius+max(.01,edge),dist));
+        if(hide>=1) break;
+    }
+    return hide;
+ }
  half4 frag(V i):SV_Target {
- if(_AMHidden>0)clip(frac(52.9829189*frac(dot(floor(i.positionCS.xy),float2(.06711056,.00583715))))-_AMHidden);
+ float hidden=max(_AMHidden,AMCutaway(i.world,normalize(i.n),i.cutawayMask));
+ if(hidden>0)clip(frac(52.9829189*frac(dot(floor(i.positionCS.xy),float2(.06711056,.00583715))))-hidden);
  half4 c=SAMPLE_TEXTURE2D(_BaseMap,sampler_BaseMap,i.uv)*_BaseColor;
  #ifdef _ALPHATEST_ON
  clip(c.a-_Cutoff);
