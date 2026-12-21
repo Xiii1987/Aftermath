@@ -6,9 +6,9 @@ using Object=UnityEngine.Object;
 
 namespace Aftermath.BuildingWorkshop.Editor
 {
-    internal static class WorkshopGeometry
+    internal static partial class WorkshopGeometry
     {
-        internal enum Surface { Shell, Frame, Insert, ShopFascia, ShopCornice, ShopPilaster, ShopStallriser, ShopFrame, ShopShutter, ShopHousing }
+        internal enum Surface { Shell, Frame, Insert, Facade, ShopFascia, ShopCornice, ShopPilaster, ShopStallriser, ShopFrame, ShopShutter, ShopHousing }
         internal struct Pick { public Surface surface; public WorkshopWall wall; public WorkshopFloor floor; public WorkshopPlotItem ground,prop; public WorkshopAnchor anchor; public WallFace face; public bool cap; }
         internal sealed class Part : IDisposable
         {
@@ -22,7 +22,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             internal readonly List<Triangle> picks=new List<Triangle>();
             public void Dispose(){shell?.Dispose();ground?.Dispose();foreach(var p in inserts)p.Dispose();}
             internal bool Raycast(Ray ray,out Pick pick)=>Raycast(ray,out pick,out _);
-            internal bool Raycast(Ray ray,out Pick pick,out float best){best=float.PositiveInfinity;pick=default;bool hit=false;foreach(var t in picks){if(t.Hit(ray,out float d)&&d<best){best=d;pick=t.pick;hit=true;}}if(hit&&pick.wall!=null&&pick.surface!=Surface.Shell)pick.face=Vector3.Dot(ray.direction,Normal(pick.wall))<0?WallFace.A:WallFace.B;return hit;}
+            internal bool Raycast(Ray ray,out Pick pick,out float best){best=float.PositiveInfinity;pick=default;bool hit=false;foreach(var t in picks){if(t.Hit(ray,out float d)&&d<best){best=d;pick=t.pick;hit=true;}}if(hit&&pick.wall!=null&&pick.surface!=Surface.Shell&&pick.surface!=Surface.Facade)pick.face=Vector3.Dot(ray.direction,Normal(pick.wall))<0?WallFace.A:WallFace.B;return hit;}
         }
         internal struct Custom {internal GameObject prefab; internal Vector3 position; internal Quaternion rotation; internal string name; internal float depthScale;internal WorkshopWall wall;
             internal Matrix4x4 Matrix=>Matrix4x4.TRS(position,rotation,new Vector3(1,1,depthScale))*Matrix4x4.Rotate(Quaternion.Euler(wall.openingRotation))*Matrix4x4.Scale(prefab.transform.localScale);
@@ -43,7 +43,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(Vector3.Cross(b-a,c-a).sqrMagnitude<1e-12f)return;
                 if(Vector3.Dot(Vector3.Cross(b-a,c-a),normal)<0){var t=b;b=d;d=t;}
                 material=material!=null?material:fallback;int sub=materials.IndexOf(material);if(sub<0){sub=materials.Count;materials.Add(material);indices.Add(new List<int>());}
-                int i=vertices.Count;foreach(var p in new[]{a,b,c,d}){vertices.Add(p);normals.Add(normal);var tex=map(p);if(pick.wall!=null&&pick.surface==Surface.Shell&&!pick.cap){var scale=pick.wall.uvScale==Vector2.zero?Vector2.one:pick.wall.uvScale;tex=Vector2.Scale(tex,scale)+pick.wall.uvOffset;}uv.Add(tex);cutawayMask.Add(new Vector2(pick.floor!=null||pick.ground!=null? -1:1,0));}
+                int i=vertices.Count;foreach(var p in new[]{a,b,c,d}){vertices.Add(p);normals.Add(normal);var tex=map(p);if(pick.wall!=null&&(pick.surface==Surface.Shell||pick.surface==Surface.Facade)&&!pick.cap){var scale=pick.wall.uvScale==Vector2.zero?Vector2.one:pick.wall.uvScale;tex=Vector2.Scale(tex,scale)+pick.wall.uvOffset;}uv.Add(tex);cutawayMask.Add(new Vector2(pick.floor!=null||pick.ground!=null? -1:1,0));}
                 indices[sub].AddRange(new[]{i,i+1,i+2,i,i+2,i+3});
                 if(picks!=null&&pickable){picks.Add(new Triangle{a=a,b=b,c=c,pick=pick});picks.Add(new Triangle{a=a,b=c,c=d,pick=pick});}
             }
@@ -209,17 +209,22 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(!holesByLine.TryGetValue(Key(w),out var holes)){holes=new List<(float l,float r,float low,float high)>();holesByLine.Add(Key(w),holes);}
                 float origin=WorkshopOpenings.Along(w);holes.Add((origin+l,origin+r,low,high));
             }
+            var facadeTopology=d.walls.Exists(w=>w?.facade?.enabled==true)?new ExteriorTopology(d,d.activeStorey):null;
             foreach(var w in d.walls){if(w.openingOffset>0)continue;var n0=nodes[w.Start];var n1=nodes[End(w)];bool open0=n0.edges.Count==1,open1=n1.edges.Count==1;float s=open0||StraightJoin(d,w.Start,n0)?0:n0.half,e=open1||StraightJoin(d,End(w),n1)?d.Span(w):d.Span(w)-n1.half;float h=d.Thickness(w)*.5f,H=d.wallHeight;var a=Face(d,w,WallFace.A);var other=Face(d,w,WallFace.B);var cap=Cap(d,w);
-                if(holesByLine.TryGetValue(Key(w),out var lineHoles))
+                var facade=FacadeFor(d,w,facadeTopology);
+                if(facade!=null)
+                    BuildFacadeStrip(b,w,s,e,h,H,a,other,cap,open0,open1,StraightJoin(d,w.Start,n0),StraightJoin(d,End(w),n1),holesByLine.TryGetValue(Key(w),out var facadeHoles)?facadeHoles:null,facade);
+                else if(holesByLine.TryGetValue(Key(w),out var lineHoles))
                     CutStrip(b,w,s,e,h,H,a,other,cap,open0,open1,StraightJoin(d,w.Start,n0),StraightJoin(d,End(w),n1),lineHoles);
                 else Strip(b,w,s,e,h,0,H,a,other,cap,open0,open1,true,true);
                 if(w.kind==WallKind.Solid)continue;
                 Opening(d,w,s,e,out float l,out float r,out float low,out float high);
                 string label=w.kind+"_"+w.x+"_"+w.y+(w.vertical?"_V":"_H");
-                if(w.insertPrefab!=null){result.customs.Add(new Custom{prefab=w.insertPrefab,wall=w,name=label,position=Point(w,(l+r)*.5f,0,low),rotation=Orientation(w,WallFace.A)});continue;}
+                float facadeInset=OpeningFacadeInset(w,facade,l,r,low,high,h,Mathf.Min(h,.055f));
+                if(w.insertPrefab!=null){result.customs.Add(new Custom{prefab=w.insertPrefab,wall=w,name=label,position=Point(w,(l+r)*.5f,facadeInset,low),rotation=Orientation(w,WallFace.A)});continue;}
                 float frame=Mathf.Min(.045f,(r-l)*.18f);float depth=Mathf.Min(h,.055f);
                 // Default frame is part of the static shell. Its own cap/side material is uniform.
-                float inset=0;
+                float inset=facadeInset;
                 if(w.kind==WallKind.Door){
                     foreach(var front in d.walls){
                         if(front==null||!front.hasShop||front.shop==null||front.shop.recess<=0||
@@ -635,6 +640,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             foreach(var w in d.walls){
                 if(w==null||w.kind==WallKind.Solid||w.openingOffset>0||w.architecturalDetail==null||!topology.Outside(w,out var n))continue;
                 var settings=w.architecturalDetail;Opening(d,w,0,d.Span(w),out float l,out float r,out float lo,out float hi);
+                var facade=FacadeFor(d,w,topology);
                 WorkshopOpenings.RunLimits(d,w,d.Span(w),out float min,out float max);
                 float origin=WorkshopOpenings.Along(w),half=d.Thickness(w)*.5f;
                 // Restrict a projecting detail to solid wall between openings
@@ -669,7 +675,9 @@ namespace Aftermath.BuildingWorkshop.Editor
                     Vector3 P(Vector2 v,float side)=>Point(w,v.x,0,v.y)+n*side;
                     Vector2 UV(Vector3 p)=>new Vector2(Vector3.Dot(p,dir),-p.z);
                     var front=new Vector3[4];var back=new Vector3[4];
-                    for(int i=0;i<4;i++){float amount=bevel&&(i==0||i==1)?depth*.55f:depth;front[i]=P(quad[i],half+amount);back[i]=P(quad[i],half);}
+                    float baseDepth=half;
+                    if(facade!=null){bool covered=true;foreach(var point in quad)if(!facade.Contains(origin+point.x,point.y))covered=false;if(covered)baseDepth-=facade.recess-facade.lip;}
+                    for(int i=0;i<4;i++){float amount=bevel&&(i==0||i==1)?depth*.55f:depth;front[i]=P(quad[i],baseDepth+amount);back[i]=P(quad[i],baseDepth);}
                     // Point is in canonical along/up space so winding is fixed by desired normal.
                     b.Quad(front[0],front[1],front[2],front[3],n,mat,default,UV,false);
                     for(int i=0;i<4;i++){

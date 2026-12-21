@@ -48,6 +48,21 @@ namespace Aftermath.BuildingWorkshop
             return copy;
         }
     }
+    public enum WorkshopFacadeStyle { FlatPanel, TileHanging, TimberCladding, UPVCCladding, RenderedPanel, RecessedBrickwork }
+    [Serializable] public sealed class WorkshopFacade
+    {
+        public bool enabled;
+        public WorkshopFacadeStyle style;
+        public float recess=.05f,leftBorder=.10f,rightBorder=.10f,bottomBorder=.10f,topBorder=.10f;
+        public bool courses;
+        public float courseSpacing=.20f,courseLip=.012f;
+        public Material material;
+        public WorkshopFacade Copy()=>(WorkshopFacade)MemberwiseClone();
+        public bool Matches(WorkshopFacade other)=>other!=null&&enabled&&other.enabled&&style==other.style&&
+            recess==other.recess&&leftBorder==other.leftBorder&&rightBorder==other.rightBorder&&
+            bottomBorder==other.bottomBorder&&topBorder==other.topBorder&&courses==other.courses&&
+            courseSpacing==other.courseSpacing&&courseLip==other.courseLip&&material==other.material;
+    }
     [Serializable] public sealed class WorkshopWall
     {
         public int x, y;
@@ -58,6 +73,7 @@ namespace Aftermath.BuildingWorkshop
         public ShopFront shop;
         public bool overridePlinth;
         public PlinthOptions localPlinth=new PlinthOptions();
+        public WorkshopFacade facade;
         public WallKind kind;
         public Material faceA, faceB, cap;
         public Vector2 uvScale=Vector2.one, uvOffset=Vector2.zero;

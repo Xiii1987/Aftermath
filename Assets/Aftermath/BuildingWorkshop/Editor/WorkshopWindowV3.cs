@@ -104,10 +104,13 @@ namespace Aftermath.BuildingWorkshop.Editor
             else if(roofPalette>=3){var detail=draft.RoofDetail.Copy();if(roofPalette==3)detail.edgeMaterial=material;else if(roofPalette==4)detail.ridgeMaterial=material;else if(roofPalette==5)detail.gutterMaterial=material;else if(roofPalette==6)detail.soffitMaterial=material;draft.RoofDetail=detail;}
             else draft.roofMaterial=material;
         }
-        void DrawRoofDetailSettings(WorkshopRoofSection section=null){
-            EditorGUILayout.Space();EditorGUILayout.LabelField("ROOF DETAILING",EditorStyles.boldLabel);
-            var detail=(section?.detail??draft.RoofDetail).Copy();var type=section?.type??draft.RoofType;EditorGUI.BeginChangeCheck();
-            detail.overhang=EditorGUILayout.Slider("Overhang (m)",detail.overhang,0,.5f);
+        void DrawRoofCourses(WorkshopRoofSection section=null){
+            var type=section?.type??draft.RoofType;
+            EditorGUILayout.Space();EditorGUILayout.LabelField("TILE COURSES",EditorStyles.boldLabel);
+            if(type!=WorkshopRoofType.GabledTerrace&&type!=WorkshopRoofType.MonoPitch){
+                EditorGUILayout.HelpBox("Overlapping courses are available on gabled and mono-pitched roofs.",MessageType.None);return;
+            }
+            var detail=(section?.detail??draft.RoofDetail).Copy();EditorGUI.BeginChangeCheck();
             if(type==WorkshopRoofType.GabledTerrace||type==WorkshopRoofType.MonoPitch){
                 detail.tileCourses=EditorGUILayout.Toggle("Overlapping courses",detail.tileCourses);
                 if(detail.tileCourses){
@@ -120,6 +123,13 @@ namespace Aftermath.BuildingWorkshop.Editor
                     detail.courseLip=EditorGUILayout.Slider("Lip (m)",detail.courseLip,.005f,.06f);
                 }
             }
+            if(EditorGUI.EndChangeCheck()){Change("Edit roof tile courses");if(section!=null)section.detail=detail;else draft.RoofDetail=detail;}
+        }
+        void DrawRoofDetailSettings(WorkshopRoofSection section=null){
+            DrawRoofCourses(section);
+            EditorGUILayout.Space();EditorGUILayout.LabelField("ROOF EDGE DETAILING",EditorStyles.boldLabel);
+            var detail=(section?.detail??draft.RoofDetail).Copy();var type=section?.type??draft.RoofType;EditorGUI.BeginChangeCheck();
+            detail.overhang=EditorGUILayout.Slider("Overhang (m)",detail.overhang,0,.5f);
             detail.edgeStyle=(WorkshopRoofEdgeStyle)EditorGUILayout.EnumPopup("Edge profile",detail.edgeStyle);
             if(detail.edgeStyle!=WorkshopRoofEdgeStyle.None){
                 detail.edgeWidth=EditorGUILayout.Slider("Edge width (m)",detail.edgeWidth,.02f,.5f);
@@ -166,7 +176,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         }
         [SerializeField] int roofSettingsTab;
         bool DrawRoofSettingsTabs(){
-            int next=SuiteNavigation.Row(Mathf.Clamp(roofSettingsTab,0,1),new[]{"Shape & materials","Fascia & gutters"},24);
+            int next=SuiteNavigation.Row(Mathf.Clamp(roofSettingsTab,0,1),new[]{"Shape & courses","Fascia & gutters"},24);
             if(next!=roofSettingsTab){roofSettingsTab=next;scrollRight=Vector2.zero;Repaint();}
             return next==1;
         }
@@ -198,6 +208,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(EditorGUI.EndChangeCheck()){
                 Change("Edit storey roof");draft.RoofType=type;draft.roofEnabled=type!=WorkshopRoofType.None;draft.RoofPitch=angle;draft.RoofDirection=direction;draft.RoofUVScale=uvScale;draft.RoofUVOffset=uvOffset;
             }
+            DrawRoofCourses();
             if(draft.RoofWallMaterial!=null&&GUILayout.Button("Reset roof wall to UV checker")){Change("Reset roof wall material");draft.RoofWallMaterial=null;}
             if(GUILayout.Button(showExterior?"Hide roof":"Show roof")){threeD=true;SetRoofPreview(!showExterior);}
             if(showExterior)EditorGUILayout.HelpBox("Exterior preview shows all storeys and roofs. Hide roof to edit the active storey.",MessageType.Info);
@@ -433,6 +444,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             var wallMaterial=s!=null?s.wallMaterial:draft.RoofWallMaterial;
             EditorGUILayout.LabelField("Roof surface",surfaceMaterial!=null?surfaceMaterial.name:"Default");if(GUILayout.Button("Browse roof surfaces"))roofPalette=1;
             EditorGUILayout.LabelField("Roof wall",wallMaterial!=null?wallMaterial.name:"UV checker (default)");if(GUILayout.Button("Browse roof wall materials"))roofPalette=2;
+            DrawRoofCourses(s);
             if(wallMaterial!=null&&GUILayout.Button("Reset roof wall to UV checker")){Change("Reset roof wall material");if(s!=null)s.wallMaterial=null;else draft.RoofWallMaterial=null;}
             if(GUILayout.Button(threeD?"Return to roof plan":"Preview roofs in 3D")){threeD=!threeD;SetRoofPreview(threeD);}
         }

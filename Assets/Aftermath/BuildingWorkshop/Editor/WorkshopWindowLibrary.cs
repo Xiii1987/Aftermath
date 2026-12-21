@@ -29,6 +29,41 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(local)wall.localPlinth=p;
             }
         }
+        void DrawWallFacade(WorkshopWall wall){
+            var topology=new WorkshopGeometry.ExteriorTopology(draft,draft.activeStorey);
+            var run=WorkshopGeometry.FacadeRun(draft,wall,topology);
+            if(run.Count==0)return;
+            EditorGUILayout.Space();EditorGUILayout.LabelField("FAÇADE TREATMENT",EditorStyles.boldLabel);
+            var opt=wall.facade?.Copy()??new WorkshopFacade();
+            EditorGUI.BeginChangeCheck();
+            opt.enabled=EditorGUILayout.Toggle("Recessed façade",opt.enabled);
+            if(opt.enabled){
+                var style=(WorkshopFacadeStyle)EditorGUILayout.EnumPopup("Preset",opt.style);
+                if(style!=opt.style){
+                    opt.style=style;
+                    opt.courses=style==WorkshopFacadeStyle.TileHanging||style==WorkshopFacadeStyle.TimberCladding;
+                    opt.courseSpacing=style==WorkshopFacadeStyle.TimberCladding?.15f:.20f;
+                    opt.courseLip=style==WorkshopFacadeStyle.TimberCladding?.008f:.012f;
+                }
+                float maxDepth=Mathf.Max(0,draft.Thickness(wall)*.5f-.015f);
+                opt.recess=EditorGUILayout.Slider("Recess (m)",opt.recess,0,maxDepth);
+                opt.material=WorkshopMaterialField("Panel material",opt.material);
+                opt.leftBorder=EditorGUILayout.Slider("Start border (m)",opt.leftBorder,0,1);
+                opt.rightBorder=EditorGUILayout.Slider("End border (m)",opt.rightBorder,0,1);
+                opt.bottomBorder=EditorGUILayout.Slider("Bottom border (m)",opt.bottomBorder,0,draft.wallHeight*.48f);
+                opt.topBorder=EditorGUILayout.Slider("Top border (m)",opt.topBorder,0,draft.wallHeight*.48f);
+                opt.courses=EditorGUILayout.Toggle("Overlapping courses",opt.courses);
+                if(opt.courses){
+                    opt.courseSpacing=EditorGUILayout.Slider("Course spacing (m)",opt.courseSpacing,.08f,.6f);
+                    opt.courseLip=EditorGUILayout.Slider("Course lip (m)",opt.courseLip,0,Mathf.Max(0,Mathf.Min(.06f,opt.recess-.001f)));
+                }
+                EditorGUILayout.HelpBox("Apply to a straight run for a single continuous panel. Existing openings are cut out; the inner wall and plot stay fixed. Presets change geometry only; choose a suitable material.",MessageType.None);
+            }
+            if(EditorGUI.EndChangeCheck()){Change("Edit façade treatment");WorkshopGeometry.AssignFacade(draft,wall,opt);}
+            if(run.Count>1&&GUILayout.Button(opt.enabled?"Apply façade to straight run":"Disable façade on straight run")){
+                Change("Set façade across wall run");foreach(var w in run)WorkshopGeometry.AssignFacade(draft,w,opt);
+            }
+        }
         const string AttachmentFolder=WorkshopAssets.Root+"/Attachments";
         string OpeningCategoryFolder=>OpeningsFolder+(tool==Tool.Door?"/Doors":"/Windows");
         GameObject attachmentBrush;

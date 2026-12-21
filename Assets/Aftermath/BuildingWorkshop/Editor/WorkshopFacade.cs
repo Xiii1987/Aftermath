@@ -1,0 +1,164 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace Aftermath.BuildingWorkshop.Editor
+{
+    internal static partial class WorkshopGeometry
+    {
+        internal sealed class FacadeInfo
+        {
+            internal WorkshopFacade settings;
+            internal float left,right,bottom,top,recess,lip,spacing,sign;
+            internal bool Contains(float x,float y)=>x>=left-.00001f&&x<=right+.00001f&&y>=bottom-.00001f&&y<=top+.00001f;
+            internal float Depth(float half,bool panel,float y,float rowSample)
+            {
+                if(!panel)return half;
+                float row=Mathf.Floor((rowSample-bottom)/spacing)*spacing+bottom;
+                return half-recess+lip*(1-Mathf.Clamp01((y-row)/spacing));
+            }
+        }
+
+        static bool FacadeEligible(WorkshopDesign d,WorkshopWall w,ExteriorTopology topology)
+            =>w!=null&&topology.Outside(w,out _)&&WorkshopShopfront.Leader(d,w)==null;
+
+        // Leaders are the geometry units, including openings spanning multiple cells.
+        internal static List<WorkshopWall> FacadeRun(WorkshopDesign d,WorkshopWall edge,ExteriorTopology topology)
+        {
+            var result=new List<WorkshopWall>();
+            var w=d.OpeningLeader(edge);
+            if(!FacadeEligible(d,w,topology))return result;
+            WorkshopOpenings.RunLimits(d,w,d.Span(w),out float min,out float max);
+            for(int i=Mathf.FloorToInt(min);i<Mathf.CeilToInt(max);i++){
+                var q=d.OpeningLeader(d.FindWall(w.x+(w.vertical?0:i),w.y+(w.vertical?i:0),w.vertical));
+                if(q!=null&&!result.Contains(q)&&FacadeEligible(d,q,topology))result.Add(q);
+            }
+            // A shopfront divides a run. Retain only the contiguous group containing w.
+            int at=result.IndexOf(w);if(at<0){result.Clear();return result;}
+            int first=at,last=at;
+            while(first>0&&WorkshopOpenings.Along(result[first-1])+d.Span(result[first-1])==WorkshopOpenings.Along(result[first]))first--;
+            while(last+1<result.Count&&WorkshopOpenings.Along(result[last])+d.Span(result[last])==WorkshopOpenings.Along(result[last+1]))last++;
+            return result.GetRange(first,last-first+1);
+        }
+
+        internal static void AssignFacade(WorkshopDesign d,WorkshopWall wall,WorkshopFacade settings)
+        {
+            var w=d.OpeningLeader(wall);if(w==null)return;
+            for(int i=0;i<d.Span(w);i++){
+                var segment=d.FindWall(w.x+(w.vertical?0:i),w.y+(w.vertical?i:0),w.vertical);
+                if(segment!=null)segment.facade=settings.Copy();
+            }
+        }
+
+        internal static FacadeInfo FacadeFor(WorkshopDesign d,WorkshopWall w,ExteriorTopology topology)
+        {
+            var settings=w?.facade;
+            if(settings==null||!settings.enabled||!FacadeEligible(d,w,topology)||!topology.Outside(w,out var n))return null;
+            var run=FacadeRun(d,w,topology);
+            int at=run.IndexOf(w);if(at<0)return null;
+            int first=at,last=at;
+            while(first>0&&settings.Matches(run[first-1].facade))first--;
+            while(last+1<run.Count&&settings.Matches(run[last+1].facade))last++;
+            float origin=WorkshopOpenings.Along(w),half=d.Thickness(w)*.5f;
+            WorkshopOpenings.RunLimits(d,w,d.Span(w),out float min,out float max);
+            float start=Mathf.Max(origin+min,WorkshopOpenings.Along(run[first]));
+            float end=Mathf.Min(origin+max,WorkshopOpenings.Along(run[last])+d.Span(run[last]));
+            float width=end-start,H=d.wallHeight;
+            if(width<.02f)return null;
+            // A tiny end return keeps junctions closed even at zero authored border.
+            float left=start+Mathf.Clamp(settings.leftBorder,.002f,width*.48f);
+            float right=end-Mathf.Clamp(settings.rightBorder,.002f,width*.48f);
+            float bottom=Mathf.Clamp(settings.bottomBorder,0,H*.48f),top=H-Mathf.Clamp(settings.topBorder,0,H*.48f);
+            // Existing plinths and storey bands must not hang over a recessed face.
+            for(int i=first;i<=last;i++){
+                var plinth=d.WallDetail.PlinthFor(run[i]);
+                if(plinth.enabled)bottom=Mathf.Max(bottom,plinth.Top);
+            }
+            if(d.WallDetail.stringCourse&&d.activeStorey+1<d.StoreyCount)
+                top=Mathf.Min(top,H-Mathf.Clamp(d.WallDetail.courseHeight,.03f,H*.25f));
+            if(right-left<.005f||top-bottom<.005f)return null;
+            float recess=Mathf.Clamp(settings.recess,0,Mathf.Max(0,half-.015f));
+            float lip=settings.courses?Mathf.Clamp(settings.courseLip,0,Mathf.Min(.06f,Mathf.Max(0,recess-.001f))):0;
+            return new FacadeInfo{settings=settings,left=left,right=right,bottom=bottom,top=top,recess=recess,
+                lip=lip,spacing=Mathf.Clamp(settings.courseSpacing,.08f,.6f),sign=Vector3.Dot(n,Normal(w))>0?1:-1};
+        }
+
+        static float OpeningFacadeInset(WorkshopWall w,FacadeInfo f,float l,float r,float low,float high,float half,float depth)
+        {
+            float origin=WorkshopOpenings.Along(w);
+            if(f==null||!f.Contains(origin+l,low)||!f.Contains(origin+r,high))return 0;
+            // Keep the existing interior clearance; larger custom frames are still
+            // fitted by their authored depth, not scaled or moved through the wall.
+            return -f.sign*Mathf.Min(f.recess-f.lip,Mathf.Max(0,half-depth-.002f));
+        }
+
+        static void BuildFacadeStrip(Builder b,WorkshopWall w,float start,float end,float half,float H,
+            Material a,Material other,Material cap,bool openStart,bool openEnd,bool straightStart,bool straightEnd,
+            List<(float l,float r,float low,float high)> holes,FacadeInfo f)
+        {
+            if(end-start<.0001f)return;
+            float origin=WorkshopOpenings.Along(w);
+            var xs=new SortedSet<float>{start,end};
+            var zs=new SortedSet<float>{0,H};
+            void Cut(SortedSet<float> set,float value,float lo,float hi){if(value>lo+.00001f&&value<hi-.00001f)set.Add(value);}
+            Cut(xs,f.left-origin,start,end);Cut(xs,f.right-origin,start,end);
+            Cut(zs,f.bottom,0,H);Cut(zs,f.top,0,H);
+            if(f.lip>.00001f)for(int i=1;f.bottom+i*f.spacing<f.top-.00001f;i++)Cut(zs,f.bottom+i*f.spacing,0,H);
+            if(holes!=null)foreach(var h in holes){
+                if(h.r<origin+start-.0001f||h.l>origin+end+.0001f)continue;
+                Cut(xs,h.l-origin,start,end);Cut(xs,h.r-origin,start,end);
+                Cut(zs,h.low,0,H);Cut(zs,h.high,0,H);
+            }
+            var x=new List<float>(xs);var z=new List<float>(zs);
+            bool Solid(float t,float y){
+                if(y<0||y>H)return false;
+                if(holes!=null)foreach(var h in holes)if(origin+t>h.l&&origin+t<h.r&&y>h.low&&y<h.high)return false;
+                return true;
+            }
+            var face=f.sign>0?WallFace.A:WallFace.B;
+            var inside=face==WallFace.A?WallFace.B:WallFace.A;
+            var outerMat=f.sign>0?a:other;var innerMat=f.sign>0?other:a;
+            var n=Normal(w)*f.sign;var dir=Direction(w);var up=Vector3.back;
+            var panelPick=new Pick{wall=w,face=face,surface=Surface.Facade};
+            var capPick=P(w,face,true);
+            Vector3 At(float t,float depth,float y)=>Point(w,t,depth*f.sign,y);
+            Vector2 UV(Vector3 p)=>WallUV(w,p);
+            Vector2 RevealUV(Vector3 p)=>new Vector2(Vector3.Dot(p,n),-p.z);
+            bool Panel(float t,float y)=>f.Contains(origin+t,y);
+            for(int ix=0;ix<x.Count-1;ix++)for(int iz=0;iz<z.Count-1;iz++){
+                float l=x[ix],r=x[ix+1],lo=z[iz],hi=z[iz+1],mid=(l+r)*.5f,row=(lo+hi)*.5f;
+                if(!Solid(mid,row))continue;
+                bool panel=Panel(mid,row);
+                float p0=f.Depth(half,panel,lo,row),p1=f.Depth(half,panel,hi,row);
+                b.Quad(At(l,p0,lo),At(r,p0,lo),At(r,p1,hi),At(l,p1,hi),
+                    (n*(hi-lo)+up*(p0-p1)).normalized,panel?f.settings.material??outerMat:outerMat,panel?panelPick:P(w,face),UV);
+                b.Quad(At(l,-half,lo),At(r,-half,lo),At(r,-half,hi),At(l,-half,hi),-n,innerMat,P(w,inside),UV);
+                void Side(bool leftSide){
+                    float t=leftSide?l:r;int next=ix+(leftSide?-1:1);
+                    bool edge=next<0||next>=x.Count-1;
+                    if(edge&&!(leftSide?openStart||straightStart:openEnd||straightEnd))return;
+                    float neighbor=edge?t+(leftSide?-.00005f:.00005f):(x[next]+x[next+1])*.5f;
+                    bool solid=!(edge&&(leftSide?openStart:openEnd))&&Solid(neighbor,row);
+                    // Across straight joins, matching facade panels share identical
+                    // depth. Non-matching groups retain a small nominal end border.
+                    float q0=solid?f.Depth(half,Panel(neighbor,row),lo,row):-half;
+                    float q1=solid?f.Depth(half,Panel(neighbor,row),hi,row):-half;
+                    if(p0<=q0+.00001f&&p1<=q1+.00001f)return;
+                    b.Quad(At(t,q0,lo),At(t,p0,lo),At(t,p1,hi),At(t,q1,hi),
+                        dir*(leftSide?-1:1),solid?outerMat:cap,capPick,RevealUV);
+                }
+                void Ledge(bool topSide){
+                    float y=topSide?hi:lo;int next=iz+(topSide?1:-1);
+                    bool edge=next<0||next>=z.Count-1;
+                    float neighbor=edge?y+(topSide?.00005f:-.00005f):(z[next]+z[next+1])*.5f;
+                    bool solid=!edge&&Solid(mid,neighbor);
+                    float near=topSide?p1:p0,far=solid?f.Depth(half,Panel(mid,neighbor),y,neighbor):-half;
+                    if(near<=far+.00001f)return;
+                    b.Quad(At(l,far,y),At(r,far,y),At(r,near,y),At(l,near,y),
+                        topSide?up:-up,solid?(panel&&Panel(mid,neighbor)?f.settings.material??outerMat:outerMat):cap,capPick,HorizontalUV);
+                }
+                Side(true);Side(false);Ledge(false);Ledge(true);
+            }
+        }
+    }
+}

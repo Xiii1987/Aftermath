@@ -382,6 +382,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             Material m=null;
             var shop=WorkshopShopfront.Leader(draft,p.wall);
             if(shop!=null&&(int)p.surface>=(int)WorkshopGeometry.Surface.ShopFascia)m=WorkshopShopfront.SectionMaterial(draft,shop.shop,p.surface);
+            else if(p.wall!=null&&p.surface==WorkshopGeometry.Surface.Facade){var w=draft.OpeningLeader(p.wall);m=w.facade?.material??(p.face==WallFace.A?w.faceA:w.faceB)??draft.plaster;}
             else if(p.wall!=null){var w=draft.OpeningLeader(p.wall);m=p.surface==WorkshopGeometry.Surface.Frame?(w.openingFrameMaterial!=null?w.openingFrameMaterial:draft.frame):p.surface==WorkshopGeometry.Surface.Insert?(w.openingInsertMaterial!=null?w.openingInsertMaterial:w.kind==WallKind.Window||w.openingStyle==WorkshopOpeningStyle.GlassDouble?draft.glass:draft.door):p.cap?w.cap:p.face==WallFace.A?w.faceA:w.faceB;}
             else if(p.floor!=null)m=p.floor.material??draft.floor;
             else if(p.ground!=null)m=p.ground.material;

@@ -9,6 +9,45 @@ namespace Aftermath.BuildingWorkshop.Editor
         static void Check(bool ok,string name){if(!ok)throw new InvalidOperationException("Workshop: "+name);}
         static void Near(float a,float b,string name)=>Check(Mathf.Abs(a-b)<.002f,name);
         static void MeshCheck(Mesh mesh){var v=mesh.vertices;var n=mesh.normals;var uv=mesh.uv;Check(v.Length>0&&n.Length==v.Length&&uv.Length==v.Length,"Missing vertex data");for(int sub=0;sub<mesh.subMeshCount;sub++){var t=mesh.GetTriangles(sub);for(int i=0;i<t.Length;i+=3){var cross=Vector3.Cross(v[t[i+1]]-v[t[i]],v[t[i+2]]-v[t[i]]);Check(cross.sqrMagnitude>1e-12f,"Degenerate triangle");Check(Vector3.Dot(cross,n[t[i]])>0,"Incorrect triangle normal");}}}
+        static void FacadeRegression(Material brick,Material cladding){
+            var d=ScriptableObject.CreateInstance<WorkshopDesign>();
+            try{
+                d.width=8;d.depth=6;d.exteriorThickness=.2f;
+                d.brick=d.plaster=d.cap=d.floor=d.frame=d.glass=brick;
+                for(int x=1;x<=3;x++){
+                    d.walls.Add(new WorkshopWall{x=x,y=1,faceA=brick,faceB=brick});
+                    d.floors.Add(new WorkshopFloor{x=x,y=1,material=brick});
+                }
+                var first=d.walls[0];var window=d.walls[1];window.kind=WallKind.Window;
+                var settings=new WorkshopFacade{enabled=true,recess=.05f,material=cladding,leftBorder=.15f,rightBorder=.15f};
+                var topology=new WorkshopGeometry.ExteriorTopology(d,0);
+                var run=WorkshopGeometry.FacadeRun(d,first,topology);
+                Check(run.Count==3,"Facade straight run not found");
+                foreach(var wall in run)WorkshopGeometry.AssignFacade(d,wall,settings);
+                using(var geo=WorkshopGeometry.Build(d,brick)){
+                    MeshCheck(geo.shell.mesh);
+                    Check(geo.Raycast(new Ray(new Vector3(1.5f,0,-.5f),Vector3.up),out var panel,out float depth)&&panel.surface==WorkshopGeometry.Surface.Facade,"Facade panel not pickable");
+                    Near(depth,.95f,"Facade did not physically recess");
+                    Check(geo.Raycast(new Ray(new Vector3(1.05f,0,-.5f),Vector3.up),out var border,out depth)&&border.surface==WorkshopGeometry.Surface.Shell,"Facade border not preserved");
+                    Near(depth,.9f,"Facade border moved");
+                    Check(geo.Raycast(new Ray(new Vector3(1.5f,2,-.5f),Vector3.down),out _,out depth),"Interior wall missing");
+                    Near(depth,.9f,"Interior wall moved");
+                    Check(geo.Raycast(new Ray(new Vector3(2.5f,0,-1.4f),Vector3.up),out var hit)&&hit.surface==WorkshopGeometry.Surface.Insert,"Facade obscured window opening");
+                    Check(geo.shell.materials.Length==2,"Facade material not baked separately");
+                }
+                var before=WorkshopGeometry.FacadeFor(d,first,topology);
+                var after=WorkshopGeometry.FacadeFor(d,window,topology);
+                Near(before.right,after.right,"Continuous facade seam");
+                foreach(var wall in run){wall.facade.courses=true;wall.facade.courseLip=.012f;}
+                using(var geo=WorkshopGeometry.Build(d,brick)){
+                    MeshCheck(geo.shell.mesh);
+                    Check(geo.Raycast(new Ray(new Vector3(1.5f,0,-.31f),Vector3.up),out _,out float lip)&&lip<.95f,"Tile lip missing");
+                    Check(geo.Raycast(new Ray(new Vector3(2.5f,0,-1.4f),Vector3.up),out var hit)&&hit.surface==WorkshopGeometry.Surface.Insert,"Tile courses blocked glazing");
+                }
+                first.partyWall=true;
+                Check(WorkshopGeometry.FacadeFor(d,first,topology)==null,"Party wall received facade");
+            }finally{Object.DestroyImmediate(d);}
+        }
         static void HighStreetRegression(Material material){
             var d=ScriptableObject.CreateInstance<WorkshopDesign>();
             try{
@@ -606,7 +645,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             using(var geo=WorkshopGeometry.Build(d,b)){MeshCheck(geo.shell.mesh);Check(geo.Raycast(new Ray(new Vector3(2,1,-4),Vector3.forward),out _),"T-junction has no cap");Check(geo.Raycast(new Ray(new Vector3(1.5f,1.5f,-4),Vector3.forward),out var hit)&&hit.floor!=null,"Floor picking");}
             var anchor=WorkshopGeometry.AnchorPosition(d,w,WallFace.A,.5f,1.2f);Near(anchor.x,1.5f,"Anchor along wall");Near(anchor.z,-1.2f,"Anchor height axis");Check(anchor.y>1.1f,"Anchor outside wall face");
             d.walls.Add(new WorkshopWall{x=1,y=1});Check(WorkshopAssets.Validate(d)!=null,"Duplicate edge not rejected");
-            HighStreetRegression(a);ShopfrontUpdateRegression(a,b);BoundaryRegression(a);OpeningRegression(a);CustomOpeningRegression(a);AlignmentRegression(a);StoreyRegression(a);WorkshopV31Regression(a);RoofFitRegression(a);RoofDetailRegression(a,b);WallDetailRegression(a,b);WorkshopBrickLab.CheckGenerator();MonoPitchCornerRegression(a,b);FasciaProfileRegression(a,b);CornerWindowRegression(a,b);UVCheckerRegression(a);ManualRoofAndCornerRegression(a,b);RoofOrientationAndCheckerRegression(a);ExternalGutterRegression(a,b);
+            FacadeRegression(a,b);HighStreetRegression(a);ShopfrontUpdateRegression(a,b);BoundaryRegression(a);OpeningRegression(a);CustomOpeningRegression(a);AlignmentRegression(a);StoreyRegression(a);WorkshopV31Regression(a);RoofFitRegression(a);RoofDetailRegression(a,b);WallDetailRegression(a,b);WorkshopBrickLab.CheckGenerator();MonoPitchCornerRegression(a,b);FasciaProfileRegression(a,b);CornerWindowRegression(a,b);UVCheckerRegression(a);ManualRoofAndCornerRegression(a,b);RoofOrientationAndCheckerRegression(a);ExternalGutterRegression(a,b);
             const string msg="Geometry checks passed: multi-segment openings, double leaves, paint picking, adjacent plot clearance, party-wall rules, fitted door/window inserts, thin walls, normals/UVs, material buckets, face picking, open doors/windows, separate inserts, T-junction, floors, anchor orientation, duplicate-edge validation, roof profiles, corner-window clearance and UV checker defaults. Inspect the example and bake in Unity for visual/asset verification.";Debug.Log(msg);EditorUtility.DisplayDialog("Building Workshop checks",msg,"OK");
         }catch(Exception ex){Debug.LogException(ex);EditorUtility.DisplayDialog("Building Workshop checks",ex.Message,"OK");}finally{Object.DestroyImmediate(d);if(a!=null)Object.DestroyImmediate(a);if(b!=null)Object.DestroyImmediate(b);}}
     }
