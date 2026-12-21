@@ -11,7 +11,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         void DrawPlinth(PlinthOptions p){
             p.enabled=EditorGUILayout.Toggle("Base plinth",p.enabled);
             if(!p.enabled)return;
-            p.profile=(PlinthProfile)EditorGUILayout.EnumPopup("Plinth profile",p.profile);
+            using(new EditorGUILayout.HorizontalScope()){DrawProfileIcon(PlinthIcon(p.profile));p.profile=(PlinthProfile)EditorGUILayout.EnumPopup("Plinth profile",p.profile);}
             p.height=EditorGUILayout.Slider("Plinth height (m)",p.height,.03f,.9f);
             p.offset=EditorGUILayout.Slider("Plinth offset (m)",p.offset,0,1.5f);
             p.projection=EditorGUILayout.Slider("Plinth projection (m)",p.projection,.003f,.12f);
@@ -121,7 +121,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                     var old=GUI.backgroundColor;
                     if(asset==selected)GUI.backgroundColor=new Color(.45f,.8f,.65f);
                     if(GUILayout.Button(new GUIContent(label,asset?AssetPreview.GetMiniThumbnail(asset):null,label),rowStyle,GUILayout.Height(24)))choose(asset);
-                    GUI.backgroundColor=old;
+                    TrackAssetHover(asset,label,GUILayoutUtility.GetLastRect());GUI.backgroundColor=old;
                 }
                 return;
             }
@@ -133,7 +133,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                     EditorGUILayout.BeginVertical(GUILayout.Width(size+4));
                     var old=GUI.backgroundColor;if(asset==selected)GUI.backgroundColor=new Color(.45f,.8f,.65f);
                     if(GUILayout.Button(AssetTileContent(asset,label),GUILayout.Width(size),GUILayout.Height(size*.69f)))choose(asset);
-                    GUI.backgroundColor=old;GUILayout.Label(label,EditorStyles.wordWrappedMiniLabel,GUILayout.Width(size));EditorGUILayout.EndVertical();
+                    TrackAssetHover(asset,label,GUILayoutUtility.GetLastRect());GUI.backgroundColor=old;GUILayout.Label(label,EditorStyles.wordWrappedMiniLabel,GUILayout.Width(size));EditorGUILayout.EndVertical();
                 }
                 GUILayout.FlexibleSpace();EditorGUILayout.EndHorizontal();
             }
@@ -160,7 +160,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             EditorGUI.BeginChangeCheck();
             settings.corners=EditorGUILayout.Toggle("Corner trim",settings.corners);
             if(settings.corners){
-                settings.cornerProfile=(WorkshopCornerProfile)EditorGUILayout.EnumPopup("Corner profile",settings.cornerProfile);
+                using(new EditorGUILayout.HorizontalScope()){DrawProfileIcon(CornerIcon(settings.cornerProfile));settings.cornerProfile=(WorkshopCornerProfile)EditorGUILayout.EnumPopup("Corner profile",settings.cornerProfile);}
                 settings.cornerSegmentHeight=EditorGUILayout.Slider("Course height",settings.cornerSegmentHeight,.05f,.6f);
                 settings.cornerMortarGap=EditorGUILayout.Slider("Mortar gap",settings.cornerMortarGap,0,.05f);
                 settings.reverseCorners=EditorGUILayout.Toggle("Reverse courses",settings.reverseCorners);

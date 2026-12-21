@@ -153,7 +153,10 @@ namespace Aftermath.BuildingWorkshop.Editor
             var capPick=P(w,face,true);
             Vector3 At(float t,float depth,float y)=>Point(w,t,depth*f.sign,y);
             Vector2 UV(Vector3 p)=>WallUV(w,p);
-            Vector2 RevealUV(Vector3 p)=>new Vector2(Vector3.Dot(p,n),-p.z);
+            Vector2 RevealUV(Vector3 p){
+                var scale=w.uvScale==Vector2.zero?Vector2.one:w.uvScale;
+                return Vector2.Scale(new Vector2(Vector3.Dot(p,Direction(w))+Vector3.Dot(p-Point(w,0,0,0),n),-p.z/WorkshopDesign.StandardStoreyHeight),scale)+w.uvOffset;
+            }
             bool Panel(float t,float y)=>f.Contains(origin+t,y);
             for(int ix=0;ix<x.Count-1;ix++)for(int iz=0;iz<z.Count-1;iz++){
                 float l=x[ix],r=x[ix+1],lo=z[iz],hi=z[iz+1],mid=(l+r)*.5f,row=(lo+hi)*.5f;

@@ -71,6 +71,7 @@ namespace Aftermath.BuildingWorkshop
             bottomBorder==other.bottomBorder&&topBorder==other.topBorder&&courses==other.courses&&
             courseSpacing==other.courseSpacing&&courseLip==other.courseLip&&tiles.Equals(other.tiles)&&material==other.material;
     }
+    [Serializable] public sealed class WorkshopOpeningPaint { public int renderer,slot; public Material material; }
     [Serializable] public sealed class WorkshopWall
     {
         public int x, y;
@@ -93,6 +94,7 @@ namespace Aftermath.BuildingWorkshop
         public int openingOffset;
         public WorkshopOpeningStyle openingStyle;
         public Material openingFrameMaterial,openingInsertMaterial;
+        public List<WorkshopOpeningPaint> openingPaint=new List<WorkshopOpeningPaint>();
         public WorkshopOpeningDetail architecturalDetail;
         public Vector2Int Start => new Vector2Int(x,y);
         public Vector2Int End => Start + (vertical ? Vector2Int.up : Vector2Int.right);
@@ -100,7 +102,8 @@ namespace Aftermath.BuildingWorkshop
     [Serializable] public sealed class WorkshopFloor
     {
         public int x,y;
-        public BuildingPiece piece; // optional logical floor type, independent of material
+        public BuildingPiece piece; // legacy logical floor type, independent of material
+        public BuildingPiece surface; // optional authored surface classification, independent of paint
         public Material material;
     }
     [Serializable] public sealed class WorkshopAnchor
@@ -134,12 +137,15 @@ namespace Aftermath.BuildingWorkshop
     {
         public WorkshopRoofEdgeStyle edgeStyle;
         public bool ridge, gutter, tileCourses;
+        public bool topFlashing, downpipes;
+        public float flashingWidth=.18f,flashingHeight=.15f,downpipeDiameter=.075f;
+        public Vector2 ridgeUVScale=Vector2.one,ridgeUVOffset=Vector2.zero;
         public WorkshopTileFinish tiles=WorkshopTileFinish.Slate;
         public float courseSpacing=.32f,courseLip=.02f;
         public float overhang;
         public float edgeWidth=.12f,edgeHeight=.15f,ridgeWidth=.25f,ridgeHeight=.08f,gutterWidth=.12f,gutterDepth=.08f;
         [Min(0)] public float edgeDrop;
-        public Material edgeMaterial,ridgeMaterial,gutterMaterial,soffitMaterial;
+        public Material edgeMaterial,ridgeMaterial,gutterMaterial,soffitMaterial,flashingMaterial;
         public WorkshopRoofDetail Copy()=>(WorkshopRoofDetail)MemberwiseClone();
     }
     public enum WorkshopRoofDirection { RoadAligned, North, East, South, West }
@@ -267,6 +273,7 @@ namespace Aftermath.BuildingWorkshop
         [Min(0)] public int placementWeight=10;
         public bool allowRearExpansion,allowSideExpansion;
         public bool allowMirroredPlots;
+        [Range(1,8)] public int semiDetachedGap=1;
         [Range(0,40)] public int extraRearTiles,extraSideTiles;
         public BuildingPiece expansionGround;
         public List<BuildingSurfaceMaskCell> surfaceMask=new List<BuildingSurfaceMaskCell>();

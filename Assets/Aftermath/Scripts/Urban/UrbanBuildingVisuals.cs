@@ -17,6 +17,7 @@ namespace Aftermath.Prototype
         readonly GameObject root;
         readonly Dictionary<(Vector2Int,Vector2Int),WorkshopBuilding.BoundaryVisual> sharedBoundary=new Dictionary<(Vector2Int,Vector2Int),WorkshopBuilding.BoundaryVisual>();
         readonly List<(Vector2Int vertex,GameObject visual)> pendingPosts=new List<(Vector2Int,GameObject)>();
+        readonly HashSet<Vector2Int> wallTerminations=new HashSet<Vector2Int>();
         readonly HashSet<(Vector2Int,Vector2Int)> sharedWalls=new HashSet<(Vector2Int,Vector2Int)>();
         static (Vector2Int,Vector2Int) EdgeKey(Vector2Int a,Vector2Int b)=>a.x<b.x||a.x==b.x&&a.y<b.y?(a,b):(b,a);
         static Vector2Int Vertex(Vector2Int p,Vector3 position,Quaternion rotation,Vector3 scale){
@@ -81,13 +82,24 @@ namespace Aftermath.Prototype
             foreach(var edge in sharedBoundary.Keys){
                 needed.Add(edge.Item1);needed.Add(edge.Item2);
             }
+            // Keep one authored end post where a surviving fence terminates at a wall.
+            // Do not retain posts for completely redundant wall-length fences.
             foreach(var post in pendingPosts)
                 if(!needed.Remove(post.vertex))post.visual.SetActive(false);
+            foreach(var vertex in needed){
+                if(!wallTerminations.Contains(vertex))continue;
+                int closest=int.MaxValue;GameObject template=null;Vector2Int source=default;
+                foreach(var post in pendingPosts){int distance=(post.vertex-vertex).sqrMagnitude;if(distance<closest){closest=distance;template=post.visual;source=post.vertex;}}
+                if(!template||closest>4)continue;
+                var extra=Object.Instantiate(template,template.transform.parent);
+                var delta=vertex-source;extra.transform.position=template.transform.position+root.transform.TransformVector(new Vector3(delta.x,delta.y,0));extra.SetActive(true);
+            }
+            wallTerminations.Clear();
             pendingPosts.Clear();
         }
         bool Claim(Vector2Int a,Vector2Int b,WorkshopBuilding.BoundaryVisual part){
                 var key=EdgeKey(a,b);
-                if(sharedWalls.Contains(key))return false;
+                if(sharedWalls.Contains(key)){wallTerminations.Add(a);wallTerminations.Add(b);return false;}
                 if(sharedBoundary.TryGetValue(key,out var existing)){
                     // A solid boundary wins over an open gate: navigation is an OR of the two plots.
                     if(part.blocks&&!existing.blocks){existing.visual.SetActive(false);sharedBoundary[key]=part;}

@@ -13,6 +13,24 @@ namespace Aftermath.BuildingWorkshop.Editor
         Object catalogueViewerAsset;
         UnityEditor.Editor catalogueViewer;
         bool cataloguePreviewPending;
+        [SerializeField] float doorIconSize=84,windowIconSize=84,furnitureIconSize=84;
+        Object hoverAsset,frameHoverAsset;string hoverLabel;double hoverSince;Vector2 hoverScreen;
+        readonly Dictionary<Object,Texture2D> fallbackPreviews=new Dictionary<Object,Texture2D>();
+        void TrackAssetHover(Object asset,string label,Rect rect){
+            if(asset==null||Event.current.type!=EventType.Repaint||!rect.Contains(Event.current.mousePosition))return;
+            frameHoverAsset=asset;hoverLabel=label;hoverScreen=GUIUtility.GUIToScreenPoint(Event.current.mousePosition);
+        }
+        void DrawAssetHover(){
+            if(Event.current.type!=EventType.Repaint)return;
+            if(frameHoverAsset!=hoverAsset){hoverAsset=frameHoverAsset;hoverSince=EditorApplication.timeSinceStartup;}
+            if(hoverAsset==null||EditorApplication.timeSinceStartup-hoverSince<.4)return;
+            var thumb=AssetThumbnail(hoverAsset);if(thumb==null)return;
+            var cursor=GUIUtility.ScreenToGUIPoint(hoverScreen);const float size=220;
+            float x=Mathf.Clamp(cursor.x+18,0,Mathf.Max(0,position.width-size-12)),y=Mathf.Max(0,cursor.y-size-48);
+            GUI.Box(new Rect(x,y,size+8,size+34),GUIContent.none,EditorStyles.helpBox);
+            GUI.DrawTexture(new Rect(x+4,y+4,size,size),thumb,ScaleMode.ScaleToFit);
+            GUI.Label(new Rect(x+5,y+size+6,size,24),hoverLabel,EditorStyles.wordWrappedMiniLabel);
+        }
         bool HasOpeningSelection=>openingPrefab!=null||openingChoice>=0;
         [SerializeField] int openingTileSpan=1;
         [SerializeField] Vector3 openingRotation;
@@ -81,10 +99,18 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(asset==null)return null;
             var thumb=AssetPreview.GetAssetPreview(asset);
             if(thumb==null&&AssetPreview.IsLoadingAssetPreview(asset.GetEntityId()))cataloguePreviewPending=true;
-            return thumb;
+            if(thumb!=null)return thumb;
+            if(!AssetPreview.IsLoadingAssetPreview(asset.GetEntityId())&&!fallbackPreviews.TryGetValue(asset,out thumb)){
+                UnityEditor.Editor editor=null;
+                try{editor=UnityEditor.Editor.CreateEditor(asset);if(editor!=null)thumb=editor.RenderStaticPreview(AssetDatabase.GetAssetPath(asset),null,128,128);}
+                catch(System.Exception){thumb=null;}
+                finally{if(editor!=null)DestroyImmediate(editor);}
+                fallbackPreviews[asset]=thumb;
+            }
+            return thumb!=null?thumb:AssetPreview.GetMiniThumbnail(asset);
         }
         void OnInspectorUpdate(){
-            if(!cataloguePreviewPending&&page!=Page.Lighting)return;
+            if(!cataloguePreviewPending&&page!=Page.Lighting&&hoverAsset==null)return;
             cataloguePreviewPending=false;
             Repaint();
         }
@@ -127,14 +153,25 @@ namespace Aftermath.BuildingWorkshop.Editor
             GUILayout.Label(asset.name,EditorStyles.wordWrappedMiniLabel);
         }
         void DrawCatalogue(List<CatalogueTile> tiles){
-            int columns=Mathf.Max(1,Mathf.FloorToInt(PaletteGridWidth/94));
+            float size=tool==Tool.Door?doorIconSize:tool==Tool.Window?windowIconSize:furnitureIconSize;
+            using(new EditorGUILayout.HorizontalScope()){GUILayout.FlexibleSpace();GUILayout.Label(size<=28?"List":"Icon size",EditorStyles.miniLabel);size=GUILayout.HorizontalSlider(size,20,144,GUILayout.Width(110));}
+            if(tool==Tool.Door)doorIconSize=size;else if(tool==Tool.Window)windowIconSize=size;else furnitureIconSize=size;
+            if(size<=28){
+                var style=new GUIStyle(EditorStyles.miniButton){alignment=TextAnchor.MiddleLeft,imagePosition=ImagePosition.ImageLeft};
+                foreach(var t in tiles){var old=GUI.backgroundColor;if(t.selected)GUI.backgroundColor=SuiteNavigation.Selected;
+                    if(GUILayout.Button(new GUIContent(t.name,t.asset?AssetPreview.GetMiniThumbnail(t.asset):null),style,GUILayout.Height(24)))t.choose();
+                    TrackAssetHover(t.asset,t.name,GUILayoutUtility.GetLastRect());GUI.backgroundColor=old;}
+                return;
+            }
+            size=Mathf.Max(36,size);
+            int columns=Mathf.Max(1,Mathf.FloorToInt(PaletteGridWidth/(size+10)));
             for(int i=0;i<tiles.Count;){
                 EditorGUILayout.BeginHorizontal();
                 for(int col=0;col<columns&&i<tiles.Count;col++,i++){
-                    var t=tiles[i];EditorGUILayout.BeginVertical(GUILayout.Width(88));
+                    var t=tiles[i];EditorGUILayout.BeginVertical(GUILayout.Width(size+4));
                     var old=GUI.backgroundColor;if(t.selected)GUI.backgroundColor=new Color(.45f,.8f,.65f);
-                    if(GUILayout.Button(t.asset!=null?AssetTileContent(t.asset,t.name):new GUIContent("Procedural",t.name+" — built by Workshop, no prefab"),GUILayout.Width(84),GUILayout.Height(58)))t.choose();
-                    GUI.backgroundColor=old;GUILayout.Label(t.name,EditorStyles.wordWrappedMiniLabel,GUILayout.Width(84));EditorGUILayout.EndVertical();
+                    if(GUILayout.Button(t.asset!=null?AssetTileContent(t.asset,t.name):new GUIContent("Procedural",t.name+" — built by Workshop, no prefab"),GUILayout.Width(size),GUILayout.Height(size*.69f)))t.choose();
+                    TrackAssetHover(t.asset,t.name,GUILayoutUtility.GetLastRect());GUI.backgroundColor=old;GUILayout.Label(t.name,EditorStyles.wordWrappedMiniLabel,GUILayout.Width(size));EditorGUILayout.EndVertical();
                 }
                 GUILayout.FlexibleSpace();EditorGUILayout.EndHorizontal();
             }
@@ -170,6 +207,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         void ReleaseCataloguePreviews(){
             if(catalogueViewer!=null)DestroyImmediate(catalogueViewer);
             catalogueViewer=null;catalogueViewerAsset=null;
+            foreach(var t in fallbackPreviews.Values)if(t!=null)DestroyImmediate(t);fallbackPreviews.Clear();hoverAsset=frameHoverAsset=null;
         }
     }
 }

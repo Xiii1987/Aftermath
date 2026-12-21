@@ -9,7 +9,7 @@ namespace Aftermath.BuildingWorkshop.Editor
     internal static partial class WorkshopGeometry
     {
         internal enum Surface { Shell, Frame, Insert, Facade, ShopFascia, ShopCornice, ShopPilaster, ShopStallriser, ShopFrame, ShopShutter, ShopHousing }
-        internal struct Pick { public Surface surface; public WorkshopWall wall; public WorkshopFloor floor; public WorkshopPlotItem ground,prop; public WorkshopAnchor anchor; public WallFace face; public bool cap; }
+        internal struct Pick { public Surface surface; public WorkshopWall wall; public WorkshopFloor floor; public WorkshopPlotItem ground,prop; public WorkshopAnchor anchor; public WallFace face; public bool cap; public bool imported; public int renderer,slot; }
         internal sealed class Part : IDisposable
         {
             internal string name; internal Mesh mesh; internal Material[] materials; internal Matrix4x4 matrix=Matrix4x4.identity;
@@ -162,6 +162,20 @@ namespace Aftermath.BuildingWorkshop.Editor
                             float local=along-WorkshopOpenings.Along(source);
                             BuildFacadeStrip(b,source,local-h,local+h,h,H,mat,mat,cap,
                                 false,false,false,false,null,panel,true);
+                            continue;
+                        }
+                    }
+                }
+                if(attached==null&&topology!=null&&source.facade?.enabled==true&&topology.Outside(source,out var shellNormal)&&shellNormal==dir){
+                    var panel=FacadeFor(d,source,topology);
+                    if(panel!=null){
+                        float along=source.vertical?pos.y:pos.x;
+                        bool atLeft=Mathf.Abs(panel.left-along)<.0001f&&source.facade.leftBorder<=.00001f;
+                        bool atRight=Mathf.Abs(panel.right-along)<.0001f&&source.facade.rightBorder<=.00001f;
+                        if(atLeft||atRight){
+                            float local=along-WorkshopOpenings.Along(source);
+                            if(atLeft)panel.left=along-h;if(atRight)panel.right=along+h;
+                            BuildFacadeStrip(b,source,local-h,local+h,h,H,mat,mat,cap,atLeft,atRight,false,false,null,panel,true);
                             continue;
                         }
                     }
@@ -803,18 +817,25 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(a.prefab!=null)ModelPicks(result,a.prefab,AttachmentMatrix(d,a),new Pick{anchor=a});
             }
         }
+        internal static Material OpeningPaintMaterial(WorkshopWall wall,int renderer,int slot,Material original){
+            var paint=wall.openingPaint?.Find(p=>p!=null&&p.renderer==renderer&&p.slot==slot);
+            return paint!=null&&paint.material!=null?paint.material:original;
+        }
         static void AddCustomPicks(Result result,Custom item){
             var root=item.prefab.transform;
             var transform=item.Matrix;
             var pick=new Pick{wall=item.wall,surface=Surface.Insert};
+            var renderers=item.prefab.GetComponentsInChildren<MeshRenderer>(true);
             foreach(var mf in item.prefab.GetComponentsInChildren<MeshFilter>(true)){
-                var mesh=mf.sharedMesh;if(mesh==null||mf.GetComponent<MeshRenderer>()==null)continue;
+                var mesh=mf.sharedMesh;var renderer=mf.GetComponent<MeshRenderer>();if(mesh==null||renderer==null)continue;
+                pick.renderer=System.Array.IndexOf(renderers,renderer);pick.imported=true;pick.slot=0;
                 var m=transform*root.worldToLocalMatrix*mf.transform.localToWorldMatrix;
                 void Tri(Vector3 a,Vector3 b,Vector3 c){result.picks.Add(new Triangle{a=m.MultiplyPoint3x4(a),b=m.MultiplyPoint3x4(b),c=m.MultiplyPoint3x4(c),pick=pick});}
                 if(mesh.isReadable){
                     var v=mesh.vertices;
                     for(int sub=0;sub<mesh.subMeshCount;sub++){
                         if(mesh.GetTopology(sub)!=MeshTopology.Triangles)continue;
+                        pick.slot=sub;
                         var indices=mesh.GetTriangles(sub);for(int i=0;i+2<indices.Length;i+=3)Tri(v[indices[i]],v[indices[i+1]],v[indices[i+2]]);
                     }
                 }else{

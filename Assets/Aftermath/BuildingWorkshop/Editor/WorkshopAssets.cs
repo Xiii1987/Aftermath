@@ -142,6 +142,12 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(obj==null)throw new InvalidOperationException("Unable to instantiate "+p.prefab.name);
             obj.transform.SetParent(point,false);obj.transform.localPosition=Vector3.zero;
             obj.transform.localRotation=Quaternion.Euler(p.wall.openingRotation);obj.transform.localScale=p.prefab.transform.localScale;
+            var renderers=obj.GetComponentsInChildren<MeshRenderer>(true);
+            for(int i=0;i<renderers.Length;i++){
+                var mats=renderers[i].sharedMaterials;
+                for(int slot=0;slot<mats.Length;slot++)mats[slot]=WorkshopGeometry.OpeningPaintMaterial(p.wall,i,slot,mats[slot]);
+                renderers[i].sharedMaterials=mats;
+            }
         }
         static GameObject BakeGround(WorkshopDesign d,string destination,Action<GameObject> publish){
             string error=Validate(d);if(error!=null)throw new InvalidOperationException(error);

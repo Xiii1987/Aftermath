@@ -264,6 +264,10 @@ namespace Aftermath.BuildingWorkshop.Editor
                 d.activeStorey=1;d.walls.Add(new WorkshopWall{x=0,y=0,vertical=true});
                 Check(WorkshopAssets.Validate(d)==null,"Supported upper storey rejected");
                 using(var geo=WorkshopGeometry.Build(d,material)){Check(geo.shell.mesh.vertexCount>0,"Upper wall missing");Check(!geo.picks.Exists(t=>t.pick.floor!=null),"Invisible upper floor emitted geometry");}
+                upper.renderFloor=true;
+                using(var geo=WorkshopGeometry.Build(d,material)){Check(geo.picks.Exists(t=>t.pick.floor!=null),"Enabled upper floor not rendered or pickable");}
+                upper.renderFloor=false;
+
                 using(var roof=WorkshopRoof.Build(d,1)){MeshCheck(roof.mesh);Check(roof.mesh.bounds.min.z<-d.wallHeight,"Hipped roof has no rise");}
                 foreach(var type in new[]{WorkshopRoofType.Flat,WorkshopRoofType.GabledTerrace,WorkshopRoofType.MonoPitch}){upper.roofType=type;using(var roof=WorkshopRoof.Build(d,1)){MeshCheck(roof.mesh);Check(roof.mesh.bounds.min.z<-d.wallHeight,"Roof is below wall top");}}
                 upper.roofType=WorkshopRoofType.None;Check(WorkshopRoof.Build(d,1)==null,"None roof generated geometry");upper.roofType=WorkshopRoofType.Hipped;
@@ -543,6 +547,29 @@ namespace Aftermath.BuildingWorkshop.Editor
                 Check(d.activeStorey==0,"Legacy reset changed selected storey");
             }finally{Object.DestroyImmediate(d);}
         }
+        static void Sitrep07Regression(Material material,Material trim){
+            var d=ScriptableObject.CreateInstance<WorkshopDesign>();
+            try{
+                d.width=8;d.depth=8;d.brick=d.plaster=d.cap=d.floor=material;
+                for(int x=1;x<5;x++)for(int y=1;y<5;y++)d.floors.Add(new WorkshopFloor{x=x,y=y});
+                // Only one side has its external wall clearance. Opposite equal
+                // pitch sections must still use the shared logical ridge datum.
+                for(int y=1;y<5;y++)d.walls.Add(new WorkshopWall{x=1,y=y,vertical=true});
+                d.ManualRoofs=true;
+                var left=new WorkshopRoofSection{rect=new RectInt(1,1,2,4),type=WorkshopRoofType.MonoPitch,direction=WorkshopRoofDirection.East,pitch=20,material=material};
+                var right=new WorkshopRoofSection{rect=new RectInt(3,1,2,4),type=WorkshopRoofType.MonoPitch,direction=WorkshopRoofDirection.West,pitch=20,material=material};
+                d.RoofSections.Add(left);d.RoofSections.Add(right);
+                using(var a=WorkshopRoof.BuildSingle(d,0,left))
+                using(var b=WorkshopRoof.BuildSingle(d,0,right)){
+                    Check(a!=null&&b!=null,"Mono roof missing");MeshCheck(a.mesh);MeshCheck(b.mesh);
+                    Near(a.mesh.bounds.min.z,b.mesh.bounds.min.z,"Equal mono roof ridge heights");
+                }
+                var wall=new WorkshopWall();
+                wall.openingPaint.Add(new WorkshopOpeningPaint{renderer=0,slot=1,material=trim});
+                Check(WorkshopGeometry.OpeningPaintMaterial(wall,0,1,material)==trim,"Imported slot paint not retained");
+                Check(WorkshopGeometry.OpeningPaintMaterial(wall,0,0,material)==material,"Paint leaked into another material slot");
+            }finally{Object.DestroyImmediate(d);}
+        }
         static void ManualRoofAndCornerRegression(Material material,Material trim){
             var d=ScriptableObject.CreateInstance<WorkshopDesign>();
             try{
@@ -675,7 +702,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             using(var geo=WorkshopGeometry.Build(d,b)){MeshCheck(geo.shell.mesh);Check(geo.Raycast(new Ray(new Vector3(2,1,-4),Vector3.forward),out _),"T-junction has no cap");Check(geo.Raycast(new Ray(new Vector3(1.5f,1.5f,-4),Vector3.forward),out var hit)&&hit.floor!=null,"Floor picking");}
             var anchor=WorkshopGeometry.AnchorPosition(d,w,WallFace.A,.5f,1.2f);Near(anchor.x,1.5f,"Anchor along wall");Near(anchor.z,-1.2f,"Anchor height axis");Check(anchor.y>1.1f,"Anchor outside wall face");
             d.walls.Add(new WorkshopWall{x=1,y=1});Check(WorkshopAssets.Validate(d)!=null,"Duplicate edge not rejected");
-            FacadeRegression(a,b);HighStreetRegression(a);ShopfrontUpdateRegression(a,b);BoundaryRegression(a);OpeningRegression(a);CustomOpeningRegression(a);AlignmentRegression(a);StoreyRegression(a);WorkshopV31Regression(a);RoofFitRegression(a);RoofDetailRegression(a,b);WallDetailRegression(a,b);WorkshopBrickLab.CheckGenerator();MonoPitchCornerRegression(a,b);FasciaProfileRegression(a,b);CornerWindowRegression(a,b);UVCheckerRegression(a);ManualRoofAndCornerRegression(a,b);RoofOrientationAndCheckerRegression(a);ExternalGutterRegression(a,b);
+            FacadeRegression(a,b);HighStreetRegression(a);ShopfrontUpdateRegression(a,b);BoundaryRegression(a);OpeningRegression(a);CustomOpeningRegression(a);AlignmentRegression(a);StoreyRegression(a);WorkshopV31Regression(a);RoofFitRegression(a);RoofDetailRegression(a,b);WallDetailRegression(a,b);WorkshopBrickLab.CheckGenerator();MonoPitchCornerRegression(a,b);FasciaProfileRegression(a,b);CornerWindowRegression(a,b);UVCheckerRegression(a);ManualRoofAndCornerRegression(a,b);RoofOrientationAndCheckerRegression(a);ExternalGutterRegression(a,b);Sitrep07Regression(a,b);
             const string msg="Geometry checks passed: multi-segment openings, double leaves, paint picking, adjacent plot clearance, party-wall rules, fitted door/window inserts, thin walls, normals/UVs, material buckets, face picking, open doors/windows, separate inserts, T-junction, floors, anchor orientation, duplicate-edge validation, roof profiles, corner-window clearance and UV checker defaults. Inspect the example and bake in Unity for visual/asset verification.";Debug.Log(msg);EditorUtility.DisplayDialog("Building Workshop checks",msg,"OK");
         }catch(Exception ex){Debug.LogException(ex);EditorUtility.DisplayDialog("Building Workshop checks",ex.Message,"OK");}finally{Object.DestroyImmediate(d);if(a!=null)Object.DestroyImmediate(a);if(b!=null)Object.DestroyImmediate(b);}}
     }

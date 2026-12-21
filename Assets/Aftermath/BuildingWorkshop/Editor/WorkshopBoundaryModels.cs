@@ -64,8 +64,14 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(b.kind==BoundaryKind.Gate&&b.open)rotation*=Quaternion.AngleAxis(b.reverseSwing?90:-90,Vector3.up);
                 yield return new Part{model=b.Model,scale=b.ModelScale,a=b.Start,b=b.End,position=Position(anchor),rotation=rotation*Quaternion.Euler(b.style.modelRotationX,0,0),blocks=b.Blocks};
                 // Corner, straight and end posts use the same reusable model.
-                foreach(var v in new[]{b.Start,b.End})if(b.style.usePosts&&b.style.post!=null&&posts.Add(v))
-                    yield return new Part{model=b.style.post,scale=b.style.post.transform.localScale,a=v,b=v,post=true,position=Position(v),rotation=Basis(b.vertical)*Quaternion.Euler(b.style.modelRotationX,0,0)};
+                foreach(var v in new[]{b.Start,b.End})if(b.style.usePosts&&b.style.post!=null&&posts.Add(v)){
+                    // End posts sit against the wall face, not half inside its thickness.
+                    var ground=d.Snapshot(0);float inset=0;
+                    foreach(var wall in ground.walls)if(wall!=null&&wall.vertical!=b.vertical&&(wall.Start==v||wall.End==v))
+                        inset=Mathf.Max(inset,d.Thickness(wall)*.5f+.015f);
+                    var point=(Vector2)v+(Vector2)b.Direction*(v==b.Start?inset:-inset);
+                    yield return new Part{model=b.style.post,scale=b.style.post.transform.localScale,a=v,b=v,post=true,position=Position(point),rotation=Basis(b.vertical)*Quaternion.Euler(b.style.modelRotationX,0,0)};
+                }
             }
         }
 
