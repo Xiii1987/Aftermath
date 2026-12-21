@@ -159,7 +159,23 @@ namespace Aftermath.BuildingWorkshop.Editor
                         }
                     }
                 }
-                if(dragging){var p=GridPos(b,size,ev.mousePosition);if(tool==Tool.Floor||tool==Tool.Roof||tool==Tool.Ground||tool==Tool.Props||(tool==Tool.Erase&&eraseFloor)){var c=Cell(p);var a=FloorRect(Mathf.Min(c.x,dragCell.x),Mathf.Max(c.y,dragCell.y));a.width=(Mathf.Abs(c.x-dragCell.x)+1)*size;a.height=(Mathf.Abs(c.y-dragCell.y)+1)*size;EditorGUI.DrawRect(a,dragErase||tool==Tool.Roof&&roofAction==RoofAction.Cut?new Color(1,.3f,.2f,.3f):new Color(.3f,.9f,.85f,.3f));}else if(tool==Tool.Exterior||tool==Tool.Interior||tool==Tool.Party){foreach(var edge in Run(dragEdge,p))EdgeLine(edge,Color.cyan,4);}}
+                if(dragging){var p=GridPos(b,size,ev.mousePosition);if(tool==Tool.Floor||tool==Tool.Roof||tool==Tool.Ground||tool==Tool.Props||(tool==Tool.Erase&&eraseFloor)){var c=Cell(p);var a=FloorRect(Mathf.Min(c.x,dragCell.x),Mathf.Max(c.y,dragCell.y));a.width=(Mathf.Abs(c.x-dragCell.x)+1)*size;a.height=(Mathf.Abs(c.y-dragCell.y)+1)*size;bool cutting=dragErase||tool==Tool.Roof&&roofAction==RoofAction.Cut;
+                    string rejection=null;
+                    bool test=tool==Tool.Roof&&!cutting&&(!draft.ManualRoofs||roofAction==RoofAction.Draw);
+                    if(test){
+                        var rect=DragRect(p);
+                        if(draft.ManualRoofs){
+                            if(rect.size!=Vector2Int.one||!draft.RoofSections.Exists(section=>section!=null&&section.rect.Contains(dragCell)))
+                                WorkshopRoof.ValidSection(draft,draft.activeStorey,rect,null,out rejection);
+                        }
+                        else{
+                            var available=WorkshopRoof.AvailableCells(draft,draft.activeStorey,false);
+                            bool any=false;foreach(var q in rect.allPositionsWithin)if(available.Contains(q)){any=true;break;}
+                            if(!any)WorkshopRoof.ValidSection(draft,draft.activeStorey,rect,null,out rejection);
+                        }
+                    }
+                    EditorGUI.DrawRect(a,cutting||rejection!=null?new Color(1,.3f,.2f,.3f):new Color(.3f,.9f,.85f,.3f));
+                    if(rejection!=null){var tip=new Rect(outer.x+8,outer.yMax-52,Mathf.Max(0,outer.width-16),44);EditorGUI.HelpBox(tip,rejection,MessageType.Warning);}}else if(tool==Tool.Exterior||tool==Tool.Interior||tool==Tool.Party){foreach(var edge in Run(dragEdge,p))EdgeLine(edge,Color.cyan,4);}}
                 if(tool==Tool.Corner)DrawCornerPlan(b,size);DrawBoundaryPlan(b,size,outer);Handles.EndGUI();if(SelectedFloor!=null){var rr=FloorRect(selectedX,selectedY);EditorGUI.DrawRect(new Rect(rr.x,rr.y,rr.width,2),Color.cyan);}}
             if(tool==Tool.SurfaceMask){HandleMaskInput(b,size,outer,control);return;}
             if(ev.type==EventType.MouseDown&&ev.button==0&&outer.Contains(ev.mousePosition)&&!OverlayContains(ev.mousePosition,outer)){var p=GridPos(b,size,ev.mousePosition);if(p.x<-.15f||p.y<-.15f||p.x>draft.width+.15f||p.y>draft.depth+.15f)return;GUI.FocusControl(null);dragEdge=tool==Tool.Boundaries?BoundaryTarget(p):NearestEdge(p);dragFace=dragEdge.face;dragCell=Cell(p);dragErase=layerErase||ev.shift;dragging=true;dragControl=control;GUIUtility.hotControl=control;ev.Use();Repaint();}

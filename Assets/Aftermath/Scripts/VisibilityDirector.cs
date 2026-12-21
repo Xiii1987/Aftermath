@@ -146,7 +146,6 @@ namespace Aftermath.Prototype
             coverageMask.SetPixelData(coveragePixels,0);
             coverageMask.Apply(false,false);
         }
-        readonly Vector4[] focus=new Vector4[1];
         public void Tick(SurvivorActor selected,bool globalXray)
         {
             options=controller?controller.visibility??defaults:defaults;
@@ -175,14 +174,16 @@ namespace Aftermath.Prototype
                 eyeBuffer?.Release();
                 eyeBuffer=new ComputeBuffer(eyes.Length,16);
             }
-            // Coverage always uses every survivor. Only obstruction cuts opt into global X-ray.
-            int focused=selected==null?0:1;
+            // Selected X-ray is independent of the optional all-survivor buffer.
+            // A selected survivor must remain visible even with Global X-ray off.
+            Vector4 selectedFocus=Vector4.zero;
             if(selected!=null){
                 var p=selected.state.position;
-                focus[0]=new Vector4(p.x,p.y,1,0);
+                selectedFocus=new Vector4(p.x,.85f,p.y,1);
             }
-            int cuts=globalXray?livingCount:focused;
-            if(cuts>0)eyeBuffer.SetData(globalXray?eyes:focus,0,0,cuts);
+            Shader.SetGlobalVector("_AMSelectedFocus",selectedFocus);
+            int cuts=globalXray?livingCount:0;
+            if(cuts>0)eyeBuffer.SetData(eyes,0,0,cuts);
             Shader.SetGlobalBuffer("_AMSurvivors",eyeBuffer);
             Shader.SetGlobalInt("_AMSurvivorCount",cuts);
             Shader.SetGlobalVector("_AMWallCut",new Vector4(options.cutWalls?options.wallRadius:0,options.wallFalloff,options.cutCanopies?options.canopyRadius:0,options.canopyFalloff));
@@ -215,6 +216,7 @@ namespace Aftermath.Prototype
         {
             actors.fadeOnUnload=null;
             Shader.SetGlobalInt("_AMSurvivorCount",0);
+            Shader.SetGlobalVector("_AMSelectedFocus",Vector4.zero);
             Shader.SetGlobalVector("_AM_VisibilitySettings",Vector4.zero);
             if(coverageMask)Object.Destroy(coverageMask);
             pass.Dispose();

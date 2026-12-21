@@ -562,7 +562,16 @@ namespace Aftermath.BuildingWorkshop.Editor
                 var window=d.FindWall(2,5,false);window.kind=WallKind.Window;
                 window.architecturalDetail=new WorkshopOpeningDetail{sill=new WorkshopOpeningTrim{profile=WorkshopOpeningTrimProfile.Square,material=trim},lintel=new WorkshopOpeningTrim{profile=WorkshopOpeningTrimProfile.SegmentalArch,material=trim}};
                 using(var geo=WorkshopGeometry.Build(d,material)){MeshCheck(geo.shell.mesh);Check(Array.IndexOf(geo.shell.materials,trim)>=0,"Opening and corner trim missing");}
-                d.floors.RemoveAll(f=>f.x>=5);
+                var retained=d.floors.Find(f=>f.x==1&&f.y==1);retained.material=trim;
+                Check(WorkshopRoof.BlockedCells(d,0).Count==24,"Copied footprint not blocking ground roof");
+                Check(WorkshopRoof.TryFootprintTrim(d,1,out var removed,out _)&&removed.Count==8,"Fit upper shell did not find copied extension cells");
+                d.ManualRoofs=true;
+                d.RoofSections.Add(new WorkshopRoofSection{rect=new RectInt(1,1,6,4),type=WorkshopRoofType.Hipped,material=trim});
+                WorkshopRoof.TrimFootprint(d,1,removed);
+                Check(d.RoofSections.Count==1&&d.RoofSections[0].rect.Equals(new RectInt(1,1,4,4))&&d.RoofSections[0].material==trim,"Upper roof trim lost section settings");
+                d.RoofSections.Clear();d.ManualRoofs=false;
+                Check(d.floors.Count==16&&retained.material==trim&&d.floors.Contains(retained),"Footprint fit lost retained floor or paint");
+                Check(!WorkshopRoof.TryFootprintTrim(d,1,out _,out _),"Repeated fit should do nothing");
                 d.activeStorey=0;d.ManualRoofs=true;
                 var extension=new RectInt(5,1,2,4);
                 Check(WorkshopRoof.ValidSection(d,0,extension,null,out _),"Lower extension roof rejected");

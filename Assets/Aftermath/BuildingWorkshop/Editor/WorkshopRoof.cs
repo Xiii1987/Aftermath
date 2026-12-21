@@ -129,12 +129,56 @@ namespace Aftermath.BuildingWorkshop.Editor
                 foreach(var rect in Rectangles(AvailableCells(d,level,true),d.width,d.depth))sections.Add(FromLegacy(data,rect));
             return sections;
         }
+        // Adding a storey copies the entire lower footprint. Offer an explicit,
+        // undoable way to remove the copied cells outside an enclosed upper shell.
+        internal static bool TryFootprintTrim(WorkshopDesign d,int level,out HashSet<Vector2Int> remove,out string reason){
+            remove=new HashSet<Vector2Int>();
+            if(level<=0||level>=d.StoreyCount){reason="Choose an upper storey.";return false;}
+            var topology=new WorkshopGeometry.ExteriorTopology(d,level);
+            if(!topology.HasClosedShell){reason="Close the upper exterior wall loop before fitting its footprint.";return false;}
+            var data=d.Snapshot(level);
+            var kept=new HashSet<Vector2Int>();
+            foreach(var f in data.floors)if(f!=null){
+                var q=new Vector2Int(f.x,f.y);
+                if(topology.Encloses(q))kept.Add(q);else remove.Add(q);
+            }
+            if(remove.Count==0){reason="The footprint already fits the enclosed walls.";return false;}
+            if(kept.Count==0){reason="The enclosed upper shell has no floor cells.";return false;}
+            foreach(var w in data.walls)if(w!=null&&!kept.Contains(w.Start)&&!kept.Contains(w.Start-(w.vertical?Vector2Int.right:Vector2Int.up))){
+                reason="Some walls outside the enclosed shell still need their floor cells.";return false;
+            }
+            if(level+1<d.StoreyCount)foreach(var f in d.FloorsAt(level+1))if(f!=null&&remove.Contains(new Vector2Int(f.x,f.y))){
+                reason="Fit the footprint of the higher storey first.";return false;
+            }
+            reason=null;return true;
+        }
+        internal static void TrimFootprint(WorkshopDesign d,int level,HashSet<Vector2Int> remove){
+            var data=d.Snapshot(level);
+            data.floors.RemoveAll(f=>f!=null&&remove.Contains(new Vector2Int(f.x,f.y)));
+            data.roofExcluded?.RemoveAll(q=>remove.Contains(q));
+            // Keep authored settings on the surviving pieces of each rectangle.
+            if(data.roofSections!=null&&data.roofSections.Count>0){
+                var sections=new List<WorkshopRoofSection>();
+                foreach(var section in data.roofSections){
+                    if(section==null)continue;
+                    var cells=new HashSet<Vector2Int>();
+                    foreach(var q in section.rect.allPositionsWithin)if(!remove.Contains(q))cells.Add(q);
+                    foreach(var rect in Rectangles(cells,d.width,d.depth)){
+                        var piece=section.Copy();piece.rect=rect;sections.Add(piece);
+                    }
+                }
+                data.roofSections.Clear();data.roofSections.AddRange(sections);
+            }
+        }
         internal static bool ValidSection(WorkshopDesign d,int level,RectInt rect,WorkshopRoofSection ignore,out string reason){
+            if(level<0||level>=d.StoreyCount){reason="Choose a valid roof storey.";return false;}
             if(rect.width<1||rect.height<1||rect.xMin<0||rect.yMin<0||rect.xMax>d.width||rect.yMax>d.depth){reason="Roof rectangle must fit inside the plot.";return false;}
             var cells=AvailableCells(d,level,false);
-            foreach(var q in rect.allPositionsWithin)if(!cells.Contains(q)){reason=d.ContainsCell(level,q.x,q.y)?"Roof blocked by the footprint above (red cells). Erase unwanted cells on the upper Floors layer first.":"Roof must be supported by this storey's floor footprint.";return false;}
+            foreach(var q in rect.allPositionsWithin)if(!cells.Contains(q)){
+                reason=d.ContainsCell(level,q.x,q.y)?$"Cell {q.x}, {q.y} is blocked by the floor above. Use Fit upper footprint to walls or erase its unused Floors cells.":$"Cell {q.x}, {q.y} has no structural floor on this storey. Paint it in the Floor plan / Floors layer (not Materials or Ground).";return false;
+            }
             var data=d.Snapshot(level);
-            if(data.roofSections!=null)foreach(var other in data.roofSections)if(other!=null&&other!=ignore&&other.rect.Overlaps(rect)){reason="Roof sections cannot overlap. Cut or resize the other section first.";return false;}
+            if(data.manualRoofs&&data.roofSections!=null)foreach(var other in data.roofSections)if(other!=null&&other!=ignore&&other.rect.Overlaps(rect)){reason="Roof sections cannot overlap. Cut or resize the other section first.";return false;}
             reason=null;return true;
         }
         internal static List<WorkshopRoofSection> Cut(List<WorkshopRoofSection> sections,RectInt cut){

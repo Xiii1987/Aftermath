@@ -189,12 +189,29 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(next!=roofSettingsTab){roofSettingsTab=next;scrollRight=Vector2.zero;Repaint();}
             return next==1;
         }
+        void DrawFootprintFit(int level,string label){
+            bool canFit=WorkshopRoof.TryFootprintTrim(draft,level,out var remove,out var why);
+            using(new EditorGUI.DisabledScope(!canFit)){
+                if(GUILayout.Button(canFit?$"{label} ({remove.Count} cells)":label)){
+                    if(EditorUtility.DisplayDialog("Fit floor footprint",$"Remove {remove.Count} floor cells outside the enclosed walls on storey {level}? Remaining floors and materials are preserved; roof sections on that storey are trimmed to match. Undo is available.","Fit footprint","Cancel")){
+                        Change("Fit upper floor footprint");WorkshopRoof.TrimFootprint(draft,level,remove);ClearSelection();
+                        status=$"Removed {remove.Count} unused upper floor cells. Roof coverage updated.";
+                    }
+                }
+            }
+            if(!canFit)EditorGUILayout.LabelField(why,EditorStyles.wordWrappedMiniLabel);
+        }
         void DrawRoofSettings(){
             EditorGUILayout.Space();EditorGUILayout.LabelField("ROOFS",EditorStyles.boldLabel);
             var levels=new string[draft.StoreyCount];for(int i=0;i<levels.Length;i++)levels[i]=i==0?"Ground":i==1?"First":"Level "+i;
             int level=EditorGUILayout.Popup("Roof above",draft.activeStorey,levels);
             if(level!=draft.activeStorey){draft.activeStorey=level;ClearSelection();rebuild=true;previewPan=Vector3.zero;}
-            if(draft.activeStorey+1<draft.StoreyCount)EditorGUILayout.HelpBox("Red cells in the roof plan are blocked by the footprint above. To roof an extension, erase its unused upper Floors cells first.",MessageType.Info);
+            if(draft.activeStorey+1<draft.StoreyCount){
+                int blocked=WorkshopRoof.BlockedCells(draft,level).Count;
+                EditorGUILayout.HelpBox($"{blocked} red cells are occupied by the floor above. New storeys copy the lower footprint; painting materials does not change it.",MessageType.Info);
+                DrawFootprintFit(level+1,"Fit upper footprint to walls");
+            }
+            if(level>0)DrawFootprintFit(level,"Fit this storey's footprint to walls");
             if(draft.ManualRoofs){DrawManualRoofSettings();return;}
             EditorGUILayout.HelpBox("Automatic roof (existing designs). Enable individual sections to build separate roofs.",MessageType.None);
             if(GUILayout.Button("Convert existing roof to sections")){Change("Convert roof to sections");var parts=WorkshopRoof.ConvertLegacy(draft,level);draft.RoofSections.Clear();draft.RoofSections.AddRange(parts);draft.ManualRoofs=true;selectedRoofIndex=-1;return;}
@@ -400,7 +417,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             var r=DragRect(p);bool cut=dragErase||roofAction==RoofAction.Cut;
             if(!draft.ManualRoofs){
                 var available=WorkshopRoof.AvailableCells(draft,draft.activeStorey,false);
-                if(!cut){bool any=false;foreach(var q in r.allPositionsWithin)if(available.Contains(q)){any=true;break;}if(!any){status="No available floor cells: red cells are blocked by the storey above.";return;}}
+                if(!cut){bool any=false;foreach(var q in r.allPositionsWithin)if(available.Contains(q)){any=true;break;}if(!any){WorkshopRoof.ValidSection(draft,draft.activeStorey,r,null,out var automaticReason);status=automaticReason??"No available roof cells.";return;}}
                 Change(cut?"Cut automatic roof coverage":"Restore automatic roof coverage");
                 if(!cut)draft.roofEnabled=true;
                 foreach(var q in r.allPositionsWithin)if(available.Contains(q)){if(cut){if(!draft.roofExcluded.Contains(q))draft.roofExcluded.Add(q);}else draft.roofExcluded.Remove(q);}

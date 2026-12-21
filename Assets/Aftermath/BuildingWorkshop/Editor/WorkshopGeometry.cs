@@ -318,6 +318,8 @@ namespace Aftermath.BuildingWorkshop.Editor
         internal sealed class ExteriorTopology{
             readonly Dictionary<Vector3Int,WorkshopWall> walls=new Dictionary<Vector3Int,WorkshopWall>();
             readonly HashSet<Vector2Int> interior=new HashSet<Vector2Int>();
+            internal bool HasClosedShell {get; private set;}
+            internal bool Encloses(Vector2Int cell)=>interior.Contains(cell);
             internal ExteriorTopology(WorkshopDesign d,int level){
                 var data=d.Snapshot(level);
                 foreach(var w in data.walls)if(w!=null&&w.exterior)walls[new Vector3Int(w.x,w.y,w.vertical?1:0)]=w;
@@ -334,6 +336,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 for(int x=0;x<d.width;x++)for(int y=0;y<d.depth;y++){
                     var p=new Vector2Int(x,y);if(!outside.Contains(p))interior.Add(p);
                 }
+                HasClosedShell=interior.Count>0;
                 // Incomplete shells use the footprint as a temporary fallback.
                 if(interior.Count==0)foreach(var f in data.floors)if(f!=null)interior.Add(new Vector2Int(f.x,f.y));
             }

@@ -50,35 +50,47 @@ Shader "Aftermath/Stylise/World" {
  float _AMHidden, _AMCutawayKind;
  StructuredBuffer<float4> _AMSurvivors;
  int _AMSurvivorCount;
- float4 _AMWallCut;
- float AMCutaway(float3 p,float3 n,float mask) {
-    // Roofs and upper storeys use only the timed per-building dissolve.
-    if(_AMSurvivorCount==0 || _AMCutawayKind<.5 || _AMCutawayKind>2.5) return 0;
-    // The fragment stage excludes ground-floor surfaces before either dissolve path.
-    float radius=_AMCutawayKind>1.5?_AMWallCut.z:_AMWallCut.x;
-    float edge=_AMCutawayKind>1.5&&_AMCutawayKind<2.5?_AMWallCut.w:_AMWallCut.y;
+ float4 _AMWallCut, _AMSelectedFocus;
+ // The cut follows the camera-to-survivor line, not a world-space bubble.
+ // In orthographic view this is a parallel ray; in perspective it uses the
+ // fragment's actual eye ray. There is no distance limit along the ray.
+ float AMRayCut(float3 p,float3 target,float3 toward,float radius,float edge) {
+    float3 delta=target-p;
+    float depth=dot(delta,toward);
+    if(depth>=0) return 0;
+    float dist=length(delta-depth*toward);
+    return 1-smoothstep(radius,radius+max(.01,edge),dist);
+ }
+ float AMCutaway(float3 p) {
+    if(_AMCutawayKind<.5 || _AMCutawayKind>4.5) return 0;
+    bool canopy=_AMCutawayKind>1.5 && _AMCutawayKind<2.5;
+    bool roof=_AMCutawayKind>2.5 && _AMCutawayKind<3.5;
+    float radius=canopy?_AMWallCut.z:_AMWallCut.x;
+    float edge=canopy?_AMWallCut.w:_AMWallCut.y;
     if(radius<=0) return 0;
     float3 toward=GetWorldSpaceNormalizeViewDir(p);
     float hide=0;
+    if(_AMSelectedFocus.w>.5)
+        hide=AMRayCut(p,_AMSelectedFocus.xyz,toward,radius,edge);
+    // Roofs and upper storeys still fade per building, but a roof in front
+    // of the selected actor may also cut. Global X-ray retains its old scope.
+    if(roof || hide>=1) return hide;
     [loop] for(int k=0;k<_AMSurvivorCount;k++){
         float2 q=_AMSurvivors[k].xy;
-        float3 delta=float3(q.x,.85,q.y)-p;
-        float depth=dot(delta,toward);
-        if(depth>=0) continue;
-        float dist=length(delta-depth*toward);
-        hide=max(hide,1-smoothstep(radius,radius+max(.01,edge),dist));
+        hide=max(hide,AMRayCut(p,float3(q.x,.85,q.y),toward,radius,edge));
         if(hide>=1) break;
     }
     return hide;
  }
  half4 frag(V i):SV_Target {
- // Existing bakes may have arbitrary UV2 data. Identify the actual floor plane
- // in Workshop shell coordinates as well as the explicit mask on new bakes.
- // Floor protection applies before both the radial cutaway and the timed dissolve.
+ // Existing bakes may have arbitrary UV2 data. Never let that data protect
+ // vertical wall fragments from cutaway. Ground-floor surfaces stay visible
+ // under both the projected cut and the timed dissolve.
  bool groundFloor=_AMCutawayKind>.5 && _AMCutawayKind<1.5 &&
-     (i.cutawayMask<-.5 || (abs(i.shellPlane.x)<.08 && i.shellPlane.y>.9) ||
-      (i.world.y<.08 && abs(normalize(i.n).y)>.9));
- float hidden=groundFloor?0:max(_AMHidden,AMCutaway(i.world,normalize(i.n),i.cutawayMask));
+     ((abs(i.shellPlane.x)<.08 && i.shellPlane.y>.9) ||
+      (i.world.y<.08 && abs(normalize(i.n).y)>.9) ||
+      (i.cutawayMask<-.5 && i.world.y<.12 && abs(normalize(i.n).y)>.9));
+ float hidden=groundFloor?0:max(_AMHidden,AMCutaway(i.world));
  if(hidden>0)clip(frac(52.9829189*frac(dot(floor(i.positionCS.xy),float2(.06711056,.00583715))))-hidden);
  half4 c=SAMPLE_TEXTURE2D(_BaseMap,sampler_BaseMap,i.uv)*_BaseColor;
  c.rgb*=i.tileShade;
