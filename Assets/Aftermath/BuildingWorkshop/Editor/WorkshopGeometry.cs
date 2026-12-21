@@ -448,6 +448,26 @@ namespace Aftermath.BuildingWorkshop.Editor
             float available=reach<0?BoundaryFit.ShopAllowance:Mathf.Max(.002f,reach-BoundaryClearance);
             return Mathf.Min(depth,available*depth/(Mathf.Max(.03f,s.projection)+.065f));
         }
+        // Use the same actual cutout bounds as the wall mesh, including alignment and borrowed tiles.
+        static List<(float l,float r,float low,float high,bool window)> ShopOpenings(WorkshopDesign d,WorkshopWall lead,ShopFront s){
+            var holes=new List<(float l,float r,float low,float high,bool window)>();
+            if(!s.surroundOnly)return holes;
+            foreach(var w in d.walls){
+                if(w==null||w.kind==WallKind.Solid||w.openingOffset>0||!WorkshopOpenings.SameLine(lead,w))continue;
+                Opening(d,w,0,d.Span(w),out float l,out float r,out float low,out float high);
+                float offset=WorkshopOpenings.Along(w)-WorkshopOpenings.Along(lead);
+                l+=offset;r+=offset;
+                if(r<.001f||l>s.span-.001f)continue;
+                holes.Add((l,r,low,high,w.kind==WallKind.Window));
+            }
+            holes.Sort((a,b)=>a.l.CompareTo(b.l));return holes;
+        }
+        static void ShopHeader(WorkshopDesign d,ShopFront s,List<(float l,float r,float low,float high,bool window)> holes,out float head,out float cornice){
+            head=d.wallHeight-s.fascia;cornice=s.cornice;
+            if(!s.surroundOnly)return;
+            foreach(var h in holes)head=Mathf.Max(head,h.high);
+            cornice=Mathf.Min(cornice,Mathf.Max(0,d.wallHeight-head-.025f));
+        }
         internal static void BakeSigns(WorkshopDesign d,Transform parent,bool editorPreview=false){
             var fit=new BoundaryFit(d);
             var topology=new ExteriorTopology(d,d.activeStorey);
@@ -457,7 +477,8 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(!WorkshopShopfront.Intact(d,lead,s)||!topology.Outside(lead,out var n))continue;
                 var origin=new Vector3(lead.x,lead.y,0)+n*d.Thickness(lead)*.5f;
                 float z=ShopDepth(d,s,origin,n,Mathf.Max(.03f,s.projection));
-                var centre=origin+Direction(lead)*(s.span*.5f)+n*z+Vector3.back*(d.wallHeight-(s.fascia+s.cornice)*.5f);
+                ShopHeader(d,s,ShopOpenings(d,lead,s),out float head,out float cornice);
+                var centre=origin+Direction(lead)*(s.span*.5f)+n*z+Vector3.back*((head+d.wallHeight-cornice)*.5f);
                 var go=new GameObject("Shop lettering");
                 UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(go,parent.gameObject.scene);
                 go.transform.SetParent(parent,false);
@@ -465,7 +486,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 go.transform.localRotation=Quaternion.LookRotation(-n,Vector3.back);
                 var sign=go.AddComponent<ShopSign>();
                 sign.settings=s.Copy();if(!editorPreview)sign.settings.previewText=null;
-                sign.size=new Vector2(s.span-.24f,Mathf.Max(.04f,(s.fascia-s.cornice)*.8f))*Mathf.Clamp(s.letteringScale<=0?1:s.letteringScale,.1f,1);
+                sign.size=new Vector2(s.span-.24f,Mathf.Max(s.surroundOnly?.01f:.04f,(d.wallHeight-head-cornice)*.8f))*Mathf.Clamp(s.letteringScale<=0?1:s.letteringScale,.1f,1);
                 go.transform.localPosition+=go.transform.right*s.letteringOffset.x+go.transform.up*s.letteringOffset.y;
             }
         }
@@ -481,7 +502,9 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(!topology.Outside(lead,out var n))return;
             var axis=Direction(lead);
             var origin=new Vector3(lead.x,lead.y,0)+n*d.Thickness(lead)*.5f;
-            float H=d.wallHeight,head=H-s.fascia;
+            float H=d.wallHeight;
+            var holes=ShopOpenings(d,lead,s);
+            ShopHeader(d,s,holes,out float head,out float cornice);
             float depthFront=Mathf.Max(.03f,s.projection);
             var trim=s.trim?s.trim:d.frame;
             void Panel(float a,float c,float low,float high,float depth,Material material,Surface surface){
@@ -509,9 +532,72 @@ namespace Aftermath.BuildingWorkshop.Editor
                 b.Quad(lt,rt,P(c,high,0),P(a,high,0),Vector3.back,material,pick,Top);
                 b.Quad(l,r,P(c,low,0),P(a,low,0),Vector3.forward,material,pick,Top);
             }
-            Panel(0,s.span,head,H-s.cornice,depthFront,s.sign?s.sign:trim,Surface.ShopFascia);
-            Panel(0,s.span,H-s.cornice,H,depthFront+.04f,s.corniceMaterial?s.corniceMaterial:trim,Surface.ShopCornice);
-            if(s.surroundOnly)return;
+            Panel(0,s.span,head,H-cornice,depthFront,s.sign?s.sign:trim,Surface.ShopFascia);
+            Panel(0,s.span,H-cornice,H,depthFront+.04f,s.corniceMaterial?s.corniceMaterial:trim,Surface.ShopCornice);
+            if(s.surroundOnly){
+                // All trim lies on solid wall outside the cutouts. Clip to the frontage,
+                // and subtract every opening even when an opening crosses the run edge.
+                void Clipped(float a,float c,float low,float high,float depth,Material mat,Surface surface,int index=0){
+                    if(index==0){a=Mathf.Max(0,a);c=Mathf.Min(s.span,c);low=Mathf.Max(0,low);high=Mathf.Min(head,high);}
+                    if(c-a<.001f||high-low<.001f)return;
+                    for(int i=index;i<holes.Count;i++){
+                        var h=holes[i];
+                        float l=Mathf.Max(a,h.l),r=Mathf.Min(c,h.r),b0=Mathf.Max(low,h.low),t=Mathf.Min(high,h.high);
+                        if(r<=l||t<=b0)continue;
+                        Clipped(a,l,low,high,depth,mat,surface,i+1);
+                        Clipped(r,c,low,high,depth,mat,surface,i+1);
+                        Clipped(l,r,low,b0,depth,mat,surface,i+1);
+                        Clipped(l,r,t,high,depth,mat,surface,i+1);
+                        return;
+                    }
+                    Panel(a,c,low,high,depth,mat,surface);
+                }
+                float border=Mathf.Max(.001f,s.frame);
+                var pillar=s.pilasterMaterial?s.pilasterMaterial:trim;
+                var baseMat=s.stallriserMaterial?s.stallriserMaterial:trim;
+                void Pier(float a,float c,bool left,bool right){
+                    a=Mathf.Clamp(a,0,s.span);c=Mathf.Clamp(c,0,s.span);
+                    // Infill the solid bay between independent openings; the pilaster sits proud.
+                    Clipped(a,c,0,head,depthFront*.65f,trim,Surface.ShopFrame);
+                    float width=Mathf.Min(s.pier,c-a);
+                    if(width<.001f)return;
+                    float start=left?a:right?c-width:(a+c-width)*.5f;
+                    Clipped(start,start+width,0,head,depthFront+.015f,pillar,Surface.ShopPilaster);
+                    if(s.style==1)Clipped(Mathf.Max(a,start-.025f),Mathf.Min(c,start+width+.025f),head-.12f,head,depthFront+.035f,pillar,Surface.ShopPilaster);
+                }
+                float end=0;
+                for(int i=0;i<holes.Count;i++){
+                    var h=holes[i];
+                    float leftBorder=Mathf.Min(border,Mathf.Max(0,(h.l-(i==0?0:holes[i-1].r))*(i==0?1:.5f)));
+                    float rightBorder=Mathf.Min(border,Mathf.Max(0,((i==holes.Count-1?s.span:holes[i+1].l)-h.r)*(i==holes.Count-1?1:.5f)));
+                    // Side trim reserves space before locating pilasters in the remaining gap.
+                    Pier(end,h.l-leftBorder,i==0,false);
+                    float a=h.l,c=h.r,low=h.low,high=h.high;
+                    if(h.window)Clipped(a,c,0,Mathf.Max(0,low-border),depthFront*.8f,baseMat,Surface.ShopStallriser);
+                    Clipped(a-leftBorder,a,low,high,depthFront,trim,Surface.ShopFrame);
+                    Clipped(c,c+rightBorder,low,high,depthFront,trim,Surface.ShopFrame);
+                    Clipped(a-leftBorder,c+rightBorder,high,high+border,depthFront,trim,Surface.ShopFrame);
+                    if(low>0){
+                        Clipped(a-leftBorder,c+rightBorder,low-border,low,depthFront,trim,Surface.ShopFrame);
+                        if(h.window){
+                            Clipped(a-leftBorder,a,0,low-border,depthFront,trim,Surface.ShopFrame);
+                            Clipped(c,c+rightBorder,0,low-border,depthFront,trim,Surface.ShopFrame);
+                        }
+                    }
+                    float infillLow=high+border;
+                    if(s.shutters&&h.window){
+                        float housingTop=Mathf.Min(head,infillLow+.10f);
+                        Clipped(a-leftBorder,c+rightBorder,infillLow,housingTop,depthFront+.065f,s.shutterHousingMaterial?s.shutterHousingMaterial:trim,Surface.ShopHousing);
+                        infillLow=housingTop;
+                    }
+                    Clipped(a-leftBorder,c+rightBorder,infillLow,head,depthFront*.65f,trim,Surface.ShopFrame);
+                    end=Mathf.Max(end,c+rightBorder);
+                }
+                if(holes.Count==0){
+                    Pier(0,s.pier,true,false);Pier(s.span-s.pier,s.span,false,true);
+                }else Pier(end,s.span,false,true);
+                return;
+            }
             foreach(int index in new[]{0,s.door,s.door+s.doorSpan,s.span}){
                 float start=Mathf.Clamp(index-s.pier*.5f,0,s.span-s.pier);
                 Panel(start,start+s.pier,0,head,depthFront+.015f,s.pilasterMaterial?s.pilasterMaterial:trim,Surface.ShopPilaster);

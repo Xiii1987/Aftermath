@@ -699,8 +699,33 @@ namespace Aftermath.BuildingWorkshop.Editor
                 WorkshopShopfront.Apply(d,first,settings);
                 Check(door.kind==WallKind.Door&&window.kind==WallKind.Window&&window.openingWidth==.7f,"Independent shopfront modified an opening");
                 Check(first.kind==WallKind.Solid&&WorkshopShopfront.Intact(d,first,settings),"Independent frame reserved opening cells");
-                Check(WorkshopGeometry.ShopFrontUVs(d,first).Count==8,"Independent frame generated lower trim");
-                using(var result=WorkshopGeometry.Build(d,material))MeshCheck(result.shell.mesh);
+                window.openingSill=.65f;
+                first.shop.sharedFrontUV=true;first.shop.style=1;
+                var before=WorkshopGeometry.ShopFrontUVs(d,first);
+                Check(before.Count>8,"Independent surround missing lower trim");
+                var originalFrame=window.openingFrameMaterial;
+                WorkshopShopfront.PaintSection(d,first,WorkshopGeometry.Surface.ShopFrame,material);
+                Check(window.openingFrameMaterial==originalFrame,"Painting surround changed independent window frame");
+                void VerifySurround(){
+                    using(var result=WorkshopGeometry.Build(d,material)){
+                        MeshCheck(result.shell.mesh);
+                        foreach(var surface in new[]{WorkshopGeometry.Surface.ShopPilaster,WorkshopGeometry.Surface.ShopStallriser,WorkshopGeometry.Surface.ShopFrame})
+                            Check(result.picks.Exists(t=>t.pick.surface==surface),"Missing independent "+surface);
+                        foreach(var opening in new[]{door,window}){
+                            WorkshopGeometry.Opening(d,opening,0,d.Span(opening),out float l,out float r,out float low,out float high);
+                            foreach(float t in new[]{.15f,.5f,.85f}){
+                                float x=opening.x+Mathf.Lerp(l,r,t);
+                                Check(result.Raycast(new Ray(new Vector3(x,0,-(low+high)*.5f),Vector3.up),out var hit)&&
+                                    (hit.surface==WorkshopGeometry.Surface.Insert||hit.surface==WorkshopGeometry.Surface.Frame),"Independent surround obstructed opening");
+                            }
+                        }
+                    }
+                }
+                VerifySurround();
+                window.openingWidth=.4f;window.openingAlignment=.15f;window.openingSill=.9f;
+                var after=WorkshopGeometry.ShopFrontUVs(d,first);
+                Check(before.Count!=after.Count||!before.TrueForAll(v=>after.Contains(v)),"Surround UVs did not follow moved window");
+                VerifySurround();
             }finally{Object.DestroyImmediate(d);}
         }
         static void GableAndPipeRegression(Material material,Material gutter){
