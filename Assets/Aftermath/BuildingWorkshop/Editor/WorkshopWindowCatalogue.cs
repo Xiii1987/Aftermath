@@ -16,6 +16,109 @@ namespace Aftermath.BuildingWorkshop.Editor
         [SerializeField] float doorIconSize=84,windowIconSize=84,furnitureIconSize=84;
         Object hoverAsset,frameHoverAsset;string hoverLabel;double hoverSince;Vector2 hoverScreen;
         readonly Dictionary<Object,Texture2D> fallbackPreviews=new Dictionary<Object,Texture2D>();
+        readonly Dictionary<GameObject,Texture2D> modelThumbnails=new Dictionary<GameObject,Texture2D>();
+        readonly Queue<GameObject> thumbnailQueue=new Queue<GameObject>();
+        readonly HashSet<GameObject> queuedThumbnails=new HashSet<GameObject>();
+        // Draw only meshes with temporary albedo materials; never instantiate or edit the source prefab.
+        static Texture2D RenderModelThumbnail(GameObject asset){
+            var meshes=new List<(Mesh mesh,Matrix4x4 matrix,Material[] materials)>();
+            var root=asset.transform.worldToLocalMatrix;
+            foreach(var filter in asset.GetComponentsInChildren<MeshFilter>(true)){
+                var renderer=filter.GetComponent<MeshRenderer>();
+                if(filter.sharedMesh&&renderer&&renderer.enabled&&filter.gameObject.activeSelf)
+                    meshes.Add((filter.sharedMesh,root*filter.transform.localToWorldMatrix,renderer.sharedMaterials));
+            }
+            foreach(var renderer in asset.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+                if(renderer.sharedMesh&&renderer.enabled&&renderer.gameObject.activeSelf)
+                    meshes.Add((renderer.sharedMesh,root*renderer.transform.localToWorldMatrix,renderer.sharedMaterials));
+            if(meshes.Count==0)return null;
+            Bounds bounds=default;bool init=false;
+            foreach(var item in meshes){
+                var box=item.mesh.bounds;
+                for(int i=0;i<8;i++){
+                    var p=box.center+Vector3.Scale(box.extents,new Vector3((i&1)==0?-1:1,(i&2)==0?-1:1,(i&4)==0?-1:1));
+                    p=item.matrix.MultiplyPoint3x4(p);
+                    if(!init){bounds=new Bounds(p,Vector3.zero);init=true;}else bounds.Encapsulate(p);
+                }
+            }
+            float radius=Mathf.Max(.01f,bounds.extents.magnitude);
+            var shader=Shader.Find("Universal Render Pipeline/Lit");
+            if(!shader||!shader.isSupported)shader=Shader.Find("Standard");
+            if(!shader||!shader.isSupported)return null;
+            var materials=new Dictionary<Material,Material>();Material fallback=null;
+            var preview=new PreviewRenderUtility();
+            try{
+                Material Albedo(Material source){
+                    if(source&&materials.TryGetValue(source,out var existing))return existing;
+                    if(!source&&fallback)return fallback;
+                    var result=new Material(shader){hideFlags=HideFlags.HideAndDontSave};
+                    Texture tex=null;Color tint=Color.white;
+                    if(source){
+                        if(source.HasProperty("_BaseMap"))tex=source.GetTexture("_BaseMap");
+                        if(!tex&&source.HasProperty("_MainTex"))tex=source.GetTexture("_MainTex");
+                        if(source.HasProperty("_BaseColor"))tint=source.GetColor("_BaseColor");
+                        else if(source.HasProperty("_Color"))tint=source.GetColor("_Color");
+                    }
+                    tint.a=1;
+                    result.color=tint;result.mainTexture=tex;
+                    if(result.HasProperty("_BaseMap")){
+                        result.SetTexture("_BaseMap",tex);result.SetColor("_BaseColor",tint);
+                    }
+                    if(tex&&source){
+                        string property=source.HasProperty("_BaseMap")&&source.GetTexture("_BaseMap")?"_BaseMap":"_MainTex";
+                        if(source.HasProperty(property)){result.mainTextureScale=source.GetTextureScale(property);result.mainTextureOffset=source.GetTextureOffset(property);}
+                    }
+                    if(result.HasProperty("_Smoothness"))result.SetFloat("_Smoothness",.15f);
+                    if(result.HasProperty("_Glossiness"))result.SetFloat("_Glossiness",.15f);
+                    if(result.HasProperty("_Metallic"))result.SetFloat("_Metallic",0);
+                    if(result.HasProperty("_Cull"))result.SetFloat("_Cull",0);
+                    if(source)materials[source]=result;else fallback=result;
+                    return result;
+                }
+                var size=bounds.size;
+                // Thin imported doors/windows sometimes lie on XZ or YZ instead of XY.
+                // Choose a view facing the broad surface, preserving the model's upright axis.
+                Vector3 direction=new Vector3(.45f,.28f,-1),up=Vector3.up;
+                if(size.y<Mathf.Min(size.x,size.z)*.35f){direction=new Vector3(.22f,1,-.18f);up=Vector3.forward;}
+                else if(size.x<Mathf.Min(size.y,size.z)*.35f)direction=new Vector3(-1,.12f,.22f);
+                else if(size.z<Mathf.Min(size.x,size.y)*.35f)direction=new Vector3(.15f,.09f,-1);
+                var camera=preview.camera;camera.clearFlags=CameraClearFlags.Color;camera.backgroundColor=new Color(.20f,.21f,.23f,1);
+                camera.orthographic=true;camera.orthographicSize=radius*1.08f;
+                camera.transform.position=bounds.center+direction.normalized*radius*3;
+                camera.transform.rotation=Quaternion.LookRotation(bounds.center-camera.transform.position,up);
+                camera.nearClipPlane=Mathf.Max(.0001f,radius*.01f);camera.farClipPlane=radius*6;
+                preview.ambientColor=new Color(.65f,.65f,.65f);
+                preview.lights[0].intensity=1.2f;preview.lights[0].transform.rotation=camera.transform.rotation*Quaternion.Euler(35,-35,0);
+                preview.lights[1].intensity=.65f;preview.lights[1].transform.rotation=camera.transform.rotation*Quaternion.Euler(330,145,0);
+                preview.BeginStaticPreview(new Rect(0,0,160,160));
+                foreach(var item in meshes)for(int i=0;i<item.mesh.subMeshCount;i++)
+                    preview.DrawMesh(item.mesh,item.matrix,Albedo(i<item.materials.Length?item.materials[i]:null),i);
+                preview.Render(true,false);
+                return preview.EndStaticPreview();
+            }finally{
+                preview.Cleanup();
+                foreach(var material in materials.Values)DestroyImmediate(material);
+                if(fallback)DestroyImmediate(fallback);
+            }
+        }
+        Texture ModelThumbnail(GameObject asset){
+            if(modelThumbnails.TryGetValue(asset,out var thumb))
+                return thumb!=null?thumb:AssetPreview.GetMiniThumbnail(asset);
+            if(queuedThumbnails.Add(asset))thumbnailQueue.Enqueue(asset);
+            cataloguePreviewPending=true;
+            return AssetPreview.GetMiniThumbnail(asset);
+        }
+        void ProcessThumbnailQueue(){
+            // Limit the preview cost per editor tick when browsing large libraries.
+            for(int i=0;i<2&&thumbnailQueue.Count>0;i++){
+                var asset=thumbnailQueue.Dequeue();queuedThumbnails.Remove(asset);
+                if(!asset)continue;
+                Texture2D thumb=null;
+                try{thumb=RenderModelThumbnail(asset);}catch(Exception ex){Debug.LogWarning("Workshop thumbnail "+asset.name+": "+ex.Message);}
+                modelThumbnails[asset]=thumb;
+            }
+            if(thumbnailQueue.Count>0)cataloguePreviewPending=true;
+        }
         void TrackAssetHover(Object asset,string label,Rect rect){
             if(asset==null||Event.current.type!=EventType.Repaint||!rect.Contains(Event.current.mousePosition))return;
             frameHoverAsset=asset;hoverLabel=label;hoverScreen=GUIUtility.GUIToScreenPoint(Event.current.mousePosition);
@@ -97,6 +200,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         struct CatalogueTile{internal string name;internal Object asset;internal bool selected;internal Action choose;}
         Texture AssetThumbnail(Object asset){
             if(asset==null)return null;
+            if(asset is GameObject model)return ModelThumbnail(model);
             if(asset is Material mat&&mat.shader&&mat.shader.name=="Aftermath/Stylise/World"){
                 var albedo=mat.GetTexture("_BaseMap");
                 if(albedo)return albedo;
@@ -116,6 +220,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         void OnInspectorUpdate(){
             if(!cataloguePreviewPending&&page!=Page.Lighting&&hoverAsset==null)return;
             cataloguePreviewPending=false;
+            ProcessThumbnailQueue();
             Repaint();
         }
         GUIContent AssetTileContent(Object asset,string label){
@@ -137,10 +242,10 @@ namespace Aftermath.BuildingWorkshop.Editor
             }
         }
         void DrawCatalogueAssetViewer(Object asset){
-            if(asset!=catalogueViewerAsset||catalogueViewer==null&&asset!=null){
-                ReleaseCataloguePreviews();
-                catalogueViewerAsset=asset;
-                if(asset!=null)catalogueViewer=UnityEditor.Editor.CreateEditor(asset);
+            if(asset!=catalogueViewerAsset||catalogueViewer==null&&asset!=null&&!(asset is GameObject)){
+                if(catalogueViewer!=null)DestroyImmediate(catalogueViewer);
+                catalogueViewer=null;catalogueViewerAsset=asset;
+                if(asset!=null&&!(asset is GameObject))catalogueViewer=UnityEditor.Editor.CreateEditor(asset);
             }
             if(asset==null)return;
             EditorGUILayout.Space();
@@ -163,7 +268,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(size<=28){
                 var style=new GUIStyle(EditorStyles.miniButton){alignment=TextAnchor.MiddleLeft,imagePosition=ImagePosition.ImageLeft};
                 foreach(var t in tiles){var old=GUI.backgroundColor;if(t.selected)GUI.backgroundColor=SuiteNavigation.Selected;
-                    if(GUILayout.Button(new GUIContent(t.name,t.asset?AssetPreview.GetMiniThumbnail(t.asset):null),style,GUILayout.Height(24)))t.choose();
+                    if(GUILayout.Button(new GUIContent(t.name,t.asset?AssetThumbnail(t.asset):null),style,GUILayout.Height(24)))t.choose();
                     TrackAssetHover(t.asset,t.name,GUILayoutUtility.GetLastRect());GUI.backgroundColor=old;}
                 return;
             }
@@ -211,7 +316,9 @@ namespace Aftermath.BuildingWorkshop.Editor
         void ReleaseCataloguePreviews(){
             if(catalogueViewer!=null)DestroyImmediate(catalogueViewer);
             catalogueViewer=null;catalogueViewerAsset=null;
-            foreach(var t in fallbackPreviews.Values)if(t!=null)DestroyImmediate(t);fallbackPreviews.Clear();hoverAsset=frameHoverAsset=null;
+            foreach(var t in fallbackPreviews.Values)if(t!=null)DestroyImmediate(t);fallbackPreviews.Clear();
+            foreach(var t in modelThumbnails.Values)if(t!=null)DestroyImmediate(t);modelThumbnails.Clear();
+            thumbnailQueue.Clear();queuedThumbnails.Clear();hoverAsset=frameHoverAsset=null;
         }
     }
 }

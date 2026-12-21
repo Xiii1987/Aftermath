@@ -8,7 +8,7 @@ namespace Aftermath.BuildingWorkshop.Editor
 {
     internal static partial class WorkshopGeometry
     {
-        internal enum Surface { Shell, Frame, Insert, Facade, ShopFascia, ShopCornice, ShopPilaster, ShopStallriser, ShopFrame, ShopShutter, ShopHousing }
+        internal enum Surface { Shell, Frame, Insert, Facade, ShopFascia, ShopCornice, ShopPilaster, ShopStallriser, ShopFrame, ShopShutter, ShopHousing, ShopPanel }
         internal struct Pick { public Surface surface; public WorkshopWall wall; public WorkshopFloor floor; public WorkshopPlotItem ground,prop; public WorkshopAnchor anchor; public WallFace face; public bool cap; public bool imported; public int renderer,slot; }
         internal sealed class Part : IDisposable
         {
@@ -442,11 +442,49 @@ namespace Aftermath.BuildingWorkshop.Editor
                 default:yield return new Vector4(0,1,1,1);break;
             }
         }
+        internal static float ShopProjection(ShopFront s,Surface surface){
+            float old=Mathf.Max(.03f,s.projection);
+            if(s.surroundOnly&&s.independentProjections){
+                float value=surface switch{
+                    Surface.ShopPanel=>s.panelProjection,Surface.ShopPilaster=>s.pillarProjection,
+                    Surface.ShopFrame=>s.frameProjection,Surface.ShopFascia=>s.fasciaProjection,
+                    Surface.ShopCornice=>s.corniceProjection,Surface.ShopStallriser=>s.stallriserProjection,
+                    Surface.ShopHousing=>Mathf.Min(.3f,s.fasciaProjection+.065f),_=>s.frameProjection};
+                return Mathf.Clamp(value,.0015f,.30f);
+            }
+            return surface switch{Surface.ShopPanel=>old*.65f,Surface.ShopPilaster=>old+.015f,
+                Surface.ShopCornice=>old+.04f,Surface.ShopStallriser=>old*.8f,
+                Surface.ShopHousing=>old+.065f,_=>old};
+        }
+        // Cross sections expressed across the strip width and normalised relief.
+        internal static Vector2[] ShopProfile(ShopTrimProfile profile,float amount){
+            Vector2[] points;
+            switch(profile){
+                case ShopTrimProfile.Bevelled:points=new[]{new Vector2(0,.3f),new Vector2(.2f,1),new Vector2(.8f,1),new Vector2(1,.3f)};break;
+                case ShopTrimProfile.Rounded:
+                    points=new Vector2[9];for(int i=0;i<points.Length;i++){
+                        float t=i/(float)(points.Length-1);
+                        points[i]=new Vector2(t,.25f+.75f*Mathf.Sin(t*Mathf.PI));
+                    }break;
+                case ShopTrimProfile.Stepped:points=new[]{new Vector2(0,.3f),new Vector2(.15f,.3f),new Vector2(.15f,.65f),new Vector2(.3f,.65f),new Vector2(.3f,1),new Vector2(.7f,1),new Vector2(.7f,.65f),new Vector2(.85f,.65f),new Vector2(.85f,.3f),new Vector2(1,.3f)};break;
+                case ShopTrimProfile.Fluted:
+                    points=new Vector2[19];for(int i=0;i<points.Length;i++){
+                        float t=i/(float)(points.Length-1);
+                        points[i]=new Vector2(t,1-.45f*Mathf.Pow(Mathf.Sin(t*3*Mathf.PI),2));
+                    }break;
+                default:points=new[]{new Vector2(0,1),new Vector2(1,1)};break;
+            }
+            for(int i=0;i<points.Length;i++)points[i].y=Mathf.Lerp(1,points[i].y,Mathf.Clamp01(amount));
+            return points;
+        }
         // Both the sign and the mesh use this exact facade projection before boundary fitting.
         static float ShopDepth(WorkshopDesign d,ShopFront s,Vector3 origin,Vector3 n,float depth){
             float reach=n.x>0?d.width-origin.x:n.x<0?origin.x:n.y>0?d.depth-origin.y:origin.y;
             float available=reach<0?BoundaryFit.ShopAllowance:Mathf.Max(.002f,reach-BoundaryClearance);
-            return Mathf.Min(depth,available*depth/(Mathf.Max(.03f,s.projection)+.065f));
+            float max= Mathf.Max(.03f,s.projection)+.065f;
+            if(s.surroundOnly&&s.independentProjections)
+                max=Mathf.Max(.0015f,Mathf.Max(s.panelProjection,s.pillarProjection,s.frameProjection,s.fasciaProjection,s.corniceProjection,s.stallriserProjection,s.style==1?Mathf.Min(.30f,s.pillarProjection+.02f):0,s.shutters?Mathf.Min(.30f,s.fasciaProjection+.065f):0));
+            return Mathf.Min(depth,available*depth/max);
         }
         // Use the same actual cutout bounds as the wall mesh, including alignment and borrowed tiles.
         static List<(float l,float r,float low,float high,bool window)> ShopOpenings(WorkshopDesign d,WorkshopWall lead,ShopFront s){
@@ -476,7 +514,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 var s=lead.shop;
                 if(!WorkshopShopfront.Intact(d,lead,s)||!topology.Outside(lead,out var n))continue;
                 var origin=new Vector3(lead.x,lead.y,0)+n*d.Thickness(lead)*.5f;
-                float z=ShopDepth(d,s,origin,n,Mathf.Max(.03f,s.projection));
+                float z=ShopDepth(d,s,origin,n,ShopProjection(s,Surface.ShopFascia));
                 ShopHeader(d,s,ShopOpenings(d,lead,s),out float head,out float cornice);
                 var centre=origin+Direction(lead)*(s.span*.5f)+n*z+Vector3.back*((head+d.wallHeight-cornice)*.5f);
                 var go=new GameObject("Shop lettering");
@@ -507,7 +545,8 @@ namespace Aftermath.BuildingWorkshop.Editor
             ShopHeader(d,s,holes,out float head,out float cornice);
             float depthFront=Mathf.Max(.03f,s.projection);
             var trim=s.trim?s.trim:d.frame;
-            void Panel(float a,float c,float low,float high,float depth,Material material,Surface surface){
+            float Projection(Surface surface)=>ShopProjection(s,surface);
+            void Panel(float a,float c,float low,float high,float depth,Material material,Surface surface,bool horizontal=false,bool profiled=false){
                 if(c-a<.001f||high-low<.001f)return;
                 float z=ShopDepth(d,s,origin,n,depth);
                 var pick=new Pick{wall=lead,surface=surface,face=Vector3.Dot(n,Normal(lead))>0?WallFace.A:WallFace.B};
@@ -521,6 +560,28 @@ namespace Aftermath.BuildingWorkshop.Editor
                 }
                 Vector2 Side(Vector3 p)=>new Vector2(Vector3.Dot(p,n),-p.z);
                 Vector2 Top(Vector3 p)=>new Vector2(Vector3.Dot(p,axis),Vector3.Dot(p,n));
+                if(profiled){
+                    var profile=ShopProfile(surface==Surface.ShopPilaster?s.pillarProfile:s.frameProfile,surface==Surface.ShopPilaster?s.pillarProfileAmount:s.frameProfileAmount);
+                    Vector3 Q(float u,float t,float v)=>horizontal?P(Mathf.Lerp(a,c,t),Mathf.Lerp(low,high,u),v):P(Mathf.Lerp(a,c,u),Mathf.Lerp(low,high,t),v);
+                    Vector3 cross=horizontal?Vector3.back:axis,longitudinal=horizontal?axis:Vector3.back;
+                    for(int i=1;i<profile.Length;i++){
+                        var x=profile[i-1];var y=profile[i];
+                        var p=Q(x.x,0,x.y*z);var q=Q(y.x,0,y.y*z);var r1=Q(y.x,1,y.y*z);var t=Q(x.x,1,x.y*z);
+                        if(corners!=null){corners.Add(Face(p));corners.Add(Face(q));corners.Add(Face(r1));corners.Add(Face(t));continue;}
+                        var normal=(n*((y.x-x.x)*(horizontal?high-low:c-a))-cross*((y.y-x.y)*z)).normalized;
+                        b.Quad(p,q,r1,t,normal,material,pick,Face);
+                        if(y.x>x.x){
+                            b.Quad(Q(x.x,0,0),Q(y.x,0,0),q,p,-longitudinal,material,pick,horizontal?(Func<Vector3,Vector2>)Side:Top);
+                            b.Quad(Q(x.x,1,0),t,r1,Q(y.x,1,0),longitudinal,material,pick,horizontal?(Func<Vector3,Vector2>)Side:Top);
+                        }
+                    }
+                    if(corners==null){
+                        b.Quad(Q(0,0,0),Q(0,0,profile[0].y*z),Q(0,1,profile[0].y*z),Q(0,1,0),-cross,material,pick,horizontal?(Func<Vector3,Vector2>)Top:Side);
+                        float last=profile[profile.Length-1].y*z;
+                        b.Quad(Q(1,0,0),Q(1,1,0),Q(1,1,last),Q(1,0,last),cross,material,pick,horizontal?(Func<Vector3,Vector2>)Top:Side);
+                    }
+                    return;
+                }
                 var l=P(a,low,z);var r=P(c,low,z);var lt=P(a,high,z);var rt=P(c,high,z);
                 if(corners!=null){
                     corners.Add(Face(l));corners.Add(Face(r));corners.Add(Face(rt));corners.Add(Face(lt));
@@ -532,38 +593,43 @@ namespace Aftermath.BuildingWorkshop.Editor
                 b.Quad(lt,rt,P(c,high,0),P(a,high,0),Vector3.back,material,pick,Top);
                 b.Quad(l,r,P(c,low,0),P(a,low,0),Vector3.forward,material,pick,Top);
             }
-            Panel(0,s.span,head,H-cornice,depthFront,s.sign?s.sign:trim,Surface.ShopFascia);
-            Panel(0,s.span,H-cornice,H,depthFront+.04f,s.corniceMaterial?s.corniceMaterial:trim,Surface.ShopCornice);
+            Panel(0,s.span,head,H-cornice,Projection(Surface.ShopFascia),s.sign?s.sign:trim,Surface.ShopFascia);
+            Panel(0,s.span,H-cornice,H,Projection(Surface.ShopCornice),s.corniceMaterial?s.corniceMaterial:trim,Surface.ShopCornice);
             if(s.surroundOnly){
                 // All trim lies on solid wall outside the cutouts. Clip to the frontage,
                 // and subtract every opening even when an opening crosses the run edge.
-                void Clipped(float a,float c,float low,float high,float depth,Material mat,Surface surface,int index=0){
+                void Clipped(float a,float c,float low,float high,float depth,Material mat,Surface surface,int index=0,bool horizontal=false,bool profiled=false){
                     if(index==0){a=Mathf.Max(0,a);c=Mathf.Min(s.span,c);low=Mathf.Max(0,low);high=Mathf.Min(head,high);}
                     if(c-a<.001f||high-low<.001f)return;
                     for(int i=index;i<holes.Count;i++){
                         var h=holes[i];
                         float l=Mathf.Max(a,h.l),r=Mathf.Min(c,h.r),b0=Mathf.Max(low,h.low),t=Mathf.Min(high,h.high);
                         if(r<=l||t<=b0)continue;
-                        Clipped(a,l,low,high,depth,mat,surface,i+1);
-                        Clipped(r,c,low,high,depth,mat,surface,i+1);
-                        Clipped(l,r,low,b0,depth,mat,surface,i+1);
-                        Clipped(l,r,t,high,depth,mat,surface,i+1);
+                        Clipped(a,l,low,high,depth,mat,surface,i+1,horizontal,profiled);
+                        Clipped(r,c,low,high,depth,mat,surface,i+1,horizontal,profiled);
+                        Clipped(l,r,low,b0,depth,mat,surface,i+1,horizontal,profiled);
+                        Clipped(l,r,t,high,depth,mat,surface,i+1,horizontal,profiled);
                         return;
                     }
-                    Panel(a,c,low,high,depth,mat,surface);
+                    Panel(a,c,low,high,depth,mat,surface,horizontal,profiled);
                 }
                 float border=Mathf.Max(.001f,s.frame);
                 var pillar=s.pilasterMaterial?s.pilasterMaterial:trim;
                 var baseMat=s.stallriserMaterial?s.stallriserMaterial:trim;
+                var panelMat=s.panelMaterial?s.panelMaterial:trim;
+                void Infill(float a,float c,float low,float high)=>Clipped(a,c,low,high,Projection(Surface.ShopPanel),panelMat,Surface.ShopPanel);
                 void Pier(float a,float c,bool left,bool right){
                     a=Mathf.Clamp(a,0,s.span);c=Mathf.Clamp(c,0,s.span);
-                    // Infill the solid bay between independent openings; the pilaster sits proud.
-                    Clipped(a,c,0,head,depthFront*.65f,trim,Surface.ShopFrame);
                     float width=Mathf.Min(s.pier,c-a);
-                    if(width<.001f)return;
+                    if(width<.001f){Infill(a,c,0,head);return;}
                     float start=left?a:right?c-width:(a+c-width)*.5f;
-                    Clipped(start,start+width,0,head,depthFront+.015f,pillar,Surface.ShopPilaster);
-                    if(s.style==1)Clipped(Mathf.Max(a,start-.025f),Mathf.Min(c,start+width+.025f),head-.12f,head,depthFront+.035f,pillar,Surface.ShopPilaster);
+                    // Split backing at the actual pillar footprint so equal projections cannot z-fight.
+                    bool cap=s.style==1;float capLow=cap?Mathf.Max(0,head-.12f):head;
+                    float capA=cap?Mathf.Max(a,start-.025f):start,capC=cap?Mathf.Min(c,start+width+.025f):start+width;
+                    Infill(a,start,0,capLow);Infill(start+width,c,0,capLow);
+                    Infill(a,capA,capLow,head);Infill(capC,c,capLow,head);
+                    Clipped(start,start+width,0,capLow,Projection(Surface.ShopPilaster),pillar,Surface.ShopPilaster,profiled:true);
+                    if(cap)Clipped(capA,capC,capLow,head,Mathf.Min(.30f,Projection(Surface.ShopPilaster)+.02f),pillar,Surface.ShopPilaster,profiled:true);
                 }
                 float end=0;
                 for(int i=0;i<holes.Count;i++){
@@ -573,28 +639,28 @@ namespace Aftermath.BuildingWorkshop.Editor
                     // Side trim reserves space before locating pilasters in the remaining gap.
                     Pier(end,h.l-leftBorder,i==0,false);
                     float a=h.l,c=h.r,low=h.low,high=h.high;
-                    if(h.window)Clipped(a,c,0,Mathf.Max(0,low-border),depthFront*.8f,baseMat,Surface.ShopStallriser);
-                    Clipped(a-leftBorder,a,low,high,depthFront,trim,Surface.ShopFrame);
-                    Clipped(c,c+rightBorder,low,high,depthFront,trim,Surface.ShopFrame);
-                    Clipped(a-leftBorder,c+rightBorder,high,high+border,depthFront,trim,Surface.ShopFrame);
+                    if(h.window)Clipped(a,c,0,Mathf.Max(0,low-border),Projection(Surface.ShopStallriser),baseMat,Surface.ShopStallriser);
+                    Clipped(a-leftBorder,a,low,high,Projection(Surface.ShopFrame),trim,Surface.ShopFrame,profiled:true);
+                    Clipped(c,c+rightBorder,low,high,Projection(Surface.ShopFrame),trim,Surface.ShopFrame,profiled:true);
+                    Clipped(a-leftBorder,c+rightBorder,high,high+border,Projection(Surface.ShopFrame),trim,Surface.ShopFrame,horizontal:true,profiled:true);
                     if(low>0){
-                        Clipped(a-leftBorder,c+rightBorder,low-border,low,depthFront,trim,Surface.ShopFrame);
+                        Clipped(a-leftBorder,c+rightBorder,low-border,low,Projection(Surface.ShopFrame),trim,Surface.ShopFrame,horizontal:true,profiled:true);
                         if(h.window){
-                            Clipped(a-leftBorder,a,0,low-border,depthFront,trim,Surface.ShopFrame);
-                            Clipped(c,c+rightBorder,0,low-border,depthFront,trim,Surface.ShopFrame);
+                            Clipped(a-leftBorder,a,0,low-border,Projection(Surface.ShopFrame),trim,Surface.ShopFrame,profiled:true);
+                            Clipped(c,c+rightBorder,0,low-border,Projection(Surface.ShopFrame),trim,Surface.ShopFrame,profiled:true);
                         }
                     }
                     float infillLow=high+border;
                     if(s.shutters&&h.window){
                         float housingTop=Mathf.Min(head,infillLow+.10f);
-                        Clipped(a-leftBorder,c+rightBorder,infillLow,housingTop,depthFront+.065f,s.shutterHousingMaterial?s.shutterHousingMaterial:trim,Surface.ShopHousing);
+                        Clipped(a-leftBorder,c+rightBorder,infillLow,housingTop,Projection(Surface.ShopHousing),s.shutterHousingMaterial?s.shutterHousingMaterial:trim,Surface.ShopHousing);
                         infillLow=housingTop;
                     }
-                    Clipped(a-leftBorder,c+rightBorder,infillLow,head,depthFront*.65f,trim,Surface.ShopFrame);
+                    Infill(a-leftBorder,c+rightBorder,infillLow,head);
                     end=Mathf.Max(end,c+rightBorder);
                 }
                 if(holes.Count==0){
-                    Pier(0,s.pier,true,false);Pier(s.span-s.pier,s.span,false,true);
+                    Pier(0,s.pier,true,false);Infill(s.pier,s.span-s.pier,0,head);Pier(s.span-s.pier,s.span,false,true);
                 }else Pier(end,s.span,false,true);
                 return;
             }

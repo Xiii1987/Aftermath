@@ -20,10 +20,17 @@ namespace Aftermath.BuildingWorkshop
     public enum WallKind { Solid, Door, Window }
     public enum WallFace { A, B }
     public enum WorkshopOpeningStyle { Plain, Double, GlassDouble, Shutter }
+    public enum ShopTrimProfile { Square, Bevelled, Rounded, Stepped, Fluted }
     [Serializable] public sealed class ShopFront
     {
         public int span=5,door=2,doorSpan=1,divisions=2,style;
         public float recess,fascia=.34f,projection=.09f,pier=.12f,baseHeight=.32f,frame=.05f,cornice=.055f;
+        // Serialized opt-in preserves the look of existing authored frontages.
+        public bool independentProjections;
+        public float panelProjection=.0585f,pillarProjection=.105f,frameProjection=.09f,fasciaProjection=.09f,corniceProjection=.13f,stallriserProjection=.072f;
+        public ShopTrimProfile pillarProfile,frameProfile;
+        public float pillarProfileAmount=1,frameProfileAmount=1;
+        public Material panelMaterial;
         public bool sharedFrontUV;
         public bool surroundOnly; // legacy shopfronts retain their generated bays
         public string previewText;

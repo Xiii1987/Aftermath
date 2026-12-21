@@ -722,6 +722,36 @@ namespace Aftermath.BuildingWorkshop.Editor
                     }
                 }
                 VerifySurround();
+                // Six independent depths are measured from the same outer wall plane.
+                var shop=first.shop;
+                shop.independentProjections=true;shop.panelProjection=.03f;shop.pillarProjection=.30f;
+                shop.frameProjection=.12f;shop.fasciaProjection=.18f;shop.corniceProjection=.24f;shop.stallriserProjection=.07f;
+                shop.style=0;
+                var sections=new[]{WorkshopGeometry.Surface.ShopPanel,WorkshopGeometry.Surface.ShopPilaster,WorkshopGeometry.Surface.ShopFrame,
+                    WorkshopGeometry.Surface.ShopFascia,WorkshopGeometry.Surface.ShopCornice,WorkshopGeometry.Surface.ShopStallriser};
+                var depths=new[]{.03f,.30f,.12f,.18f,.24f,.07f};
+                foreach(ShopTrimProfile profile in System.Enum.GetValues(typeof(ShopTrimProfile))){
+                    shop.pillarProfile=shop.frameProfile=profile;
+                    var shape=WorkshopGeometry.ShopProfile(profile,1);
+                    Check(shape.Length>=2&&shape[0].x==0&&shape[shape.Length-1].x==1,"Invalid profile endpoints");
+                    using(var result=WorkshopGeometry.Build(d,material)){
+                        MeshCheck(result.shell.mesh);
+                        for(int i=0;i<sections.Length;i++){
+                            float y=float.PositiveInfinity;
+                            foreach(var t in result.picks)if(t.pick.surface==sections[i])y=Mathf.Min(y,t.a.y,t.b.y,t.c.y);
+                            Near(1-d.Thickness(first)*.5f-depths[i],y,"Independent shopfront depth "+sections[i]);
+                        }
+                    }
+                    VerifySurround();
+                }
+                var root=new GameObject("Shopfront projection test");
+                try{
+                    WorkshopGeometry.BakeSigns(d,root.transform,true);
+                    var sign=root.GetComponentInChildren<ShopSign>();
+                    Check(sign!=null,"Missing independent storefront sign");
+                    Near(1-d.Thickness(first)*.5f-shop.fasciaProjection-.0015f,sign.transform.localPosition.y,"Sign did not follow independent fascia");
+                }finally{Object.DestroyImmediate(root);}
+                before=WorkshopGeometry.ShopFrontUVs(d,first);
                 window.openingWidth=.4f;window.openingAlignment=.15f;window.openingSill=.9f;
                 var after=WorkshopGeometry.ShopFrontUVs(d,first);
                 Check(before.Count!=after.Count||!before.TrueForAll(v=>after.Contains(v)),"Surround UVs did not follow moved window");
