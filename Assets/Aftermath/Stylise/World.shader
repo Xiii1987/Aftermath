@@ -44,18 +44,18 @@ Shader "Aftermath/Stylise/World" {
  float4 _BaseMap_ST, _BaseColor;
  float _BumpScale,_ShadeWeight,_Cutoff,_AlphaClip,_Cull,_SrcBlend,_DstBlend,_ZWrite,_Opacity;
  CBUFFER_END
- struct A { float4 positionOS:POSITION; float3 normalOS:NORMAL; float4 tangentOS:TANGENT; float2 uv:TEXCOORD0; float2 cutawayMask:TEXCOORD1; UNITY_VERTEX_INPUT_INSTANCE_ID };
- struct V { float4 positionCS:SV_POSITION; float2 uv:TEXCOORD0; float3 n:TEXCOORD1; float4 t:TEXCOORD2; float3 world:TEXCOORD3; float cutawayMask:TEXCOORD4; float2 shellPlane:TEXCOORD5; UNITY_VERTEX_OUTPUT_STEREO };
- V vert(A a) { V o=(V)0; UNITY_SETUP_INSTANCE_ID(a); UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o); o.positionCS=TransformObjectToHClip(a.positionOS.xyz); o.world=TransformObjectToWorld(a.positionOS.xyz); o.uv=TRANSFORM_TEX(a.uv,_BaseMap); o.cutawayMask=a.cutawayMask.x; o.shellPlane=float2(a.positionOS.z,abs(a.normalOS.z)); o.n=TransformObjectToWorldNormal(a.normalOS); o.t=float4(TransformObjectToWorldDir(a.tangentOS.xyz),a.tangentOS.w*GetOddNegativeScale()); return o; }
+ struct A { float4 positionOS:POSITION; float4 tint:COLOR; float3 normalOS:NORMAL; float4 tangentOS:TANGENT; float2 uv:TEXCOORD0; float2 cutawayMask:TEXCOORD1; UNITY_VERTEX_INPUT_INSTANCE_ID };
+ struct V { float4 positionCS:SV_POSITION; float2 uv:TEXCOORD0; float3 n:TEXCOORD1; float4 t:TEXCOORD2; float3 world:TEXCOORD3; float cutawayMask:TEXCOORD4; float2 shellPlane:TEXCOORD5; half tileShade:TEXCOORD6; UNITY_VERTEX_OUTPUT_STEREO };
+ V vert(A a) { V o=(V)0; UNITY_SETUP_INSTANCE_ID(a); UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o); o.positionCS=TransformObjectToHClip(a.positionOS.xyz); o.tileShade=all(abs(a.tint.gba*255-float3(0,173,57))<0.5)?a.tint.r*(255.0/128.0):1; o.world=TransformObjectToWorld(a.positionOS.xyz); o.uv=TRANSFORM_TEX(a.uv,_BaseMap); o.cutawayMask=a.cutawayMask.x; o.shellPlane=float2(a.positionOS.z,abs(a.normalOS.z)); o.n=TransformObjectToWorldNormal(a.normalOS); o.t=float4(TransformObjectToWorldDir(a.tangentOS.xyz),a.tangentOS.w*GetOddNegativeScale()); return o; }
  float _AMHidden, _AMCutawayKind;
  StructuredBuffer<float4> _AMSurvivors;
  int _AMSurvivorCount;
  float4 _AMWallCut;
- float _AMRoofCut;
  float AMCutaway(float3 p,float3 n,float mask) {
-    if(_AMCutawayKind<.5 || (_AMCutawayKind>2.5 && _AMRoofCut<=0)) return 0;
+    // Roofs and upper storeys use only the timed per-building dissolve.
+    if(_AMSurvivorCount==0 || _AMCutawayKind<.5 || _AMCutawayKind>2.5) return 0;
     // The fragment stage excludes ground-floor surfaces before either dissolve path.
-    float radius=_AMCutawayKind>2.5?_AMRoofCut:(_AMCutawayKind>1.5?_AMWallCut.z:_AMWallCut.x);
+    float radius=_AMCutawayKind>1.5?_AMWallCut.z:_AMWallCut.x;
     float edge=_AMCutawayKind>1.5&&_AMCutawayKind<2.5?_AMWallCut.w:_AMWallCut.y;
     if(radius<=0) return 0;
     float3 toward=GetWorldSpaceNormalizeViewDir(p);
@@ -81,6 +81,7 @@ Shader "Aftermath/Stylise/World" {
  float hidden=groundFloor?0:max(_AMHidden,AMCutaway(i.world,normalize(i.n),i.cutawayMask));
  if(hidden>0)clip(frac(52.9829189*frac(dot(floor(i.positionCS.xy),float2(.06711056,.00583715))))-hidden);
  half4 c=SAMPLE_TEXTURE2D(_BaseMap,sampler_BaseMap,i.uv)*_BaseColor;
+ c.rgb*=i.tileShade;
  #ifdef _ALPHATEST_ON
  clip(c.a-_Cutoff);
  #else

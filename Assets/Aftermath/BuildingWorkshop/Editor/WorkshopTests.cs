@@ -44,6 +44,20 @@ namespace Aftermath.BuildingWorkshop.Editor
                     Check(geo.Raycast(new Ray(new Vector3(1.5f,0,-.31f),Vector3.up),out _,out float lip)&&lip<.95f,"Tile lip missing");
                     Check(geo.Raycast(new Ray(new Vector3(2.5f,0,-1.4f),Vector3.up),out var hit)&&hit.surface==WorkshopGeometry.Surface.Insert,"Tile courses blocked glazing");
                 }
+                foreach(var wall in run){
+                    wall.facade.leftBorder=wall.facade.rightBorder=0;
+                    wall.facade.style=WorkshopFacadeStyle.TileHanging;
+                }
+                var flush=WorkshopGeometry.FacadeFor(d,first,topology);
+                Check(flush.left==1&&flush.right==4,"Unexpected inset on zero border");
+                d.walls.Add(new WorkshopWall{x=2,y=1,vertical=true,exterior=false});
+                using(var geo=WorkshopGeometry.Build(d,brick)){
+                    MeshCheck(geo.shell.mesh);
+                    Check(Array.Exists(geo.shell.mesh.colors32,c=>c.a==57&&c.r<128),"Missing facade contact shading");
+                    foreach(float x in new[]{1.001f,1.96f,2.04f,3.999f})
+                        Check(geo.Raycast(new Ray(new Vector3(x,0,-.53f),Vector3.up),out var p)&&
+                            p.surface==WorkshopGeometry.Surface.Facade,"Exposed masonry at flush panel or divider");
+                }
                 first.partyWall=true;
                 Check(WorkshopGeometry.FacadeFor(d,first,topology)==null,"Party wall received facade");
             }finally{Object.DestroyImmediate(d);}
@@ -63,6 +77,12 @@ namespace Aftermath.BuildingWorkshop.Editor
                 Check(WorkshopShopfront.Intact(d,first,settings)&&d.walls[2].kind==WallKind.Door,"Frontage lost logical door");
                 Check(WorkshopShopfront.Validate(d,first,settings)!=null,"Frontage overlap permitted");
                 using(var result=WorkshopGeometry.Build(d,material))MeshCheck(result.shell.mesh);
+                first.shop.sharedFrontUV=true;
+                var template=WorkshopGeometry.ShopFrontUVs(d,first);
+                Check(template.Count>=8&&template.Count%4==0,"No shopfront UV panels");
+                Check(template.TrueForAll(p=>p.x>=-.0001f&&p.x<=1.0001f&&p.y>=-.0001f&&p.y<=1.0001f),
+                    "Shopfront UV outside image");
+                Check(template.Exists(p=>p.x>.05f&&p.x<.95f),"Shopfront panels still repeat");
                 var covered=WorkshopShopfront.CoveredWalls(d);
                 Check(covered.Count==settings.span&&covered.Contains(first),"Shop plinth suppression must cover the complete frontage");
                 int before;
@@ -331,6 +351,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 d.RoofDetail.tileCourses=true;
                 using(var tiled=WorkshopRoof.Build(d,0)){
                     MeshCheck(tiled.mesh);Check(tiled.mesh.vertexCount>original,"Roof courses missing");
+                    Check(Array.Exists(tiled.mesh.colors32,c=>c.a==57&&c.r<128),"Missing roof contact shading");
                 }
                 foreach(var type in new[]{WorkshopRoofType.Hipped,WorkshopRoofType.MonoPitch,WorkshopRoofType.Flat}){
                     d.RoofType=type;using(var roof=WorkshopRoof.Build(d,0))MeshCheck(roof.mesh);

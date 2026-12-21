@@ -257,7 +257,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             var ev=Event.current;
             if(!view.Contains(ev.mousePosition)||OverlayContains(ev.mousePosition,view)||dragging)return;
             if(ev.type==EventType.ScrollWheel){
-                float old=planZoom;planZoom=Mathf.Clamp(planZoom*Mathf.Exp(-ev.delta.y*.10f),.35f,8);
+                float old=planZoom;planZoom=Mathf.Clamp(planZoom*Mathf.Exp(-ev.delta.y*.10f),.35f,24);
                 var center=view.center+planPan;planPan+=(ev.mousePosition-center)*(1-planZoom/Mathf.Max(.001f,old));
                 ev.Use();Repaint();
             }else if(ev.type==EventType.MouseDrag&&ev.button==2){planPan+=ev.delta;ev.Use();Repaint();}

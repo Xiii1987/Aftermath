@@ -4,6 +4,37 @@ using UnityEngine;
 
 namespace Aftermath.BuildingWorkshop.Editor
 {
+    // Generator only. One exposed face plus a narrow painted joint, no tile backs.
+    internal readonly struct TileSpan
+    {
+        internal readonly float left,right;
+        readonly float foot,head;
+        TileSpan(float l,float r,float bottom,float top){left=l;right=r;foot=bottom;head=top;}
+
+        // Reserve B/A as a signature so imported vertex colours remain untouched.
+        internal Color32 Tint(float height){
+            byte value=(byte)Mathf.Clamp(Mathf.RoundToInt(128*Mathf.Lerp(foot,head,height)),0,255);
+            return new Color32(value,0,173,57);
+        }
+        internal static IEnumerable<TileSpan> Across(WorkshopTileFinish t,int row,float min,float max){
+            float width=Mathf.Clamp(t.width,.12f,.8f),shift=(row&1)*width*t.stagger;
+            for(int i=Mathf.FloorToInt((min-shift)/width);;i++){
+                float start=i*width+shift;
+                if(start>=max)yield break;
+                float end=Mathf.Min(max,(i+1)*width+shift);
+                float left=Mathf.Max(min,start);
+                float split=Mathf.Clamp(start+t.joint,left,end);
+                // Stable in wall/roof coordinates, including pieces clipped by openings.
+                uint hash=unchecked((uint)(i*73856093 ^ row*19349663));
+                hash=unchecked((hash^(hash>>16))*2246822519u);
+                float tint=1+((hash>>16)/32767.5f-1)*t.variation;
+                float foot=tint*(1+t.highlight),head=tint*(1-t.ao);
+                if(split-left>.00001f)yield return new TileSpan(left,split,foot*.53f,head*.53f);
+                if(end-split>.00001f)yield return new TileSpan(split,end,foot,head);
+            }
+        }
+    }
+
     internal static partial class WorkshopGeometry
     {
         internal sealed class FacadeInfo
@@ -65,9 +96,8 @@ namespace Aftermath.BuildingWorkshop.Editor
             float end=Mathf.Min(origin+max,WorkshopOpenings.Along(run[last])+d.Span(run[last]));
             float width=end-start,H=d.wallHeight;
             if(width<.02f)return null;
-            // A tiny end return keeps junctions closed even at zero authored border.
-            float left=start+Mathf.Clamp(settings.leftBorder,.002f,width*.48f);
-            float right=end-Mathf.Clamp(settings.rightBorder,.002f,width*.48f);
+            float left=start+Mathf.Clamp(settings.leftBorder,0,width*.48f);
+            float right=end-Mathf.Clamp(settings.rightBorder,0,width*.48f);
             float bottom=Mathf.Clamp(settings.bottomBorder,0,H*.48f),top=H-Mathf.Clamp(settings.topBorder,0,H*.48f);
             // Existing plinths and storey bands must not hang over a recessed face.
             for(int i=first;i<=last;i++){
@@ -94,7 +124,7 @@ namespace Aftermath.BuildingWorkshop.Editor
 
         static void BuildFacadeStrip(Builder b,WorkshopWall w,float start,float end,float half,float H,
             Material a,Material other,Material cap,bool openStart,bool openEnd,bool straightStart,bool straightEnd,
-            List<(float l,float r,float low,float high)> holes,FacadeInfo f)
+            List<(float l,float r,float low,float high)> holes,FacadeInfo f,bool outsideOnly=false)
         {
             if(end-start<.0001f)return;
             float origin=WorkshopOpenings.Along(w);
@@ -103,7 +133,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             void Cut(SortedSet<float> set,float value,float lo,float hi){if(value>lo+.00001f&&value<hi-.00001f)set.Add(value);}
             Cut(xs,f.left-origin,start,end);Cut(xs,f.right-origin,start,end);
             Cut(zs,f.bottom,0,H);Cut(zs,f.top,0,H);
-            if(f.lip>.00001f)for(int i=1;f.bottom+i*f.spacing<f.top-.00001f;i++)Cut(zs,f.bottom+i*f.spacing,0,H);
+            if(f.settings.courses)for(int i=1;f.bottom+i*f.spacing<f.top-.00001f;i++)Cut(zs,f.bottom+i*f.spacing,0,H);
             if(holes!=null)foreach(var h in holes){
                 if(h.r<origin+start-.0001f||h.l>origin+end+.0001f)continue;
                 Cut(xs,h.l-origin,start,end);Cut(xs,h.r-origin,start,end);
@@ -130,17 +160,25 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(!Solid(mid,row))continue;
                 bool panel=Panel(mid,row);
                 float p0=f.Depth(half,panel,lo,row),p1=f.Depth(half,panel,hi,row);
-                b.Quad(At(l,p0,lo),At(r,p0,lo),At(r,p1,hi),At(l,p1,hi),
+                if(panel&&f.settings.courses&&f.settings.style==WorkshopFacadeStyle.TileHanging){
+                    int course=Mathf.FloorToInt((row-f.bottom)/f.spacing);
+                    float baseY=f.bottom+course*f.spacing;
+                    foreach(var tile in TileSpan.Across(f.settings.tiles,course,origin+l,origin+r)){
+                        float x0=tile.left-origin,x1=tile.right-origin;
+                        b.Quad(At(x0,p0,lo),At(x1,p0,lo),At(x1,p1,hi),At(x0,p1,hi),
+                            (n*(hi-lo)+up*(p0-p1)).normalized,f.settings.material??outerMat,panelPick,UV,
+                            shade:p=>tile.Tint((-p.z-baseY)/f.spacing));
+                    }
+                }else b.Quad(At(l,p0,lo),At(r,p0,lo),At(r,p1,hi),At(l,p1,hi),
                     (n*(hi-lo)+up*(p0-p1)).normalized,panel?f.settings.material??outerMat:outerMat,panel?panelPick:P(w,face),UV);
-                b.Quad(At(l,-half,lo),At(r,-half,lo),At(r,-half,hi),At(l,-half,hi),-n,innerMat,P(w,inside),UV);
+                if(!outsideOnly)b.Quad(At(l,-half,lo),At(r,-half,lo),At(r,-half,hi),At(l,-half,hi),-n,innerMat,P(w,inside),UV);
                 void Side(bool leftSide){
                     float t=leftSide?l:r;int next=ix+(leftSide?-1:1);
                     bool edge=next<0||next>=x.Count-1;
                     if(edge&&!(leftSide?openStart||straightStart:openEnd||straightEnd))return;
                     float neighbor=edge?t+(leftSide?-.00005f:.00005f):(x[next]+x[next+1])*.5f;
                     bool solid=!(edge&&(leftSide?openStart:openEnd))&&Solid(neighbor,row);
-                    // Across straight joins, matching facade panels share identical
-                    // depth. Non-matching groups retain a small nominal end border.
+                    // Matching panels meet at the same depth across straight joins.
                     float q0=solid?f.Depth(half,Panel(neighbor,row),lo,row):-half;
                     float q1=solid?f.Depth(half,Panel(neighbor,row),hi,row):-half;
                     if(p0<=q0+.00001f&&p1<=q1+.00001f)return;
@@ -150,6 +188,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 void Ledge(bool topSide){
                     float y=topSide?hi:lo;int next=iz+(topSide?1:-1);
                     bool edge=next<0||next>=z.Count-1;
+                    if(edge&&outsideOnly)return;
                     float neighbor=edge?y+(topSide?.00005f:-.00005f):(z[next]+z[next+1])*.5f;
                     bool solid=!edge&&Solid(mid,neighbor);
                     float near=topSide?p1:p0,far=solid?f.Depth(half,Panel(mid,neighbor),y,neighbor):-half;

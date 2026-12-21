@@ -24,6 +24,7 @@ namespace Aftermath.BuildingWorkshop
     {
         public int span=5,door=2,doorSpan=1,divisions=2,style;
         public float recess,fascia=.34f,projection=.09f,pier=.12f,baseHeight=.32f,frame=.05f,cornice=.055f;
+        public bool sharedFrontUV;
         public bool transom=true,shutters,closed;
         public Material trim,glass,sign,shutter;
         public Material corniceMaterial,pilasterMaterial,stallriserMaterial,shutterHousingMaterial;
@@ -48,6 +49,12 @@ namespace Aftermath.BuildingWorkshop
             return copy;
         }
     }
+    [Serializable] public struct WorkshopTileFinish
+    {
+        public float width,stagger,joint,ao,variation,highlight;
+        public static WorkshopTileFinish Slate=>new WorkshopTileFinish{
+            width=.30f,stagger=.5f,joint=.004f,ao=.45f,variation=.08f,highlight=.15f};
+    }
     public enum WorkshopFacadeStyle { FlatPanel, TileHanging, TimberCladding, UPVCCladding, RenderedPanel, RecessedBrickwork }
     [Serializable] public sealed class WorkshopFacade
     {
@@ -55,13 +62,14 @@ namespace Aftermath.BuildingWorkshop
         public WorkshopFacadeStyle style;
         public float recess=.05f,leftBorder=.10f,rightBorder=.10f,bottomBorder=.10f,topBorder=.10f;
         public bool courses;
+        public WorkshopTileFinish tiles=WorkshopTileFinish.Slate;
         public float courseSpacing=.20f,courseLip=.012f;
         public Material material;
         public WorkshopFacade Copy()=>(WorkshopFacade)MemberwiseClone();
         public bool Matches(WorkshopFacade other)=>other!=null&&enabled&&other.enabled&&style==other.style&&
             recess==other.recess&&leftBorder==other.leftBorder&&rightBorder==other.rightBorder&&
             bottomBorder==other.bottomBorder&&topBorder==other.topBorder&&courses==other.courses&&
-            courseSpacing==other.courseSpacing&&courseLip==other.courseLip&&material==other.material;
+            courseSpacing==other.courseSpacing&&courseLip==other.courseLip&&tiles.Equals(other.tiles)&&material==other.material;
     }
     [Serializable] public sealed class WorkshopWall
     {
@@ -126,6 +134,7 @@ namespace Aftermath.BuildingWorkshop
     {
         public WorkshopRoofEdgeStyle edgeStyle;
         public bool ridge, gutter, tileCourses;
+        public WorkshopTileFinish tiles=WorkshopTileFinish.Slate;
         public float courseSpacing=.32f,courseLip=.02f;
         public float overhang;
         public float edgeWidth=.12f,edgeHeight=.15f,ridgeWidth=.25f,ridgeHeight=.08f,gutterWidth=.12f,gutterDepth=.08f;

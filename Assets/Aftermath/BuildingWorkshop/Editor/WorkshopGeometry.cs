@@ -34,20 +34,21 @@ namespace Aftermath.BuildingWorkshop.Editor
         }
         sealed class Builder
         {
+            readonly List<Color32> shades=new();
             readonly List<Vector3> vertices=new List<Vector3>(),normals=new List<Vector3>(); readonly List<Vector2> uv=new List<Vector2>(),cutawayMask=new List<Vector2>();
             readonly List<Material> materials=new List<Material>(); readonly List<List<int>> indices=new List<List<int>>();
             readonly List<Triangle> picks; readonly Material fallback;
             internal Builder(Material fallback,List<Triangle> picks=null){this.fallback=fallback;this.picks=picks;}
-            internal void Quad(Vector3 a,Vector3 b,Vector3 c,Vector3 d,Vector3 normal,Material material,Pick pick,Func<Vector3,Vector2> map,bool pickable=true)
+            internal void Quad(Vector3 a,Vector3 b,Vector3 c,Vector3 d,Vector3 normal,Material material,Pick pick,Func<Vector3,Vector2> map,bool pickable=true,Func<Vector3,Color32> shade=null)
             {
                 if(Vector3.Cross(b-a,c-a).sqrMagnitude<1e-12f)return;
                 if(Vector3.Dot(Vector3.Cross(b-a,c-a),normal)<0){var t=b;b=d;d=t;}
                 material=material!=null?material:fallback;int sub=materials.IndexOf(material);if(sub<0){sub=materials.Count;materials.Add(material);indices.Add(new List<int>());}
-                int i=vertices.Count;foreach(var p in new[]{a,b,c,d}){vertices.Add(p);normals.Add(normal);var tex=map(p);if(pick.wall!=null&&(pick.surface==Surface.Shell||pick.surface==Surface.Facade)&&!pick.cap){var scale=pick.wall.uvScale==Vector2.zero?Vector2.one:pick.wall.uvScale;tex=Vector2.Scale(tex,scale)+pick.wall.uvOffset;}uv.Add(tex);cutawayMask.Add(new Vector2(pick.floor!=null||pick.ground!=null? -1:1,0));}
+                int i=vertices.Count;foreach(var p in new[]{a,b,c,d}){vertices.Add(p);normals.Add(normal);shades.Add(shade==null?(Color32)Color.white:shade(p));var tex=map(p);if(pick.wall!=null&&(pick.surface==Surface.Shell||pick.surface==Surface.Facade)&&!pick.cap){var scale=pick.wall.uvScale==Vector2.zero?Vector2.one:pick.wall.uvScale;tex=Vector2.Scale(tex,scale)+pick.wall.uvOffset;}uv.Add(tex);cutawayMask.Add(new Vector2(pick.floor!=null||pick.ground!=null? -1:1,0));}
                 indices[sub].AddRange(new[]{i,i+1,i+2,i,i+2,i+3});
                 if(picks!=null&&pickable){picks.Add(new Triangle{a=a,b=b,c=c,pick=pick});picks.Add(new Triangle{a=a,b=c,c=d,pick=pick});}
             }
-            internal Part Finish(string name){var m=new Mesh{name=name,indexFormat=vertices.Count>65535?IndexFormat.UInt32:IndexFormat.UInt16};m.SetVertices(vertices);m.SetNormals(normals);m.SetUVs(0,uv);m.SetUVs(1,cutawayMask);m.subMeshCount=indices.Count;for(int i=0;i<indices.Count;i++)m.SetTriangles(indices[i],i,false);m.RecalculateBounds();if(vertices.Count>0)m.RecalculateTangents();return new Part{name=name,mesh=m,materials=materials.ToArray()};}
+            internal Part Finish(string name){var m=new Mesh{name=name,indexFormat=vertices.Count>65535?IndexFormat.UInt32:IndexFormat.UInt16};m.SetVertices(vertices);if(shades.Exists(c=>c.a==57))m.SetColors(shades);m.SetNormals(normals);m.SetUVs(0,uv);m.SetUVs(1,cutawayMask);m.subMeshCount=indices.Count;for(int i=0;i<indices.Count;i++)m.SetTriangles(indices[i],i,false);m.RecalculateBounds();if(vertices.Count>0)m.RecalculateTangents();return new Part{name=name,mesh=m,materials=materials.ToArray()};}
         }
         internal static Vector3 Direction(WorkshopWall w)=>w.vertical?Vector3.up:Vector3.right;
         internal static Vector3 Normal(WorkshopWall w)=>w.vertical?Vector3.left:Vector3.up;
@@ -131,7 +132,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         }
         // Junction is a single square core, with only the uncovered side intervals
         // emitted. This avoids coplanar faces and holes when thicknesses differ.
-        static void Junction(Builder b,WorkshopDesign d,Vector2Int pos,Node node)
+        static void Junction(Builder b,WorkshopDesign d,Vector2Int pos,Node node,ExteriorTopology topology)
         {
             if(node.edges.Count<2||StraightJoin(d,pos,node))return;float h=node.half,H=d.wallHeight;var c=new Vector3(pos.x,pos.y,0);Vector3 Q(float x,float y,float z)=>c+new Vector3(x,y,-z);
             var first=node.edges[0];var cap=Cap(d,first);
@@ -145,6 +146,26 @@ namespace Aftermath.BuildingWorkshop.Editor
                 source=source??attached??first;WallFace face=Vector3.Dot(Normal(source),dir)>=0?WallFace.A:WallFace.B;
                 Material mat=attached!=null?Cap(d,attached):Face(d,source,face);
                 void Side(float lo,float hi){if(hi-lo<.0001f)return;Vector3 At(float t,float z)=>c+dir*h+tangent*t+Vector3.back*z;b.Quad(At(lo,0),At(hi,0),At(hi,H),At(lo,H),dir,mat,P(source,face,attached!=null),q=>WallUV(source,q));}
+                // An internal divider splits the opening run. Continue matching cladding
+                // over the exposed side of the T without adding an interior face.
+                if(attached==null&&node.edges.Count==3&&topology!=null&&source.facade?.enabled==true){
+                    var opposite=node.edges.Find(q=>q!=source&&q.vertical==source.vertical);
+                    if(opposite!=null&&source.facade.Matches(opposite.facade)&&
+                       source.facade.leftBorder==0&&source.facade.rightBorder==0&&
+                       topology.Outside(source,out var outward)&&outward==dir&&
+                       topology.Outside(opposite,out var otherNormal)&&otherNormal==dir){
+                        var panel=FacadeFor(d,source,topology);
+                        var next=FacadeFor(d,opposite,topology);
+                        if(panel!=null&&next!=null&&panel.top==next.top&&panel.bottom==next.bottom){
+                            float along=source.vertical?pos.y:pos.x;
+                            panel.left=along-h;panel.right=along+h;
+                            float local=along-WorkshopOpenings.Along(source);
+                            BuildFacadeStrip(b,source,local-h,local+h,h,H,mat,mat,cap,
+                                false,false,false,false,null,panel,true);
+                            continue;
+                        }
+                    }
+                }
                 if(attached==null)Side(-h,h);else{Side(-h,-inner);Side(inner,h);}
             }
         }
@@ -200,7 +221,8 @@ namespace Aftermath.BuildingWorkshop.Editor
             Vector2Int End(WorkshopWall w)=>w.Start+(w.vertical?Vector2Int.up:Vector2Int.right)*d.Span(w);
             foreach(var w in d.walls){if(w.openingOffset>0)continue;Add(w.Start,w);Add(End(w),w);}
             if(d.RenderFloor)foreach(var f in d.floors){float x=f.x,y=f.y;const float z=.001f;b.Quad(new Vector3(x,y,z),new Vector3(x+1,y,z),new Vector3(x+1,y+1,z),new Vector3(x,y+1,z),Vector3.back,f.material!=null?f.material:d.floor,new Pick{floor=f},HorizontalUV);}
-            foreach(var kv in nodes)Junction(b,d,kv.Key,kv.Value);
+            var facadeTopology=d.walls.Exists(w=>w?.facade?.enabled==true)?new ExteriorTopology(d,d.activeStorey):null;
+            foreach(var kv in nodes)Junction(b,d,kv.Key,kv.Value,facadeTopology);
             var holesByLine=new Dictionary<(bool vertical,int line),List<(float l,float r,float low,float high)>>();
             (bool vertical,int line) Key(WorkshopWall w)=>(w.vertical,w.vertical?w.x:w.y);
             foreach(var w in d.walls){
@@ -209,7 +231,6 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(!holesByLine.TryGetValue(Key(w),out var holes)){holes=new List<(float l,float r,float low,float high)>();holesByLine.Add(Key(w),holes);}
                 float origin=WorkshopOpenings.Along(w);holes.Add((origin+l,origin+r,low,high));
             }
-            var facadeTopology=d.walls.Exists(w=>w?.facade?.enabled==true)?new ExteriorTopology(d,d.activeStorey):null;
             foreach(var w in d.walls){if(w.openingOffset>0)continue;var n0=nodes[w.Start];var n1=nodes[End(w)];bool open0=n0.edges.Count==1,open1=n1.edges.Count==1;float s=open0||StraightJoin(d,w.Start,n0)?0:n0.half,e=open1||StraightJoin(d,End(w),n1)?d.Span(w):d.Span(w)-n1.half;float h=d.Thickness(w)*.5f,H=d.wallHeight;var a=Face(d,w,WallFace.A);var other=Face(d,w,WallFace.B);var cap=Cap(d,w);
                 var facade=FacadeFor(d,w,facadeTopology);
                 if(facade!=null)
@@ -430,7 +451,12 @@ namespace Aftermath.BuildingWorkshop.Editor
                 sign.size=new Vector2(s.span-.24f,Mathf.Max(.04f,(s.fascia-s.cornice)*.8f));
             }
         }
-        static void BuildShop(WorkshopDesign d,Builder b,WorkshopWall lead){
+        internal static List<Vector2> ShopFrontUVs(WorkshopDesign d,WorkshopWall lead){
+            var corners=new List<Vector2>();
+            BuildShop(d,null,lead,corners);
+            return corners;
+        }
+        static void BuildShop(WorkshopDesign d,Builder b,WorkshopWall lead,List<Vector2> corners=null){
             var s=lead.shop;
             if(!WorkshopShopfront.Intact(d,lead,s))return;
             var topology=new ExteriorTopology(d,d.activeStorey);
@@ -445,10 +471,20 @@ namespace Aftermath.BuildingWorkshop.Editor
                 float z=ShopDepth(d,s,origin,n,depth);
                 var pick=new Pick{wall=lead,surface=surface,face=Vector3.Dot(n,Normal(lead))>0?WallFace.A:WallFace.B};
                 Vector3 P(float u,float h,float v)=>origin+axis*u+n*v+Vector3.back*h;
-                Vector2 Face(Vector3 p)=>new Vector2((Vector3.Dot(p-origin,axis)-a)/(c-a),(-p.z-low)/(high-low));
+                Vector2 Face(Vector3 p){
+                    float u=Vector3.Dot(p-origin,axis);
+                    if(!s.sharedFrontUV)return new Vector2((u-a)/(c-a),(-p.z-low)/(high-low));
+                    // Include projecting Victorian pilaster caps. Read left to right from outside.
+                    float x=(u+.025f)/(s.span+.05f);
+                    return new Vector2(Vector3.Dot(n,Normal(lead))>0?1-x:x,-p.z/H);
+                }
                 Vector2 Side(Vector3 p)=>new Vector2(Vector3.Dot(p,n),-p.z);
                 Vector2 Top(Vector3 p)=>new Vector2(Vector3.Dot(p,axis),Vector3.Dot(p,n));
                 var l=P(a,low,z);var r=P(c,low,z);var lt=P(a,high,z);var rt=P(c,high,z);
+                if(corners!=null){
+                    corners.Add(Face(l));corners.Add(Face(r));corners.Add(Face(rt));corners.Add(Face(lt));
+                    return;
+                }
                 b.Quad(l,r,rt,lt,n,material,pick,Face);
                 b.Quad(P(a,low,0),l,lt,P(a,high,0),-axis,material,pick,Side);
                 b.Quad(r,P(c,low,0),P(c,high,0),rt,axis,material,pick,Side);

@@ -121,9 +121,18 @@ namespace Aftermath.BuildingWorkshop.Editor
                     }
                     detail.courseSpacing=EditorGUILayout.Slider("Course spacing (m)",detail.courseSpacing,.15f,.6f);
                     detail.courseLip=EditorGUILayout.Slider("Lip (m)",detail.courseLip,.005f,.06f);
+                    TileControls(ref detail.tiles);
                 }
             }
             if(EditorGUI.EndChangeCheck()){Change("Edit roof tile courses");if(section!=null)section.detail=detail;else draft.RoofDetail=detail;}
+        }
+        static void TileControls(ref WorkshopTileFinish finish){
+            finish.width=EditorGUILayout.Slider("Tile width (m)",finish.width,.12f,.8f);
+            finish.stagger=EditorGUILayout.Slider("Row stagger",finish.stagger,0,1);
+            finish.joint=EditorGUILayout.Slider("Joint (mm)",finish.joint*1000,0,12)*.001f;
+            finish.ao=EditorGUILayout.Slider("Contact shading",finish.ao,0,1);
+            finish.variation=EditorGUILayout.Slider("Tile variation",finish.variation,0,.3f);
+            finish.highlight=EditorGUILayout.Slider("Edge highlight",finish.highlight,0,.5f);
         }
         void DrawRoofDetailSettings(WorkshopRoofSection section=null){
             DrawRoofCourses(section);

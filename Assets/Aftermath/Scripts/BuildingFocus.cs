@@ -61,7 +61,11 @@ namespace Aftermath.Prototype
         }
         static bool Canopy(Transform t,Transform stop){
             for(;t&&t!=stop;t=t.parent)
-                if(t.name.IndexOf("canopy",System.StringComparison.OrdinalIgnoreCase)>=0)return true;
+                {
+                    string label=t.name.ToLowerInvariant();
+                    if(label.Contains("trunk")||label.Contains("bark"))return false;
+                    if(label.Contains("canopy")||label.Contains("leaves")||label.Contains("foliage")||label.Contains("crown"))return true;
+                }
             return false;
         }
         void Fade(House house,float value){
@@ -159,27 +163,26 @@ namespace Aftermath.Prototype
             return meshes.Count>0;
         }
 
-        public void Update(VisibilityOptions options,Vector4[] eyes,int count)
+        SurvivorActor previousSelection;
+        public void Update(VisibilityOptions options,SurvivorActor selected)
         {
             if(!root||!root.gameObject.activeInHierarchy)return;
+            bool changed=selected!=previousSelection;
+            previousSelection=selected;
             GeometryUtility.CalculateFrustumPlanes(camera,planes);
             foreach(var h in houses){
-                var b=town.buildings[h.id];
-                float radius=options.doorwayRadius+(h.open?options.exitBuffer:0);
                 bool open=false;
-                if(options.cutRoofs && h.roof){
-                    for(int i=0;i<count;i++){
-                        Vector2 p=eyes[i];
-                        if(Interior(h.id,p)||(p-Town.Center(b.Door)).sqrMagnitude<=radius*radius){
-                            open=true;
-                            break;
-                        }
-                    }
+                if(options.cutRoofs && h.roof && selected!=null){
+                    Vector2 p=selected.state.position;
+                    float buffer=options.exitBuffer;
+                    open=Interior(h.id,p)||(!changed&&h.open&&buffer>0&&
+                        (p-Town.Center(town.buildings[h.id].Door)).sqrMagnitude<=buffer*buffer);
                 }
                 h.open=open;
                 if(h.roof){
                     float delta=Time.unscaledDeltaTime;
-                    if(open)h.restoreDelay=options.roofRestoreDelay;
+                    if(selected==null||changed||!options.cutRoofs)h.restoreDelay=0;
+                    else if(open)h.restoreDelay=options.roofRestoreDelay;
                     else h.restoreDelay=Mathf.Max(0,h.restoreDelay-delta);
                     bool hide=open||h.restoreDelay>0;
                     float target=hide?1:0;

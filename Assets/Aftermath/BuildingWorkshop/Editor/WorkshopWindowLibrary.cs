@@ -56,6 +56,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(opt.courses){
                     opt.courseSpacing=EditorGUILayout.Slider("Course spacing (m)",opt.courseSpacing,.08f,.6f);
                     opt.courseLip=EditorGUILayout.Slider("Course lip (m)",opt.courseLip,0,Mathf.Max(0,Mathf.Min(.06f,opt.recess-.001f)));
+                    if(opt.style==WorkshopFacadeStyle.TileHanging)TileControls(ref opt.tiles);
                 }
                 EditorGUILayout.HelpBox("Apply to a straight run for a single continuous panel. Existing openings are cut out; the inner wall and plot stay fixed. Presets change geometry only; choose a suitable material.",MessageType.None);
             }

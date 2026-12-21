@@ -113,6 +113,35 @@ namespace Aftermath.BuildingWorkshop.Editor
     {
         ShopFront proposal=new ShopFront();
         WorkshopWall shopLayoutFor;
+        void ExportFrontUV(WorkshopWall first){
+            var uv=WorkshopGeometry.ShopFrontUVs(draft,first);
+            if(uv.Count==0){
+                EditorUtility.DisplayDialog("Shopfront UVs","No intact exterior shopfront to export.","OK");
+                return;
+            }
+            string path=EditorUtility.SaveFilePanel("Export shopfront front faces","","Shopfront_UV","png");
+            if(string.IsNullOrEmpty(path))return;
+            const int size=1024;
+            var pixels=new Color32[size*size];
+            int Pixel(float v)=>Mathf.RoundToInt(Mathf.Clamp01(v)*(size-1));
+            for(int i=0;i<uv.Count;i+=4){
+                for(int j=0;j<4;j++){
+                    var a=uv[i+j];var b=uv[i+(j+1)%4];
+                    int steps=Mathf.Max(1,Mathf.Abs(Pixel(a.x)-Pixel(b.x))+Mathf.Abs(Pixel(a.y)-Pixel(b.y)));
+                    for(int k=0;k<=steps;k++){
+                        var point=Vector2.Lerp(a,b,k/(float)steps);
+                        pixels[Pixel(point.y)*size+Pixel(point.x)]=new Color32(26,168,225,255);
+                    }
+                }
+            }
+            var image=new Texture2D(size,size,TextureFormat.RGBA32,false);
+            try{
+                image.SetPixels32(pixels);image.Apply();
+                System.IO.File.WriteAllBytes(path,image.EncodeToPNG());
+                if(path.StartsWith(Application.dataPath+"/",StringComparison.OrdinalIgnoreCase))AssetDatabase.Refresh();
+            }catch(Exception ex){EditorUtility.DisplayDialog("UV export failed",ex.Message,"OK");}
+            finally{UnityEngine.Object.DestroyImmediate(image);}
+        }
         bool DrawShop(WorkshopWall selected){
             var first=WorkshopShopfront.Leader(draft,selected)??selected;
             if(!first.exterior||first.partyWall||(!first.hasShop&&first.kind!=WallKind.Solid))return false;
@@ -132,6 +161,10 @@ namespace Aftermath.BuildingWorkshop.Editor
             EditorGUILayout.LabelField("SHOPFRONT",EditorStyles.boldLabel);
             if(first.hasShop&&first.shop!=null){
                 var old=first.shop;
+                if(GUILayout.Button("Export front UVs • 1024 × 1024 PNG"))ExportFrontUV(first);
+                EditorGUILayout.HelpBox(old.sharedFrontUV?
+                    "Front trim shares one layout. Returns and glazing keep their own UVs.":
+                    "Panels overlap in UV space. Enable shared front UVs for a single frontage texture.",MessageType.Info);
                 if(GUILayout.Button("Edit layout (remove generated bays)")){
                     bool intact=WorkshopShopfront.Intact(draft,first,old);
                     if(!EditorUtility.DisplayDialog("Edit shopfront",intact?
@@ -165,6 +198,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 s.baseHeight=EditorGUILayout.Slider("Stallriser",s.baseHeight,.05f,.8f);
                 s.pier=EditorGUILayout.Slider("Pilaster width",s.pier,.06f,.25f);
             }
+            s.sharedFrontUV=EditorGUILayout.Toggle("Shared front UVs",s.sharedFrontUV);
             s.recess=EditorGUILayout.Slider("Door inset (m)",s.recess,0,Mathf.Max(0,draft.Thickness(first)*.5f-.055f));
             s.glass=WorkshopMaterialField("Glazing",s.glass);
             s.trim=WorkshopMaterialField("Frames / default trim",s.trim);

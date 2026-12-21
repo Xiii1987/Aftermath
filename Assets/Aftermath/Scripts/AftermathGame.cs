@@ -83,14 +83,18 @@ namespace Aftermath.Prototype
         // The supplied scene has no dependencies. If the component was removed, this is a fallback.
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)] static void Bootstrap(){if(SceneManager.GetActiveScene().name=="AftermathDemo"&&FindFirstObjectByType<AftermathGame>()==null)new GameObject("Aftermath Game").AddComponent<AftermathGame>();}
         VisibilityDirector visibility;
+        bool tracking,globalXray;
         void LateUpdate(){
             if(!ready)return;
             visibility ??= new VisibilityDirector(cam,town,actors,editorPreview.transform);
-            visibility.Tick();
+            if(selected!=null && (selected.state.health<=0 || !actors.survivors.Contains(selected)))selected=null;
+            if(selected==null)tracking=false;
+            if(tracking)cameraTarget=selected.state.position;
+            visibility.Tick(selected,globalXray);
         }
         void OnDisable(){visibility?.Dispose();visibility=null;}
         void Start(){Application.targetFrameRate=60;Application.runInBackground=true;white=new Texture2D(1,1);white.SetPixel(0,0,Color.white);white.Apply();avatarFallback=CreateAvatarFallback();cameraRig=AftermathCamera.Resolve(gameObject,gameplayCamera,out _);cam=cameraRig.ViewCamera;gameplayCamera=cam;settings=preset!=null?Instantiate(preset):ScriptableObject.CreateInstance<SandboxSettings>();if(preset==null){var asset=Resources.Load<SandboxSettings>("AftermathDefault");if(asset!=null){Destroy(settings);settings=Instantiate(asset);}}if(bakedChunk==null||editorPreview==null){Debug.LogError("Aftermath: no baked baseline. Generate it in World Builder before Play.",this);return;}try{settings.seed=bakedChunk.seed;seedText=settings.seed.ToString();NewWorld(settings.seed,null);}catch(Exception ex){Debug.LogException(ex,this);}}
-        void NewWorld(int seed,SavedTown saved){if(bakedChunk==null||editorPreview==null||seed!=bakedChunk.seed)throw new InvalidDataException("Generate the requested baseline in World Builder first.");var nextTown=Town.FromGeometry(settings,bakedChunk.Restore());visibility?.Dispose();visibility=null;ready=false;selected=null;selectedBuilding=null;placingFire=false;manualOrders=false;colonyDropdown=false;logScroll=Vector2.zero;survivorScroll=Vector2.zero;if(view!=null)view.Dispose();if(worldRoot!=null){worldRoot.SetActive(false);Destroy(worldRoot);}worldRoot=new GameObject("Aftermath runtime actors");worldRoot.transform.SetParent(transform,false);settings.seed=seed;town=nextTown;sim=new WorldSimulation(town,settings);
+        void NewWorld(int seed,SavedTown saved){if(bakedChunk==null||editorPreview==null||seed!=bakedChunk.seed)throw new InvalidDataException("Generate the requested baseline in World Builder first.");var nextTown=Town.FromGeometry(settings,bakedChunk.Restore());visibility?.Dispose();visibility=null;tracking=globalXray=false;ready=false;selected=null;selectedBuilding=null;placingFire=false;manualOrders=false;colonyDropdown=false;logScroll=Vector2.zero;survivorScroll=Vector2.zero;if(view!=null)view.Dispose();if(worldRoot!=null){worldRoot.SetActive(false);Destroy(worldRoot);}worldRoot=new GameObject("Aftermath runtime actors");worldRoot.transform.SetParent(transform,false);settings.seed=seed;town=nextTown;sim=new WorldSimulation(town,settings);
             if(saved!=null){if(saved.buildings==null||saved.regions==null||saved.survivors==null||saved.buildings.Count!=town.buildings.Count||saved.regions.Count!=town.regions.Count)throw new InvalidDataException("Save map does not match generated town.");for(int i=0;i<town.buildings.Count;i++){saved.buildings[i].businessName=town.buildings[i].businessName;town.buildings[i]=saved.buildings[i];}for(int i=0;i<town.regions.Count;i++)town.regions[i]=saved.regions[i];sim.minute=saved.minute;sim.weather=saved.weather;sim.temperature=saved.temperature;sim.rain=saved.rain;sim.wind=saved.wind;sim.surfaces=saved.surfaces;}
             nav=new Navigation(town);editorPreview.SetActive(true);view=new PrototypeView(town,worldRoot.transform,bakedChunk.palette,bakedChunk.surfaceLibrary,editorPreview.transform);
             if(femaleSurvivorModel==null||humanoidController==null)Debug.LogWarning("Aftermath: assign Female Survivor Model and Humanoid Controller on Aftermath Game; female survivors will use markers until configured.",this);
@@ -118,7 +122,7 @@ namespace Aftermath.Prototype
         Rect ColonyRect=>new Rect(HudMargin,HudMargin,188,58);
         Rect SurvivorRect=>new Rect(212,HudMargin,Mathf.Max(280,HudWidth-510),TopHeight);
         Rect ClockRect=>new Rect(HudWidth-286,HudMargin,274,76);
-        Rect MenuRect=>new Rect(HudMargin,colonyDropdown&&showColony?156:116,156,showMenu?250:30);
+        Rect MenuRect=>new Rect(HudMargin,colonyDropdown&&showColony?156:116,156,showMenu?304:30);
         Rect InspectorRect=>new Rect(HudWidth-312,116,300,Mathf.Min(350,HudHeight-128));
         Rect SandboxRect=>new Rect(HudWidth-342,116,330,HudHeight-128);
         Rect DropdownRect=>new Rect(ColonyRect.x,ColonyRect.yMax+2,ColonyRect.width,72);
@@ -219,6 +223,8 @@ namespace Aftermath.Prototype
             if(ToggleButton(new Rect(x,y,w,24),"Event log",showLog))DeferHud(()=>{showLog=!showLog;draggingLog=resizingLog=false;});y+=27;
             if(ToggleButton(new Rect(x,y,w,24),"Inspector",showInspector&&!showSandbox))DeferHud(()=>{showInspector=!showInspector||showSandbox;showSandbox=false;placingFire=false;});y+=27;
             if(ToggleButton(new Rect(x,y,w,24),"Sandbox / debug",showSandbox))DeferHud(()=>{showSandbox=!showSandbox;placingFire=false;sidebarScroll=Vector2.zero;});y+=27;
+            if(ToggleButton(new Rect(x,y,w,24),"Global X-ray",globalXray))globalXray=!globalXray;y+=27;
+            if(ToggleButton(new Rect(x,y,w,24),"Follow selected",tracking)&&selected!=null)tracking=!tracking;y+=27;
             if(GUI.Button(new Rect(x,y,w,24),"Focus colony",button))FocusHome();y+=27;
             if(GUI.Button(new Rect(x,y,(w-4)/2,24),"Save",button))Save();
             if(GUI.Button(new Rect(x+(w+4)/2,y,(w-4)/2,24) ,"Load",button))DeferHud(Load);y+=27;
@@ -264,6 +270,7 @@ namespace Aftermath.Prototype
         }
         void SelectSurvivor(SurvivorActor a,bool focus){
             selected=a;selectedBuilding=null;showInspector=true;showSandbox=false;placingFire=false;sidebarScroll=Vector2.zero;
+            tracking=focus;
             if(focus)cameraTarget=a.state.position;
         }
         void DrawInspectorWindow(bool sandbox){
@@ -370,7 +377,7 @@ namespace Aftermath.Prototype
                 if(b!=null&&!b.colony)actors.ScavengeOrder(selected,b);else if(b!=null&&b.colony)actors.Rally(selected);else actors.MoveOrder(selected,p);e.Use();
             }
         }
-        void FocusHome(){cameraRig.Focus(Town.Center(town.Colony.Interior));}
+        void FocusHome(){selected=null;tracking=false;cameraRig.Focus(Town.Center(town.Colony.Interior));}
 
         void Save(){try{var s=new SavedTown{seed=town.seed,minute=sim.minute,layoutHash=town.LayoutHash,settingsJson=JsonUtility.ToJson(settings),weather=sim.weather,temperature=sim.temperature,rain=sim.rain,wind=sim.wind,surfaces=sim.surfaces,buildings=town.buildings,regions=town.regions,survivors=actors.Snapshot()};File.WriteAllText(SavePath,JsonUtility.ToJson(s,true));status="Saved to persistent data folder.";}catch(Exception ex){status="Save failed: "+ex.Message;Debug.LogException(ex);}}
         void Load(){try{if(!File.Exists(SavePath)){status="No save found.";return;}var s=JsonUtility.FromJson<SavedTown>(File.ReadAllText(SavePath));if(s==null||s.version!=3)throw new InvalidDataException("Unsupported save version.");var next=Instantiate(settings);JsonUtility.FromJsonOverwrite(s.settingsJson,next);if(bakedChunk==null||s.seed!=bakedChunk.seed){Destroy(next);throw new InvalidDataException("Save belongs to another baked seed.");}var check=Town.FromGeometry(next,bakedChunk.Restore());if(s.buildings==null||s.regions==null||s.survivors==null||s.buildings.Count!=check.buildings.Count||s.regions.Count!=check.regions.Count||s.layoutHash!=check.LayoutHash)throw new InvalidDataException("Saved map does not match this world profile or generator version.");Destroy(settings);settings=next;seedText=s.seed.ToString();NewWorld(s.seed,s);}catch(Exception ex){status="Load failed: "+ex.Message;Debug.LogException(ex);}}

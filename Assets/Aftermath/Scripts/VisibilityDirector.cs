@@ -146,7 +146,8 @@ namespace Aftermath.Prototype
             coverageMask.SetPixelData(coveragePixels,0);
             coverageMask.Apply(false,false);
         }
-        public void Tick()
+        readonly Vector4[] focus=new Vector4[1];
+        public void Tick(SurvivorActor selected,bool globalXray)
         {
             options=controller?controller.visibility??defaults:defaults;
             count=0;living.Clear();
@@ -174,15 +175,21 @@ namespace Aftermath.Prototype
                 eyeBuffer?.Release();
                 eyeBuffer=new ComputeBuffer(eyes.Length,16);
             }
-            if(count>0)eyeBuffer.SetData(eyes,0,0,count);
+            // Coverage always uses every survivor. Only obstruction cuts opt into global X-ray.
+            int focused=selected==null?0:1;
+            if(selected!=null){
+                var p=selected.state.position;
+                focus[0]=new Vector4(p.x,p.y,1,0);
+            }
+            int cuts=globalXray?livingCount:focused;
+            if(cuts>0)eyeBuffer.SetData(globalXray?eyes:focus,0,0,cuts);
             Shader.SetGlobalBuffer("_AMSurvivors",eyeBuffer);
-            Shader.SetGlobalInt("_AMSurvivorCount",livingCount);
-            Shader.SetGlobalFloat("_AMRoofCut",options.cutRoofs?Mathf.Max(.1f,options.wallRadius):0);
+            Shader.SetGlobalInt("_AMSurvivorCount",cuts);
             Shader.SetGlobalVector("_AMWallCut",new Vector4(options.cutWalls?options.wallRadius:0,options.wallFalloff,options.cutCanopies?options.canopyRadius:0,options.canopyFalloff));
             UpdateCoverageMask();
             pass.Update(options);
             count=livingCount;
-            buildings.Update(options,eyes,count);
+            buildings.Update(options,selected);
             float step=Time.unscaledDeltaTime/Mathf.Max(.05f,options.fadeSeconds);
             foreach(var z in actors.zombies){
                 if(!leases.TryGetValue(z.view,out var lease)){

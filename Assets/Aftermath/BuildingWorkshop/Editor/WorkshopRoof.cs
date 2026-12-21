@@ -161,9 +161,12 @@ namespace Aftermath.BuildingWorkshop.Editor
                 }
                 if(parts.Count==0)return null;
                 // Keep all material buckets/editable roof geometry in one baked part.
-                var vertices=new List<Vector3>();var uv=new List<Vector2>();var materials=new List<Material>();var buckets=new List<List<int>>();
+                var shades=new List<Color32>();var vertices=new List<Vector3>();var uv=new List<Vector2>();var materials=new List<Material>();var buckets=new List<List<int>>();
                 foreach(var part in parts){
                     int offset=vertices.Count;vertices.AddRange(part.mesh.vertices);uv.AddRange(part.mesh.uv);
+                    var colors=part.mesh.colors32;
+                    if(colors.Length==0)while(shades.Count<vertices.Count)shades.Add(Color.white);
+                    else shades.AddRange(colors);
                     for(int i=0;i<part.mesh.subMeshCount;i++){
                         var material=part.materials[i];int slot=materials.IndexOf(material);
                         if(slot<0){slot=materials.Count;materials.Add(material);buckets.Add(new List<int>());}
@@ -171,7 +174,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                     }
                 }
                 var mesh=new Mesh{name="Authored roof sections",indexFormat=vertices.Count>65535?IndexFormat.UInt32:IndexFormat.UInt16};
-                mesh.SetVertices(vertices);mesh.SetUVs(0,uv);mesh.subMeshCount=buckets.Count;
+                mesh.SetVertices(vertices);if(shades.Exists(c=>c.a==57))mesh.SetColors(shades);mesh.SetUVs(0,uv);mesh.subMeshCount=buckets.Count;
                 for(int i=0;i<buckets.Count;i++)mesh.SetTriangles(buckets[i],i);
                 mesh.RecalculateNormals();mesh.RecalculateBounds();if(vertices.Count>0)mesh.RecalculateTangents();
                 return new WorkshopGeometry.Part{name=mesh.name,mesh=mesh,materials=materials.ToArray()};
@@ -236,12 +239,14 @@ namespace Aftermath.BuildingWorkshop.Editor
                 float z=float.PositiveInfinity;foreach(var plane in pp)z=Mathf.Min(z,plane.At(p));
                 return d.wallHeight+.025f+z*Mathf.Tan(Mathf.Clamp(pitch,5,60)*Mathf.Deg2Rad);
             }
-            var verts=new List<Vector3>();var uv=new List<Vector2>();var roof=new List<int>();var ends=new List<int>();
+            var shades=new List<Color32>();var verts=new List<Vector3>();var uv=new List<Vector2>();var roof=new List<int>();var ends=new List<int>();
             var edgeTris=new List<int>();var ridgeTris=new List<int>();var gutterTris=new List<int>();var cornerBuckets=new List<(Material material,List<int> tris)>();var soffitTris=new List<int>();
             float slope=Mathf.Tan(Mathf.Clamp(roofPitch,5,60)*Mathf.Deg2Rad);
-            void Tri(Vector3 a,Vector3 b,Vector3 c,Vector3 desired,List<int> triangles,Vector2 ua,Vector2 ub,Vector2 uc){
+            void Tri(Vector3 a,Vector3 b,Vector3 c,Vector3 desired,List<int> triangles,Vector2 ua,Vector2 ub,Vector2 uc,System.Func<Vector3,Color32> shade=null){
                 var cross=Vector3.Cross(b-a,c-a);if(cross.sqrMagnitude<1e-10f)return;
                 if(Vector3.Dot(cross,desired)<0){var t=b;b=c;c=t;var u=ub;ub=uc;uc=u;}
+                if(shade==null){shades.Add(Color.white);shades.Add(Color.white);shades.Add(Color.white);}
+                else {shades.Add(shade(a));shades.Add(shade(b));shades.Add(shade(c));}
                 int k=verts.Count;verts.Add(a);verts.Add(b);verts.Add(c);uv.Add(ua);uv.Add(ub);uv.Add(uc);triangles.Add(k);triangles.Add(k+1);triangles.Add(k+2);
             }
             // Extrude a cross-section along one straight run. Profile coordinates
@@ -391,7 +396,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                         float lip=Mathf.Clamp(detail.courseLip,.005f,.06f);
                         float min=float.PositiveInfinity,max=float.NegativeInfinity;
                         foreach(var pt in poly){min=Mathf.Min(min,plane.At(pt));max=Mathf.Max(max,plane.At(pt));}
-                        void Strip(float start,float finish,float low,float high){
+                        void Strip(float start,float finish,float low,float high,int rowIndex){
                             var band=Clip(Clip(poly,new Plane2(0,0,start),plane),plane,new Plane2(0,0,finish));
                             Vector3 Tile(Vector2 pt)=>P(pt)+Vector3.back*Mathf.Lerp(low,high,Mathf.InverseLerp(start,finish,plane.At(pt)));
                             for(int edgeIndex=0;edgeIndex<band.Count;edgeIndex++){
@@ -402,14 +407,27 @@ namespace Aftermath.BuildingWorkshop.Editor
                                 Tri(P(p0),P(p1),Tile(p1),outward,roof,SideUV(P(p0)),SideUV(P(p1)),SideUV(Tile(p1)));
                                 Tri(P(p0),Tile(p1),Tile(p0),outward,roof,SideUV(P(p0)),SideUV(Tile(p1)),SideUV(Tile(p0)));
                             }
-                            for(int v=1;v+1<band.Count;v++)
-                                Tri(Tile(band[0]),Tile(band[v]),Tile(band[v+1]),Vector3.back,roof,RoofUV(band[0]),RoofUV(band[v]),RoofUV(band[v+1]));
+                            if(band.Count<3)return;
+                            // The short exposed lip is continuous. Split only the sloping face.
+                            void Face(List<Vector2> points,System.Func<Vector3,Color32> shade){
+                                for(int v=1;v+1<points.Count;v++)
+                                    Tri(Tile(points[0]),Tile(points[v]),Tile(points[v+1]),Vector3.back,roof,
+                                        RoofUV(points[0]),RoofUV(points[v]),RoofUV(points[v+1]),shade);
+                            }
+                            if(low<high){Face(band,null);return;}
+                            var axis=plane.n.y!=0?new Plane2(1,0,0):new Plane2(0,1,0);
+                            float left=float.PositiveInfinity,right=float.NegativeInfinity;
+                            foreach(var pt in band){left=Mathf.Min(left,axis.At(pt));right=Mathf.Max(right,axis.At(pt));}
+                            foreach(var span in TileSpan.Across(detail.tiles,rowIndex,left,right)){
+                                var piece=Clip(Clip(band,new Plane2(0,0,span.left),axis),axis,new Plane2(0,0,span.right));
+                                Face(piece,p=>span.Tint(Mathf.InverseLerp(start,finish,plane.At(new Vector2(p.x,p.y)))));
+                            }
                         }
                         int count=Mathf.Max(1,Mathf.RoundToInt((max-min)/spacing));
                         for(int courseIndex=0;courseIndex<count;courseIndex++){
                             float start=Mathf.Lerp(min,max,courseIndex/(float)count),end=Mathf.Lerp(min,max,(courseIndex+1f)/count);
                             float peak=Mathf.Lerp(start,end,.07f);
-                            Strip(start,peak,0,lip);Strip(peak,end,lip,0);
+                            Strip(start,peak,0,lip,courseIndex);Strip(peak,end,lip,0,courseIndex);
                         }
                     }else for(int j=1;j+1<poly.Count;j++)Tri(P(poly[0]),P(poly[j]),P(poly[j+1]),Vector3.back,roof,RoofUV(poly[0]),RoofUV(poly[j]),RoofUV(poly[j+1]));
                 }
@@ -593,7 +611,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             }
             AddDetail(edgeTris,detail.edgeMaterial);AddDetail(soffitTris,detail.soffitMaterial);AddDetail(ridgeTris,detail.ridgeMaterial);AddDetail(gutterTris,detail.gutterMaterial);
             foreach(var bucket in cornerBuckets)AddDetail(bucket.tris,bucket.material);
-            mesh.SetVertices(verts);mesh.SetUVs(0,uv);mesh.subMeshCount=buckets.Count;
+            mesh.SetVertices(verts);if(shades.Exists(c=>c.a==57))mesh.SetColors(shades);mesh.SetUVs(0,uv);mesh.subMeshCount=buckets.Count;
             for(int i=0;i<buckets.Count;i++)mesh.SetTriangles(buckets[i],i);
             mesh.RecalculateNormals();mesh.RecalculateBounds();if(verts.Count>0)mesh.RecalculateTangents();
             return new WorkshopGeometry.Part{name=mesh.name,mesh=mesh,materials=materials.ToArray()};
