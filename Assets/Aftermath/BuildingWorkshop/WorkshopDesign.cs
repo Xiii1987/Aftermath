@@ -25,6 +25,10 @@ namespace Aftermath.BuildingWorkshop
         public int span=5,door=2,doorSpan=1,divisions=2,style;
         public float recess,fascia=.34f,projection=.09f,pier=.12f,baseHeight=.32f,frame=.05f,cornice=.055f;
         public bool sharedFrontUV;
+        public bool surroundOnly; // legacy shopfronts retain their generated bays
+        public string previewText;
+        public float letteringScale=1;
+        public Vector2 letteringOffset;
         public bool transom=true,shutters,closed;
         public Material trim,glass,sign,shutter;
         public Material corniceMaterial,pilasterMaterial,stallriserMaterial,shutterHousingMaterial;
@@ -138,6 +142,7 @@ namespace Aftermath.BuildingWorkshop
         public WorkshopRoofEdgeStyle edgeStyle;
         public bool ridge, gutter, tileCourses;
         public bool topFlashing, downpipes;
+        [Min(0)] public int downpipeStoreys; // zero = reach ground automatically
         public float flashingWidth=.18f,flashingHeight=.15f,downpipeDiameter=.075f;
         public Vector2 ridgeUVScale=Vector2.one,ridgeUVOffset=Vector2.zero;
         public WorkshopTileFinish tiles=WorkshopTileFinish.Slate;
@@ -273,6 +278,9 @@ namespace Aftermath.BuildingWorkshop
         [Min(0)] public int placementWeight=10;
         public bool allowRearExpansion,allowSideExpansion;
         public bool allowMirroredPlots;
+        public bool terracedPlacement, terraceConfigured;
+        [Min(3)] public int minimumTerraceLength=3;
+        public bool TerracedPlacement=>terraceConfigured?terracedPlacement:category==BuildingCategory.Terraced;
         [Range(1,8)] public int semiDetachedGap=1;
         [Range(0,40)] public int extraRearTiles,extraSideTiles;
         public BuildingPiece expansionGround;

@@ -262,7 +262,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 float inset=facadeInset;
                 if(w.kind==WallKind.Door){
                     foreach(var front in d.walls){
-                        if(front==null||!front.hasShop||front.shop==null||front.shop.recess<=0||
+                        if(front==null||!front.hasShop||front.shop==null||front.shop.surroundOnly||front.shop.recess<=0||
                            WorkshopShopfront.At(d,front,front.shop.door)!=w||!WorkshopShopfront.Intact(d,front,front.shop))continue;
                         if(new ExteriorTopology(d,d.activeStorey).Outside(w,out var exteriorNormal))
                             inset=-Vector3.Dot(exteriorNormal,Normal(w))*Mathf.Clamp(front.shop.recess,0,Mathf.Max(0,h-depth));
@@ -448,7 +448,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             float available=reach<0?BoundaryFit.ShopAllowance:Mathf.Max(.002f,reach-BoundaryClearance);
             return Mathf.Min(depth,available*depth/(Mathf.Max(.03f,s.projection)+.065f));
         }
-        internal static void BakeSigns(WorkshopDesign d,Transform parent){
+        internal static void BakeSigns(WorkshopDesign d,Transform parent,bool editorPreview=false){
             var fit=new BoundaryFit(d);
             var topology=new ExteriorTopology(d,d.activeStorey);
             foreach(var lead in d.walls){
@@ -464,8 +464,9 @@ namespace Aftermath.BuildingWorkshop.Editor
                 go.transform.localPosition=fit.Map(centre)+n*.0015f;
                 go.transform.localRotation=Quaternion.LookRotation(-n,Vector3.back);
                 var sign=go.AddComponent<ShopSign>();
-                sign.settings=s.Copy();
-                sign.size=new Vector2(s.span-.24f,Mathf.Max(.04f,(s.fascia-s.cornice)*.8f));
+                sign.settings=s.Copy();if(!editorPreview)sign.settings.previewText=null;
+                sign.size=new Vector2(s.span-.24f,Mathf.Max(.04f,(s.fascia-s.cornice)*.8f))*Mathf.Clamp(s.letteringScale<=0?1:s.letteringScale,.1f,1);
+                go.transform.localPosition+=go.transform.right*s.letteringOffset.x+go.transform.up*s.letteringOffset.y;
             }
         }
         internal static List<Vector2> ShopFrontUVs(WorkshopDesign d,WorkshopWall lead){
@@ -510,6 +511,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             }
             Panel(0,s.span,head,H-s.cornice,depthFront,s.sign?s.sign:trim,Surface.ShopFascia);
             Panel(0,s.span,H-s.cornice,H,depthFront+.04f,s.corniceMaterial?s.corniceMaterial:trim,Surface.ShopCornice);
+            if(s.surroundOnly)return;
             foreach(int index in new[]{0,s.door,s.door+s.doorSpan,s.span}){
                 float start=Mathf.Clamp(index-s.pier*.5f,0,s.span-s.pier);
                 Panel(start,start+s.pier,0,head,depthFront+.015f,s.pilasterMaterial?s.pilasterMaterial:trim,Surface.ShopPilaster);

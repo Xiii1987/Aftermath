@@ -31,11 +31,10 @@ namespace Aftermath.BuildingWorkshop.Editor
         readonly Dictionary<BuildingPiece,Material> groundPreviewMaterials=new Dictionary<BuildingPiece,Material>();
         Material hoverMaterial,propPreviewMaterial;
         Mesh hoverMesh,cubeMesh;
-        static readonly string[] LayerGroups={"Structure","Openings","Detailing","Plot & surfaces","Interior","Simulation"};
+        static readonly string[] LayerGroups={"Plot & surfaces","Structure","Openings","Interior","Detailing","Simulation"};
         static readonly Tool[][] GroupTools={
-            new[]{Tool.Floor,Tool.Exterior,Tool.Interior,Tool.Party,Tool.Roof},
-            new[]{Tool.Door,Tool.Window},new[]{Tool.Anchor,Tool.Corner},
-            new[]{Tool.Ground,Tool.SurfaceMask,Tool.Boundaries},new[]{Tool.Props},new[]{Tool.Access,Tool.Entrance}};
+            new[]{Tool.Ground,Tool.SurfaceMask,Tool.Boundaries},new[]{Tool.Floor,Tool.Exterior,Tool.Interior,Tool.Party,Tool.Roof},
+            new[]{Tool.Door,Tool.Window},new[]{Tool.Props},new[]{Tool.Anchor,Tool.Corner},new[]{Tool.Access,Tool.Entrance}};
         [SerializeField] int expandedGroups=1;
         Vector2 layerScroll;
         static string ToolName(Tool t){
@@ -66,6 +65,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             foreach(var m in groundPreviewMaterials.Values)if(m!=null)DestroyImmediate(m);groundPreviewMaterials.Clear();rebuild=true;
         }
         void BackToLibrary(){
+            ReleaseSignPreview();
             if(dirty){
                 int answer=EditorUtility.DisplayDialogComplex("Unsaved design","Save your changes before returning to the library?","Save","Cancel","Discard");
                 if(answer==1||answer==0&&!SaveDraft())return;
@@ -103,6 +103,13 @@ namespace Aftermath.BuildingWorkshop.Editor
                         librarySelection=d;bool twice=Event.current.clickCount==2;Event.current.Use();if(twice){Load(d);GUIUtility.ExitGUI();}Repaint();
                     }
                 }EditorGUILayout.EndScrollView();
+                using(new EditorGUI.DisabledScope(librarySelection==null)){
+                    if(GUILayout.Button("Delete selected building")){
+                        try{WorkshopBakeFiles.DeleteDesign(librarySelection);}
+                        catch(Exception ex){EditorUtility.DisplayDialog("Building deletion",ex.Message,"OK");}
+                        librarySelection=null;RefreshAssets();GUIUtility.ExitGUI();
+                    }
+                }
             }
             EditorGUILayout.EndVertical();GUILayout.FlexibleSpace();EditorGUILayout.EndHorizontal();GUILayout.FlexibleSpace();
         }

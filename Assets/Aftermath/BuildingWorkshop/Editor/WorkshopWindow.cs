@@ -109,12 +109,12 @@ namespace Aftermath.BuildingWorkshop.Editor
                     Select(wall);return;
                 }
                 var shop=WorkshopShopfront.Leader(draft,p.wall);
-                if(shop!=null&&((int)p.surface>=(int)WorkshopGeometry.Surface.ShopFascia||p.surface==WorkshopGeometry.Surface.Frame)){
+                if(shop!=null&&((int)p.surface>=(int)WorkshopGeometry.Surface.ShopFascia||(!shop.shop.surroundOnly&&p.surface==WorkshopGeometry.Surface.Frame))){
                     var section=p.surface==WorkshopGeometry.Surface.Frame?WorkshopGeometry.Surface.ShopFrame:p.surface;
                     if(WorkshopShopfront.SectionMaterial(draft,shop.shop,section)==brush)return;
                     Change("Paint shopfront "+section);WorkshopShopfront.PaintSection(draft,shop,section,brush);Select(shop);return;
                 }
-                if(shop!=null&&p.surface==WorkshopGeometry.Surface.Insert){
+                if(shop!=null&&!shop.shop.surroundOnly&&p.surface==WorkshopGeometry.Surface.Insert){
                     if(shop.shop.glass==brush)return;
                     Change("Paint shopfront glazing");shop.shop.glass=brush;
                     foreach(int offset in new[]{0,shop.shop.door,shop.shop.door+shop.shop.doorSpan})
@@ -259,12 +259,12 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(ev.type!=EventType.Repaint)return;preview.BeginPreview(r,GUIStyle.none);Texture texture=null;try{preview.camera.transform.SetPositionAndRotation(pos,rot);preview.camera.aspect=aspect;
                 void Draw(WorkshopGeometry.Part p){if(p==null||p.mesh==null)return;for(int i=0;i<p.mesh.subMeshCount;i++)if(p.materials[i]!=null)preview.DrawMesh(p.mesh,p.matrix,p.materials[i],i);}
                 DrawOtherStoreys();DrawAttachments(draft.activeStorey,Matrix4x4.identity);Draw(geometry.ground);Draw(geometry.shell);if(draft.activeStorey==0)DrawPreviewFurniture();foreach(var part in geometry.inserts)Draw(part);foreach(var custom in geometry.customs){var root=custom.prefab.transform;var matrix=custom.Matrix;foreach(var mf in custom.prefab.GetComponentsInChildren<MeshFilter>(true)){var mr=mf.GetComponent<MeshRenderer>();if(mf.sharedMesh==null||mr==null)continue;var local=root.worldToLocalMatrix*mf.transform.localToWorldMatrix;var mats=mr.sharedMaterials;int renderer=System.Array.IndexOf(custom.prefab.GetComponentsInChildren<MeshRenderer>(true),mr);for(int i=0;i<Mathf.Min(mf.sharedMesh.subMeshCount,mats.Length);i++){var mat=WorkshopGeometry.OpeningPaintMaterial(custom.wall,renderer,i,mats[i]);if(mat!=null)preview.DrawMesh(mf.sharedMesh,matrix*local,mat,i);}}}
-                DrawBoundaryPreview();DrawHoverMesh(pickHover);
+                EnsureSignPreview();DrawBoundaryPreview();DrawHoverMesh(pickHover);
                 // The isolated Workshop camera has no town coordinates.
                 float townReady=Shader.GetGlobalFloat("_AM_ShadowReady");
                 try { Shader.SetGlobalFloat("_AM_ShadowReady",0); preview.Render(true,false); }
                 finally { Shader.SetGlobalFloat("_AM_ShadowReady",townReady); }}finally{texture=preview.EndPreview();}if(texture!=null)GUI.DrawTexture(r,texture,ScaleMode.StretchToFill,false);if(showBoundary)DrawPlotBoundary(r,pos,rot,aspect,ortho);DrawRoofHandles(r,pos,rot,aspect,ortho);if(!showExterior){DrawSelectionBrackets(r,pos,rot,aspect,ortho,pickHover);DrawObjectFeedback(r,pos,rot,aspect,ortho,pickHover);}
-            }catch(Exception ex){status="Preview: "+ex.Message;Debug.LogException(ex);preview?.Cleanup();preview=null;}}
+            }catch(Exception ex){status="Preview: "+ex.Message;Debug.LogException(ex);ReleaseSignPreview();preview?.Cleanup();preview=null;}}
         void DrawAllocation(){
             EditorGUILayout.Space();allocationOpen=EditorGUILayout.Foldout(allocationOpen,"WORLD GENERATION",true);if(!allocationOpen)return;
             int width=Mathf.Clamp(EditorGUILayout.DelayedIntField("Plot width",draft.width),1,40);
@@ -295,6 +295,9 @@ namespace Aftermath.BuildingWorkshop.Editor
             int weight=Mathf.Max(0,EditorGUILayout.IntField(new GUIContent("Placement weight","Relative weight among eligible designs, not a percentage."),draft.placementWeight));
             bool rear=EditorGUILayout.Toggle("Rear expansion",draft.allowRearExpansion),side=EditorGUILayout.Toggle("Side expansion",draft.allowSideExpansion);
             bool mirror=EditorGUILayout.Toggle(new GUIContent("Mirror plots","Allow a left/right reflected spawn. Adjacent matching plots alternate when both fit."),draft.allowMirroredPlots);
+            bool terrace=EditorGUILayout.Toggle("Terraced placement",draft.terraceConfigured?draft.terracedPlacement:category==BuildingCategory.Terraced);
+            int minTerrace=terrace?EditorGUILayout.IntSlider("Minimum terrace length",Mathf.Clamp(draft.minimumTerraceLength,3,12),3,12):draft.minimumTerraceLength;
+            if(terrace)EditorGUILayout.HelpBox("Requires matching party walls on both sides. Side expansion is disabled for terraces. Mirror plots remains independent.",MessageType.Info);
             int gap=draft.category==BuildingCategory.SemiDetached?EditorGUILayout.IntSlider("Pair side gap (m)",Mathf.Clamp(draft.semiDetachedGap,1,8),1,8):draft.semiDetachedGap;
             int re=Mathf.Clamp(EditorGUILayout.IntField("Extra rear tiles",draft.extraRearTiles),0,40),se=Mathf.Clamp(EditorGUILayout.IntField("Extra side tiles",draft.extraSideTiles),0,40);
             var ground=(BuildingPiece)EditorGUILayout.ObjectField("Expansion ground",draft.expansionGround,typeof(BuildingPiece),false);
@@ -304,7 +307,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 Change("Edit world generation metadata");draft.category=category;
                 if(frontage!=draft.roadFrontage&&!BuildingTemplate.OnFrontage(access,draft.width,draft.depth,frontage))access=new Vector2Int(-1,-1);
                 draft.roadFrontage=frontage;draft.roadAccessCell=access;draft.placementWeight=weight;
-                draft.semiDetachedGap=gap;draft.allowRearExpansion=rear;draft.allowSideExpansion=side;draft.allowMirroredPlots=mirror;draft.extraRearTiles=re;draft.extraSideTiles=se;
+                draft.semiDetachedGap=gap;draft.allowRearExpansion=rear;draft.allowSideExpansion=side;draft.allowMirroredPlots=mirror;draft.terraceConfigured=true;draft.terracedPlacement=terrace;draft.minimumTerraceLength=minTerrace;draft.extraRearTiles=re;draft.extraSideTiles=se;
                 draft.expansionGround=ground;draft.roofEnabled=roof;draft.roofMaterial=roofMat;
             }
             EditorGUILayout.LabelField("Logical plot items: "+draft.plotItems.Count);

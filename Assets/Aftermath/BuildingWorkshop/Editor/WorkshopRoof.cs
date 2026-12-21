@@ -274,7 +274,11 @@ namespace Aftermath.BuildingWorkshop.Editor
                 }
             }
             Plane2[] SectionPlanes(WorkshopRoofSection other){
-                var rr=other.rect;return Planes(other.type,other.direction,rr.xMin,rr.xMax,rr.yMin,rr.yMax);
+                var rr=other.rect;
+                if(other.type==WorkshopRoofType.MonoPitch)return Planes(other.type,other.direction,rr.xMin,rr.xMax,rr.yMin,rr.yMax);
+                var lo=fit.Map(new Vector3(rr.xMin-EdgeOffset(rr.xMin,rr.yMin,rr.height,true,-1),rr.yMin-EdgeOffset(rr.xMin,rr.yMin,rr.width,false,-1),0));
+                var hi=fit.Map(new Vector3(rr.xMax+EdgeOffset(rr.xMax,rr.yMin,rr.height,true,1),rr.yMax+EdgeOffset(rr.xMin,rr.yMax,rr.width,false,1),0));
+                return Planes(other.type,other.direction,lo.x,hi.x,lo.y,hi.y);
 
             }
             float Surface(Plane2[] pp,float pitch,Vector2 p){
@@ -340,7 +344,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 float L=exposed[3]?Mathf.Max(clear,l-overhang):l,R=exposed[1]?Mathf.Min(d.width-clear,r+overhang):r;
                 float B=exposed[0]?Mathf.Max(clear,b-overhang):b,T=exposed[2]?Mathf.Min(d.depth-clear,t+overhang):t;
                 var polygon=new List<Vector2>{new Vector2(L,B),new Vector2(R,B),new Vector2(R,T),new Vector2(L,T)};
-                var planes=section!=null?Planes(roofType,orientation,x,x+w,y,y+h):Planes(roofType,orientation,l,r,b,t);
+                var planes=section!=null&&roofType==WorkshopRoofType.MonoPitch?Planes(roofType,orientation,x,x+w,y,y+h):Planes(roofType,orientation,l,r,b,t);
                 float Height(Vector2 p)=>Surface(planes,roofPitch,p);
                 Vector3 P(Vector2 p)=>new Vector3(p.x,p.y,-Height(p));
                 // Mono-pitch roof wall is above the standard shell. Continue the
@@ -560,17 +564,36 @@ namespace Aftermath.BuildingWorkshop.Editor
                         }
                     }
                 }
-                if(detail.topFlashing&&highEdge>=0&&level+1<d.StoreyCount){
-                    bool vertical=highEdge==1||highEdge==3;int count=vertical?h:w;
-                    int ex=highEdge==1?x+w:x,ey=highEdge==2?y+h:y;
+                if((detail.topFlashing||detail.edgeStyle==WorkshopRoofEdgeStyle.Flashing)&&level+1<d.StoreyCount){
                     var above=d.Snapshot(level+1);
-                    bool abuts=true;for(int i=0;i<count;i++){
-                        int wx=ex+(vertical?0:i),wy=ey+(vertical?i:0);
-                        if(!above.walls.Exists(wall=>wall!=null&&wall.exterior&&wall.x==wx&&wall.y==wy&&wall.vertical==vertical)){abuts=false;break;}
-                    }
-                    if(abuts){
-                        float fw=Mathf.Clamp(detail.flashingWidth,.04f,.5f),fh=Mathf.Clamp(detail.flashingHeight,.03f,.4f);
-                        SweepEdge(highEdge,new[]{new Vector2(0,fh),new Vector2(.008f,fh),new Vector2(.008f,.012f),new Vector2(fw,.012f),new Vector2(fw,.004f),new Vector2(0,.004f)},flashingTris,false,false,true,true);
+                    var upperFit=new WorkshopGeometry.BoundaryFit(d,above.walls);
+                    for(int edge=0;edge<4;edge++){
+                        bool vertical=edge==1||edge==3;int count=vertical?h:w;
+                        int ex=edge==1?x+w:x,ey=edge==2?y+h:y;
+                        var dir=(wallPolygon[(edge+1)%4]-wallPolygon[edge]).normalized;
+                        var inward=new Vector2(-dir.y,dir.x);
+                        // Each adjoining wall segment, including sloping verges and partial runs.
+                        for(int i=0;i<count;i++){
+                            int wx=ex+(vertical?0:i),wy=ey+(vertical?i:0);
+                            var wall=above.walls.Find(q=>q!=null&&q.exterior&&q.x==wx&&q.y==wy&&q.vertical==vertical);
+                            if(wall==null)continue;
+                            float half=d.Thickness(wall)*.5f;
+                            // Stay outside even where the panel is recessed (brick borders may remain).
+                            float offset=half+.004f;
+                            var aa=new Vector2(wx,wy)+inward*offset;
+                            var bb=aa+(vertical?Vector2.up:Vector2.right);
+                            Vector2 Fit(Vector2 q){var p=upperFit.Map(new Vector3(q.x,q.y,0));return new Vector2(p.x,p.y);}
+                            aa=Fit(aa);bb=Fit(bb);if(Vector2.Dot(bb-aa,dir)<0){var swap=aa;aa=bb;bb=swap;}
+                            float fw=Mathf.Clamp(detail.flashingWidth,.04f,.5f),fh=Mathf.Clamp(detail.flashingHeight,.03f,.4f);
+                            // A sloped run is clipped at roof plane intersections by ProfileTriangle.
+                            var profile=new[]{new Vector2(0,fh),new Vector2(.008f,fh),new Vector2(.008f,.018f),new Vector2(fw,.018f),new Vector2(fw,.008f),new Vector2(0,.008f)};
+                            for(int n=0;n<profile.Length;n++){
+                                int m=(n+1)%profile.Length;
+                                ProfileVertex At(Vector2 p,int k,float u)=>new ProfileVertex(p+inward*profile[k].x,profile[k].y,new Vector2(u,k));
+                                ProfileTriangle(At(aa,n,0),At(aa,m,0),At(bb,m,1),flashingTris);
+                                ProfileTriangle(At(aa,n,0),At(bb,m,1),At(bb,n,1),flashingTris);
+                            }
+                        }
                     }
                 }
                 float[] soffitWidth={b-B,R-r,T-t,l-L};
@@ -633,18 +656,31 @@ namespace Aftermath.BuildingWorkshop.Editor
                                 var v0=new Vector3(start.x,start.y,-Height(end)-lower);
                                 var v1=v0+Vector3.forward*.10f;
                                 var v2=new Vector3(against.x,against.y,v1.z+Vector2.Distance(start,against));
-                                var v3=new Vector3(against.x,against.y,-.06f);
-                                Vector3[] points={v0,v1,v2,v3};
-                                Vector3[] Ring(Vector3 at,Vector3 axis){
-                                    var u=Vector3.Cross(axis,Vector3.right).normalized;
-                                    if(u.sqrMagnitude<.1f)u=Vector3.Cross(axis,Vector3.up).normalized;
-                                    var v=Vector3.Cross(axis,u).normalized;var ring=new Vector3[8];
-                                    for(int n=0;n<8;n++){float angle=n*Mathf.PI*.25f;ring[n]=at+radius*(u*Mathf.Cos(angle)+v*Mathf.Sin(angle));}return ring;
+                                int descent=detail.downpipeStoreys==0?level+1:Mathf.Clamp(detail.downpipeStoreys,1,level+1);
+                                var v3=new Vector3(against.x,against.y,(descent-1)*d.wallHeight-.06f);
+                                var points=new List<Vector3>{v0,v1,v2,v3};
+                                for(int n=points.Count-1;n>0;n--)if((points[n]-points[n-1]).sqrMagnitude<.000001f)points.RemoveAt(n);
+                                // Miter cross-sections are shared at bends; a fixed sideways
+                                // axis avoids twisting the octagonal pipe between segments.
+                                var sideways=new Vector3(dir.x,dir.y,0);
+                                var rings=new List<Vector3[]>();
+                                for(int n=0;n<points.Count;n++){
+                                    var before=(points[n]-points[Mathf.Max(0,n-1)]).normalized;
+                                    var after=(points[Mathf.Min(points.Count-1,n+1)]-points[n]).normalized;
+                                    if(n==0)before=after;if(n==points.Count-1)after=before;
+                                    var axis=(before+after).normalized;
+                                    if(axis.sqrMagnitude<.01f)axis=before;
+                                    var across=Vector3.Cross(axis,sideways).normalized;
+                                    float miter=1/Mathf.Max(.4f,Vector3.Dot(axis,before));
+                                    var ring=new Vector3[8];
+                                    for(int j=0;j<8;j++){
+                                        float angle=j*Mathf.PI*.25f;
+                                        ring[j]=points[n]+radius*(sideways*Mathf.Cos(angle)+across*Mathf.Sin(angle)*miter);
+                                    }
+                                    rings.Add(ring);
                                 }
-                                for(int n=0;n<points.Length-1;n++){
-                                    var delta=points[n+1]-points[n];if(delta.sqrMagnitude<.000001f)continue;
-                                    var axis=delta.normalized;Sweep(Ring(points[n],axis),Ring(points[n+1],axis),gutterTris,false);
-                                }
+                                for(int n=0;n+1<rings.Count;n++)Sweep(rings[n],rings[n+1],gutterTris,false);
+
                             }
                         }
                     }

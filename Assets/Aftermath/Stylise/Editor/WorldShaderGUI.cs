@@ -44,6 +44,38 @@ namespace Aftermath.Stylise
             if(transparent&&clip){material.SetFloat("_AlphaClip",1);material.EnableKeyword("_ALPHATEST_ON");}
         }
 
+        public static bool IsWorld(Material material)=>material&&material.shader&&material.shader.name=="Aftermath/Stylise/World";
+        public static void DrawAlbedo(Rect rect,Material material){
+            var colour=material.GetColor("_BaseColor");
+            var map=material.GetTexture("_BaseMap");
+            if(!map){EditorGUI.DrawRect(rect,colour);return;}
+            var old=GUI.color;
+            try{GUI.color=colour;GUI.DrawTexture(rect,map,ScaleMode.ScaleToFit,false);}
+            finally{GUI.color=old;}
+        }
+        public override void OnMaterialPreviewGUI(MaterialEditor editor,Rect rect,GUIStyle background){
+            DrawAlbedo(rect,(Material)editor.target);
+        }
+        public override void OnMaterialInteractivePreviewGUI(MaterialEditor editor,Rect rect,GUIStyle background){
+            DrawAlbedo(rect,(Material)editor.target);
+        }
+        [InitializeOnLoadMethod]
+        static void RegisterProjectThumbnails(){
+            EditorApplication.projectWindowItemOnGUI-=ProjectThumbnail;
+            EditorApplication.projectWindowItemOnGUI+=ProjectThumbnail;
+        }
+        static void ProjectThumbnail(string guid,Rect rect){
+            if(Event.current.type!=EventType.Repaint)return;
+            string path=AssetDatabase.GUIDToAssetPath(guid);
+            if(!path.EndsWith(".mat",System.StringComparison.OrdinalIgnoreCase))return;
+            var material=AssetDatabase.LoadAssetAtPath<Material>(path);
+            if(!IsWorld(material))return;
+            float side=rect.height>25?Mathf.Min(rect.width,rect.height-16):16;
+            if(side<=0)return;
+            var icon=new Rect(rect.height>25?rect.center.x-side*.5f:rect.x,rect.y,side,side);
+            DrawAlbedo(icon,material);
+        }
+
         public override void OnGUI(MaterialEditor editor,MaterialProperty[] props)
         {
             var material=(Material)editor.target;

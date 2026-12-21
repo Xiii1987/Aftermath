@@ -32,6 +32,9 @@ namespace Aftermath.Buildings
         [Min(0)] public int placementWeight = 10;
         public bool allowRearExpansion = true, allowSideExpansion = false;
         public bool allowMirroredPlots;
+        public bool terracedPlacement, terraceConfigured;
+        [Min(3)] public int minimumTerraceLength=3;
+        public bool TerracedPlacement=>terraceConfigured?terracedPlacement:category==BuildingCategory.Terraced;
         [Min(1)] public int semiDetachedGap=1; // reserve on each outside edge of a matched pair
         [Min(0)] public int extraRearTiles = 6, extraSideTiles = 0;
         public BuildingPiece expansionGround;

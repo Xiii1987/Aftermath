@@ -14,7 +14,7 @@ namespace Aftermath.Prototype
             public BuildingTemplate asset; public int w,h,weight,side,rear;
             public Vector2Int access,door,interior,exit,min,max;
             public BuildingPlacement[] pieces; public bool[] floor,blocked; public byte[] boundary;
-            public BuildingKind kind; public bool paved,mirrored; public Design pair;public int gap;
+            public BuildingKind kind; public bool paved,mirrored; public Design pair;public int gap; public string terraceEdge;
             public Vector2Int Norm(Vector2Int p){
                 var q=UrbanSurfaceConnections.NormalCell(asset,p.x,p.y);
                 if(mirrored)q.x=w-1-q.x;
@@ -67,6 +67,25 @@ namespace Aftermath.Prototype
             }
             return side;
         }
+        static string TerraceEdge(Design d){
+            var meta=d.asset.visualPrefab?d.asset.visualPrefab.GetComponent<WorkshopBuilding>():null;
+            if(!meta||meta.storeys==null||meta.storeys.Length==0)return null;
+            var signature=new System.Text.StringBuilder();
+            foreach(var level in meta.storeys){
+                if(level?.walls==null)return null;
+                var left=new SortedSet<int>();var right=new SortedSet<int>();
+                foreach(var wall in level.walls){
+                    if(wall==null||!wall.partyWall)continue;
+                    var a=d.Norm(wall.Start);var b=d.Norm(wall.Start-(wall.vertical?Vector2Int.right:Vector2Int.up));
+                    if(a.x==-1||b.x==-1)left.Add(Mathf.Clamp(Mathf.Min(a.y,b.y),0,d.h-1));
+                    else if(a.x==d.w||b.x==d.w)right.Add(Mathf.Clamp(Mathf.Min(a.y,b.y),0,d.h-1));
+                }
+                if(!left.SetEquals(right))return null;
+                if(signature.Length==0&&left.Count==0)return null;
+                signature.Append('|').Append(string.Join(",",left));
+            }
+            return d.h+":"+meta.storeyHeight+signature.ToString();
+        }
         static bool Pair(Design d,out Design left){
             left=null;var mirror=Prepare(d.asset,true);if(mirror==null)return false;
             int side=PartySide(d);if(side==0||PartySide(mirror)!=-side)return false;
@@ -81,9 +100,9 @@ namespace Aftermath.Prototype
         static bool SolidClear(UrbanChunk c,Design d,Vector2Int f,Vector2Int away,Vector2Int right){
             foreach(var q in d.pieces){if(q.piece.layer==BuildingLayer.Ground&&!q.piece.blocksMovement)continue;var cell=f+right*q.x+away*q.y;if(c.roadOverlap[UrbanChunk.I(cell)])return false;}return true;
         }
-        struct Choice{public Design d;public int w,h;public Choice(Design d,int w,int h){this.d=d;this.w=w;this.h=h;}}
+        struct Choice{public Design d;public int w,h;public List<Choice> row;public Choice(Design d,int w,int h){this.d=d;this.w=w;this.h=h;row=null;}}
         static int Weight(Choice c,bool terraceRow,UrbanZone zone){
-            int multiplier=terraceRow&&c.d.asset.category==BuildingCategory.Terraced?5:1;
+            int multiplier=terraceRow&&c.d.asset.TerracedPlacement?5:1;
             if(zone==UrbanZone.LowDensity&&c.d.asset.category!=BuildingCategory.Terraced&&c.d.asset.category!=BuildingCategory.Shop)multiplier=8;
             if(zone==UrbanZone.Industrial)multiplier=Mathf.Clamp(c.d.w*c.d.h/200,1,5);
             return c.d.weight*multiplier*(c.d.asset.allowMirroredPlots?1:2);
@@ -91,10 +110,17 @@ namespace Aftermath.Prototype
         public static void Pack(UrbanChunk c,BuildingTemplate[] library,System.Random rng,int maxDepth,int fill,int rearAlley=0,int terraceRowChance=80)
         {
             var designs=new List<Design>();foreach(var t in library){var d=Prepare(t);if(d!=null){
-                if(t.category==BuildingCategory.SemiDetached){
+                if(t.TerracedPlacement){
+                    d.side=0;d.terraceEdge=TerraceEdge(d);
+                    if(d.terraceEdge!=null){
+                        designs.Add(d);
+                        if(t.allowMirroredPlots){var other=Prepare(t,true);if(other!=null){other.side=0;other.terraceEdge=TerraceEdge(other);if(other.terraceEdge!=null)designs.Add(other);}}
+                    }else Debug.LogWarning("Aftermath: skipping terrace "+t.name+"; matching party walls required on both plot sides.");
+                }else if(t.category==BuildingCategory.SemiDetached){
                     if(Pair(d,out var pair))designs.Add(pair);else Debug.LogWarning("Aftermath: skipping semi-detached "+t.name+"; designate a party wall on exactly one side of its plot and republish.");
                 }else{designs.Add(d);if(t.allowMirroredPlots){var other=Prepare(t,true);if(other!=null)designs.Add(other);}}
             }else if(t!=null&&t.placementWeight>0)Debug.LogWarning("Aftermath: skipping invalid building template "+t.name+" (check door, floor and road access).");}
+            if(designs.Count==0&&Array.Exists(library,t=>t!=null&&t.TerracedPlacement&&Prepare(t)!=null))return;
             if(designs.Count==0)throw new InvalidOperationException("No spawnable designer templates. Create a reachable building or restore starter designs.");
             int minDepth=100,maxWidth=0;foreach(var d in designs){minDepth=Mathf.Min(minDepth,d.h);maxWidth=Mathf.Max(maxWidth,Width(d));}
             int start=rng.Next(4);for(int k=0;k<4;k++){var away=dirs[(start+k)%4];var right=new Vector2Int(away.y,-away.x);
@@ -129,7 +155,31 @@ namespace Aftermath.Prototype
                                     if(w!=Width(d)||!SolidClear(c,d,f+right*(j+d.gap),away,right)||!SolidClear(c,d.pair,f+right*(j+d.gap+d.w),away,right))continue;
                                 }else if(w<d.w||w>Width(d)||!SolidClear(c,d,f+right*j,away,right))continue;
                                 int h=Mathf.Min(depth,Mathf.Min(d.h+d.rear,Mathf.Max(maxDepth,d.h)));options[j].Add(new Choice(d,w,h));}}
-                        best[j]=best[j+1];foreach(var o in options[j])best[j]=Mathf.Max(best[j],o.w+best[j+o.w]);}
+                        }
+                    // Only whole validated rows become packing choices. Every member must fit
+                    // before stamping; no isolated terrace can enter the dynamic programme.
+                    var singles=new List<Choice>[length];
+                    for(int j=0;j<length;j++){
+                        singles[j]=options[j].FindAll(o=>o.d.terraceEdge!=null);
+                        options[j].RemoveAll(o=>o.d.terraceEdge!=null);
+                    }
+                    for(int j=0;j<length;j++){
+                        foreach(var first in singles[j]){
+                            var row=new List<Choice>{first};int end=j+first.w;
+                            int minimum=Mathf.Clamp(first.d.asset.minimumTerraceLength,3,12);
+                            while(end<length&&row.Count<12){
+                                var candidates=singles[end].FindAll(o=>o.d.terraceEdge==first.d.terraceEdge&&o.h==first.h&&
+                                    o.d.asset.category==first.d.asset.category);
+                                if(candidates.Count==0)break;
+                                long sum=0;foreach(var o in candidates)sum+=o.d.weight;
+                                double r=rng.NextDouble()*sum;var next=candidates[candidates.Count-1];
+                                foreach(var o in candidates){r-=o.d.weight;if(r<0){next=o;break;}}
+                                row.Add(next);end+=next.w;minimum=Mathf.Max(minimum,Mathf.Clamp(next.d.asset.minimumTerraceLength,3,12));
+                                if(row.Count>=minimum)options[j].Add(new Choice(first.d,end-j,first.h){row=new List<Choice>(row)});
+                            }
+                        }
+                    }
+                    for(int j=length-1;j>=0;j--){best[j]=best[j+1];foreach(var o in options[j])best[j]=Mathf.Max(best[j],o.w+best[j+o.w]);}
                     int pos=0;while(pos<length){var valid=new List<Choice>();long total=0;foreach(var o in options[pos])if(o.w+best[pos+o.w]==best[pos]&&!(corner&&block.cornerUsed&&o.d.asset.category==BuildingCategory.Shop)){valid.Add(o);total+=Weight(o,terraceRow,zone);}
                         // Once a designated corner shop is possible on an optimal
                         // frontage, prefer it; never scatter more than one per block.
@@ -139,13 +189,15 @@ namespace Aftermath.Prototype
                         }
                         if(valid.Count==0){pos++;continue;}double roll=rng.NextDouble()*total;var chosen=valid[valid.Count-1];foreach(var o in valid){roll-=Weight(o,terraceRow,zone);if(roll<0){chosen=o;break;}}
                         // Alternate adjacent matching designs when the opposite orientation fits.
-                        if(chosen.d.pair==null&&chosen.d.asset.allowMirroredPlots&&c.plots.Count>0){
+                        if(chosen.row==null&&chosen.d.pair==null&&chosen.d.asset.allowMirroredPlots&&c.plots.Count>0){
                             var previous=c.plots[c.plots.Count-1];
                             if(previous.template==chosen.d.asset&&previous.away==away&&previous.front+right*previous.width==f+right*pos&&previous.mirrored==chosen.d.mirrored)
                                 foreach(var alternative in valid)
-                                    if(alternative.d.asset==chosen.d.asset&&alternative.d.mirrored!=chosen.d.mirrored&&alternative.w==chosen.w&&alternative.h==chosen.h){chosen=alternative;break;}
+                                    if(alternative.row==null&&alternative.d.asset==chosen.d.asset&&alternative.d.mirrored!=chosen.d.mirrored&&alternative.w==chosen.w&&alternative.h==chosen.h){chosen=alternative;break;}
                         }
-                        if(chosen.d.pair==null)Stamp(c,f+right*pos,away,right,chosen);
+                        if(chosen.row!=null){
+                            int offset=pos;foreach(var member in chosen.row){Stamp(c,f+right*offset,away,right,member);offset+=member.w;}
+                        }else if(chosen.d.pair==null)Stamp(c,f+right*pos,away,right,chosen);
                         else{
                             var d=chosen.d;var startCell=f+right*pos;
                             Stamp(c,startCell+right*d.gap,away,right,new Choice(d,d.w,chosen.h));

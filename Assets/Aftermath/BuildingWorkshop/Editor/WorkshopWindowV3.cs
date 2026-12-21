@@ -174,7 +174,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 DrawProfileIcon(WorkshopRoof.EdgeProfile(detail.edgeStyle,.12f,.15f,0));
                 detail.edgeStyle=(WorkshopRoofEdgeStyle)EditorGUILayout.EnumPopup("Edge profile",detail.edgeStyle);
             }
-            if(type==WorkshopRoofType.MonoPitch){
+            if(type!=WorkshopRoofType.None){
                 detail.topFlashing=EditorGUILayout.Toggle("Wall abutment flashing",detail.topFlashing);
                 if(detail.topFlashing){detail.flashingWidth=EditorGUILayout.Slider("Flashing width (m)",detail.flashingWidth,.04f,.5f);detail.flashingHeight=EditorGUILayout.Slider("Flashing upstand (m)",detail.flashingHeight,.03f,.4f);if(GUILayout.Button("Browse flashing materials"))roofPalette=7;}
             }
@@ -206,7 +206,11 @@ namespace Aftermath.BuildingWorkshop.Editor
                     using(new EditorGUILayout.HorizontalScope()){DrawProfileIcon(new[]{new Vector2(0,1),new Vector2(0,0),new Vector2(1,0),new Vector2(1,1),new Vector2(.85f,1),new Vector2(.85f,.15f),new Vector2(.15f,.15f),new Vector2(.15f,1)});EditorGUILayout.BeginVertical();
                     detail.gutterWidth=EditorGUILayout.Slider("Gutter width (m)",detail.gutterWidth,.04f,.4f);
                     detail.gutterDepth=EditorGUILayout.Slider("Gutter depth (m)",detail.gutterDepth,.03f,.3f);EditorGUILayout.EndVertical();}
-                    detail.downpipes=EditorGUILayout.Toggle("Downpipes",detail.downpipes);if(detail.downpipes)detail.downpipeDiameter=EditorGUILayout.Slider("Pipe diameter (m)",detail.downpipeDiameter,.04f,.12f);
+                    detail.downpipes=EditorGUILayout.Toggle("Downpipes",detail.downpipes);if(detail.downpipes){
+                        detail.downpipeDiameter=EditorGUILayout.Slider("Pipe diameter (m)",detail.downpipeDiameter,.04f,.12f);
+                        int levels=draft.activeStorey+1;
+                        detail.downpipeStoreys=EditorGUILayout.IntSlider("Storeys to descend (0 = ground)",Mathf.Clamp(detail.downpipeStoreys,0,levels),0,levels);
+                    }
                     EditorGUILayout.LabelField("Gutter material",detail.gutterMaterial!=null?detail.gutterMaterial.name:"Default");if(GUILayout.Button("Browse gutter materials"))roofPalette=5;
                 }
             }
@@ -308,7 +312,42 @@ namespace Aftermath.BuildingWorkshop.Editor
             }
             return dim;
         }
+        GameObject signPreviewRoot;
+        readonly System.Collections.Generic.List<UnityEngine.Object> signPreviewMaterials=new();
+        void ReleaseSignPreview(){
+            if(signPreviewRoot)DestroyImmediate(signPreviewRoot);
+            signPreviewRoot=null;
+            foreach(var obj in signPreviewMaterials)if(obj)DestroyImmediate(obj);
+            signPreviewMaterials.Clear();
+        }
+        void EnsureSignPreview(){
+            if(signPreviewRoot)return;
+            signPreviewRoot=new GameObject("Workshop sign preview"){hideFlags=HideFlags.HideAndDontSave};
+            preview.AddSingleGO(signPreviewRoot);
+            int active=draft.activeStorey;
+            var materials=new System.Collections.Generic.Dictionary<Font,Material>();
+            try{
+                for(int level=0;level<draft.StoreyCount;level++){
+                    if(level>active&&!showExterior)continue;
+                    draft.activeStorey=level;
+                    var root=new GameObject("Storey signs"){hideFlags=HideFlags.HideAndDontSave};
+                    UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(root,signPreviewRoot.scene);
+                    root.transform.SetParent(signPreviewRoot.transform,false);
+                    root.transform.localPosition=Vector3.back*((level-active)*draft.wallHeight);
+                    WorkshopGeometry.BakeSigns(draft,root.transform,true);
+                    foreach(var sign in root.GetComponentsInChildren<ShopSign>()){
+                        var text=sign.settings.previewText;
+                        var random=new System.Random(37);
+                        if(string.IsNullOrWhiteSpace(text))text=ShopSign.Choose(sign.settings,random,new System.Collections.Generic.HashSet<string>());
+                        if(string.IsNullOrWhiteSpace(text))text="SHOP NAME";
+                        sign.settings.inkOptions.Clear();
+                        sign.Letter(text,false,random,materials,signPreviewMaterials);
+                    }
+                }
+            }finally{draft.activeStorey=active;}
+        }
         void ReleaseStoreyPreview(){
+            ReleaseSignPreview();
             foreach(var material in dimMaterials.Values)if(material!=null)DestroyImmediate(material);dimMaterials.Clear();
             foreach(var item in otherStoreys)item.geo.Dispose();otherStoreys.Clear();
             foreach(var item in previewRoofs)item.part?.Dispose();previewRoofs.Clear();

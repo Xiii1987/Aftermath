@@ -37,6 +37,66 @@ namespace Aftermath.BuildingWorkshop.Editor
             return true;
         }
 
+        internal static void DeleteDesign(WorkshopDesign design){
+            if(!design||!AssetDatabase.Contains(design))return;
+            var template=WorkshopWorldLibrary.FindPublication(design);
+            var targets=new HashSet<string>{AssetDatabase.GetAssetPath(design)};
+            var retained=new List<string>();
+            if(template){
+                bool shared=false;
+                foreach(var guid in AssetDatabase.FindAssets("t:WorkshopDesign")){
+                    var other=AssetDatabase.LoadAssetAtPath<WorkshopDesign>(AssetDatabase.GUIDToAssetPath(guid));
+                    if(other&&other!=design&&other.worldTemplate==template){shared=true;break;}
+                }
+                if(!shared)targets.Add(AssetDatabase.GetAssetPath(template));
+                else retained.Add(template.name+" (shared template)");
+            }
+            foreach(var prefab in new[]{design.lastBakedPrefab,template?template.visualPrefab:null}){
+                if(!prefab)continue;
+                if(!OwnedPrefab(prefab,design,template)){retained.Add(prefab.name+" (shared or external prefab)");continue;}
+                if(template&&!targets.Contains(AssetDatabase.GetAssetPath(template))&&template.visualPrefab==prefab)continue;
+                targets.Add(AssetDatabase.GetAssetPath(prefab));
+            }
+            var protectedPrefabs=new HashSet<string>();
+            foreach(string guid in AssetDatabase.FindAssets("t:Prefab")){
+                string path=AssetDatabase.GUIDToAssetPath(guid);
+                if(targets.Contains(path))continue;
+                foreach(string dep in AssetDatabase.GetDependencies(path,false))
+                    if(targets.Contains(dep)&&dep.EndsWith(".prefab",StringComparison.Ordinal))protectedPrefabs.Add(dep);
+            }
+            foreach(string path in protectedPrefabs){targets.Remove(path);retained.Add(path+" (referenced by another prefab)");}
+            var meshCandidates=new HashSet<string>();
+            foreach(string path in targets){
+                if(!path.EndsWith(".prefab",StringComparison.Ordinal))continue;
+                var prefab=AssetDatabase.LoadAssetAtPath<GameObject>(path);
+                foreach(var mf in prefab.GetComponentsInChildren<MeshFilter>(true)){
+                    if(!mf.sharedMesh)continue;
+                    string mesh=AssetDatabase.GetAssetPath(mf.sharedMesh);
+                    if(mesh.StartsWith(WorkshopAssets.Root+"/",StringComparison.Ordinal)&&
+                       Path.GetDirectoryName(mesh)==Path.GetDirectoryName(path)&&AssetDatabase.LoadMainAssetAtPath(mesh) is Mesh)
+                        meshCandidates.Add(mesh);
+                }
+            }
+            foreach(var path in AssetDatabase.GetAllAssetPaths()){
+                if(!path.StartsWith("Assets/",StringComparison.Ordinal)||targets.Contains(path)||AssetDatabase.IsValidFolder(path))continue;
+                if(!path.EndsWith(".asset")&&!path.EndsWith(".prefab"))continue;
+                foreach(string dep in AssetDatabase.GetDependencies(path,false)){
+                    if(meshCandidates.Remove(dep))retained.Add(dep+" (referenced elsewhere)");
+                }
+            }
+            targets.UnionWith(meshCandidates);
+            string message="Move these assets to the trash?\n\n"+string.Join("\n",targets);
+            if(retained.Count>0)message+="\n\nRetained shared assets:\n"+string.Join("\n",retained);
+            if(!EditorUtility.DisplayDialog("Delete "+design.buildingName,message,"Delete building","Cancel"))return;
+            string designPath=AssetDatabase.GetAssetPath(design);
+            foreach(string path in targets){
+                if(path==designPath)continue;
+                if(!AssetDatabase.MoveAssetToTrash(path))throw new InvalidOperationException("Unable to remove "+path+". Check the design's remaining links.");
+            }
+            if(!AssetDatabase.MoveAssetToTrash(designPath))throw new InvalidOperationException("Unable to remove "+designPath);
+            AssetDatabase.SaveAssets();AssetDatabase.Refresh();
+        }
+
         static string Slot(Transform root,Transform child){
             if(child==root)return "";
             // Names plus same-name sibling occurrence keep unrelated insertions stable.

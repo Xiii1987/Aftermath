@@ -97,6 +97,10 @@ namespace Aftermath.BuildingWorkshop.Editor
         struct CatalogueTile{internal string name;internal Object asset;internal bool selected;internal Action choose;}
         Texture AssetThumbnail(Object asset){
             if(asset==null)return null;
+            if(asset is Material mat&&mat.shader&&mat.shader.name=="Aftermath/Stylise/World"){
+                var albedo=mat.GetTexture("_BaseMap");
+                if(albedo)return albedo;
+            }
             var thumb=AssetPreview.GetAssetPreview(asset);
             if(thumb==null&&AssetPreview.IsLoadingAssetPreview(asset.GetEntityId()))cataloguePreviewPending=true;
             if(thumb!=null)return thumb;

@@ -687,6 +687,63 @@ namespace Aftermath.BuildingWorkshop.Editor
                 }
             }finally{Object.DestroyImmediate(d);}
         }
+        static void IndependentFrontRegression(Material material){
+            var d=ScriptableObject.CreateInstance<WorkshopDesign>();
+            try{
+                d.width=8;d.depth=6;d.plaster=d.brick=d.cap=d.floor=d.door=d.frame=d.glass=material;
+                for(int i=1;i<=5;i++){d.walls.Add(new WorkshopWall{x=i,y=1});d.floors.Add(new WorkshopFloor{x=i,y=1});}
+                var first=d.walls[0];
+                var door=d.walls[2];door.kind=WallKind.Door;
+                var window=d.walls[3];window.kind=WallKind.Window;window.openingWidth=.7f;window.openingHeight=1.1f;
+                var settings=new ShopFront{span=5,surroundOnly=true,lettering=true,previewText="Example"};
+                WorkshopShopfront.Apply(d,first,settings);
+                Check(door.kind==WallKind.Door&&window.kind==WallKind.Window&&window.openingWidth==.7f,"Independent shopfront modified an opening");
+                Check(first.kind==WallKind.Solid&&WorkshopShopfront.Intact(d,first,settings),"Independent frame reserved opening cells");
+                Check(WorkshopGeometry.ShopFrontUVs(d,first).Count==8,"Independent frame generated lower trim");
+                using(var result=WorkshopGeometry.Build(d,material))MeshCheck(result.shell.mesh);
+            }finally{Object.DestroyImmediate(d);}
+        }
+        static void GableAndPipeRegression(Material material,Material gutter){
+            var d=ScriptableObject.CreateInstance<WorkshopDesign>();
+            try{
+                d.width=8;d.depth=8;d.brick=d.plaster=d.cap=d.floor=material;
+                for(int x=2;x<6;x++)for(int y=2;y<6;y++)d.floors.Add(new WorkshopFloor{x=x,y=y});
+                for(int i=2;i<6;i++){
+                    d.walls.Add(new WorkshopWall{x=i,y=2});d.walls.Add(new WorkshopWall{x=i,y=6});
+                    d.walls.Add(new WorkshopWall{x=2,y=i,vertical=true});d.walls.Add(new WorkshopWall{x=6,y=i,vertical=true});
+                }
+                d.ManualRoofs=true;
+                var section=new WorkshopRoofSection{rect=new RectInt(2,2,4,4),type=WorkshopRoofType.GabledTerrace,pitch=35,material=material};
+                d.RoofSections.Add(section);
+                foreach(var direction in new[]{WorkshopRoofDirection.North,WorkshopRoofDirection.East}){
+                    section.direction=direction;
+                    using(var roof=WorkshopRoof.BuildSingle(d,0,section)){
+                        MeshCheck(roof.mesh);var points=roof.mesh.vertices;
+                        foreach(var point in points)Check(point.z<=.001f,"Roof below origin");
+                        bool eave=false;
+                        foreach(int index in roof.mesh.GetTriangles(0)){
+                            var point=points[index];float coordinate=direction==WorkshopRoofDirection.North?point.y:point.x;
+                            if(coordinate<2-.01f){eave=true;Check(point.z<=-d.wallHeight+.001f,"Gable clips upper wall edge");}
+                        }
+                        Check(eave,"Roof eave did not extend over shell");
+                    }
+                }
+                d.AddStorey();d.activeStorey=1;
+                // Explicit upper footprint and exterior walls so the gutter has clearance.
+                d.floors.Clear();d.walls.Clear();
+                for(int x=2;x<6;x++)for(int y=2;y<6;y++)d.floors.Add(new WorkshopFloor{x=x,y=y});
+                for(int i=2;i<6;i++){
+                    d.walls.Add(new WorkshopWall{x=i,y=2});d.walls.Add(new WorkshopWall{x=i,y=6});
+                    d.walls.Add(new WorkshopWall{x=2,y=i,vertical=true});d.walls.Add(new WorkshopWall{x=6,y=i,vertical=true});
+                }
+                var upper=new WorkshopRoofSection{rect=new RectInt(2,2,4,4),type=WorkshopRoofType.GabledTerrace,direction=WorkshopRoofDirection.North,material=material};
+                upper.detail.gutter=true;upper.detail.downpipes=true;upper.detail.gutterMaterial=gutter;upper.detail.overhang=.15f;upper.detail.downpipeStoreys=0;
+                using(var roof=WorkshopRoof.BuildSingle(d,1,upper)){
+                    MeshCheck(roof.mesh);
+                    Check(roof.mesh.bounds.max.z>d.wallHeight-.1f,"Upper downpipe does not reach ground");
+                }
+            }finally{Object.DestroyImmediate(d);}
+        }
         public static void Run(){var d=ScriptableObject.CreateInstance<WorkshopDesign>();Material a=null,b=null;try{
             var shader=Shader.Find("Universal Render Pipeline/Unlit")??Shader.Find("Unlit/Color");Check(shader!=null,"Default shader unavailable");a=new Material(shader);b=new Material(shader);d.brick=a;d.plaster=b;d.cap=b;d.floor=a;d.frame=b;d.door=a;d.glass=a;
             var w=new WorkshopWall{x=1,y=1,faceA=a,faceB=b};d.walls.Add(w);Check(WorkshopAssets.Validate(d)==null,"Valid design rejected");
@@ -702,7 +759,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             using(var geo=WorkshopGeometry.Build(d,b)){MeshCheck(geo.shell.mesh);Check(geo.Raycast(new Ray(new Vector3(2,1,-4),Vector3.forward),out _),"T-junction has no cap");Check(geo.Raycast(new Ray(new Vector3(1.5f,1.5f,-4),Vector3.forward),out var hit)&&hit.floor!=null,"Floor picking");}
             var anchor=WorkshopGeometry.AnchorPosition(d,w,WallFace.A,.5f,1.2f);Near(anchor.x,1.5f,"Anchor along wall");Near(anchor.z,-1.2f,"Anchor height axis");Check(anchor.y>1.1f,"Anchor outside wall face");
             d.walls.Add(new WorkshopWall{x=1,y=1});Check(WorkshopAssets.Validate(d)!=null,"Duplicate edge not rejected");
-            FacadeRegression(a,b);HighStreetRegression(a);ShopfrontUpdateRegression(a,b);BoundaryRegression(a);OpeningRegression(a);CustomOpeningRegression(a);AlignmentRegression(a);StoreyRegression(a);WorkshopV31Regression(a);RoofFitRegression(a);RoofDetailRegression(a,b);WallDetailRegression(a,b);WorkshopBrickLab.CheckGenerator();MonoPitchCornerRegression(a,b);FasciaProfileRegression(a,b);CornerWindowRegression(a,b);UVCheckerRegression(a);ManualRoofAndCornerRegression(a,b);RoofOrientationAndCheckerRegression(a);ExternalGutterRegression(a,b);Sitrep07Regression(a,b);
+            FacadeRegression(a,b);HighStreetRegression(a);ShopfrontUpdateRegression(a,b);BoundaryRegression(a);OpeningRegression(a);CustomOpeningRegression(a);AlignmentRegression(a);StoreyRegression(a);WorkshopV31Regression(a);RoofFitRegression(a);RoofDetailRegression(a,b);WallDetailRegression(a,b);WorkshopBrickLab.CheckGenerator();MonoPitchCornerRegression(a,b);FasciaProfileRegression(a,b);CornerWindowRegression(a,b);UVCheckerRegression(a);ManualRoofAndCornerRegression(a,b);RoofOrientationAndCheckerRegression(a);ExternalGutterRegression(a,b);Sitrep07Regression(a,b);IndependentFrontRegression(a);GableAndPipeRegression(a,b);
             const string msg="Geometry checks passed: multi-segment openings, double leaves, paint picking, adjacent plot clearance, party-wall rules, fitted door/window inserts, thin walls, normals/UVs, material buckets, face picking, open doors/windows, separate inserts, T-junction, floors, anchor orientation, duplicate-edge validation, roof profiles, corner-window clearance and UV checker defaults. Inspect the example and bake in Unity for visual/asset verification.";Debug.Log(msg);EditorUtility.DisplayDialog("Building Workshop checks",msg,"OK");
         }catch(Exception ex){Debug.LogException(ex);EditorUtility.DisplayDialog("Building Workshop checks",ex.Message,"OK");}finally{Object.DestroyImmediate(d);if(a!=null)Object.DestroyImmediate(a);if(b!=null)Object.DestroyImmediate(b);}}
     }
