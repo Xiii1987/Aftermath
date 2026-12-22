@@ -35,7 +35,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         void OnUndo(){ReleasePropPreview();if(draft!=null){draft.activeStorey=Mathf.Clamp(draft.activeStorey,0,draft.StoreyCount-1);ClearSelection();dirty=true;hasUnsavedChanges=true;}rebuild=true;Repaint();}
         void Change(string name){Undo.RegisterCompleteObjectUndo(draft,name);dirty=true;hasUnsavedChanges=true;rebuild=true;Repaint();}
         bool Confirm()=>!dirty||EditorUtility.DisplayDialog("Unsaved workshop design","Discard unsaved design changes?","Discard","Keep editing");
-        void ClearSelection(){selectedBoundary=-1;selectedRoofIndex=-1;selectedCorner=new Vector2Int(-1,-1);selectedX=selectedY=selectedAnchor=-1;selectedFloor=false;selectedPropX=selectedPropY=-1;}
+        void ClearSelection(){ClearDetailMaterialPicker();selectedBoundary=-1;selectedRoofIndex=-1;selectedCorner=new Vector2Int(-1,-1);selectedX=selectedY=selectedAnchor=-1;selectedFloor=false;selectedPropX=selectedPropY=-1;}
         void SetDraft(WorkshopDesign d,WorkshopDesign saved){if(draft!=null&&!EditorUtility.IsPersistent(draft))DestroyImmediate(draft);draft=d;draft.activeStorey=0;draft.cap=WorkshopAssets.GenericCap();draft.wallHeight=WorkshopDesign.StandardStoreyHeight;previewPan=Vector3.zero;wantsMouseMove=true;showExterior=false;previewCut=0;draft.hideFlags=HideFlags.HideAndDontSave;source=saved;ClearSelection();if(draft.paintPalette==null)draft.paintPalette=new List<Material>();if(draft.plotItems==null)draft.plotItems=new List<WorkshopPlotItem>();if(draft.roofExcluded==null)draft.roofExcluded=new List<Vector2Int>();brush=draft.plaster;dirty=false;hasUnsavedChanges=false;rebuild=true;zoom=1;yaw=-30;pitch=-60;tool=Tool.Ground;threeD=false;ResetV2();RefreshAssets();}
         void New(bool example){if(!Confirm())return;var d=CreateInstance<WorkshopDesign>();try{WorkshopAssets.Defaults(d);d.width=Mathf.Clamp(newWidth,1,40);d.depth=Mathf.Clamp(newDepth,1,40);if(example)Example(d);SetDraft(d,null);dirty=true;hasUnsavedChanges=true;status=example?"Example terrace created. Edit, paint and bake it.":"New empty design.";}catch(Exception ex){DestroyImmediate(d);Report(ex);}}
         static void Example(WorkshopDesign d){d.buildingName="Example British Terrace";d.width=5;d.depth=10;for(int y=0;y<10;y++)for(int x=0;x<5;x++)d.floors.Add(new WorkshopFloor{x=x,y=y,material=d.floor});
@@ -92,7 +92,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         Vector2Int Cell(Vector2 p)=>new Vector2Int(Mathf.Clamp(Mathf.FloorToInt(p.x),0,draft.width-1),Mathf.Clamp(Mathf.FloorToInt(p.y),0,draft.depth-1));
         WorkshopWall SelectedWall=>draft==null||selectedFloor?null:draft.FindWall(selectedX,selectedY,selectedVertical);
         WorkshopFloor SelectedFloor=>draft==null||!selectedFloor?null:draft.FindFloor(selectedX,selectedY);
-        void Select(WorkshopWall w){selectedPropX=selectedPropY=-1;w=draft.OpeningLeader(w);selectedFloor=false;selectedAnchor=-1;if(w==null){ClearSelection();return;}selectedX=w.x;selectedY=w.y;selectedVertical=w.vertical;}
+        void Select(WorkshopWall w){ClearDetailMaterialPicker();selectedPropX=selectedPropY=-1;w=draft.OpeningLeader(w);selectedFloor=false;selectedAnchor=-1;if(w==null){ClearSelection();return;}selectedX=w.x;selectedY=w.y;selectedVertical=w.vertical;}
         void Select(WorkshopFloor f){selectedPropX=selectedPropY=-1;selectedFloor=true;selectedAnchor=-1;selectedX=f==null?-1:f.x;selectedY=f==null?-1:f.y;}
         bool paintingStroke;int paintUndoGroup;
         void Paint(WorkshopGeometry.Pick p){
@@ -295,6 +295,9 @@ namespace Aftermath.BuildingWorkshop.Editor
             int weight=Mathf.Max(0,EditorGUILayout.IntField(new GUIContent("Placement weight","Relative weight among eligible designs, not a percentage."),draft.placementWeight));
             bool rear=EditorGUILayout.Toggle("Rear expansion",draft.allowRearExpansion),side=EditorGUILayout.Toggle("Side expansion",draft.allowSideExpansion);
             bool mirror=EditorGUILayout.Toggle(new GUIContent("Mirror plots","Allow a left/right reflected spawn. Adjacent matching plots alternate when both fit."),draft.allowMirroredPlots);
+            bool unique=EditorGUILayout.Toggle("Unique per chunk",draft.uniquePerChunk);
+            if(unique&&category==BuildingCategory.SemiDetached)EditorGUILayout.HelpBox("Unique buildings cannot form a mandatory same-design semi-detached pair.",MessageType.Warning);
+            bool colony=EditorGUILayout.Toggle("Colony eligible",draft.colonyEligible);
             bool terrace=EditorGUILayout.Toggle("Terraced placement",draft.terraceConfigured?draft.terracedPlacement:category==BuildingCategory.Terraced);
             int minTerrace=terrace?EditorGUILayout.IntSlider("Minimum terrace length",Mathf.Clamp(draft.minimumTerraceLength,3,12),3,12):draft.minimumTerraceLength;
             if(terrace)EditorGUILayout.HelpBox("Requires matching party walls on both sides. Side expansion is disabled for terraces. Mirror plots remains independent.",MessageType.Info);
@@ -306,7 +309,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(EditorGUI.EndChangeCheck()){
                 Change("Edit world generation metadata");draft.category=category;
                 if(frontage!=draft.roadFrontage&&!BuildingTemplate.OnFrontage(access,draft.width,draft.depth,frontage))access=new Vector2Int(-1,-1);
-                draft.roadFrontage=frontage;draft.roadAccessCell=access;draft.placementWeight=weight;
+                draft.roadFrontage=frontage;draft.roadAccessCell=access;draft.placementWeight=weight;draft.uniquePerChunk=unique;draft.colonyEligible=colony;
                 draft.semiDetachedGap=gap;draft.allowRearExpansion=rear;draft.allowSideExpansion=side;draft.allowMirroredPlots=mirror;draft.terraceConfigured=true;draft.terracedPlacement=terrace;draft.minimumTerraceLength=minTerrace;draft.extraRearTiles=re;draft.extraSideTiles=se;
                 draft.expansionGround=ground;draft.roofEnabled=roof;draft.roofMaterial=roofMat;
             }

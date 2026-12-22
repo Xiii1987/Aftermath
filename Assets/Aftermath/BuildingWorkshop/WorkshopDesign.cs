@@ -151,6 +151,7 @@ namespace Aftermath.BuildingWorkshop
         public bool topFlashing, downpipes;
         [Min(0)] public int downpipeStoreys; // zero = reach ground automatically
         public float flashingWidth=.18f,flashingHeight=.15f,downpipeDiameter=.075f;
+        public float flashingStartExtension,flashingEndExtension;
         public Vector2 ridgeUVScale=Vector2.one,ridgeUVOffset=Vector2.zero;
         public WorkshopTileFinish tiles=WorkshopTileFinish.Slate;
         public float courseSpacing=.32f,courseLip=.02f;
@@ -283,6 +284,8 @@ namespace Aftermath.BuildingWorkshop
         public Frontage roadFrontage=Frontage.South;
         public Vector2Int roadAccessCell=new Vector2Int(-1,-1);
         [Min(0)] public int placementWeight=10;
+        public bool uniquePerChunk;
+        public bool colonyEligible=true;
         public bool allowRearExpansion,allowSideExpansion;
         public bool allowMirroredPlots;
         public bool terracedPlacement, terraceConfigured;

@@ -117,12 +117,19 @@ namespace Aftermath.Prototype
                         if(t.allowMirroredPlots){var other=Prepare(t,true);if(other!=null){other.side=0;other.terraceEdge=TerraceEdge(other);if(other.terraceEdge!=null)designs.Add(other);}}
                     }else Debug.LogWarning("Aftermath: skipping terrace "+t.name+"; matching party walls required on both plot sides.");
                 }else if(t.category==BuildingCategory.SemiDetached){
+                    if(t.uniquePerChunk){Debug.LogWarning("Aftermath: unique per chunk is incompatible with mandatory semi-detached pairs: "+t.name);continue;}
                     if(Pair(d,out var pair))designs.Add(pair);else Debug.LogWarning("Aftermath: skipping semi-detached "+t.name+"; designate a party wall on exactly one side of its plot and republish.");
                 }else{designs.Add(d);if(t.allowMirroredPlots){var other=Prepare(t,true);if(other!=null)designs.Add(other);}}
             }else if(t!=null&&t.placementWeight>0)Debug.LogWarning("Aftermath: skipping invalid building template "+t.name+" (check door, floor and road access).");}
             if(designs.Count==0&&Array.Exists(library,t=>t!=null&&t.TerracedPlacement&&Prepare(t)!=null))return;
             if(designs.Count==0)throw new InvalidOperationException("No spawnable designer templates. Create a reachable building or restore starter designs.");
             int minDepth=100,maxWidth=0;foreach(var d in designs){minDepth=Mathf.Min(minDepth,d.h);maxWidth=Mathf.Max(maxWidth,Width(d));}
+            var usedUnique=new HashSet<BuildingTemplate>();
+            bool Available(Choice o){
+                if(o.row!=null){var seen=new HashSet<BuildingTemplate>();foreach(var member in o.row)if(member.d.asset.uniquePerChunk&&(usedUnique.Contains(member.d.asset)||!seen.Add(member.d.asset)))return false;return true;}
+                return !o.d.asset.uniquePerChunk||!usedUnique.Contains(o.d.asset);
+            }
+            void Mark(Choice o){if(o.row!=null){foreach(var member in o.row)if(member.d.asset.uniquePerChunk)usedUnique.Add(member.d.asset);}else if(o.d.asset.uniquePerChunk)usedUnique.Add(o.d.asset);}
             int start=rng.Next(4);for(int k=0;k<4;k++){var away=dirs[(start+k)%4];var right=new Vector2Int(away.y,-away.x);
                 for(int line=0;line<UrbanChunk.Size;line++){int u=0;while(u<UrbanChunk.Size){int v=right.x+right.y>0?u:UrbanChunk.Size-1-u;var f=away.x==0?new Vector2Int(v,line):new Vector2Int(line,v);
                     if(!Front(c,f,away)){u++;continue;}var block=UrbanZoning.At(c,f);int blockId=block==null?-1:block.id;
@@ -169,7 +176,7 @@ namespace Aftermath.Prototype
                             int minimum=Mathf.Clamp(first.d.asset.minimumTerraceLength,3,12);
                             while(end<length&&row.Count<12){
                                 var candidates=singles[end].FindAll(o=>o.d.terraceEdge==first.d.terraceEdge&&o.h==first.h&&
-                                    o.d.asset.category==first.d.asset.category);
+                                    o.d.asset.category==first.d.asset.category&&(!o.d.asset.uniquePerChunk||(!usedUnique.Contains(o.d.asset)&&!row.Exists(member=>member.d.asset==o.d.asset))));
                                 if(candidates.Count==0)break;
                                 long sum=0;foreach(var o in candidates)sum+=o.d.weight;
                                 double r=rng.NextDouble()*sum;var next=candidates[candidates.Count-1];
@@ -180,13 +187,14 @@ namespace Aftermath.Prototype
                         }
                     }
                     for(int j=length-1;j>=0;j--){best[j]=best[j+1];foreach(var o in options[j])best[j]=Mathf.Max(best[j],o.w+best[j+o.w]);}
-                    int pos=0;while(pos<length){var valid=new List<Choice>();long total=0;foreach(var o in options[pos])if(o.w+best[pos+o.w]==best[pos]&&!(corner&&block.cornerUsed&&o.d.asset.category==BuildingCategory.Shop)){valid.Add(o);total+=Weight(o,terraceRow,zone);}
+                    int pos=0;while(pos<length){var valid=new List<Choice>();long total=0;foreach(var o in options[pos])if(Available(o)&&o.w+best[pos+o.w]==best[pos]&&!(corner&&block.cornerUsed&&o.d.asset.category==BuildingCategory.Shop)){valid.Add(o);total+=Weight(o,terraceRow,zone);}
                         // Once a designated corner shop is possible on an optimal
                         // frontage, prefer it; never scatter more than one per block.
                         if(corner&&!block.cornerUsed){
                             var shops=valid.FindAll(o=>o.d.asset.category==BuildingCategory.Shop);
                             if(shops.Count>0){valid=shops;total=0;foreach(var o in valid)total+=Weight(o,terraceRow,zone);}
                         }
+                        if(valid.Count==0){foreach(var o in options[pos])if(Available(o)&&!(corner&&block.cornerUsed&&o.d.asset.category==BuildingCategory.Shop)){valid.Add(o);total+=Weight(o,terraceRow,zone);}}
                         if(valid.Count==0){pos++;continue;}double roll=rng.NextDouble()*total;var chosen=valid[valid.Count-1];foreach(var o in valid){roll-=Weight(o,terraceRow,zone);if(roll<0){chosen=o;break;}}
                         // Alternate adjacent matching designs when the opposite orientation fits.
                         if(chosen.row==null&&chosen.d.pair==null&&chosen.d.asset.allowMirroredPlots&&c.plots.Count>0){
@@ -195,6 +203,7 @@ namespace Aftermath.Prototype
                                 foreach(var alternative in valid)
                                     if(alternative.row==null&&alternative.d.asset==chosen.d.asset&&alternative.d.mirrored!=chosen.d.mirrored&&alternative.w==chosen.w&&alternative.h==chosen.h){chosen=alternative;break;}
                         }
+                        Mark(chosen);
                         if(chosen.row!=null){
                             int offset=pos;foreach(var member in chosen.row){Stamp(c,f+right*offset,away,right,member);offset+=member.w;}
                         }else if(chosen.d.pair==null)Stamp(c,f+right*pos,away,right,chosen);

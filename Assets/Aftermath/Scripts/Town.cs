@@ -8,8 +8,9 @@ namespace Aftermath.Prototype
     public enum Tile : byte { Grass, Road, Garden, Floor, Wall, Door, Divider, Pavement }
     [Serializable] public sealed class BuildingState
     {
-        public string businessName;
-        public string DisplayName=>string.IsNullOrEmpty(businessName)?kind+" #"+id:businessName;
+        public string businessName,streetAddress;
+        public string DisplayName=>string.IsNullOrEmpty(streetAddress)?(string.IsNullOrEmpty(businessName)?kind+" #"+id:businessName):
+            string.IsNullOrEmpty(businessName)?streetAddress:businessName+", "+streetAddress;
         public int id,x,y,w,h,doorX,doorY,region,interiorX,interiorY,exitX,exitY;
         public BuildingKind kind;
         public float condition=1,lootPotential=1,fire;
@@ -34,7 +35,7 @@ namespace Aftermath.Prototype
         public readonly int[] buildingIds;
         public readonly List<BuildingState> buildings=new List<BuildingState>();
         public readonly List<RegionState> regions=new List<RegionState>();
-        public int seed,colonyId;
+        public int seed,colonyId,initialZombies,zombieKills;
         public int LayoutHash=>Geometry.LayoutHash();
         public BuildingState Colony=>buildings[colonyId];
         Town(UrbanChunk geometry){Geometry=geometry;tiles=geometry.navigation;buildingIds=geometry.buildingIds;seed=geometry.seed;}
@@ -59,6 +60,52 @@ namespace Aftermath.Prototype
         public BuildingState BuildingAt(Vector2Int p){if(!In(p.x,p.y))return null;int id=buildingIds[Index(p.x,p.y)];return id>=0?buildings[id]:null;}
         public Vector2Int NearestWalk(Vector2Int p){p.x=Mathf.Clamp(p.x,0,Width-1);p.y=Mathf.Clamp(p.y,0,Height-1);if(Walk(p.x,p.y))return p;for(int r=1;r<12;r++)for(int dy=-r;dy<=r;dy++)for(int dx=-r;dx<=r;dx++)if(Mathf.Abs(dx)==r||Mathf.Abs(dy)==r)if(Walk(p.x+dx,p.y+dy))return p+new Vector2Int(dx,dy);return Colony.Interior;}
         public IEnumerable<int> Neighbors(int id){int x=id%RegionCols,y=id/RegionCols;if(x>0)yield return id-1;if(x<RegionCols-1)yield return id+1;if(y>0)yield return id-RegionCols;if(y<RegionRows-1)yield return id+RegionCols;}
+        static readonly string[] StreetStems={"Ashfield","Victoria","Station","Church","Oakfield","Mill","Grove","Park","New","High","Beech","Chapel","Queens","Kings","Manor","Hawthorn","Cedar","Briar","Windsor","Rose","Elm","Brook","Market","Birch","Lime","Westfield","Green","Meadow","Willow","Albert","Bridge","Woodland"};
+        static readonly string[] StreetSuffixes={"Road","Street","Lane","Avenue","Close","Drive","Way","Crescent"};
+        static int StreetHash(int seed,int stripe,int index,int axis){
+            unchecked{uint h=(uint)seed;h=(h^(uint)stripe)*16777619u;h=(h^(uint)index)*16777619u;h=(h^(uint)axis)*16777619u;h^=h>>16;return (int)(h&0x7fffffff);}
+        }
+        static void AssignAddresses(Town town){
+            var c=town.Geometry;var roads=UrbanRoadGeometry.For(c).routes;
+            var names=new HashSet<string>();var groups=new List<(float along,bool odd,int id)>[roads.Count];
+            var street=new string[roads.Count];int horizontal=0,vertical=0,local=0;
+            for(int i=0;i<roads.Count;i++){
+                var route=roads[i];var a=route.road.points[0];var b=route.road.points[route.road.points.Length-1];
+                bool h=a.x==0&&b.x==Width-1,v=a.y==0&&b.y==Height-1;
+                string name;
+                if(h||v){
+                    // Through-road lane ordering is stable across its shared portals.
+                    // Separate suffix pools and a lane permutation avoid collisions within a chunk.
+                    int lane=h?horizontal++:vertical++,hash=StreetHash(c.seed,h?c.coordinate.y:c.coordinate.x,0,h?0:1);
+                    int stem=(hash%StreetStems.Length+lane*7)%StreetStems.Length;
+                    name=StreetStems[stem]+" "+StreetSuffixes[(h?0:4)+(hash/StreetStems.Length)%4];
+                    names.Add(name);
+                }else{
+                    int hash=StreetHash(c.seed,c.coordinate.x*397+c.coordinate.y,local++,2),attempt=0;
+                    do{int value=(hash+attempt*31)&0x7fffffff;name=StreetStems[value%StreetStems.Length]+" "+StreetSuffixes[(value/StreetStems.Length)%StreetSuffixes.Length];attempt++;}while(!names.Add(name)&&attempt<StreetStems.Length*StreetSuffixes.Length);
+                }
+                street[i]=name;groups[i]=new List<(float,bool,int)>();
+            }
+            foreach(var p in c.plots){
+                Vector2 access=Center(p.roadAccess),front=Center(p.plotAccess);int best=-1;float bestScore=float.MaxValue,along=0;
+                for(int i=0;i<roads.Count;i++){
+                    var route=roads[i];float distance=route.Nearest(access,out float at);
+                    float score=distance+Mathf.Abs(Vector2.Dot(route.Direction(at),p.away))*3;
+                    if(score<bestScore){bestScore=score;best=i;along=at;}
+                }
+                if(best<0)continue;
+                var dir=roads[best].Direction(along);var offset=front-roads[best].Point(along);
+                bool odd=dir.x*offset.y-dir.y*offset.x>0;
+                groups[best].Add((along,odd,p.id));
+            }
+            for(int i=0;i<groups.Length;i++){
+                groups[i].Sort((a,b)=>a.along==b.along?a.id.CompareTo(b.id):a.along.CompareTo(b.along));
+                int odd=1,even=2;foreach(var item in groups[i]){
+                    int number=item.odd?odd:even;if(item.odd)odd+=2;else even+=2;
+                    town.buildings[item.id].streetAddress=number+" "+street[i];
+                }
+            }
+        }
         public static Town Generate(SandboxSettings s,int seed,UrbanWorldProfile profile=null)
         {
             var source=new UrbanChunkSource(seed,profile);source.TryGenerate(Vector2Int.zero,out UrbanChunk geometry);
@@ -67,12 +114,29 @@ namespace Aftermath.Prototype
         public static Town FromGeometry(SandboxSettings s,UrbanChunk geometry){
             if(geometry==null)throw new ArgumentNullException(nameof(geometry));
             var t=new Town(geometry);var rng=new System.Random(geometry.seed);
-            for(int i=0;i<RegionCols*RegionRows;i++)t.regions.Add(new RegionState{id=i,zombies=s.zombiesPerRegion==0?0:rng.Next(Mathf.Max(1,s.zombiesPerRegion/2),Mathf.Max(2,s.zombiesPerRegion*2+1)),survivors=rng.Next(0,6),wildlife=rng.Next(3,14),factionStock=rng.Next(8,25),vegetation=s.initialVegetation,power=s.initialPower,water=s.initialWater});
+            for(int i=0;i<RegionCols*RegionRows;i++)t.regions.Add(new RegionState{id=i,zombies=0,survivors=rng.Next(0,6),wildlife=rng.Next(3,14),factionStock=rng.Next(8,25),vegetation=s.initialVegetation,power=s.initialPower,water=s.initialWater});
             foreach(var p in geometry.plots)t.buildings.Add(new BuildingState{id=p.id,businessName=p.businessName,x=p.min.x,y=p.min.y,w=p.max.x-p.min.x+1,h=p.max.y-p.min.y+1,doorX=p.door.x,doorY=p.door.y,interiorX=p.interior.x,interiorY=p.interior.y,exitX=p.exit.x,exitY=p.exit.y,region=RegionAt(p.interior.x,p.interior.y),kind=p.kind,condition=s.initialCondition,lootPotential=s.initialLoot});
             if(t.buildings.Count==0)throw new InvalidOperationException("No valid road-connected plots. Increase plot fill or use smaller building definitions.");
-            float best=float.MaxValue;bool foundHouse=false;
-            foreach(var b in t.buildings){bool house=b.kind==BuildingKind.House;if(foundHouse&&!house)continue;float d=Vector2.Distance(b.Interior,new Vector2(Width*.5f,Height*.5f));if((house&&!foundHouse)||d<best){best=d;t.colonyId=b.id;foundHouse=house;}}
+            AssignAddresses(t);
+            var candidates=new List<int>();
+            foreach(var p in geometry.plots)if(p.template==null||p.template.colonyEligible)candidates.Add(p.id);
+            if(candidates.Count==0){
+                Debug.LogWarning("Aftermath: no colony-eligible buildings; using a reachable building as fallback.");
+                foreach(var b in t.buildings)candidates.Add(b.id);
+            }
+            var populationRng=new System.Random(unchecked(geometry.seed*397+geometry.coordinate.x*7919+geometry.coordinate.y*104729+389));
+            t.colonyId=candidates[populationRng.Next(candidates.Count)];
             t.Colony.colony=true;t.Colony.condition=1;t.Colony.revealed=true;t.Colony.lootPotential=0;
+            // Sample actual walkable cells without replacement for an exact finite total.
+            var cells=new List<int>();
+            for(int y=0;y<Height;y++)for(int x=0;x<Width;x++)
+                if(t.Walk(x,y)&&ZombieSpacing.OutsideColony(new Vector2(x+.5f,y+.5f),t.Colony,Mathf.Max(0,s.zombieColonySpawnRadius)))cells.Add(Index(x,y));
+            t.initialZombies=Mathf.Min(Mathf.Max(0,s.zombiesPerChunk),cells.Count);
+            for(int i=0;i<t.initialZombies;i++){
+                int j=populationRng.Next(i,cells.Count);int cell=cells[j];cells[j]=cells[i];cells[i]=cell;
+                t.regions[RegionAt(cell%Width,cell/Width)].zombies++;
+            }
+            if(t.initialZombies<s.zombiesPerChunk)Debug.LogWarning("Aftermath: insufficient eligible zombie spawn cells for requested chunk population.");
             return t;
         }
     }

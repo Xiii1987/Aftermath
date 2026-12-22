@@ -8,21 +8,33 @@ namespace Aftermath.BuildingWorkshop.Editor
 {
     public sealed partial class WorkshopWindow
     {
-        void DrawPlinth(PlinthOptions p){
+        Action<Material> detailMaterialAssign;
+        Func<Material> detailMaterialRead;
+        string detailMaterialLabel;
+        void ClearDetailMaterialPicker(){detailMaterialAssign=null;detailMaterialRead=null;detailMaterialLabel=null;}
+        void BrowseDetailMaterial(string label,Material current,Func<Material> read,Action<Material> assign){
+            EditorGUILayout.LabelField(label,current?current.name:"Default");
+            if(GUILayout.Button("Browse "+label.ToLowerInvariant()+" materials")){
+                detailMaterialLabel=label;detailMaterialRead=read;detailMaterialAssign=assign;Repaint();
+            }
+        }
+        void DrawPlinth(PlinthOptions p,WorkshopWall wall=null){
             p.enabled=EditorGUILayout.Toggle("Base plinth",p.enabled);
             if(!p.enabled)return;
             using(new EditorGUILayout.HorizontalScope()){DrawProfileIcon(PlinthIcon(p.profile));p.profile=(PlinthProfile)EditorGUILayout.EnumPopup("Plinth profile",p.profile);}
             p.height=EditorGUILayout.Slider("Plinth height (m)",p.height,.03f,.9f);
             p.offset=EditorGUILayout.Slider("Plinth offset (m)",p.offset,0,1.5f);
             p.projection=EditorGUILayout.Slider("Plinth projection (m)",p.projection,.003f,.12f);
-            p.material=WorkshopMaterialField("Plinth material",p.material);
+            BrowseDetailMaterial("Plinth",p.material,()=>wall!=null?wall.localPlinth.material:draft.WallDetail.plinthMaterial,m=>{
+                Change("Paint plinth");if(wall!=null){wall.localPlinth.material=m;}else{var detail=draft.WallDetail.Copy();detail.plinthMaterial=m;draft.WallDetail=detail;}
+            });
         }
         void DrawWallPlinth(WorkshopWall wall){
             if(wall.partyWall)return;
             EditorGUI.BeginChangeCheck();
             bool local=EditorGUILayout.Toggle("Override plinth",wall.overridePlinth);
             var p=draft.WallDetail.PlinthFor(wall).Copy();
-            if(local)DrawPlinth(p);
+            if(local)DrawPlinth(p,wall);
             if(EditorGUI.EndChangeCheck()){
                 Change("Override wall plinth");
                 wall.overridePlinth=local;

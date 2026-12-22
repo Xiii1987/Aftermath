@@ -14,7 +14,8 @@ namespace Aftermath.Prototype
         public int seed = 11388;
         [Range(6,12)] public int survivors = 6;
         [Range(12,100)] public int visibleZombieCap = 42;
-        [Range(0,100)] public int zombiesPerRegion = 24;
+        [HideInInspector] public int zombiesPerRegion = 24; // legacy preset field
+        [Min(0)] public int zombiesPerChunk=100;
         [Range(0,3650)] public int startDay = 0;
         [Range(0,23)] public int startHour = 8;
         [Min(1)] public float realMinutesPerDay = 18;

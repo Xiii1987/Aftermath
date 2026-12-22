@@ -185,7 +185,11 @@ namespace Aftermath.BuildingWorkshop.Editor
                     float q0=solid?f.Depth(half,Panel(neighbor,row),lo,row):-half;
                     float q1=solid?f.Depth(half,Panel(neighbor,row),hi,row):-half;
                     if(p0<=q0+.00001f&&p1<=q1+.00001f)return;
-                    b.Quad(At(t,q0,lo),At(t,p0,lo),At(t,p1,hi),At(t,q1,hi),
+                    if(!solid&&(!edge||!(leftSide?openStart:openEnd))){
+                        var normal=dir*(leftSide?-1:1);
+                        b.Quad(At(t,0,lo),At(t,p0,lo),At(t,p1,hi),At(t,0,hi),normal,panel?f.settings.material??outerMat:outerMat,capPick,RevealUV);
+                        b.Quad(At(t,-half,lo),At(t,0,lo),At(t,0,hi),At(t,-half,hi),normal,innerMat,capPick,RevealUV);
+                    }else b.Quad(At(t,q0,lo),At(t,p0,lo),At(t,p1,hi),At(t,q1,hi),
                         dir*(leftSide?-1:1),solid?outerMat:cap,capPick,RevealUV);
                 }
                 void Ledge(bool topSide){
@@ -196,7 +200,12 @@ namespace Aftermath.BuildingWorkshop.Editor
                     bool solid=!edge&&Solid(mid,neighbor);
                     float near=topSide?p1:p0,far=solid?f.Depth(half,Panel(mid,neighbor),y,neighbor):-half;
                     if(near<=far+.00001f)return;
-                    b.Quad(At(l,far,y),At(r,far,y),At(r,near,y),At(l,near,y),
+                    if(!solid&&!edge){
+                        Vector2 SillUV(Vector3 p)=>Vector2.Scale(new Vector2(Vector3.Dot(p,dir),(y+Vector3.Dot(p-At(0,0,y),n))/WorkshopDesign.StandardStoreyHeight),w.uvScale==Vector2.zero?Vector2.one:w.uvScale)+w.uvOffset;
+                        var normal=topSide?up:-up;
+                        b.Quad(At(l,0,y),At(r,0,y),At(r,near,y),At(l,near,y),normal,panel?f.settings.material??outerMat:outerMat,capPick,SillUV);
+                        b.Quad(At(l,-half,y),At(r,-half,y),At(r,0,y),At(l,0,y),normal,innerMat,capPick,SillUV);
+                    }else b.Quad(At(l,far,y),At(r,far,y),At(r,near,y),At(l,near,y),
                         topSide?up:-up,solid?(panel&&Panel(mid,neighbor)?f.settings.material??outerMat:outerMat):cap,capPick,HorizontalUV);
                 }
                 Side(true);Side(false);Ledge(false);Ledge(true);

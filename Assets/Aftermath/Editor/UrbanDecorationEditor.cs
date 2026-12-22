@@ -39,9 +39,39 @@ namespace Aftermath.Prototype.Editor
             }
             if(selectedTab==Tabs.Length-1){
                 EditorGUILayout.LabelField("Green Zone trees",EditorStyles.boldLabel);
-                EditorGUILayout.HelpBox("Trees generate only in Green Zones. Place garden trees manually as Workshop props. Prefabs need ground-centred origins and a separate Canopy mesh using the Stylise World shader.",MessageType.Info);
+                EditorGUILayout.HelpBox("Trees generate only in Green Zones. Place garden trees manually as Workshop props. Prefabs need ground-centred origins. Native LODGroups are preserved; named LOD0/1/2 meshes are grouped automatically. Select tree prefabs in the Project window to register them.",MessageType.Info);
                 foreach(var field in new[]{"enableTrees","treeDensity","treeSpacing","treeClearance","treeMinScale","treeMaxScale","trees"})EditorGUILayout.PropertyField(so.FindProperty(field),true);
-                so.ApplyModifiedProperties();return;
+                so.ApplyModifiedProperties();
+                if(GUILayout.Button("Register selected tree prefabs")){
+                    Undo.RecordObject(cfg,"Register trees");var list=new List<UrbanDecorationLibrary.TreeVariant>(cfg.trees??Array.Empty<UrbanDecorationLibrary.TreeVariant>());
+                    foreach(var selected in Selection.gameObjects){
+                        if(!EditorUtility.IsPersistent(selected)||list.Exists(x=>x!=null&&x.prefab==selected))continue;
+                        var renderers=selected.GetComponentsInChildren<Renderer>(true);if(renderers.Length==0)continue;
+                        var bounds=renderers[0].bounds;foreach(var renderer in renderers)bounds.Encapsulate(renderer.bounds);
+                        list.Add(new UrbanDecorationLibrary.TreeVariant{prefab=selected,height=Mathf.Max(.1f,bounds.size.y)});
+                    }
+                    cfg.trees=list.ToArray();EditorUtility.SetDirty(cfg);AssetDatabase.SaveAssets();
+                }
+                if(GUILayout.Button("Select tree materials in Stylise Migrator")){
+                    var selectedMaterials=new HashSet<Material>();
+                    foreach(var tree in cfg.trees??Array.Empty<UrbanDecorationLibrary.TreeVariant>())if(tree!=null&&tree.prefab)
+                        foreach(var renderer in tree.prefab.GetComponentsInChildren<Renderer>(true))
+                            foreach(var material in renderer.sharedMaterials)if(material&&EditorUtility.IsPersistent(material))selectedMaterials.Add(material);
+                    var selection=new List<UnityEngine.Object>();foreach(var material in selectedMaterials)selection.Add(material);
+                    Selection.objects=selection.ToArray();EditorApplication.ExecuteMenuItem("Window/Aftermath Utilities/Stylise/Material Migrator");
+                }
+                if(GUILayout.Button("Configure native LODs on registered prefabs")){
+                    foreach(var tree in cfg.trees??Array.Empty<UrbanDecorationLibrary.TreeVariant>()){
+                        if(tree==null||!tree.prefab)continue;
+                        var path=AssetDatabase.GetAssetPath(tree.prefab);
+                        if(!path.EndsWith(".prefab",StringComparison.OrdinalIgnoreCase))continue;
+                        var root=PrefabUtility.LoadPrefabContents(path);
+                        try{if(UrbanTrees.ConfigureLods(root))PrefabUtility.SaveAsPrefabAsset(root,path);}
+                        finally{PrefabUtility.UnloadPrefabContents(root);}
+                    }
+                    AssetDatabase.SaveAssets();
+                }
+                return;
             }
             var category=so.FindProperty(Fields[selectedTab-1]);EditorGUILayout.LabelField(Tabs[selectedTab],EditorStyles.boldLabel);
             UrbanInspectorVisuals.TextureList(category.FindPropertyRelative("textures"),ref selectedTexture,ref pending);

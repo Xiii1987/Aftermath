@@ -7,6 +7,8 @@ namespace Aftermath.Stylise
     public sealed class StreetLighting
     {
         public bool enabled = true;
+        public bool mainRoads=true,minorRoads=true,accessStreets=true;
+        [Range(8,50)] public float accessSpacing=22;
         public Color colour = new Color(1,.43f,.1f);
         [Range(0,4)] public float intensity = 1.35f;
         [Range(3,24)] public float radius = 12;
@@ -33,6 +35,7 @@ namespace Aftermath.Stylise
         [Range(.2f,12)] public float height = 3;
         [Range(0,2),Tooltip("Mist drift in metres per visual second; zero makes it stationary.")] public float speed = .32f;
         [Range(2,60)] public float noiseScale = 14;
+        [Range(0,1)] public float variation=.65f;
         [Range(0,2)] public float intensity = 1;
     }
 

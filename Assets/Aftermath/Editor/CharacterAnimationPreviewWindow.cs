@@ -1,4 +1,8 @@
 using System.Linq;
+using System.Collections.Generic;
+using UnityEngine.Playables;
+using UnityEngine.Animations;
+using UnityEditor.Animations;
 using UnityEditor;
 using UnityEngine;
 
@@ -6,13 +10,13 @@ namespace Aftermath.Prototype
 {
     internal sealed class CharacterAnimationPreviewWindow : EditorWindow
     {
-        private enum PreviewMode { Profile, SheetAsImported, AllFourSheetRows }
+        private enum PreviewMode { Profile, SheetAsImported, AllFourSheetRows, Humanoid3D }
 
         private static readonly string[] Directions = { "S", "SE", "E", "NE", "N", "NW", "W", "SW" };
         private static readonly Color GroundColor = new Color(.3f, .78f, 1f, .8f);
         private static readonly Vector2 SurvivorAnchor = new Vector2(.5f, .035f);
 
-        [SerializeField] private PreviewMode mode;
+        [SerializeField] private PreviewMode mode=PreviewMode.Humanoid3D;
         [SerializeField] private CharacterVisualProfile profile;
         [SerializeField] private Texture2D sheet;
         [SerializeField] private int direction;
@@ -32,10 +36,13 @@ namespace Aftermath.Prototype
         [MenuItem("Window/Aftermath Utilities/Characters/Animation Preview", false, 15)]
         private static void Open()
         {
-            var window = GetWindow<CharacterAnimationPreviewWindow>("Animation Preview");
+            var window = GetWindow<CharacterAnimationPreviewWindow>("Character Lab");
             window.minSize = new Vector2(400f, 460f);
             window.UseSelection();
         }
+
+        [MenuItem("Window/Aftermath Utilities/Characters/Character Lab", false, 14)]
+        private static void OpenLab(){var window=GetWindow<CharacterAnimationPreviewWindow>("Character Lab");window.mode=PreviewMode.Humanoid3D;window.UseSelection();}
 
         private void OnEnable()
         {
@@ -48,12 +55,18 @@ namespace Aftermath.Prototype
         {
             EditorApplication.update -= UpdatePlayback;
             EditorApplication.projectChanged -= RefreshAssets;
+            ReleaseHumanoid();
         }
 
         private void UseSelection()
         {
             var selected = Selection.activeObject;
-            if (selected is CharacterVisualProfile visualProfile)
+            if(selected is HumanoidCharacterCalibration calibration){
+                ReleaseHumanoid();humanoidModel=calibration.model;humanoidClip=calibration.clip;humanoidController=calibration.controller;
+                modelScale=calibration.scale;modelYaw=calibration.yaw;calibratedSpeed=calibration.nativeSpeed;mode=PreviewMode.Humanoid3D;
+            }else if(selected is GameObject model){humanoidModel=model;mode=PreviewMode.Humanoid3D;ReleaseHumanoid();}
+            else if(selected is AnimationClip clip){humanoidClip=clip;mode=PreviewMode.Humanoid3D;ReleaseHumanoid();}
+            else if (selected is CharacterVisualProfile visualProfile)
             {
                 profile = visualProfile;
                 mode = PreviewMode.Profile;
@@ -122,6 +135,11 @@ namespace Aftermath.Prototype
 
         private void UpdatePlayback()
         {
+            if(mode==PreviewMode.Humanoid3D){
+                double now=EditorApplication.timeSinceStartup;float dt=(float)System.Math.Min(.1,System.Math.Max(0,now-humanoidTick));humanoidTick=now;
+                if(humanoidPlaying&&humanoidClip&&humanoidClip.length>0){humanoidTime=Mathf.Repeat(humanoidTime+dt*HumanoidRate,humanoidClip.length);groundTravel+=dt*targetSpeed;Repaint();}
+                return;
+            }
             if (!playing || idle) return;
             int count = FrameCount(CurrentDirection);
             if (count < 2) return;
@@ -138,6 +156,10 @@ namespace Aftermath.Prototype
             using (var view = new EditorGUILayout.ScrollViewScope(scroll))
             {
                 scroll = view.scrollPosition;
+                EditorGUI.BeginChangeCheck();
+                mode=(PreviewMode)EditorGUILayout.EnumPopup("Preview source",mode);
+                if(EditorGUI.EndChangeCheck()){ReleaseHumanoid();ResetPlayback();}
+                if(mode==PreviewMode.Humanoid3D){DrawHumanoid();return;}
                 DrawSource();
                 direction = Mathf.Clamp(direction, 0, Directions.Length - 1);
                 int nextDirection = GUILayout.Toolbar(direction, Directions);
@@ -179,7 +201,6 @@ namespace Aftermath.Prototype
         private void DrawSource()
         {
             EditorGUI.BeginChangeCheck();
-            mode = (PreviewMode)EditorGUILayout.EnumPopup("Preview source", mode);
             if (mode == PreviewMode.Profile)
                 profile = (CharacterVisualProfile)EditorGUILayout.ObjectField("Profile", profile, typeof(CharacterVisualProfile), false);
             else
@@ -329,6 +350,185 @@ namespace Aftermath.Prototype
                     }
                 }
             }
+        }
+        [SerializeField] GameObject humanoidModel;
+        [SerializeField] AnimationClip humanoidClip;
+        [SerializeField] RuntimeAnimatorController humanoidController;
+        [SerializeField] float modelScale=1,modelYaw,targetSpeed=1.5f,humanoidTime,calibratedSpeed;
+        [SerializeField] bool matchSpeed=true,gameplayView,showContacts=true;
+        PreviewRenderUtility humanoidPreview;
+        GameObject previewModel;
+        Animator previewAnimator;
+        PlayableGraph humanoidGraph;
+        AnimationClipPlayable clipPlayable;
+        Mesh groundMesh;Material groundMaterial;
+        Bounds modelBounds;
+        bool humanoidPlaying,measured;
+        double humanoidTick;
+        float groundTravel;
+        Vector2 orbit=new Vector2(30,30);
+        string analysisMessage="";
+        float HumanoidRate=>matchSpeed&&calibratedSpeed>.02f?Mathf.Clamp(targetSpeed/calibratedSpeed,.05f,4):Mathf.Max(.05f,speed);
+        void ReleaseHumanoid(){
+            if(humanoidGraph.IsValid())humanoidGraph.Destroy();
+            if(humanoidPreview!=null){humanoidPreview.Cleanup();humanoidPreview=null;}
+            if(groundMesh)DestroyImmediate(groundMesh);if(groundMaterial)DestroyImmediate(groundMaterial);
+            groundMesh=null;groundMaterial=null;previewModel=null;previewAnimator=null;measured=false;calibratedSpeed=0;
+        }
+        bool EnsureHumanoid(){
+            if(humanoidPreview!=null)return previewAnimator!=null;
+            if(!humanoidModel||!humanoidClip)return false;
+            try{
+                humanoidPreview=new PreviewRenderUtility();
+                previewModel=new GameObject("Character Lab model"){hideFlags=HideFlags.HideAndDontSave};
+                previewModel.transform.SetPositionAndRotation(Vector3.zero,Quaternion.Euler(0,modelYaw,0));
+                previewModel.transform.localScale=Vector3.one*Mathf.Max(.01f,modelScale);
+                Instantiate(humanoidModel,previewModel.transform,false);
+                foreach(var behaviour in previewModel.GetComponentsInChildren<MonoBehaviour>(true))behaviour.enabled=false;
+                humanoidPreview.AddSingleGO(previewModel);
+                previewAnimator=previewModel.GetComponentInChildren<Animator>(true);
+                if(!previewAnimator||!previewAnimator.avatar||!previewAnimator.avatar.isValid||!previewAnimator.avatar.isHuman){
+                    analysisMessage="Model requires a valid Humanoid Avatar.";previewAnimator=null;return false;
+                }
+                previewAnimator.runtimeAnimatorController=null;previewAnimator.applyRootMotion=false;previewAnimator.cullingMode=AnimatorCullingMode.AlwaysAnimate;
+                humanoidGraph=PlayableGraph.Create("Aftermath Character Lab");humanoidGraph.SetTimeUpdateMode(DirectorUpdateMode.Manual);
+                clipPlayable=AnimationClipPlayable.Create(humanoidGraph,humanoidClip);clipPlayable.SetApplyFootIK(false);
+                var output=AnimationPlayableOutput.Create(humanoidGraph,"Humanoid preview",previewAnimator);output.SetSourcePlayable(clipPlayable);humanoidGraph.Play();
+                SampleHumanoid(0);
+                var renderers=previewModel.GetComponentsInChildren<Renderer>(true);
+                if(renderers.Length==0){analysisMessage="No rendered model found.";previewAnimator=null;return false;}
+                modelBounds=renderers[0].bounds;foreach(var r in renderers)modelBounds.Encapsulate(r.bounds);
+                var cam=humanoidPreview.camera;cam.clearFlags=CameraClearFlags.Color;cam.backgroundColor=new Color(.15f,.17f,.19f);cam.orthographic=true;
+                humanoidPreview.lights[0].intensity=1.2f;humanoidPreview.lights[0].transform.rotation=Quaternion.Euler(40,35,0);
+                humanoidPreview.lights[1].intensity=.7f;humanoidPreview.ambientColor=Color.gray;
+                groundMesh=new Mesh{name="Character Lab ground guide"};
+                var vertices=new List<Vector3>();var triangles=new List<int>();
+                void Strip(float a,float b,float c,float d){
+                    int index=vertices.Count;vertices.AddRange(new[]{new Vector3(a,0,b),new Vector3(a,0,d),new Vector3(c,0,d),new Vector3(c,0,b)});
+                    triangles.AddRange(new[]{index,index+1,index+2,index,index+2,index+3});
+                }
+                for(int i=-10;i<=10;i++){float q=i*.25f;Strip(q-.004f,-2.5f,q+.004f,2.5f);Strip(-2.5f,q-.004f,2.5f,q+.004f);}
+                groundMesh.SetVertices(vertices);groundMesh.SetTriangles(triangles,0);groundMesh.RecalculateNormals();
+                var shader=Shader.Find("Universal Render Pipeline/Unlit")??Shader.Find("Unlit/Color");
+                if(shader)groundMaterial=new Material(shader){color=new Color(.25f,.42f,.44f),hideFlags=HideFlags.HideAndDontSave};
+                analysisMessage="Valid Humanoid avatar. Analyse a locomotion clip.";
+                return true;
+            }catch(System.Exception e){ReleaseHumanoid();analysisMessage=e.Message;return false;}
+        }
+        void SampleHumanoid(float t){
+            if(!humanoidGraph.IsValid())return;
+            clipPlayable.SetTime(Mathf.Clamp(t,0,humanoidClip.length));humanoidGraph.Evaluate(0);
+            // Simulation drives translation. Keep the sampled character in place.
+            previewModel.transform.SetPositionAndRotation(Vector3.zero,Quaternion.Euler(0,modelYaw,0));
+        }
+        Transform Foot(HumanBodyBones bone)=>previewAnimator?previewAnimator.GetBoneTransform(bone):null;
+        void AnalyseHumanoid(){
+            if(!EnsureHumanoid()||humanoidClip.length<=0)return;
+            var left=Foot(HumanBodyBones.LeftFoot);var right=Foot(HumanBodyBones.RightFoot);
+            if(!left||!right){analysisMessage="Both Humanoid foot bones are required.";return;}
+            int samples=Mathf.Clamp(Mathf.CeilToInt(humanoidClip.length*60),12,360);
+            var l=new Vector3[samples+1];var r=new Vector3[samples+1];float minL=float.MaxValue,minR=float.MaxValue;
+            float dt=humanoidClip.length/samples;
+            for(int i=0;i<=samples;i++){
+                SampleHumanoid(i*dt);l[i]=left.position;r[i]=right.position;minL=Mathf.Min(minL,l[i].y);minR=Mathf.Min(minR,r[i].y);
+            }
+            var velocities=new List<float>();
+            void Contact(Vector3[] samplesFeet,float floor){
+                for(int k=1;k<samplesFeet.Length;k++){
+                    var a=samplesFeet[k-1];var b=samplesFeet[k];var v=(b-a)/dt;
+                    float tolerance=Mathf.Max(.025f,modelBounds.size.y*.045f);
+                    if((a.y+b.y)*.5f<=floor+tolerance&&Mathf.Abs(v.y)<.6f&&v.z<-.04f)velocities.Add(-v.z);
+                }
+            }
+            Contact(l,minL);Contact(r,minR);velocities.Sort();
+            float rootSpeed=new Vector2(humanoidClip.averageSpeed.x,humanoidClip.averageSpeed.z).magnitude*Mathf.Max(.01f,modelScale);
+            calibratedSpeed=rootSpeed>.05f?rootSpeed:velocities.Count>=4?velocities[velocities.Count/2]:0;
+            measured=true;
+            analysisMessage=rootSpeed>.05f?"Root displacement / duration (scaled to model).":velocities.Count>=4?
+                "Estimated from "+velocities.Count+" low, backward-moving foot samples. Check the moving grid.":"No reliable stance samples. Check forward yaw, clip and avatar; enter speed manually.";
+            SampleHumanoid(humanoidTime);
+        }
+        void DrawHumanoid(){
+            EditorGUI.BeginChangeCheck();
+            humanoidModel=(GameObject)EditorGUILayout.ObjectField("Humanoid model",humanoidModel,typeof(GameObject),false);
+            humanoidClip=(AnimationClip)EditorGUILayout.ObjectField("Animation clip",humanoidClip,typeof(AnimationClip),false);
+            humanoidController=(RuntimeAnimatorController)EditorGUILayout.ObjectField("Animator controller",humanoidController,typeof(RuntimeAnimatorController),false);
+            modelScale=Mathf.Max(.01f,EditorGUILayout.FloatField("Model scale",modelScale));modelYaw=EditorGUILayout.FloatField("Forward yaw correction",modelYaw);
+            if(EditorGUI.EndChangeCheck())ReleaseHumanoid();
+            if(GUILayout.Button("Load Project Selection"))UseSelection();
+            if(!EnsureHumanoid()){EditorGUILayout.HelpBox(string.IsNullOrEmpty(analysisMessage)?"Choose an imported humanoid model and animation clip.":analysisMessage,MessageType.Info);return;}
+            using(new EditorGUILayout.HorizontalScope()){
+                if(GUILayout.Button(humanoidPlaying?"Pause":"Play")){humanoidPlaying=!humanoidPlaying;humanoidTick=EditorApplication.timeSinceStartup;}
+                if(GUILayout.Button("◀ Frame")){humanoidPlaying=false;humanoidTime=Mathf.Max(0,humanoidTime-1/Mathf.Max(1,humanoidClip.frameRate));}
+                if(GUILayout.Button("Frame ▶")){humanoidPlaying=false;humanoidTime=Mathf.Min(humanoidClip.length,humanoidTime+1/Mathf.Max(1,humanoidClip.frameRate));}
+            }
+            humanoidTime=EditorGUILayout.Slider("Time (s)",humanoidTime,0,humanoidClip.length);
+            gameplayView=EditorGUILayout.Toggle("Gameplay camera (30° / 30°)",gameplayView);
+            showContacts=EditorGUILayout.Toggle("Foot contact guides",showContacts);
+            var rect=GUILayoutUtility.GetRect(120,300,GUILayout.ExpandWidth(true));
+            if(rect.Contains(Event.current.mousePosition)&&Event.current.type==EventType.MouseDrag&&Event.current.button==0&&!gameplayView){orbit.x+=Event.current.delta.x;orbit.y=Mathf.Clamp(orbit.y-Event.current.delta.y,-10,75);Event.current.Use();Repaint();}
+            if(Event.current.type==EventType.Repaint&&rect.width>4){
+                SampleHumanoid(humanoidTime);
+                var cam=humanoidPreview.camera;float radius=Mathf.Max(.1f,modelBounds.extents.magnitude);
+                var rotation=Quaternion.Euler(gameplayView?30:orbit.y,gameplayView?30:orbit.x,0);
+                cam.transform.SetPositionAndRotation(modelBounds.center-rotation*Vector3.forward*radius*4,rotation);
+                cam.orthographicSize=radius*1.15f;cam.nearClipPlane=.01f;cam.farClipPlane=radius*10+10;
+                humanoidPreview.BeginPreview(rect,GUIStyle.none);
+                if(groundMaterial&&groundMesh)humanoidPreview.DrawMesh(groundMesh,Matrix4x4.TRS(new Vector3(0,modelBounds.min.y-.005f,-Mathf.Repeat(groundTravel,.25f)),Quaternion.identity,Vector3.one),groundMaterial,0);
+                humanoidPreview.Render(true,false);
+                GUI.DrawTexture(rect,humanoidPreview.EndPreview(),ScaleMode.StretchToFill,false);
+                if(showContacts)foreach(var bone in new[]{HumanBodyBones.LeftFoot,HumanBodyBones.RightFoot}){
+                    var foot=Foot(bone);if(!foot)continue;var point=cam.WorldToViewportPoint(foot.position);
+                    var screen=new Vector2(rect.x+point.x*rect.width,rect.y+(1-point.y)*rect.height);
+                    bool low=foot.position.y-modelBounds.min.y<modelBounds.size.y*.12f;
+                    EditorGUI.DrawRect(new Rect(screen.x-3,screen.y-3,6,6),low?Color.green:Color.yellow);
+                }
+            }
+            if(GUILayout.Button("Analyse natural movement speed"))AnalyseHumanoid();
+            if(measured||calibratedSpeed>0)EditorGUILayout.LabelField("Estimated native speed",calibratedSpeed.ToString("0.00")+" m/s");
+            EditorGUILayout.HelpBox(analysisMessage,MessageType.Info);
+            calibratedSpeed=Mathf.Max(0,EditorGUILayout.FloatField("Calibrated speed (m/s)",calibratedSpeed));
+            targetSpeed=Mathf.Max(0,EditorGUILayout.FloatField("Simulation speed (m/s)",targetSpeed));
+            matchSpeed=EditorGUILayout.Toggle("Match playback to simulation speed",matchSpeed);
+            if(!matchSpeed)speed=EditorGUILayout.Slider("Playback multiplier",speed,.05f,4);
+            EditorGUILayout.LabelField("Playback multiplier",HumanoidRate.ToString("0.00")+"×");
+            EditorGUILayout.HelpBox("Use the fastest locomotion clip when applying the reference speed to the scene. Other locomotion clips can be calibrated individually in the Speed blend tree.",MessageType.None);
+            using(new EditorGUI.DisabledScope(!humanoidController||calibratedSpeed<=0)){
+                if(GUILayout.Button("Set matching Speed blend-tree threshold"))CalibrateController();
+                if(GUILayout.Button("Apply zombie model and controller to scene")){
+                    var game=Object.FindFirstObjectByType<AftermathGame>();if(game!=null){
+                        Undo.RecordObject(game,"Configure zombie from Character Lab");
+                        game.zombieModel=humanoidModel;game.zombieController=humanoidController;game.zombieModelScale=modelScale;game.zombieModelYawOffset=modelYaw;
+                        game.zombieReferenceSpeed=calibratedSpeed;EditorUtility.SetDirty(game);UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(game.gameObject.scene);
+                    }else analysisMessage="Open the Aftermath scene first.";
+                }
+            }
+            if(GUILayout.Button("Save reusable humanoid calibration")){
+                string path=EditorUtility.SaveFilePanelInProject("Save character calibration",humanoidModel.name+" Calibration","asset","Choose an asset path.");
+                if(!string.IsNullOrEmpty(path)){
+                    var data=CreateInstance<HumanoidCharacterCalibration>();data.model=humanoidModel;data.controller=humanoidController;data.clip=humanoidClip;
+                    data.scale=modelScale;data.yaw=modelYaw;data.nativeSpeed=calibratedSpeed;AssetDatabase.CreateAsset(data,path);AssetDatabase.SaveAssets();Selection.activeObject=data;
+                }
+            }
+        }
+        void CalibrateController(){
+            var controller=humanoidController as AnimatorController;if(!controller){analysisMessage="Select an editable AnimatorController.";return;}
+            int changed=0;
+            void VisitMotion(Motion motion){
+                if(!(motion is BlendTree tree))return;
+                var children=tree.children;bool edited=false;
+                for(int i=0;i<children.Length;i++){
+                    if(children[i].motion==humanoidClip&&tree.blendType==BlendTreeType.Simple1D&&tree.blendParameter=="Speed"){
+                        Undo.RecordObject(tree,"Calibrate locomotion clip");tree.useAutomaticThresholds=false;children[i].threshold=calibratedSpeed;changed++;edited=true;
+                    }else VisitMotion(children[i].motion);
+                }
+                if(edited&&tree.blendType==BlendTreeType.Simple1D&&tree.blendParameter=="Speed"){
+                    System.Array.Sort(children,(a,b)=>a.threshold.CompareTo(b.threshold));tree.children=children;EditorUtility.SetDirty(tree);
+                }
+            }
+            void Machine(AnimatorStateMachine machine){foreach(var state in machine.states)VisitMotion(state.state.motion);foreach(var child in machine.stateMachines)Machine(child.stateMachine);}
+            foreach(var layer in controller.layers)Machine(layer.stateMachine);
+            AssetDatabase.SaveAssets();analysisMessage=changed+" matching Speed motion threshold(s) updated.";
         }
     }
 }

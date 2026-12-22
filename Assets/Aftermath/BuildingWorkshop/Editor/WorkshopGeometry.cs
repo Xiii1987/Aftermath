@@ -205,7 +205,13 @@ namespace Aftermath.BuildingWorkshop.Editor
             void Reveal(float t,float low,float high,bool atStart,List<(float low,float high)> neighbor){
                 void Emit(float lo,float hi){
                     if(hi-lo<.0001f)return;var normal=Direction(w)*(atStart?-1:1);
-                    b.Quad(Point(w,t,-half,lo),Point(w,t,half,lo),Point(w,t,half,hi),Point(w,t,-half,hi),normal,cap,P(w,WallFace.A,true),q=>new Vector2(Vector3.Dot(q,Normal(w)),-q.z));
+                    bool exposedEnd=(atStart&&openStart&&Mathf.Abs(t-start)<.0001f)||(!atStart&&openEnd&&Mathf.Abs(t-end)<.0001f);
+                    if(exposedEnd)b.Quad(Point(w,t,-half,lo),Point(w,t,half,lo),Point(w,t,half,hi),Point(w,t,-half,hi),normal,cap,P(w,WallFace.A,true),q=>new Vector2(Vector3.Dot(q,Normal(w)),-q.z));
+                    else{
+                        Vector2 UV(Vector3 q)=>new Vector2(Vector3.Dot(q,Direction(w))+Vector3.Dot(q-Point(w,t,0,0),Normal(w)),-q.z/WorkshopDesign.StandardStoreyHeight);
+                        b.Quad(Point(w,t,0,lo),Point(w,t,half,lo),Point(w,t,half,hi),Point(w,t,0,hi),normal,a,P(w,WallFace.A),UV);
+                        b.Quad(Point(w,t,-half,lo),Point(w,t,0,lo),Point(w,t,0,hi),Point(w,t,-half,hi),normal,other,P(w,WallFace.B),UV);
+                    }
                 }
                 float cursor=low;
                 foreach(var segment in neighbor){
@@ -221,7 +227,15 @@ namespace Aftermath.BuildingWorkshop.Editor
                 var before=first&&openStart?new List<(float low,float high)>():SolidAt(l-.00005f);
                 var after=last&&openEnd?new List<(float low,float high)>():SolidAt(r+.00005f);
                 foreach(var section in solid){
-                    Strip(b,w,l,r,half,section.low,section.high,a,other,cap,false,false,true,true);
+                    Strip(b,w,l,r,half,section.low,section.high,a,other,cap,false,false,section.low<.0001f,section.high>height-.0001f);
+                    void Ledge(float z,bool top){
+                        var normal=top?Vector3.back:Vector3.forward;
+                        Vector2 UV(Vector3 q)=>new Vector2(Vector3.Dot(q,Direction(w)),(z+Vector3.Dot(q-Point(w,0,0,z),Normal(w)))/WorkshopDesign.StandardStoreyHeight);
+                        b.Quad(Point(w,l,0,z),Point(w,r,0,z),Point(w,r,half,z),Point(w,l,half,z),normal,a,P(w,WallFace.A),UV);
+                        b.Quad(Point(w,l,-half,z),Point(w,r,-half,z),Point(w,r,0,z),Point(w,l,0,z),normal,other,P(w,WallFace.B),UV);
+                    }
+                    if(section.low>.0001f)Ledge(section.low,false);
+                    if(section.high<height-.0001f)Ledge(section.high,true);
                     if(!first||openStart||straightStart)Reveal(l,section.low,section.high,true,before);
                     if(!last||openEnd||straightEnd)Reveal(r,section.low,section.high,false,after);
                 }

@@ -55,9 +55,10 @@ namespace Aftermath.BuildingWorkshop.Editor
                 }
                 for(int y=1;y<6;y++){d.walls.Add(new WorkshopWall{x=1,y=y,vertical=true});d.walls.Add(new WorkshopWall{x=5,y=y,vertical=true});}
                 d.hasEntrance=true;d.entranceX=2;d.entranceY=1;d.entranceOutside=WallFace.B;
-                d.surfaceMask.Add(new BuildingSurfaceMaskCell{x=2,y=-1});
+                d.surfaceMask.Add(new BuildingSurfaceMaskCell{x=2,y=-1});d.uniquePerChunk=true;d.colonyEligible=false;
                 t=WorkshopWorldLibrary.CreateDraft(d);
                 Check(t.width==d.width&&t.height==d.depth&&t.surfaceMask.Count==1&&t.surfaceMask[0].y==-1,"Mask changed plot dimensions or was lost during publishing");
+                Check(t.uniquePerChunk&&!t.colonyEligible,"World property flags lost during publishing");
                 Check(DesignerPlotPacker.IsSpawnable(t),"Generated Workshop logical layout is not spawnable");
                 Check(t.entranceCell==new Vector2Int(2,1)&&t.accessCell==new Vector2Int(2,0),"Entrance / access export shifted");
                 Check(t.IsWalkable(2,1)&&!t.IsWalkable(1,1)&&t.IsWalkable(2,2),"Door, wall or interior exported incorrectly");

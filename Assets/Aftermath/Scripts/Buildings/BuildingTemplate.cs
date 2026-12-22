@@ -30,6 +30,8 @@ namespace Aftermath.Buildings
     {
         public int formatVersion = 2;
         [Min(0)] public int placementWeight = 10;
+        public bool uniquePerChunk;
+        public bool colonyEligible=true;
         public bool allowRearExpansion = true, allowSideExpansion = false;
         public bool allowMirroredPlots;
         public bool terracedPlacement, terraceConfigured;

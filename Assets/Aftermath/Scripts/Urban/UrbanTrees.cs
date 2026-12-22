@@ -48,13 +48,42 @@ namespace Aftermath.Prototype
                 chunk.navigation[UrbanChunk.I(cell)]=Tile.Divider;
             }
         }
+        // Respect imported native LODGroups. For ungrouped models recognise LOD0/1/2
+        // renderer or ancestor names, keeping trunk/canopy meshes in the same level.
+        public static bool ConfigureLods(GameObject tree){
+            if(!tree||tree.GetComponentInChildren<LODGroup>(true))return false;
+            var levels=new System.Collections.Generic.SortedDictionary<int,System.Collections.Generic.List<Renderer>>();
+            var shared=new System.Collections.Generic.List<Renderer>();
+            foreach(var renderer in tree.GetComponentsInChildren<Renderer>(true)){
+                int level=-1;
+                for(var node=renderer.transform;node!=null;node=node.parent){
+                    var name=node.name.ToUpperInvariant();int index=name.LastIndexOf("LOD",StringComparison.Ordinal);
+                    if(index>=0){int j=index+3;while(j<name.Length&&(name[j]=='_'||name[j]==' '||name[j]=='-'))j++;
+                        if(j<name.Length&&char.IsDigit(name[j])){level=name[j]-'0';break;}}
+                    if(node==tree.transform)break;
+                }
+                if(level<0){shared.Add(renderer);continue;}
+                if(!levels.TryGetValue(level,out var group))levels.Add(level,group=new System.Collections.Generic.List<Renderer>());
+                group.Add(renderer);
+            }
+            if(levels.Count<2)return false;
+            var lods=new System.Collections.Generic.List<LOD>();int i=0;
+            foreach(var kv in levels){
+                kv.Value.AddRange(shared);
+                // Last LOD never disappears while the camera zooms out.
+                float threshold=i==levels.Count-1?0:i==0?.15f:i==1?.05f:.05f/Mathf.Pow(2,i-1);
+                lods.Add(new LOD(threshold,kv.Value.ToArray()));i++;
+            }
+            var lodGroup=tree.AddComponent<LODGroup>();lodGroup.SetLODs(lods.ToArray());lodGroup.RecalculateBounds();
+            return true;
+        }
         public static void Build(UrbanChunk chunk,Transform grid){
             if(chunk.trees.Count==0)return;
             var group=new GameObject("Green Zone trees");group.transform.SetParent(grid,false);
             foreach(var tree in chunk.trees){
                 if(tree==null||!tree.prefab)continue;
                 var go=Object.Instantiate(tree.prefab,group.transform,false);
-                go.name=tree.prefab.name;
+                go.name=tree.prefab.name;ConfigureLods(go);
                 go.transform.localPosition=new Vector3(tree.cell.x+.5f,tree.cell.y+.5f,WorldPlane.TerrainLocalZ);
                 go.transform.localRotation=Quaternion.Inverse(WorldPlane.GridRotation)*Quaternion.Euler(0,tree.yaw,0);
                 go.transform.localScale=tree.prefab.transform.localScale*tree.scale;

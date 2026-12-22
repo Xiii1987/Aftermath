@@ -23,11 +23,11 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(style==null)continue;
                 var model=boundaryAction==BoundaryAction.Gate?style.gateLeaf:boundaryAction==BoundaryAction.Bollard?style.bollard:style.panel!=null?style.panel:style.twoMetrePanel;
                 var old=GUI.backgroundColor;if(style==boundaryBrush)GUI.backgroundColor=new Color(.45f,.8f,.65f);
-                if(GUILayout.Button(new GUIContent(style.name,model!=null?AssetPreview.GetAssetPreview(model):null,style.name),GUILayout.Height(48))){
-                    boundaryBrush=style;ReleaseCataloguePreviews();Repaint();
+                if(GUILayout.Button(new GUIContent(style.name,model!=null?AssetThumbnail(model):null,style.name),GUILayout.Height(48))){
+                    boundaryBrush=style;Repaint();
                 }
+                TrackAssetHover(model,style.name,GUILayoutUtility.GetLastRect());
                 GUI.backgroundColor=old;
-                if(model!=null&&AssetPreview.IsLoadingAssetPreview(model.GetEntityId()))Repaint();
             }
         }
         void DrawBoundaryControls(){

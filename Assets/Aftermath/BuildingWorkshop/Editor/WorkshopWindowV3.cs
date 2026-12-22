@@ -176,7 +176,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             }
             if(type!=WorkshopRoofType.None){
                 detail.topFlashing=EditorGUILayout.Toggle("Wall abutment flashing",detail.topFlashing);
-                if(detail.topFlashing){detail.flashingWidth=EditorGUILayout.Slider("Flashing width (m)",detail.flashingWidth,.04f,.5f);detail.flashingHeight=EditorGUILayout.Slider("Flashing upstand (m)",detail.flashingHeight,.03f,.4f);if(GUILayout.Button("Browse flashing materials"))roofPalette=7;}
+                if(detail.topFlashing){detail.flashingWidth=EditorGUILayout.Slider("Flashing width (m)",detail.flashingWidth,.04f,.5f);detail.flashingHeight=EditorGUILayout.Slider("Flashing upstand (m)",detail.flashingHeight,.03f,.4f);detail.flashingStartExtension=EditorGUILayout.Slider("Start extension (m)",detail.flashingStartExtension,0,.5f);detail.flashingEndExtension=EditorGUILayout.Slider("End extension (m)",detail.flashingEndExtension,0,.5f);if(GUILayout.Button("Browse flashing materials"))roofPalette=7;}
             }
             if(detail.edgeStyle!=WorkshopRoofEdgeStyle.None){
                 detail.edgeWidth=EditorGUILayout.Slider("Edge width (m)",detail.edgeWidth,.02f,.5f);
@@ -677,7 +677,10 @@ namespace Aftermath.BuildingWorkshop.Editor
                 using(new EditorGUILayout.HorizontalScope()){DrawProfileIcon(OpeningTrimIcon(t.profile));t.profile=(WorkshopOpeningTrimProfile)EditorGUILayout.EnumPopup("Profile",t.profile);}
                 if(!arch&&t.profile==WorkshopOpeningTrimProfile.SegmentalArch)t.profile=WorkshopOpeningTrimProfile.Square;
                 if(t.profile==WorkshopOpeningTrimProfile.None)return;
-                t.material=WorkshopMaterialField("Material",t.material);
+                BrowseDetailMaterial(label,t.material,()=>{var d=w.architecturalDetail;return d==null?null:(label=="Stone sill"?d.sill:label=="Lintel / head"?d.lintel:d.surround).material;},m=>{
+                    Change("Paint "+label);var d=w.architecturalDetail?.Copy()??new WorkshopOpeningDetail();
+                    (label=="Stone sill"?d.sill:label=="Lintel / head"?d.lintel:d.surround).material=m;w.architecturalDetail=d;
+                });
                 t.height=EditorGUILayout.Slider(label=="Side surrounds"?"Width (m)":"Height (m)",t.height,.025f,.45f);
                 t.projection=EditorGUILayout.Slider("Projection (m)",t.projection,.003f,.2f);
                 t.extension=EditorGUILayout.Slider("Extension (m)",t.extension,0,.35f);

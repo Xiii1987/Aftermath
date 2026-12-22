@@ -583,7 +583,11 @@ namespace Aftermath.BuildingWorkshop.Editor
                             var aa=new Vector2(wx,wy)+inward*offset;
                             var bb=aa+(vertical?Vector2.up:Vector2.right);
                             Vector2 Fit(Vector2 q){var p=upperFit.Map(new Vector3(q.x,q.y,0));return new Vector2(p.x,p.y);}
-                            aa=Fit(aa);bb=Fit(bb);if(Vector2.Dot(bb-aa,dir)<0){var swap=aa;aa=bb;bb=swap;}
+                            aa=Fit(aa);bb=Fit(bb);bool reversed=Vector2.Dot(bb-aa,dir)<0;if(reversed){var swap=aa;aa=bb;bb=swap;}
+                            bool HasWall(int j)=>j>=0&&j<count&&above.walls.Exists(q=>q!=null&&q.exterior&&q.x==ex+(vertical?0:j)&&q.y==ey+(vertical?j:0)&&q.vertical==vertical);
+                            // Extend only at the two ends of the uninterrupted run. ProfileTriangle clips to roof planes.
+                            if(!HasWall(i+(reversed?1:-1)))aa-=dir*Mathf.Clamp(detail.flashingStartExtension,0,.5f);
+                            if(!HasWall(i+(reversed?-1:1)))bb+=dir*Mathf.Clamp(detail.flashingEndExtension,0,.5f);
                             float fw=Mathf.Clamp(detail.flashingWidth,.04f,.5f),fh=Mathf.Clamp(detail.flashingHeight,.03f,.4f);
                             // A sloped run is clipped at roof plane intersections by ProfileTriangle.
                             var profile=new[]{new Vector2(0,fh),new Vector2(.008f,fh),new Vector2(.008f,.018f),new Vector2(fw,.018f),new Vector2(fw,.008f),new Vector2(0,.008f)};

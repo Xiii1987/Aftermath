@@ -55,6 +55,7 @@ float AMNoise(float2 p)
                 lerp(AMHash(i+float2(0,1)),AMHash(i+1),f.x),f.y);
 }
 float4 _AM_Mist, _AM_MistColour, _AM_Shafts, _AM_Cloud, _AM_Cover;
+float _AM_MistVariation;
 float4 _AM_Lamp, _AM_LampShape;
 float _AM_Alley, _AM_Actor;
 #ifdef AM_URP_TEXTURES
@@ -254,6 +255,8 @@ float3 AMAtmosphere(float3 graded,float3 albedo,float3 world,float3 normal,float
         float2 uv=(p-wind*_AM_VisualTime*_AM_Mist.z)/max(1,_AM_Mist.w);
         // Broad banks plus differently oriented and drifting wisps. No
         // building proximity or lamp is required for the base coverage.
+        float2 warp=float2(AMNoise(uv*.21+float2(11.1,37.3)),AMNoise(uv*.19+float2(54.7,9.4)))-.5;
+        uv+=warp*2.2*_AM_MistVariation;
         float broad=AMNoise(uv*.37+float2(19.3,8.7));
         float2 skew=float2(dot(uv,float2(.8,.6)),dot(uv,float2(-.6,.8)));
         float flow=_AM_VisualTime*_AM_Mist.z/max(1,_AM_Mist.w);
@@ -261,7 +264,7 @@ float3 AMAtmosphere(float3 graded,float3 albedo,float3 world,float3 normal,float
         float detail=AMNoise(skew*2.9+float2(41.8,13.2));
         float banks=smoothstep(.22,.8,broad*.58+wisps*.29+detail*.13);
         float heightFade=1-smoothstep(.15,max(.25,_AM_Mist.y),h);
-        float density=.9+1.15*banks+.10*e.enclosure;
+        float density=lerp(1.35,.55+1.8*banks,_AM_MistVariation)+.10*e.enclosure;
         haze=min(.72,_AM_Mist.x*density*heightFade*e.outside);
         graded=lerp(graded,_AM_MistColour.rgb*_AM_GlobalTint.rgb*_AM_Exposure+e.lamp*.58,haze);
     }

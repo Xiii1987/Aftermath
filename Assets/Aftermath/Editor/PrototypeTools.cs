@@ -22,7 +22,7 @@ namespace Aftermath.Prototype.Editor
             new[]{"startDay","startHour","realMinutesPerDay"},
             new[]{"weather","rainChancePerHour","stormChancePerHour","lightningChancePerHour"},
             new[]{"survivors","survivorSpeed","randomizeNamesEachRun","maleFirstNames","femaleFirstNames","surnames"},
-            new[]{"visibleZombieCap","zombiesPerRegion","zombieSpeed","zombieGrouping","zombieDetection","zombieGatherRadius","zombieGroupSpacing","zombieSeparationEnabled","zombieSeparation","zombieSeparationStrength","zombieNeighborRadius","zombieColonySpawnRadius","population","migrationPerHour"},
+            new[]{"visibleZombieCap","zombiesPerChunk","zombieSpeed","zombieGrouping","zombieDetection","zombieGatherRadius","zombieGroupSpacing","zombieSeparationEnabled","zombieSeparation","zombieSeparationStrength","zombieNeighborRadius","zombieColonySpawnRadius","population","migrationPerHour"},
             new[]{"hungerPerHour","thirstPerHour","fatiguePerHour"},
             new[]{"loot","initialLoot","lootLossPerDay","foodSpoilagePerDay","lootTables"},
             new[]{"decay","vegetation","infrastructure","fire","contamination","wildlife","factions","decayPerDay","growthPerDay","powerFailurePerDay","contaminationPerDay","fireSpreadPerTenMinutes","fireDamagePerTenMinutes"},

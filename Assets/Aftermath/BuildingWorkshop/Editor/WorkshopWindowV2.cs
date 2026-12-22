@@ -201,7 +201,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 attachmentBrush=null;propPrefab=null;replaceAttachment=replaceFurniture=false;ClearSelection();
                 if(t==Tool.Ground||t==Tool.Props)plotBrush=null;
             }
-            ReleaseMaterialInspector();roofPalette=0;tool=t;
+            ReleaseMaterialInspector();ClearDetailMaterialPicker();roofPalette=0;tool=t;
             if(t==Tool.Roof){
                 ClearSelection();threeD=false;roofPalette=1;SetRoofPreview(false);
             }else{
@@ -335,7 +335,11 @@ namespace Aftermath.BuildingWorkshop.Editor
             var separator=GUILayoutUtility.GetRect(1,1,GUILayout.Width(1),GUILayout.ExpandHeight(true));
             if(Event.current.type==EventType.Repaint)EditorGUI.DrawRect(separator,new Color(.45f,.45f,.45f,.6f));
             materialScroll=EditorGUILayout.BeginScrollView(materialScroll,GUILayout.ExpandWidth(true),GUILayout.ExpandHeight(true));
-            if(tool==Tool.Roof){
+            if(detailMaterialAssign!=null){
+                GUILayout.Label(detailMaterialLabel+" — material library",EditorStyles.boldLabel);
+                if(GUILayout.Button("Back to tool assets"))ClearDetailMaterialPicker();
+                else DrawAssetGrid(materials,detailMaterialRead(),m=>detailMaterialAssign?.Invoke(m),"Default");
+            }else if(tool==Tool.Roof){
                 DrawAssetGrid(materials,RoofPaletteMaterial(),AssignRoofPaletteMaterial,"Default");
                 using(new EditorGUI.DisabledScope(RoofPaletteMaterial()==null))if(GUILayout.Button("Edit selected roof material"))InspectMaterial(RoofPaletteMaterial());
             }else if(tool==Tool.Boundaries){DrawBoundaryCatalogue();

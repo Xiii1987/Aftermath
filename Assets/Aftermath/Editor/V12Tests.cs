@@ -15,7 +15,15 @@ namespace Aftermath.Prototype.Editor
             string msg=$"Designer library: 12 seeds, {count} plots, {widths.Count} allocated widths, {names.Count} template names. Road access, no overlap, deterministic layout and reachable interiors passed.";Debug.Log(msg);EditorUtility.DisplayDialog("V1.2 designer checks",msg,"OK");
         }catch(Exception ex){Debug.LogException(ex);EditorUtility.DisplayDialog("V1.2 designer checks",ex.Message,"OK");}finally{UnityEngine.Object.DestroyImmediate(settings);}}
         public static void RunActors(){var s=ScriptableObject.CreateInstance<SandboxSettings>();var root=new GameObject("Temporary V1.2 tests");try{
-            s.zombiesPerRegion=0;s.visibleZombieCap=1;s.survivorAttackDamage=100;s.survivorCombat=true;s.retreatHealth=0;s.randomizeNamesEachRun=false;
+            s.zombiesPerChunk=137;
+            var finite=Town.Generate(s,1234);var same=Town.Generate(s,1234);
+            var finiteSim=new WorldSimulation(finite,s);
+            Check(finiteSim.ZombieTotal()==137&&finite.initialZombies==137,"Initial chunk population was not exact");
+            Check(finite.colonyId==same.colonyId,"Colony selection was not seeded");
+            var addresses=new HashSet<string>();foreach(var b in finite.buildings)Check(!string.IsNullOrEmpty(b.streetAddress)&&addresses.Add(b.streetAddress)&&b.streetAddress==same.buildings[b.id].streetAddress,"Street address missing, duplicate or non-deterministic");
+            for(int minute=0;minute<240;minute++)finiteSim.Step();
+            Check(finiteSim.ZombieTotal()==137,"Background migration created or deleted zombies");
+            s.zombiesPerChunk=0;s.visibleZombieCap=1;s.survivorAttackDamage=100;s.survivorCombat=true;s.retreatHealth=0;s.randomizeNamesEachRun=false;
             var t=Town.Generate(s,1234);var sim=new WorldSimulation(t,s);var nav=new Navigation(t);
             GameObject Make(string label,Vector2 pos,Color col,float size){var go=new GameObject(label);go.transform.SetParent(root.transform);go.transform.position=WorldPlane.ToWorld(pos,WorldPlane.MarkerHeight);return go;}
             var actors=new LocalActors(t,sim,nav,Make,g=>UnityEngine.Object.DestroyImmediate(g));actors.Start();var unique=new HashSet<string>();foreach(var a in actors.survivors){
@@ -26,7 +34,7 @@ namespace Aftermath.Prototype.Editor
             Check(s.InferLegacyGender("Molly Smith",0)==SurvivorGender.Female&&s.InferLegacyGender("George Smith",1)==SurvivorGender.Male,"Legacy name migration failed");
             var fighter=actors.survivors[0];fighter.state.position=Town.Center(t.Colony.Interior);foreach(var a in actors.survivors){a.state.automatic=false;if(a!=fighter){a.state.health=0;a.view.SetActive(false);}}
             int region=Town.RegionAt(fighter.state.position);t.regions[region].zombies=1;var z=new ZombieActor{position=fighter.state.position,region=region,id=99,view=Make("Test zombie",fighter.state.position,Color.red,1)};actors.zombies.Add(z);
-            actors.Update(.05f,fighter.state.position);Check(sim.ZombieTotal()==0&&actors.zombies.Count==0,"Combat kill did not deduct population");actors.Reconcile(fighter.state.position);Check(actors.zombies.Count==0,"Dead zombie respawned from empty population");
+            actors.Update(.05f,fighter.state.position);Check(sim.ZombieTotal()==0&&actors.zombies.Count==0&&t.zombieKills==1,"Combat kill did not deduct population and increment kills");actors.Reconcile(fighter.state.position);Check(actors.zombies.Count==0,"Dead zombie respawned from empty population");
             var roundTrip=JsonUtility.FromJson<SurvivorState>(JsonUtility.ToJson(fighter.state));Check(roundTrip.name==fighter.state.name&&roundTrip.gender==fighter.state.gender,"Name/gender save round trip");
             // With all population instantiated, background migration cannot move it twice.
             t.regions[region].zombies=1;actors.zombies.Add(new ZombieActor{region=region,position=fighter.state.position,view=Make("Reserved zombie",fighter.state.position,Color.red,1)});s.migrationPerHour=1;s.population=true;for(int i=0;i<60;i++)sim.Step();Check(t.regions[region].zombies==1&&sim.ZombieTotal()==1,"Abstract migration moved reserved active population");
@@ -36,7 +44,7 @@ namespace Aftermath.Prototype.Editor
         static void MovementChecks(){
             var s=ScriptableObject.CreateInstance<SandboxSettings>();var root=new GameObject("Temporary movement regression tests");
             try{
-                s.zombiesPerRegion=0;s.visibleZombieCap=1;s.survivorCombat=false;s.threatAvoidance=true;
+                s.zombiesPerChunk=0;s.visibleZombieCap=1;s.survivorCombat=false;s.threatAvoidance=true;
                 s.zombieGrouping=true;s.zombieSpeed=.1f;s.survivorSpeed=3.8f;s.retreatHealth=35;
                 var t=Town.Generate(s,1234);var sim=new WorldSimulation(t,s);var nav=new Navigation(t);
                 GameObject Make(string label,Vector2 pos,Color col,float size){var go=new GameObject(label);go.transform.SetParent(root.transform);go.transform.position=WorldPlane.ToWorld(pos,WorldPlane.MarkerHeight);return go;}

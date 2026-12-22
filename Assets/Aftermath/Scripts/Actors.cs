@@ -189,7 +189,7 @@ namespace Aftermath.Prototype
                 s.activity=Activity.Flee;s.destination=p;return true;
             }return false;
         }
-        void KillZombie(ZombieActor z,string killer){if(!zombies.Remove(z))return;town.regions[z.region].zombies=Mathf.Max(0,town.regions[z.region].zombies-1);z.view.SetActive(false);zombiePool.Push(z.view);sim.dirty=true;sim.Note(killer+" killed a zombie.");}
+        void KillZombie(ZombieActor z,string killer){if(!zombies.Remove(z))return;town.regions[z.region].zombies=Mathf.Max(0,town.regions[z.region].zombies-1);town.zombieKills++;z.view.SetActive(false);zombiePool.Push(z.view);sim.dirty=true;sim.Note(killer+" killed a zombie.");}
         void Complete(SurvivorActor a){var s=a.state;switch(s.activity){case Activity.Rest:if(s.fatigue<=15&&(s.health>=80||town.Colony.stock[(int)Resource.Medicine]==0)){s.activity=Activity.Idle;a.manual=false;}return;case Activity.Idle:return;case Activity.Scavenge:
                     if(a.work<1.3f)return;var b=town.buildings[s.targetBuilding];sim.Reveal(b);int capacity=18-s.CarryTotal;Resource[] order=town.Colony.stock[1]<town.Colony.stock[0]?new[]{Resource.Water,Resource.Food,Resource.Medicine,Resource.Materials,Resource.Fuel}:new[]{Resource.Food,Resource.Water,Resource.Medicine,Resource.Materials,Resource.Fuel};
                     // Split the carry load between essential resources first.

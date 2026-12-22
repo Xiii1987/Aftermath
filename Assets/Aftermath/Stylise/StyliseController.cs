@@ -124,6 +124,7 @@ namespace Aftermath.Stylise
                 lit ? streets.intensity : 0));
             Shader.SetGlobalVector("_AM_LampShape",new Vector4(streets.height,streets.falloff,streets.radius,0));
             Shader.SetGlobalColor("_AM_MistColour",mist.colour);
+            Shader.SetGlobalFloat("_AM_MistVariation",mist.variation);
             Shader.SetGlobalVector("_AM_Mist",new Vector4(mist.enabled ? fog*mist.intensity*mist.density : 0,
                 mist.height,mist.speed,mist.noiseScale));
             Shader.SetGlobalVector("_AM_Shafts",shafts.enabled ? new Vector4(shafts.sunlight*daylight,

@@ -29,7 +29,11 @@ namespace Aftermath.Stylise
             }
             foreach (var route in roads.routes)
             {
-                float spacing = Mathf.Max(8,route.road.radius >= 2 ? settings.mainSpacing : settings.minorSpacing);
+                var first=route.road.points[0];var last=route.road.points[route.road.points.Length-1];
+                bool through=(first.x==0&&last.x==N-1)||(first.y==0&&last.y==N-1);
+                bool main=route.road.radius>=2;
+                if(main?!settings.mainRoads:through?!settings.minorRoads:!settings.accessStreets)continue;
+                float spacing=Mathf.Max(8,main?settings.mainSpacing:through?settings.minorSpacing:settings.accessSpacing);
                 int side = 1;
                 for (float s = spacing*.4f; s < route.Length; s += spacing)
                 {
