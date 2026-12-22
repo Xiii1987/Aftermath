@@ -44,11 +44,11 @@ namespace Aftermath.Prototype.Editor
                 so.ApplyModifiedProperties();
                 if(GUILayout.Button("Register selected tree prefabs")){
                     Undo.RecordObject(cfg,"Register trees");var list=new List<UrbanDecorationLibrary.TreeVariant>(cfg.trees??Array.Empty<UrbanDecorationLibrary.TreeVariant>());
-                    foreach(var selected in Selection.gameObjects){
-                        if(!EditorUtility.IsPersistent(selected)||list.Exists(x=>x!=null&&x.prefab==selected))continue;
-                        var renderers=selected.GetComponentsInChildren<Renderer>(true);if(renderers.Length==0)continue;
+                    foreach(var selectedTree in Selection.gameObjects){
+                        if(!EditorUtility.IsPersistent(selectedTree)||list.Exists(x=>x!=null&&x.prefab==selectedTree))continue;
+                        var renderers=selectedTree.GetComponentsInChildren<Renderer>(true);if(renderers.Length==0)continue;
                         var bounds=renderers[0].bounds;foreach(var renderer in renderers)bounds.Encapsulate(renderer.bounds);
-                        list.Add(new UrbanDecorationLibrary.TreeVariant{prefab=selected,height=Mathf.Max(.1f,bounds.size.y)});
+                        list.Add(new UrbanDecorationLibrary.TreeVariant{prefab=selectedTree,height=Mathf.Max(.1f,bounds.size.y)});
                     }
                     cfg.trees=list.ToArray();EditorUtility.SetDirty(cfg);AssetDatabase.SaveAssets();
                 }
