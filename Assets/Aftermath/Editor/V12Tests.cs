@@ -38,9 +38,59 @@ namespace Aftermath.Prototype.Editor
             var roundTrip=JsonUtility.FromJson<SurvivorState>(JsonUtility.ToJson(fighter.state));Check(roundTrip.name==fighter.state.name&&roundTrip.gender==fighter.state.gender,"Name/gender save round trip");
             // With all population instantiated, background migration cannot move it twice.
             t.regions[region].zombies=1;actors.zombies.Add(new ZombieActor{region=region,position=fighter.state.position,view=Make("Reserved zombie",fighter.state.position,Color.red,1)});s.migrationPerHour=1;s.population=true;for(int i=0;i<60;i++)sim.Step();Check(t.regions[region].zombies==1&&sim.ZombieTotal()==1,"Abstract migration moved reserved active population");
+            PersistenceChecks();
             MovementChecks();
             Debug.Log("Aftermath V1.2.1 actor checks passed: names, saves, combat, population, forward path, corner escape, pursuit and gathering.");EditorUtility.DisplayDialog("V1.2.1 actor checks","Actor and movement regression checks passed. Observe complex crowds in Play Mode as well.","OK");
         }catch(Exception ex){Debug.LogException(ex);EditorUtility.DisplayDialog("V1.2 actor checks",ex.Message,"OK");}finally{UnityEngine.Object.DestroyImmediate(root);UnityEngine.Object.DestroyImmediate(s);}}
+        static void PersistenceChecks(){
+            var settings=ScriptableObject.CreateInstance<SandboxSettings>();
+            var library=ScriptableObject.CreateInstance<CharacterLibrary>();
+            var first=ScriptableObject.CreateInstance<HumanoidCharacterCalibration>();
+            var second=ScriptableObject.CreateInstance<HumanoidCharacterCalibration>();
+            var root=new GameObject("Temporary persistence checks");
+            try{
+                settings.zombiesPerChunk=137;settings.randomizeNamesEachRun=false;settings.visibleZombieCap=1;
+                first.model=root;first.characterId="z1";first.pool=CharacterPool.Zombie;first.spawnWeight=1;
+                second.model=root;second.characterId="z2";second.pool=CharacterPool.Zombie;second.spawnWeight=0;
+                library.characters.Add(first);library.characters.Add(second);
+                Check(library.Pick(CharacterPool.Zombie,123,4)=="z1","Zero-weight character selected");
+                Check(library.Find("z2",CharacterPool.Zombie)==second,"Retired appearance could not resolve");
+                Check(library.Pick(CharacterPool.FemaleSurvivor,123,4)=="","Wrong pool selected");
+                second.spawnWeight=1;
+                var town=Town.Generate(settings,1234);var sim=new WorldSimulation(town,settings);
+                sim.EnablePersistentPopulation(null,id=>library.Pick(CharacterPool.Zombie,town.seed,id));
+                var population=sim.PopulationRecords;
+                Check(population.records.Count==137&&sim.ZombieTotal()==137,"Individual population count differs");
+                var ids=new HashSet<int>();var appearances=new HashSet<string>();
+                foreach(var z in population.records){Check(ids.Add(z.id)&&z.alive,"Duplicate or dead initial record");appearances.Add(z.appearanceId);}
+                Check(appearances.Count==2,"Weighted pool did not generate variety");
+                GameObject Make(string label,Vector2 pos,Color color,float size){var o=new GameObject(label);o.transform.SetParent(root.transform);return o;}
+                var actors=new LocalActors(town,sim,new Navigation(town),Make,g=>UnityEngine.Object.DestroyImmediate(g),null,null,null,s=>"survivor-model");
+                actors.Start();var actor=actors.survivors[0];Check(actor.state.appearanceId=="survivor-model","Survivor appearance missing");
+                var focus=population.records[0].position;actors.Reconcile(focus);
+                Check(actors.zombies.Count==1,"Persistent zombie did not activate");
+                var active=actors.zombies[0];var record=active.record;var position=record.position;int idBefore=record.id;string appearance=record.appearanceId;
+                active.health=37;settings.visibleZombieCap=0;actors.Reconcile(focus);
+                Check(!record.active&&record.health==37&&record.position==position&&actors.zombies.Count==0,"Retirement lost state");
+                settings.visibleZombieCap=100;actors.Reconcile(position);
+                Check(actors.zombies.Exists(z=>z.record==record&&z.id==idBefore&&z.health==37&&z.appearanceId==appearance),"Reactivation changed persistent identity");
+                settings.visibleZombieCap=0;actors.Reconcile(position);
+                population.Kill(record);Check(sim.ZombieTotal()==136&&town.zombieKills==1&&!record.alive,"Death did not update records");
+                for(int i=0;i<240;i++)sim.Step();
+                Check(sim.ZombieTotal()==136&&population.records.Count==137&&!record.alive,"Migration replaced a dead zombie");
+                int eventsBefore=sim.Events(actor.state.id).Count;
+                sim.Note("Shared event",new[]{actor.state.id,9999,actor.state.id},"test","Test street",true);
+                Check(sim.Events(actor.state.id).Count==eventsBefore+1&&sim.Events(9999).Count==1,"Incorrect personal event indexing");
+                var saved=new SavedTown{zombies=population.records,events=sim.history,survivors=actors.Snapshot(),initialZombies=town.initialZombies,zombieKills=town.zombieKills};
+                var restored=JsonUtility.FromJson<SavedTown>(JsonUtility.ToJson(saved));
+                var again=Town.Generate(settings,1234);var next=new WorldSimulation(again,settings);
+                next.EnablePersistentPopulation(restored.zombies,null);next.RestoreHistory(restored.events);
+                Check(next.ZombieTotal()==136&&again.zombieKills==1&&restored.survivors[0].appearanceId=="survivor-model","Population save round trip");
+                Check(next.PopulationRecords.records.Find(z=>z.id==idBefore).alive==false&&next.Events(9999).Count==1&&next.history.Count==sim.history.Count,"Death or event history lost on load");
+            }finally{
+                UnityEngine.Object.DestroyImmediate(root);UnityEngine.Object.DestroyImmediate(first);UnityEngine.Object.DestroyImmediate(second);UnityEngine.Object.DestroyImmediate(library);UnityEngine.Object.DestroyImmediate(settings);
+            }
+        }
         static void MovementChecks(){
             var s=ScriptableObject.CreateInstance<SandboxSettings>();var root=new GameObject("Temporary movement regression tests");
             try{

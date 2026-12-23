@@ -62,9 +62,9 @@ namespace Aftermath.Prototype
         {
             var selected = Selection.activeObject;
             if(selected is HumanoidCharacterCalibration calibration){
-                ReleaseHumanoid();humanoidModel=calibration.model;humanoidClip=calibration.clip;humanoidController=calibration.controller;
-                modelScale=calibration.scale;modelYaw=calibration.yaw;calibratedSpeed=calibration.nativeSpeed;mode=PreviewMode.Humanoid3D;
-            }else if(selected is GameObject model){humanoidModel=model;mode=PreviewMode.Humanoid3D;ReleaseHumanoid();}
+                ReleaseHumanoid();editingCalibration=calibration;existingCharacter=calibration;humanoidModel=calibration.model;humanoidClip=calibration.clip;humanoidController=calibration.controller;
+                modelScale=calibration.scale;modelYaw=calibration.yaw;calibratedSpeed=calibration.nativeSpeed;authoringPool=calibration.pool;authoringWeight=calibration.spawnWeight;authoringPortrait=calibration.portrait;authoringFootOffset=calibration.footOffset;mode=PreviewMode.Humanoid3D;
+            }else if(selected is GameObject model){editingCalibration=null;humanoidModel=model;mode=PreviewMode.Humanoid3D;ReleaseHumanoid();}
             else if(selected is AnimationClip clip){humanoidClip=clip;mode=PreviewMode.Humanoid3D;ReleaseHumanoid();}
             else if (selected is CharacterVisualProfile visualProfile)
             {
@@ -448,7 +448,74 @@ namespace Aftermath.Prototype
                 "Estimated from "+velocities.Count+" low, backward-moving foot samples. Check the moving grid.":"No reliable stance samples. Check forward yaw, clip and avatar; enter speed manually.";
             SampleHumanoid(humanoidTime);
         }
+        [SerializeField] CharacterLibrary library;
+        [SerializeField] CharacterPool authoringPool;
+        [SerializeField] float authoringWeight=1,authoringFootOffset=.002f;
+        [SerializeField] Texture2D authoringPortrait;
+        [SerializeField] HumanoidCharacterCalibration existingCharacter,editingCalibration;
+        [SerializeField] bool showLibrary=true;
+        void RegisterCharacter(HumanoidCharacterCalibration data){
+            if(!library||!data)return;
+            string path=AssetDatabase.GetAssetPath(data);
+            if(string.IsNullOrEmpty(path)){analysisMessage="Save the calibration asset first.";return;}
+            if(string.IsNullOrEmpty(data.characterId)){
+                Undo.RecordObject(data,"Assign permanent character ID");
+                data.characterId=AssetDatabase.AssetPathToGUID(path);EditorUtility.SetDirty(data);
+            }
+            if(library.characters==null)library.characters=new List<HumanoidCharacterCalibration>();
+            if(library.characters.Contains(data))return;
+            if(library.characters.Exists(c=>c&&c.characterId==data.characterId)){
+                analysisMessage="Duplicate character ID; create a new calibration asset instead.";return;
+            }
+            Undo.RecordObject(library,"Register character");library.characters.Add(data);EditorUtility.SetDirty(library);AssetDatabase.SaveAssets();
+        }
+        void DrawCharacterLibrary(){
+            showLibrary=EditorGUILayout.Foldout(showLibrary,"Character Library",true);
+            if(!showLibrary)return;
+            var game=Object.FindFirstObjectByType<AftermathGame>();
+            if(!library&&game&&game.characterLibrary)library=game.characterLibrary;
+            library=(CharacterLibrary)EditorGUILayout.ObjectField("Library",library,typeof(CharacterLibrary),false);
+            using(new EditorGUILayout.HorizontalScope()){
+                if(GUILayout.Button("Create library")){
+                    string path=EditorUtility.SaveFilePanelInProject("Create character library","CharacterLibrary","asset","Choose library location.");
+                    if(!string.IsNullOrEmpty(path)){library=CreateInstance<CharacterLibrary>();AssetDatabase.CreateAsset(library,path);AssetDatabase.SaveAssets();}
+                }
+                using(new EditorGUI.DisabledScope(!library||!game||EditorApplication.isPlaying)){
+                    if(GUILayout.Button("Assign library to scene")){
+                        Undo.RecordObject(game,"Assign character library");game.characterLibrary=library;EditorUtility.SetDirty(game);UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(game.gameObject.scene);
+                    }
+                }
+            }
+            if(!library){EditorGUILayout.HelpBox("Create or select a character library. Existing scene assignments remain fallbacks.",MessageType.Info);return;}
+            existingCharacter=(HumanoidCharacterCalibration)EditorGUILayout.ObjectField("Existing calibration",existingCharacter,typeof(HumanoidCharacterCalibration),false);
+            using(new EditorGUI.DisabledScope(!existingCharacter))if(GUILayout.Button("Register existing calibration"))RegisterCharacter(existingCharacter);
+            if(library.characters==null)return;
+            for(int i=0;i<library.characters.Count;i++){
+                var c=library.characters[i];
+                using(new EditorGUILayout.HorizontalScope()){
+                    if(c){
+                        var preview=c.model?(AssetPreview.GetAssetPreview(c.model)??AssetPreview.GetMiniThumbnail(c.model)):null;
+                        GUILayout.Label(preview,GUILayout.Width(48),GUILayout.Height(48));
+                        using(new EditorGUILayout.VerticalScope()){
+                            EditorGUILayout.LabelField(c.name+" ("+c.pool+")",EditorStyles.boldLabel);
+                            var so=new SerializedObject(c);so.Update();EditorGUILayout.PropertyField(so.FindProperty("spawnWeight"));so.ApplyModifiedProperties();
+                            if(GUILayout.Button("Load / edit")){Selection.activeObject=c;UseSelection();}
+                        }
+                    }else GUILayout.Label("Missing calibration");
+                    if(GUILayout.Button("Remove",GUILayout.Width(65))&&EditorUtility.DisplayDialog("Remove character?","Removes the entry from new spawns. Existing saved IDs will use the scene fallback if the asset is unavailable.","Remove","Cancel")){
+                        Undo.RecordObject(library,"Remove character");library.characters.RemoveAt(i);EditorUtility.SetDirty(library);AssetDatabase.SaveAssets();GUIUtility.ExitGUI();
+                    }
+                }
+                if(c&&string.IsNullOrEmpty(c.characterId)){
+                    if(GUILayout.Button("Assign stable ID to "+c.name)){
+                        Undo.RecordObject(c,"Assign permanent ID");c.characterId=AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(c));EditorUtility.SetDirty(c);AssetDatabase.SaveAssets();
+                    }
+                }
+            }
+            EditorGUILayout.HelpBox("Pool entries use stable asset IDs and weighted selection. Keep old assets registered if you need to restore their appearance from saves; use weight 0 to retire them from future spawns.",MessageType.Info);
+        }
         void DrawHumanoid(){
+            DrawCharacterLibrary();
             EditorGUI.BeginChangeCheck();
             humanoidModel=(GameObject)EditorGUILayout.ObjectField("Humanoid model",humanoidModel,typeof(GameObject),false);
             humanoidClip=(AnimationClip)EditorGUILayout.ObjectField("Animation clip",humanoidClip,typeof(AnimationClip),false);
@@ -493,7 +560,7 @@ namespace Aftermath.Prototype
             if(!matchSpeed)speed=EditorGUILayout.Slider("Playback multiplier",speed,.05f,4);
             EditorGUILayout.LabelField("Playback multiplier",HumanoidRate.ToString("0.00")+"×");
             EditorGUILayout.HelpBox("Use the fastest locomotion clip when applying the reference speed to the scene. Other locomotion clips can be calibrated individually in the Speed blend tree.",MessageType.None);
-            using(new EditorGUI.DisabledScope(!humanoidController||calibratedSpeed<=0)){
+            using(new EditorGUI.DisabledScope(!humanoidController||calibratedSpeed<=0||EditorApplication.isPlaying)){
                 if(GUILayout.Button("Set matching Speed blend-tree threshold"))CalibrateController();
                 if(GUILayout.Button("Apply zombie model and controller to scene")){
                     var game=Object.FindFirstObjectByType<AftermathGame>();if(game!=null){
@@ -503,13 +570,27 @@ namespace Aftermath.Prototype
                     }else analysisMessage="Open the Aftermath scene first.";
                 }
             }
-            if(GUILayout.Button("Save reusable humanoid calibration")){
+            EditorGUILayout.LabelField("Character registration",EditorStyles.boldLabel);
+            authoringPool=(CharacterPool)EditorGUILayout.EnumPopup("Pool",authoringPool);
+            authoringWeight=Mathf.Max(0,EditorGUILayout.FloatField("Spawn weight",authoringWeight));
+            authoringPortrait=(Texture2D)EditorGUILayout.ObjectField("Portrait",authoringPortrait,typeof(Texture2D),false);
+            authoringFootOffset=EditorGUILayout.FloatField("Foot height offset",authoringFootOffset);
+            if(editingCalibration&&GUILayout.Button("Update "+editingCalibration.name)){
+                Undo.RecordObject(editingCalibration,"Update character calibration");
+                WriteCalibration(editingCalibration);EditorUtility.SetDirty(editingCalibration);AssetDatabase.SaveAssets();
+            }
+            if(GUILayout.Button(library?"Save calibration and register in library":"Save reusable humanoid calibration")){
                 string path=EditorUtility.SaveFilePanelInProject("Save character calibration",humanoidModel.name+" Calibration","asset","Choose an asset path.");
                 if(!string.IsNullOrEmpty(path)){
-                    var data=CreateInstance<HumanoidCharacterCalibration>();data.model=humanoidModel;data.controller=humanoidController;data.clip=humanoidClip;
-                    data.scale=modelScale;data.yaw=modelYaw;data.nativeSpeed=calibratedSpeed;AssetDatabase.CreateAsset(data,path);AssetDatabase.SaveAssets();Selection.activeObject=data;
+                    var data=CreateInstance<HumanoidCharacterCalibration>();WriteCalibration(data);AssetDatabase.CreateAsset(data,path);data.characterId=AssetDatabase.AssetPathToGUID(path);EditorUtility.SetDirty(data);
+                    if(library)RegisterCharacter(data);AssetDatabase.SaveAssets();Selection.activeObject=data;existingCharacter=data;editingCalibration=data;
                 }
             }
+        }
+        void WriteCalibration(HumanoidCharacterCalibration data){
+            data.model=humanoidModel;data.controller=humanoidController;data.clip=humanoidClip;
+            data.scale=modelScale;data.yaw=modelYaw;data.nativeSpeed=calibratedSpeed;data.pool=authoringPool;
+            data.spawnWeight=authoringWeight;data.portrait=authoringPortrait;data.footOffset=authoringFootOffset;
         }
         void CalibrateController(){
             var controller=humanoidController as AnimatorController;if(!controller){analysisMessage="Select an editable AnimatorController.";return;}

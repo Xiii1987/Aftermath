@@ -7,7 +7,7 @@ namespace Aftermath.Prototype
     public enum SurvivorGender { Unspecified=0, Male=1, Female=2 }
     [Serializable] public sealed class SurvivorState
     {
-        public int id; public string name; public SurvivorGender gender;public Vector2 position;public float hunger,thirst,fatigue,health=100,rate=1;
+        public int id; public string appearanceId; public string name; public SurvivorGender gender;public Vector2 position;public float hunger,thirst,fatigue,health=100,rate=1;
         public int[] carried=new int[5];public bool automatic=true;public Activity activity;public int targetBuilding=-1;public Vector2Int destination;
         public int CarryTotal { get {int n=0;foreach(int x in carried)n+=x;return n;} }
     }
@@ -18,31 +18,39 @@ namespace Aftermath.Prototype
     }
     public sealed class ZombieActor
     {
-        public Vector2 position;public GameObject view;public CharacterSpriteAnimator visual;public CharacterHumanoidAnimator humanoid;public readonly List<Vector2> path=new List<Vector2>();public int next,region,id;public float think,attack;public float health=100;public float memory,stalled;public Vector2 lastSeen;public Vector2Int routeGoal;public bool hasRouteGoal;
+        public ZombieRecord record;public string appearanceId;public Vector2 position;public GameObject view;public CharacterSpriteAnimator visual;public CharacterHumanoidAnimator humanoid;public readonly List<Vector2> path=new List<Vector2>();public int next,region,id;public float think,attack;public float health=100;public float memory,stalled;public Vector2 lastSeen;public Vector2Int routeGoal;public bool hasRouteGoal;
     }
     // Individual needs are here, never in the world simulation.
     public sealed class LocalActors
     {
         readonly Town town;readonly WorldSimulation sim;readonly Navigation nav;readonly SandboxSettings settings;readonly System.Random rng;
-        readonly Func<string,Vector2,Color,float,GameObject> make;readonly Action<GameObject> release;readonly Stack<GameObject> zombiePool=new Stack<GameObject>();
-        readonly Func<Vector2,GameObject> makeZombie;readonly Func<SurvivorState,GameObject> makeSurvivor;bool zombieMarkers;
+        readonly Func<string,Vector2,Color,float,GameObject> make;readonly Action<GameObject> release;readonly Dictionary<string,Stack<GameObject>> zombiePools=new Dictionary<string,Stack<GameObject>>();readonly Dictionary<GameObject,string> viewKeys=new Dictionary<GameObject,string>();readonly Dictionary<GameObject,ZombieRecord> retiringRecords=new Dictionary<GameObject,ZombieRecord>();
+        readonly Func<Vector2,GameObject> makeZombie;readonly Func<ZombieRecord,GameObject> makeRecordedZombie;readonly Func<SurvivorState,string> pickSurvivor;readonly Func<SurvivorState,GameObject> makeSurvivor;bool zombieMarkers;
         readonly ZombieSpacing zombieSpacing;
         public readonly List<SurvivorActor> survivors=new List<SurvivorActor>(); public readonly List<ZombieActor> zombies=new List<ZombieActor>();
         static readonly float[] AvoidanceAngles={0,35,-35,70,-70,110,-110,180};
         readonly HashSet<string> usedNames=new HashSet<string>();readonly System.Random nameRng;int nextZombieId;
         float reconcile,humanoidPlaybackRate=1f;
-        public LocalActors(Town town,WorldSimulation sim,Navigation nav,Func<string,Vector2,Color,float,GameObject> make,Action<GameObject> release,Func<Vector2,GameObject> makeZombie=null,Func<SurvivorState,GameObject> makeSurvivor=null){this.makeZombie=makeZombie;this.makeSurvivor=makeSurvivor;this.town=town;zombieSpacing=new ZombieSpacing(WalkSegment);this.sim=sim;this.nav=nav;settings=sim.settings;this.make=make;this.release=release;rng=new System.Random(town.seed^71357);nameRng=settings.randomizeNamesEachRun?new System.Random():new System.Random(town.seed^96713);sim.ActiveZombieCount=CountRegion;}
-        public void Start(List<SurvivorState> saved=null){if(saved!=null){foreach(var s in saved){s.activity=s.health<=0?Activity.Dead:Activity.Idle;s.targetBuilding=-1;Add(s);}return;}var b=town.Colony;b.stock[(int)Resource.Food]=18;b.stock[(int)Resource.Water]=20;b.stock[(int)Resource.Medicine]=5;b.stock[(int)Resource.Materials]=12;
+        public LocalActors(Town town,WorldSimulation sim,Navigation nav,Func<string,Vector2,Color,float,GameObject> make,Action<GameObject> release,Func<Vector2,GameObject> makeZombie=null,Func<SurvivorState,GameObject> makeSurvivor=null,Func<ZombieRecord,GameObject> makeRecordedZombie=null,Func<SurvivorState,string> pickSurvivor=null){this.makeRecordedZombie=makeRecordedZombie;this.pickSurvivor=pickSurvivor;this.makeZombie=makeZombie;this.makeSurvivor=makeSurvivor;this.town=town;zombieSpacing=new ZombieSpacing(WalkSegment);this.sim=sim;this.nav=nav;settings=sim.settings;this.make=make;this.release=release;rng=new System.Random(town.seed^71357);nameRng=settings.randomizeNamesEachRun?new System.Random():new System.Random(town.seed^96713);sim.ActiveZombieCount=CountRegion;}
+        public void Start(List<SurvivorState> saved=null){if(saved!=null){foreach(var s in saved){
+                var activity=s.activity;Add(s);
+                var a=survivors[survivors.Count-1];
+                if(s.health<=0)s.activity=Activity.Dead;
+                else if(activity!=Activity.Idle&&activity!=Activity.Fight&&activity!=Activity.Dead&&town.Walk(s.destination.x,s.destination.y)&&
+                    (activity!=Activity.Scavenge||(s.targetBuilding>=0&&s.targetBuilding<town.buildings.Count))){
+                    if(!Route(a,activity,s.destination,s.targetBuilding,!s.automatic,false))s.activity=Activity.Idle;
+                }else s.activity=Activity.Idle;
+            }return;}var b=town.Colony;b.stock[(int)Resource.Food]=18;b.stock[(int)Resource.Water]=20;b.stock[(int)Resource.Medicine]=5;b.stock[(int)Resource.Materials]=12;
             var spawn=new List<Vector2Int>();for(int y=b.y;y<b.y+b.h;y++)for(int x=b.x;x<b.x+b.w;x++){var p=new Vector2Int(x,y);if(town.BuildingAt(p)==b&&town.tiles[Town.Index(x,y)]==Tile.Floor)spawn.Add(p);}if(spawn.Count==0)spawn.Add(b.Interior);
-            for(int i=0;i<Mathf.Clamp(settings.survivors,1,12);i++){var p=spawn[i%spawn.Count];var gender=nameRng.Next(2)==0?SurvivorGender.Male:SurvivorGender.Female;Add(new SurvivorState{id=i,gender=gender,name=RandomName(i,gender),position=Town.Center(p),hunger=16+i*3,thirst=22+i*2,fatigue=10+i*2,rate=.85f+(float)rng.NextDouble()*.3f});}}
+            for(int i=0;i<Mathf.Clamp(settings.survivors,1,12);i++){var p=spawn[i%spawn.Count];var gender=nameRng.Next(2)==0?SurvivorGender.Male:SurvivorGender.Female;Add(new SurvivorState{id=i,gender=gender,name=RandomName(i,gender),position=Town.Center(p),hunger=16+i*3,thirst=22+i*2,fatigue=10+i*2,rate=.85f+(float)rng.NextDouble()*.3f});Note(survivors[survivors.Count-1].state," joined the colony.","arrival");}}
         string RandomName(int id,SurvivorGender gender){var first=settings.FirstNamesFor(gender);var last=settings.surnames;for(int i=0;i<40;i++){string f=first!=null&&first.Length>0?first[nameRng.Next(first.Length)]:null;if(string.IsNullOrWhiteSpace(f))continue;string l=last!=null&&last.Length>0?last[nameRng.Next(last.Length)]:"";string name=(f+" "+l).Trim();if(!string.IsNullOrEmpty(name)&&usedNames.Add(name))return name;}string fallback=gender==SurvivorGender.Female?"Emily":"George";if(first!=null)foreach(var candidate in first)if(!string.IsNullOrWhiteSpace(candidate)){fallback=candidate;break;}
             string unique;int suffix=id+1;do{unique=fallback+" "+suffix++;}while(!usedNames.Add(unique));return unique;}
-        void Add(SurvivorState s){if(s.gender!=SurvivorGender.Male&&s.gender!=SurvivorGender.Female)s.gender=settings.InferLegacyGender(s.name,s.id);usedNames.Add(s.name);var a=new SurvivorActor(s);a.view=makeSurvivor!=null?makeSurvivor(s):make(s.name,s.position,new Color(.24f,.79f,.97f),.64f);a.visual=a.view.GetComponent<CharacterSpriteAnimator>();a.humanoid=a.view.GetComponent<CharacterHumanoidAnimator>();if(a.visual!=null)a.visual.ResetForSpawn(s.id,ActorSurfaceHeight(s.position));if(a.humanoid!=null)a.humanoid.ResetForSpawn(s.id,ActorSurfaceHeight(s.position));if(s.health<=0)a.view.SetActive(false);a.think=(float)rng.NextDouble();survivors.Add(a);}
+        void Add(SurvivorState s){if(s.gender!=SurvivorGender.Male&&s.gender!=SurvivorGender.Female)s.gender=settings.InferLegacyGender(s.name,s.id);usedNames.Add(s.name);if(s.appearanceId==null)s.appearanceId=pickSurvivor?.Invoke(s)??"";var a=new SurvivorActor(s);a.view=makeSurvivor!=null?makeSurvivor(s):make(s.name,s.position,new Color(.24f,.79f,.97f),.64f);a.visual=a.view.GetComponent<CharacterSpriteAnimator>();a.humanoid=a.view.GetComponent<CharacterHumanoidAnimator>();if(a.visual!=null)a.visual.ResetForSpawn(s.id,ActorSurfaceHeight(s.position));if(a.humanoid!=null)a.humanoid.ResetForSpawn(s.id,ActorSurfaceHeight(s.position));if(s.health<=0)a.view.SetActive(false);a.think=(float)rng.NextDouble();survivors.Add(a);}
         public void Minute(){foreach(var a in survivors){var s=a.state;if(s.health<=0)continue;s.hunger=Mathf.Clamp(s.hunger+settings.hungerPerHour*s.rate/60,0,100);s.thirst=Mathf.Clamp(s.thirst+settings.thirstPerHour*s.rate/60,0,100);s.fatigue=Mathf.Clamp(s.fatigue+settings.fatiguePerHour*s.rate/60,0,100);if(s.activity==Activity.Rest&&a.arrived)s.fatigue=Mathf.Max(0,s.fatigue-1.6f);
-                if(s.hunger>=99||s.thirst>=99)s.health-=.12f;var b=town.BuildingAt(Town.Cell(s.position));if(b!=null&&b.fire>.1f)s.health-=b.fire*.8f;if(s.health<80&&s.activity==Activity.Rest&&a.arrived&&town.Colony.stock[(int)Resource.Medicine]>0&&sim.minute%30==0){town.Colony.stock[(int)Resource.Medicine]--;s.health=Mathf.Min(100,s.health+12);}
+                if(s.hunger>=99||s.thirst>=99)s.health-=.12f;var b=town.BuildingAt(Town.Cell(s.position));if(b!=null&&b.fire>.1f)s.health-=b.fire*.8f;if(s.health<80&&s.activity==Activity.Rest&&a.arrived&&town.Colony.stock[(int)Resource.Medicine]>0&&sim.minute%30==0){town.Colony.stock[(int)Resource.Medicine]--;s.health=Mathf.Min(100,s.health+12);Note(s," received medical treatment.","need");}
                 if(s.health<=0)Die(a);}}
-        void Die(SurvivorActor a){if(a.state.activity==Activity.Dead)return;a.state.health=0;a.state.activity=Activity.Dead;a.view.SetActive(false);a.path.Clear();sim.Note(a.state.name+" died.");}
-        bool Route(SurvivorActor a,Activity activity,Vector2Int goal,int building=-1,bool manual=false){var s=a.state;if(s.health<=0)return false;if(!nav.Find(s.position,goal,a.path,true,ThreatMap(a))){s.activity=Activity.Idle;a.manual=false;a.defensive=false;a.next=0;a.think=1;return false;}s.activity=activity;s.destination=goal;s.targetBuilding=building;a.manual=manual;a.defensive=false;a.next=0;a.arrived=false;a.work=0;a.stalled=0;a.repath=Mathf.Max(.2f,settings.repathInterval);return true;}
+        void Die(SurvivorActor a){if(a.state.activity==Activity.Dead)return;a.state.health=0;a.state.activity=Activity.Dead;a.view.SetActive(false);a.path.Clear();Note(a.state," died.","death");}
+        bool Route(SurvivorActor a,Activity activity,Vector2Int goal,int building=-1,bool manual=false,bool logAction=true){var s=a.state;if(s.health<=0)return false;if(!nav.Find(s.position,goal,a.path,true,ThreatMap(a))){s.activity=Activity.Idle;a.manual=false;a.defensive=false;a.next=0;a.think=1;return false;}s.activity=activity;s.destination=goal;s.targetBuilding=building;a.manual=manual;a.defensive=false;a.next=0;a.arrived=false;a.work=0;a.stalled=0;a.repath=Mathf.Max(.2f,settings.repathInterval);if(logAction)Note(s," started "+activity.ToString().ToLowerInvariant()+(building>=0&&building<town.buildings.Count?" at "+town.buildings[building].DisplayName:"")+".","activity");return true;}
         public void MoveOrder(SurvivorActor a,Vector2Int p){Route(a,Activity.Move,town.NearestWalk(p),-1,true);}
         public void ScavengeOrder(SurvivorActor a,BuildingState b){if(b==null||b.colony)return;Route(a,Activity.Scavenge,b.Interior,b.id,true);}
         public void Rally(SurvivorActor a){Route(a,Activity.Return,town.Colony.Interior,town.colonyId,true);}
@@ -166,8 +174,8 @@ namespace Aftermath.Prototype
                 if(TryEscape(a,z)){FollowSurvivor(a,dt);return true;}
             }
             if(settings.survivorCombat&&d<=range){
-                a.defensive=true;a.manual=false;s.activity=Activity.Fight;a.path.Clear();a.next=0;a.arrived=false;a.stalled=0;
-                if(a.attack<=0){a.attack=Mathf.Max(.1f,settings.survivorAttackCooldown);z.health-=Mathf.Max(0,settings.survivorAttackDamage);sim.Submit(new WorldRequest(RequestKind.Noise,z.region,.08f));if(z.health<=0)KillZombie(z,s.name);}
+                a.defensive=true;a.manual=false;if(s.activity!=Activity.Fight)Note(s," engaged a zombie.","combat");s.activity=Activity.Fight;a.path.Clear();a.next=0;a.arrived=false;a.stalled=0;
+                if(a.attack<=0){a.attack=Mathf.Max(.1f,settings.survivorAttackCooldown);z.health-=Mathf.Max(0,settings.survivorAttackDamage);if(z.record!=null)z.record.health=z.health;sim.Submit(new WorldRequest(RequestKind.Noise,z.region,.08f));if(z.health<=0)KillZombie(z,s);}
                 return true;
             }
             if(a.defensive)EndDefense(a);return false;
@@ -186,19 +194,27 @@ namespace Aftermath.Prototype
                 if(Safety(p)<=Vector2.Distance(s.position,z.position)+.25f)break;
                 if(!nav.Find(s.position,p,path,true,threat)||path.Count==0||path.Count>16)continue;
                 a.path.Clear();a.path.AddRange(path);a.next=0;a.arrived=false;a.manual=false;a.defensive=true;a.stalled=0;
-                s.activity=Activity.Flee;s.destination=p;return true;
+                if(s.activity!=Activity.Flee)Note(s," fled from zombies.","combat");s.activity=Activity.Flee;s.destination=p;return true;
             }return false;
         }
-        void KillZombie(ZombieActor z,string killer){if(!zombies.Remove(z))return;town.regions[z.region].zombies=Mathf.Max(0,town.regions[z.region].zombies-1);town.zombieKills++;z.view.SetActive(false);zombiePool.Push(z.view);sim.dirty=true;sim.Note(killer+" killed a zombie.");}
-        void Complete(SurvivorActor a){var s=a.state;switch(s.activity){case Activity.Rest:if(s.fatigue<=15&&(s.health>=80||town.Colony.stock[(int)Resource.Medicine]==0)){s.activity=Activity.Idle;a.manual=false;}return;case Activity.Idle:return;case Activity.Scavenge:
+        void KillZombie(ZombieActor z,SurvivorState killer){if(!zombies.Remove(z))return;
+            if(z.record!=null)sim.PopulationRecords.Kill(z.record);
+            else{town.regions[z.region].zombies=Mathf.Max(0,town.regions[z.region].zombies-1);town.zombieKills++;}
+            ReturnView(z.view);sim.dirty=true;Note(killer," killed a zombie.","combat");
+        }
+        void Note(SurvivorState s,string message,string kind){
+            var b=town.BuildingAt(Town.Cell(s.position));
+            sim.Note(s.name+message,new[]{s.id},kind,b!=null?b.DisplayName:("Tile "+Town.Cell(s.position)),true);
+        }
+        void Complete(SurvivorActor a){var s=a.state;switch(s.activity){case Activity.Rest:if(s.fatigue<=15&&(s.health>=80||town.Colony.stock[(int)Resource.Medicine]==0)){Note(s," finished resting.","need");s.activity=Activity.Idle;a.manual=false;}return;case Activity.Idle:return;case Activity.Scavenge:
                     if(a.work<1.3f)return;var b=town.buildings[s.targetBuilding];sim.Reveal(b);int capacity=18-s.CarryTotal;Resource[] order=town.Colony.stock[1]<town.Colony.stock[0]?new[]{Resource.Water,Resource.Food,Resource.Medicine,Resource.Materials,Resource.Fuel}:new[]{Resource.Food,Resource.Water,Resource.Medicine,Resource.Materials,Resource.Fuel};
                     // Split the carry load between essential resources first.
                     foreach(var r in order){int n=sim.Take(b,r,Mathf.Min(capacity,r==Resource.Food||r==Resource.Water?9:4));s.carried[(int)r]+=n;capacity-=n;}
-                    sim.Note(s.name+" searched "+b.DisplayName+" (carrying "+s.CarryTotal+").");sim.Submit(new WorldRequest(RequestKind.Noise,b.region,.12f));if(town.Colony.fire<.15f)Route(a,Activity.Return,town.Colony.Interior,town.colonyId,a.manual);else {s.activity=Activity.Idle;a.manual=false;}return;
-                case Activity.Return:for(int i=0;i<s.carried.Length;i++){town.Colony.stock[i]+=s.carried[i];s.carried[i]=0;}sim.dirty=true;break;
+                    Note(s," searched "+b.DisplayName+" (carrying "+s.CarryTotal+").","loot");sim.Submit(new WorldRequest(RequestKind.Noise,b.region,.12f));if(town.Colony.fire<.15f)Route(a,Activity.Return,town.Colony.Interior,town.colonyId,a.manual);else {s.activity=Activity.Idle;a.manual=false;}return;
+                case Activity.Return:Note(s," returned to the colony with "+s.CarryTotal+" supplies.","return");for(int i=0;i<s.carried.Length;i++){town.Colony.stock[i]+=s.carried[i];s.carried[i]=0;}sim.dirty=true;break;
                 case Activity.Eat:Consume(s,Resource.Food);break;case Activity.Drink:Consume(s,Resource.Water);break;}
             s.activity=Activity.Idle;a.manual=false;a.think=0;a.arrived=false;}
-        bool Consume(SurvivorState s,Resource r){int i=(int)r;if(s.carried[i]>0)s.carried[i]--;else if(town.BuildingAt(Town.Cell(s.position))==town.Colony&&town.Colony.stock[i]>0)town.Colony.stock[i]--;else return false;if(r==Resource.Food)s.hunger=Mathf.Max(0,s.hunger-43);else s.thirst=Mathf.Max(0,s.thirst-55);return true;}
+        bool Consume(SurvivorState s,Resource r){int i=(int)r;if(s.carried[i]>0)s.carried[i]--;else if(town.BuildingAt(Town.Cell(s.position))==town.Colony&&town.Colony.stock[i]>0)town.Colony.stock[i]--;else return false;if(r==Resource.Food)s.hunger=Mathf.Max(0,s.hunger-43);else s.thirst=Mathf.Max(0,s.thirst-55);Note(s,r==Resource.Food?" ate food.":" drank water.","need");return true;}
         void Decide(SurvivorActor a){var s=a.state;var here=town.BuildingAt(Town.Cell(s.position));if(here!=null&&here.fire>.15f&&s.activity!=Activity.Flee){var escape=town.NearestWalk(here.Exit);Route(a,Activity.Flee,escape);return;}
             if(s.thirst>42&&s.carried[1]>0)Consume(s,Resource.Water);if(s.hunger>48&&s.carried[0]>0)Consume(s,Resource.Food);
             if(here==town.Colony){if(s.thirst>42)Consume(s,Resource.Water);if(s.hunger>48)Consume(s,Resource.Food);}
@@ -215,13 +231,17 @@ namespace Aftermath.Prototype
         internal bool MarkerMode=>zombieMarkers;
         internal void ReturnView(GameObject view){
             view.SetActive(false);
-            zombiePool.Push(view);
+            if(retiringRecords.TryGetValue(view,out var record)){record.active=false;retiringRecords.Remove(view);}
+            if(!viewKeys.TryGetValue(view,out var key))key="";
+            if(!zombiePools.TryGetValue(key,out var pool)){pool=new Stack<GameObject>();zombiePools[key]=pool;}
+            pool.Push(view);
         }
         int CountRegion(int id){int n=0;foreach(var z in zombies)if(z.region==id)n++;return n;}
         bool ActiveRegion(int id,Vector2 focus){if(DistanceRegion(id,focus)<43)return true;foreach(var a in survivors)if(a.state.health>0&&DistanceRegion(id,a.state.position)<24)return true;return false;}
         public void Reconcile(Vector2 focus){int cap=Mathf.Clamp(settings.visibleZombieCap,0,100);int[] actual=new int[town.regions.Count];foreach(var z in zombies)actual[z.region]++;
             // Do not despawn a group just because it crosses an abstract region boundary.
-            for(int i=zombies.Count-1;i>=0;i--){var z=zombies[i];if(ActiveRegion(z.region,focus)&&actual[z.region]<=town.regions[z.region].zombies&&zombies.Count<=cap)continue;actual[z.region]--;if(fadeOnUnload?.Invoke(z)!=true)ReturnView(z.view);zombies.RemoveAt(i);}
+            for(int i=zombies.Count-1;i>=0;i--){var z=zombies[i];if(ActiveRegion(z.region,focus)&&actual[z.region]<=town.regions[z.region].zombies&&zombies.Count<=cap)continue;actual[z.region]--;if(z.record!=null){z.record.position=z.position;z.record.health=z.health;retiringRecords[z.view]=z.record;}
+                if(fadeOnUnload?.Invoke(z)!=true)ReturnView(z.view);zombies.RemoveAt(i);}
             var ids=new List<int>();for(int i=0;i<actual.Length;i++)ids.Add(i);ids.Sort((a,b)=>DistanceRegion(a,focus).CompareTo(DistanceRegion(b,focus)));
             foreach(int id in ids){if(!ActiveRegion(id,focus))continue;int target=Mathf.Min(town.regions[id].zombies,6);while(actual[id]<target&&zombies.Count<cap){if(!SpawnZombie(id))break;actual[id]++;}if(zombies.Count>=cap)break;}}
         float DistanceRegion(int id,Vector2 p){int x=id%Town.RegionCols,y=id/Town.RegionCols;return Vector2.Distance(p,new Vector2(Mathf.Min(Town.Width-1,x*Town.RegionSize+10),Mathf.Min(Town.Height-1,y*Town.RegionSize+10)));}
@@ -268,6 +288,7 @@ namespace Aftermath.Prototype
         }
         public void AddZombiePopulationNearColony(int count)
         {
+            if(sim.PopulationRecords!=null)return; // finite production populations cannot be replenished
             // Debug population injection: pick eligible regions just outside
             // the buffer, rather than adding to a region that cannot spawn.
             var candidates=new List<int>();
@@ -293,14 +314,24 @@ namespace Aftermath.Prototype
         }
         bool SpawnZombie(int region)
         {
-            if(!ChooseZombieSpawn(region,out var p))return false;
-            var z=new ZombieActor{id=nextZombieId++,position=Town.Center(p),region=Town.RegionAt(Town.Center(p)),think=(float)rng.NextDouble()*2};
-            bool recycled=zombiePool.Count>0;
+            ZombieRecord record=null;Vector2 position;
+            if(sim.PopulationRecords!=null){
+                foreach(var candidate in sim.PopulationRecords.InRegion(region))
+                    if(!candidate.active&&(!settings.zombieSeparationEnabled||ZombieSpacing.SpawnClear(candidate.position,zombies,Mathf.Clamp(settings.zombieSeparation,.1f,2f)))){record=candidate;break;}
+                if(record==null)return false;
+                record.active=true;position=record.position;
+            }else{
+                if(!ChooseZombieSpawn(region,out var p))return false;position=Town.Center(p);
+            }
+            var z=new ZombieActor{record=record,id=record==null?nextZombieId++:record.id,appearanceId=record?.appearanceId??"",position=position,health=record?.health??100,region=region,think=(float)rng.NextDouble()*2};
+            string key=z.appearanceId;
+            bool recycled=zombiePools.TryGetValue(key,out var pool)&&pool.Count>0;
             if(recycled){
-                z.view=zombiePool.Pop();
+                z.view=pool.Pop();
                 z.view.transform.position=WorldPlane.ToWorld(z.position,WorldPlane.MarkerHeight);
                 z.view.SetActive(true);
-            }else z.view=makeZombie!=null?makeZombie(z.position):make("Zombie",z.position,new Color(.83f,.24f,.22f),.55f);
+            }else z.view=record!=null&&makeRecordedZombie!=null?makeRecordedZombie(record):makeZombie!=null?makeZombie(z.position):make("Zombie",z.position,new Color(.83f,.24f,.22f),.55f);
+            viewKeys[z.view]=key;
             z.visual=z.view.GetComponent<CharacterSpriteAnimator>();
             z.humanoid=z.view.GetComponent<CharacterHumanoidAnimator>();
             float surface=ActorSurfaceHeight(z.position);
@@ -352,7 +383,7 @@ namespace Aftermath.Prototype
                     // All movement states share local spacing; melee can still act without moving.
                     z.lastSeen=prey.state.position;z.memory=3;z.path.Clear();z.next=0;z.hasRouteGoal=false;z.think=0;z.stalled=0;
                     if(dist<=settings.meleeRange){
-                        if(z.attack<=0){z.attack=Mathf.Max(.1f,settings.zombieAttackCooldown);prey.state.health-=Mathf.Max(0,settings.zombieAttackDamage);sim.Submit(new WorldRequest(RequestKind.Noise,z.region,.16f));if(prey.state.health<=0)Die(prey);}
+                        if(z.attack<=0){z.attack=Mathf.Max(.1f,settings.zombieAttackCooldown);prey.state.health-=Mathf.Max(0,settings.zombieAttackDamage);if(settings.zombieAttackDamage>0)Note(prey.state," was injured by a zombie (health "+Mathf.Max(0,prey.state.health).ToString("0")+").","injury");sim.Submit(new WorldRequest(RequestKind.Noise,z.region,.16f));if(prey.state.health<=0)Die(prey);}
                         MoveZombie(z,z.position,step);
                     }else{
                         Vector2 desired=Vector2.MoveTowards(z.position,prey.state.position,step);
@@ -388,7 +419,9 @@ namespace Aftermath.Prototype
                     }
                     if(remembering&&Vector2.Distance(z.position,z.lastSeen)<.6f){z.memory=0;z.think=0;}
                 }
-                int newRegion=Town.RegionAt(z.position);if(newRegion!=z.region){town.regions[z.region].zombies=Mathf.Max(0,town.regions[z.region].zombies-1);town.regions[newRegion].zombies++;z.region=newRegion;}
+                int newRegion=Town.RegionAt(z.position);
+                if(z.record!=null){sim.PopulationRecords.Move(z.record,newRegion,z.position);z.record.health=z.health;z.region=newRegion;}
+                else if(newRegion!=z.region){town.regions[z.region].zombies=Mathf.Max(0,town.regions[z.region].zombies-1);town.regions[newRegion].zombies++;z.region=newRegion;}
                 z.view.transform.position=WorldPlane.ToWorld(z.position,WorldPlane.MarkerHeight);
                 if(z.visual!=null)z.visual.Tick(z.position-before,dt,ActorSurfaceHeight(z.position));
                 else if(z.humanoid!=null)z.humanoid.Tick(z.position-before,dt,ActorSurfaceHeight(z.position));

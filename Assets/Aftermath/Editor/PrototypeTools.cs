@@ -66,6 +66,10 @@ namespace Aftermath.Prototype.Editor
                             Selection.activeObject=dest;
                         }
                     }
+                    if(section==3||section==4){
+                        EditorGUILayout.HelpBox("Register weighted 3D models in Character Lab. Assign the library to the scene; legacy model fields remain fallbacks.",MessageType.Info);
+                        if(GUILayout.Button("Open Character Lab"))EditorApplication.ExecuteMenuItem("Window/Aftermath Utilities/Characters/Character Lab");
+                    }
                     if(section==Sections.Length-1&&GUILayout.Button("Run simulation smoke tests")){Tests();V12Tests.RunActors();}
                     var so=new SerializedObject(preset);
                     so.Update();
