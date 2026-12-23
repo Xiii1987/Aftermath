@@ -57,6 +57,17 @@ namespace Aftermath.Prototype.Editor
                 Check(library.Find("z2",CharacterPool.Zombie)==second,"Retired appearance could not resolve");
                 Check(library.Pick(CharacterPool.FemaleSurvivor,123,4)=="","Wrong pool selected");
                 second.spawnWeight=1;
+                // Legacy appearances and direct prefabs participate in the same deterministic pool.
+                var direct=new CharacterPoolEntry{characterId="direct",pool=CharacterPool.Zombie,model=root,spawnWeight=3};
+                library.prefabs.Add(direct);
+                Check(library.Resolve("z2",CharacterPool.Zombie).model==root,"Legacy appearance not resolved");
+                Check(library.Resolve("direct",CharacterPool.Zombie)==direct,"Direct prefab not resolved");
+                var picks=new HashSet<string>();
+                for(int i=0;i<100;i++){string pick=library.Pick(CharacterPool.Zombie,123,i);picks.Add(pick);Check(pick==library.Pick(CharacterPool.Zombie,123,i),"Prefab selection not deterministic");}
+                Check(picks.Contains("direct"),"Direct prefab excluded from weighted selection");
+                direct.spawnWeight=0;
+                for(int i=0;i<100;i++)Check(library.Pick(CharacterPool.Zombie,123,i)!="direct","Retired prefab spawned");
+                Check(library.Resolve("direct",CharacterPool.Zombie)==direct,"Retired prefab lost saved identity");
                 var town=Town.Generate(settings,1234);var sim=new WorldSimulation(town,settings);
                 sim.EnablePersistentPopulation(null,id=>library.Pick(CharacterPool.Zombie,town.seed,id));
                 var population=sim.PopulationRecords;
@@ -107,6 +118,27 @@ namespace Aftermath.Prototype.Editor
                 void Advance(float seconds,Vector2 focus){int n=Mathf.RoundToInt(seconds/.05f);for(int i=0;i<n;i++)actors.Update(.05f,focus);}
                 // Replanning from the far side of a cell should not send the actor back to its center.
                 ClearTerrain(Tile.Grass);var path=new List<Vector2>();
+                // Find a clear patch without existing boundary edges.
+                Vector2Int corner=new Vector2Int(-1,-1);
+                for(int y=3;y<Town.Height-3&&corner.x<0;y++)for(int x=3;x<Town.Width-3&&corner.x<0;x++){
+                    bool clear=true;
+                    for(int dy=-2;dy<=1;dy++)for(int dx=-2;dx<=1;dx++){
+                        var cell=new Vector2Int(x+dx,y+dy);
+                        clear&=t.CanTraverse(cell,cell+Vector2Int.right)&&t.CanTraverse(cell,cell+Vector2Int.up);
+                    }
+                    if(clear)corner=new Vector2Int(x,y);
+                }
+                Check(corner.x>=0,"No unobstructed test patch");
+                Vector2 turn=Town.Center(corner),start=turn-Vector2.right,end=turn+Vector2.up;
+                var rounded=new List<Vector2>{turn,end};
+                ActorPathSmoothing.Polish(t,start,rounded);
+                Check(rounded.Count>2&&rounded[rounded.Count-1]==end,"Open corner was not rounded");
+                Vector2 last=start;foreach(var point in rounded){Check(ActorPathSmoothing.Clear(t,last,point),"Rounded path crossed obstacle");last=point;}
+                t.tiles[Town.Index(corner.x,corner.y)]=Tile.Door;
+                var doorway=new List<Vector2>{turn,end};ActorPathSmoothing.Polish(t,start,doorway);
+                Check(doorway.Count==2&&doorway[0]==turn,"Doorway centerline was rounded");
+                t.tiles[Town.Index(corner.x,corner.y)]=Tile.Grass;
+
                 Check(nav.Find(new Vector2(20.85f,20.5f),new Vector2Int(25,20),path),"Forward route missing");
                 Check(path.Count>0&&path[0].x>20.85f,"Repath sent the actor back to its current tile center");
                 PlaceSurvivor(new Vector2(20.85f,20.5f),100);actors.MoveOrder(a,new Vector2Int(25,20));Advance(2,new Vector2(25,20));

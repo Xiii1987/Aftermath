@@ -9,12 +9,13 @@ namespace Aftermath.BuildingWorkshop.Editor
     // Keep the existing Workshop window identity so Unity restores saved layouts and drafts.
     public sealed partial class WorkshopWindow
     {
-        internal enum Page { Sandbox, World, Workshop, Materials, Lighting, Props }
-        static readonly string[] Pages={"Sandbox Manager","World Builder","Building Workshop","Materials Lab","Stylise / Lighting","Prop Workshop"};
+        internal enum Page { Sandbox, World, Workshop, Materials, Lighting, Props, Characters }
+        static readonly string[] Pages={"Sandbox Manager","World Builder","Building Workshop","Materials Lab","Stylise / Lighting","Prop Workshop","Character Lab"};
         [SerializeField] Page page=Page.Workshop;
         [SerializeField] PrototypeTools sandbox;
         [SerializeField] UrbanWorldBuilder world;
         [SerializeField] MaterialLabWindow lab;
+        [SerializeField] CharacterAnimationPreviewWindow characterLab;
 
         [MenuItem("Aftermath/Aftermath Suite",false,1)]
         static void OpenSuite()=>GetWindow<WorkshopWindow>("Aftermath Suite").Focus();
@@ -87,6 +88,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(next!=(int)page){
                 GUI.FocusControl(null);
                 if(page==Page.Props)ReleasePropPreview();
+                if(page==Page.Characters&&characterLab)characterLab.PausePreview();
                 page=(Page)next;
                 Repaint();
                 GUIUtility.ExitGUI();
@@ -98,6 +100,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 case Page.Materials: LabPanel.Draw();break;
                 case Page.Lighting: DrawLighting();break;
                 case Page.Props: DrawPropWorkshop();break;
+                case Page.Characters: var c=Panel(ref characterLab);c.host=this;c.DrawInSuite();break;
             }
             hasUnsavedChanges=dirty||(lab&&lab.Modified);
         }

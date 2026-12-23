@@ -73,20 +73,20 @@ namespace Aftermath.Prototype
         string AutosavePath=>SavePath+".autosave";
         CharacterPool Pool(SurvivorState s)=>s.gender==SurvivorGender.Female?CharacterPool.FemaleSurvivor:CharacterPool.MaleSurvivor;
         readonly HashSet<string> warnedAppearances=new HashSet<string>();
-        HumanoidCharacterCalibration Character(string id,CharacterPool pool){
-            var result=characterLibrary?characterLibrary.Find(id,pool):null;
-            if(!result&&!string.IsNullOrEmpty(id)&&warnedAppearances.Add(id))Debug.LogWarning("Aftermath: saved character "+id+" is missing from its pool. Using the scene fallback without changing the saved ID.",this);
+        CharacterPoolEntry Character(string id,CharacterPool pool){
+            var result=characterLibrary?characterLibrary.Resolve(id,pool):null;
+            if(result==null&&!string.IsNullOrEmpty(id)&&warnedAppearances.Add(id))Debug.LogWarning("Aftermath: saved character "+id+" is missing from its pool. Using the scene fallback without changing the saved ID.",this);
             return result;
         }
         string Pick(CharacterPool pool,int id)=>characterLibrary?characterLibrary.Pick(pool,town.seed,id):"";
         GameObject RecordedZombie(ZombieRecord z){
             var c=Character(z.appearanceId,CharacterPool.Zombie);
-            return c?view.ZombieHumanoidView(z.position,c.model,c.controller?c.controller:zombieController,c.scale,c.yaw,c.footOffset,c.nativeSpeed>0?c.nativeSpeed:zombieReferenceSpeed)
+            return c!=null?view.ZombieHumanoidView(z.position,c.model,c.controller?c.controller:zombieController,c.scale,c.yaw,c.footOffset,c.nativeSpeed>0?c.nativeSpeed:zombieReferenceSpeed)
                 :view.ZombieHumanoidView(z.position,zombieModel,zombieController,zombieModelScale,zombieModelYawOffset,zombieFootHeightOffset,zombieReferenceSpeed);
         }
         GameObject RecordedSurvivor(SurvivorState s){
             bool female=s.gender==SurvivorGender.Female;var c=Character(s.appearanceId,Pool(s));
-            if(c)return view.SurvivorHumanoidView(s,c.model,c.controller?c.controller:humanoidController,c.scale,c.yaw,c.footOffset,c.nativeSpeed>0?c.nativeSpeed:(female?femaleJogReferenceSpeed:maleJogReferenceSpeed));
+            if(c!=null)return view.SurvivorHumanoidView(s,c.model,c.controller?c.controller:humanoidController,c.scale,c.yaw,c.footOffset,c.nativeSpeed>0?c.nativeSpeed:(female?femaleJogReferenceSpeed:maleJogReferenceSpeed));
             return female?view.SurvivorHumanoidView(s,femaleSurvivorModel,humanoidController,femaleModelScale,femaleModelYawOffset,femaleFootHeightOffset,femaleJogReferenceSpeed)
                 :view.SurvivorHumanoidView(s,maleSurvivorModel,humanoidController,maleModelScale,maleModelYawOffset,maleFootHeightOffset,maleJogReferenceSpeed);
         }
@@ -292,7 +292,7 @@ namespace Aftermath.Prototype
                 if(GUI.Button(tile,new GUIContent("",s.name+" — "+s.activity),button))DeferHud(()=>SelectSurvivor(a,true));
                 GUI.backgroundColor=oldBackground;
                 var character=Character(s.appearanceId,Pool(s));
-                var portrait=character&&character.portrait?character.portrait:(s.gender==SurvivorGender.Female?femaleSurvivorPortrait:maleSurvivorPortrait);
+                var portrait=character!=null&&character.portrait?character.portrait:(s.gender==SurvivorGender.Female?femaleSurvivorPortrait:maleSurvivorPortrait);
                 Color old=GUI.color;
                 if(s.health<=0)GUI.color=new Color(.48f,.48f,.48f);
                 else if(portrait==null)GUI.color=new Color(.70f,.75f,.74f);

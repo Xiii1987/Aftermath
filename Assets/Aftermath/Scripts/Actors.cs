@@ -20,6 +20,59 @@ namespace Aftermath.Prototype
     {
         public ZombieRecord record;public string appearanceId;public Vector2 position;public GameObject view;public CharacterSpriteAnimator visual;public CharacterHumanoidAnimator humanoid;public readonly List<Vector2> path=new List<Vector2>();public int next,region,id;public float think,attack;public float health=100;public float memory,stalled;public Vector2 lastSeen;public Vector2Int routeGoal;public bool hasRouteGoal;
     }
+    // Round route corners only; never replace the underlying navigation decisions.
+    public static class ActorPathSmoothing
+    {
+        public static bool NearDoor(Town town,Vector2 point)
+        {
+            var c=Town.Cell(point);
+            for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){
+                int xx=c.x+x,yy=c.y+y;
+                if(Town.In(xx,yy)&&town.tiles[Town.Index(xx,yy)]==Tile.Door)return true;
+            }
+            return false;
+        }
+        public static bool Clear(Town town,Vector2 a,Vector2 b)
+        {
+            var previous=Town.Cell(a);if(!town.Walk(previous.x,previous.y))return false;
+            int steps=Mathf.Max(1,Mathf.CeilToInt(Vector2.Distance(a,b)*16));
+            for(int i=1;i<=steps;i++){
+                var c=Town.Cell(Vector2.Lerp(a,b,i/(float)steps));
+                if(!town.CanTraverse(previous,c))return false;
+                previous=c;
+            }
+            return true;
+        }
+        static bool WithClearance(Town town,Vector2 a,Vector2 b)
+        {
+            var delta=b-a;var normal=new Vector2(-delta.y,delta.x).normalized*.18f;
+            return Clear(town,a,b)&&Clear(town,a+normal,b+normal)&&Clear(town,a-normal,b-normal);
+        }
+        public static void Polish(Town town,Vector2 start,List<Vector2> path)
+        {
+            if(path.Count<2)return;
+            var result=new List<Vector2>(path.Count);
+            for(int i=0;i<path.Count-1;i++){
+                Vector2 a=i==0?start:path[i-1],b=path[i],c=path[i+1];
+                float incoming=Vector2.Distance(a,b),outgoing=Vector2.Distance(b,c);
+                if(incoming<.12f||outgoing<.12f||NearDoor(town,a)||NearDoor(town,b)||NearDoor(town,c)){
+                    result.Add(b);continue;
+                }
+                var u=(b-a)/incoming;var v=(c-b)/outgoing;
+                float dot=Vector2.Dot(u,v);
+                if(dot>.995f||dot<-.8f){result.Add(b);continue;}
+                float radius=Mathf.Min(.48f,.45f*Mathf.Min(incoming,outgoing));
+                var entry=b-u*radius;var exit=b+v*radius;
+                // Quadratic Bezier, with tangents aligned to the original grid segments.
+                var q1=Vector2.Lerp(Vector2.Lerp(entry,b,1f/3),Vector2.Lerp(b,exit,1f/3),1f/3);
+                var q2=Vector2.Lerp(Vector2.Lerp(entry,b,2f/3),Vector2.Lerp(b,exit,2f/3),2f/3);
+                if(WithClearance(town,entry,q1)&&WithClearance(town,q1,q2)&&WithClearance(town,q2,exit)){
+                    result.Add(entry);result.Add(q1);result.Add(q2);result.Add(exit);
+                }else result.Add(b);
+            }
+            result.Add(path[path.Count-1]);path.Clear();path.AddRange(result);
+        }
+    }
     // Individual needs are here, never in the world simulation.
     public sealed class LocalActors
     {
@@ -50,7 +103,7 @@ namespace Aftermath.Prototype
                 if(s.hunger>=99||s.thirst>=99)s.health-=.12f;var b=town.BuildingAt(Town.Cell(s.position));if(b!=null&&b.fire>.1f)s.health-=b.fire*.8f;if(s.health<80&&s.activity==Activity.Rest&&a.arrived&&town.Colony.stock[(int)Resource.Medicine]>0&&sim.minute%30==0){town.Colony.stock[(int)Resource.Medicine]--;s.health=Mathf.Min(100,s.health+12);Note(s," received medical treatment.","need");}
                 if(s.health<=0)Die(a);}}
         void Die(SurvivorActor a){if(a.state.activity==Activity.Dead)return;a.state.health=0;a.state.activity=Activity.Dead;a.view.SetActive(false);a.path.Clear();Note(a.state," died.","death");}
-        bool Route(SurvivorActor a,Activity activity,Vector2Int goal,int building=-1,bool manual=false,bool logAction=true){var s=a.state;if(s.health<=0)return false;if(!nav.Find(s.position,goal,a.path,true,ThreatMap(a))){s.activity=Activity.Idle;a.manual=false;a.defensive=false;a.next=0;a.think=1;return false;}s.activity=activity;s.destination=goal;s.targetBuilding=building;a.manual=manual;a.defensive=false;a.next=0;a.arrived=false;a.work=0;a.stalled=0;a.repath=Mathf.Max(.2f,settings.repathInterval);if(logAction)Note(s," started "+activity.ToString().ToLowerInvariant()+(building>=0&&building<town.buildings.Count?" at "+town.buildings[building].DisplayName:"")+".","activity");return true;}
+        bool Route(SurvivorActor a,Activity activity,Vector2Int goal,int building=-1,bool manual=false,bool logAction=true){var s=a.state;if(s.health<=0)return false;if(!nav.Find(s.position,goal,a.path,true,ThreatMap(a))){s.activity=Activity.Idle;a.manual=false;a.defensive=false;a.next=0;a.think=1;return false;}ActorPathSmoothing.Polish(town,s.position,a.path);s.activity=activity;s.destination=goal;s.targetBuilding=building;a.manual=manual;a.defensive=false;a.next=0;a.arrived=false;a.work=0;a.stalled=0;a.repath=Mathf.Max(.2f,settings.repathInterval);if(logAction)Note(s," started "+activity.ToString().ToLowerInvariant()+(building>=0&&building<town.buildings.Count?" at "+town.buildings[building].DisplayName:"")+".","activity");return true;}
         public void MoveOrder(SurvivorActor a,Vector2Int p){Route(a,Activity.Move,town.NearestWalk(p),-1,true);}
         public void ScavengeOrder(SurvivorActor a,BuildingState b){if(b==null||b.colony)return;Route(a,Activity.Scavenge,b.Interior,b.id,true);}
         public void Rally(SurvivorActor a){Route(a,Activity.Return,town.Colony.Interior,town.colonyId,true);}
@@ -64,7 +117,7 @@ namespace Aftermath.Prototype
                     if(!defensive){
                         if(a.next<a.path.Count){
                             // Change route at tile centers instead of reversing halfway through each step.
-                            if(settings.threatAvoidance&&a.repath<=0&&AtCellCenter(s.position)&&PathThreatened(a)){
+                            if(settings.threatAvoidance&&a.repath<=0&&(AtCellCenter(s.position)||Vector2.Distance(s.position,a.path[a.next])<.25f)&&PathThreatened(a)){
                                 a.repath=Mathf.Max(.2f,settings.repathInterval);Repath(a);
                             }
                             FollowSurvivor(a,step);
@@ -110,21 +163,28 @@ namespace Aftermath.Prototype
         bool AtCellCenter(Vector2 p)=>Vector2.Distance(p,Town.Center(Town.Cell(p)))<.20f;
         ZombieActor ClosestThreat(Vector2 position,float radius,out float distance){distance=radius;ZombieActor best=null;foreach(var z in zombies){float d=Vector2.Distance(position,z.position);if(d<distance&&Visible(position,z.position)){best=z;distance=d;}}return best;}
         int[] ThreatMap(SurvivorActor a){if(!settings.threatAvoidance)return null;if(a.danger==null)a.danger=new int[Town.Width*Town.Height];Array.Clear(a.danger,0,a.danger.Length);float radius=Mathf.Max(.2f,settings.avoidanceRadius);int r=Mathf.CeilToInt(radius);foreach(var z in zombies){if(Vector2.Distance(a.state.position,z.position)>settings.threatDetection||!Visible(a.state.position,z.position))continue;var c=Town.Cell(z.position);for(int y=-r;y<=r;y++)for(int x=-r;x<=r;x++){int xx=c.x+x,yy=c.y+y;if(!Town.In(xx,yy))continue;float d=Vector2.Distance(Town.Center(new Vector2Int(xx,yy)),z.position);if(d<radius)a.danger[Town.Index(xx,yy)]+=Mathf.RoundToInt(settings.threatCost*(1-d/radius));}}return a.danger;}
-        bool PathThreatened(SurvivorActor a){if(a.next>=a.path.Count)return false;foreach(var z in zombies){if(Vector2.Distance(a.state.position,z.position)>settings.threatDetection||!Visible(a.state.position,z.position))continue;for(int i=a.next;i<Mathf.Min(a.next+7,a.path.Count);i++)if(Vector2.Distance(a.path[i],z.position)<settings.avoidanceRadius)return true;}return false;}
+        bool PathThreatened(SurvivorActor a){if(a.next>=a.path.Count)return false;foreach(var z in zombies){if(Vector2.Distance(a.state.position,z.position)>settings.threatDetection||!Visible(a.state.position,z.position))continue;float distance=0;Vector2 last=a.state.position;for(int i=a.next;i<a.path.Count&&distance<7;i++){distance+=Vector2.Distance(last,a.path[i]);last=a.path[i];if(Vector2.Distance(last,z.position)<settings.avoidanceRadius)return true;}}return false;}
         bool Repath(SurvivorActor a){
             var next=new List<Vector2>();if(!nav.Find(a.state.position,a.state.destination,next,true,ThreatMap(a)))return false;
-            a.path.Clear();a.path.AddRange(next);a.next=0;a.arrived=false;return true;
+            ActorPathSmoothing.Polish(town,a.state.position,next);a.path.Clear();a.path.AddRange(next);a.next=0;a.arrived=false;return true;
         }
         void FollowSurvivor(SurvivorActor a,float dt){
-            if(a.next>=a.path.Count)return;
+            float budget=Mathf.Max(0,settings.survivorSpeed)*dt;
+            for(int iteration=0;iteration<12&&budget>0&&a.next<a.path.Count;iteration++){
+                var before=a.state.position;int waypoint=a.next;
+                FollowSurvivorStep(a,dt,budget);
+                if(a.next==waypoint)break;
+                budget-=Vector2.Distance(before,a.state.position);
+            }
+        }
+        void FollowSurvivorStep(SurvivorActor a,float dt,float step){
             var s=a.state;Vector2 target=a.path[a.next];float before=Vector2.Distance(s.position,target);
-            float step=Mathf.Max(0,settings.survivorSpeed)*dt;
-            if(before<=.06f){a.next++;a.stalled=0;return;}
+            if(before<=.005f){a.next++;a.stalled=0;return;}
             Vector2 preferred=Vector2.MoveTowards(s.position,target,step);
             Vector2 best=s.position;float bestScore=float.NegativeInfinity;
             // Do not steer away from the waypoint being followed. A* handles the large detour;
             // steering only chooses a safe, forward step. In a narrow doorway take the valid step.
-            if(!settings.threatAvoidance){if(WalkSegment(s.position,preferred))best=preferred;}
+            if(!settings.threatAvoidance||ActorPathSmoothing.NearDoor(town,s.position)||ActorPathSmoothing.NearDoor(town,target)){if(WalkSegment(s.position,preferred))best=preferred;}
             else{
                 Vector2 forward=(target-s.position).normalized;
                 foreach(float angle in AvoidanceAngles){
@@ -147,11 +207,11 @@ namespace Aftermath.Prototype
                     if(score>bestScore){bestScore=score;best=candidate;}
                 }
                 // Reaching a waypoint must not be prevented by avoidance pushing sideways forever.
-                if(before<=step+.06f&&WalkSegment(s.position,target))best=target;
+                if(before<=step&&WalkSegment(s.position,target))best=target;
             }
             s.position=best;
             float remaining=Vector2.Distance(s.position,target);
-            if(remaining<.07f){a.next++;a.stalled=0;}
+            if(remaining<.005f){a.next++;a.stalled=0;}
             else if(before-remaining<Mathf.Max(.0001f,step*.10f))a.stalled+=dt;
             else a.stalled=0;
         }
@@ -193,7 +253,7 @@ namespace Aftermath.Prototype
             foreach(var p in candidates){
                 if(Safety(p)<=Vector2.Distance(s.position,z.position)+.25f)break;
                 if(!nav.Find(s.position,p,path,true,threat)||path.Count==0||path.Count>16)continue;
-                a.path.Clear();a.path.AddRange(path);a.next=0;a.arrived=false;a.manual=false;a.defensive=true;a.stalled=0;
+                ActorPathSmoothing.Polish(town,s.position,path);a.path.Clear();a.path.AddRange(path);a.next=0;a.arrived=false;a.manual=false;a.defensive=true;a.stalled=0;
                 if(s.activity!=Activity.Flee)Note(s," fled from zombies.","combat");s.activity=Activity.Flee;s.destination=p;return true;
             }return false;
         }
@@ -405,16 +465,27 @@ namespace Aftermath.Prototype
                         }
                         if(!move){z.path.Clear();z.next=0;z.hasRouteGoal=false;z.stalled=0;}
                         else if(!z.hasRouteGoal||goal!=z.routeGoal||z.next>=z.path.Count||z.stalled>=1.5f){
-                            z.hasRouteGoal=nav.Find(z.position,goal,z.path,false);z.routeGoal=goal;z.next=0;z.stalled=0;
+                            z.hasRouteGoal=nav.Find(z.position,goal,z.path,false);if(z.hasRouteGoal)ActorPathSmoothing.Polish(town,z.position,z.path);z.routeGoal=goal;z.next=0;z.stalled=0;
                         }
                     }
-                    bool following=z.next<z.path.Count;
-                    Vector2 target=following?z.path[z.next]:z.position;
-                    Vector2 desired=following?Vector2.MoveTowards(z.position,target,step):z.position;
-                    MoveZombie(z,desired,step);
-                    if(following){
-                        if(Vector2.Distance(z.position,target)<.12f){z.next++;z.stalled=0;}
-                        else if(Vector2.Distance(before,target)-Vector2.Distance(z.position,target)<Mathf.Max(.0001f,step*.1f))z.stalled+=dt;else z.stalled=0;
+                    if(z.next>=z.path.Count)MoveZombie(z,z.position,step);
+                    else{
+                        float budget=step;
+                        for(int iteration=0;iteration<12&&budget>0&&z.next<z.path.Count;iteration++){
+                            Vector2 target=z.path[z.next],origin=z.position;
+                            float distance=Vector2.Distance(origin,target);
+                            if(distance<.01f){z.next++;z.stalled=0;continue;}
+                            float advance=Mathf.Min(budget,distance);
+                            Vector2 desired=Vector2.MoveTowards(origin,target,advance);
+                            // Door approaches keep the original center-line.
+                            MoveZombie(z,desired,advance);
+                            float remaining=Vector2.Distance(z.position,target);
+                            if(remaining<.04f){z.next++;z.stalled=0;budget-=Mathf.Max(advance,Vector2.Distance(origin,z.position));}
+                            else{
+                                if(distance-remaining<Mathf.Max(.0001f,advance*.1f))z.stalled+=dt;else z.stalled=0;
+                                break;
+                            }
+                        }
                         if(z.stalled>=1.5f)z.think=0;
                     }
                     if(remembering&&Vector2.Distance(z.position,z.lastSeen)<.6f){z.memory=0;z.think=0;}
