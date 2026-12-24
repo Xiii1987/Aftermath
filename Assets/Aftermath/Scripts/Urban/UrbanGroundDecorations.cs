@@ -12,8 +12,8 @@ namespace Aftermath.Prototype
         const int N=UrbanChunk.Size;
         const int Sub=4;
         // Transparent pavement, asphalt and kerbs occupy orders -5 through 0.
-        // Only upright shrubs should draw over them.
-        static int DrawOrder(Placement p)=>p.dirt?(p.garden?-13:-18):(p.category==1||p.category==2)?1:-11;
+        // Only large bushes should draw over them.
+        static int DrawOrder(Placement p)=>p.dirt?(p.garden?-13:-18):p.category==1?1:-11;
         public struct Stats { public int plants,dirtPatches,transitionCells,meshBatches; }
         public struct Placement { public Texture2D texture; public Vector2 center,size; public float angle; public Color tint; public bool garden,dirt; public int category; }
         // 0 = excluded, 1 = unclaimed grass, 2 = authored grass, 3 = hard surface.

@@ -86,7 +86,7 @@ namespace Aftermath.Prototype.Editor
                 var vertices=mf.sharedMesh.vertices;
                 for(int i=0;i+3<vertices.Length;i+=4)
                     if(vertices[i].z<-.01f&&vertices[i+2].z<vertices[i].z)
-                        Check(mf.GetComponent<MeshRenderer>().sortingOrder>0,"Bush draws behind pavement");
+                        Check(mf.GetComponent<MeshRenderer>().sortingOrder==1||mf.GetComponent<MeshRenderer>().sortingOrder==-11,"Unexpected shrub sorting order");
             }
             Check(baseBlend&&gardenBlend,"Expected both base and garden transitions");Check(billboards&&flatDetails,"Expected angled bushes/weeds and flat ground details in the existing batches");Check(c.LayoutHash()==hash,"Visual generation mutated the world layout");
             ContinuousTransitionRegression(lib,owned);
