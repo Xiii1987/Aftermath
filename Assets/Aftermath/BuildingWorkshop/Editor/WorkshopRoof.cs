@@ -516,9 +516,9 @@ namespace Aftermath.BuildingWorkshop.Editor
                 // overhang. In particular the low mono-pitch eave must meet
                 // the exterior face, not the wall centreline.
                 var planes=FittedPlanes(section,rect,roofType,orientation,wallBounds);
-                List<(Vector2 start,Vector2 end,bool atStart,bool atEnd)> Runs(int edge){
+                List<(Vector2 start,Vector2 end,bool atStart,bool atEnd)> Runs(int edge,bool parapet=false){
                     var e=Edge(rect,edge);var result=new List<(Vector2,Vector2,bool,bool)>();
-                    if(!exposed[edge])return result;
+                    if(!parapet&&!exposed[edge])return result;
                     var a=polygon[edge];var c=polygon[(edge+1)%4];
                     bool reversed=edge>=2;
                     Vector2 Point(int index){
@@ -530,6 +530,12 @@ namespace Aftermath.BuildingWorkshop.Editor
                     }
                     bool IsExposed(int index){
                         int cell=reversed?e.count-1-index:index;
+                        if(parapet){
+                            int ex=e.x+(e.vertical?0:cell),ey=e.y+(e.vertical?cell:0);
+                            var outside=OutsideCell(ex,ey,e.vertical,e.outside);
+                            if(footprint.Contains(outside)||JoinedCell(section,outside))return false;
+                            return !wallByEdge.TryGetValue(new Vector3Int(ex,ey,e.vertical?1:0),out var boundary)||!boundary.partyWall;
+                        }
                         return ExposedCell(e.x+(e.vertical?0:cell),e.y+(e.vertical?cell:0),e.vertical,e.outside);
                     }
                     for(int i=0;i<e.count;){
@@ -897,6 +903,21 @@ namespace Aftermath.BuildingWorkshop.Editor
                         }
                     }
                 }
+                // Parapets follow the full mono roof perimeter, including the high edge.
+                // Keep gutter and fascia eligibility independent of these runs.
+                bool wrapParapet=roofType==WorkshopRoofType.MonoPitch&&detail.edgeStyle==WorkshopRoofEdgeStyle.Parapet;
+                if(wrapParapet){
+                    var rim=new[]{Runs(0,true),Runs(1,true),Runs(2,true),Runs(3,true)};
+                    var profile=EdgeProfile(detail.edgeStyle,ew,eh,drop);
+                    for(int side=0;side<4;side++){
+                        var before=rim[(side+3)%4];var after=rim[(side+1)%4];
+                        foreach(var segment in rim[side]){
+                            bool startJoin=segment.atStart&&before.Count>0&&before[before.Count-1].atEnd;
+                            bool endJoin=segment.atEnd&&after.Count>0&&after[0].atStart;
+                            SweepEdge(segment.start,segment.end,profile,edgeTris,startJoin,endJoin,!startJoin,!endJoin);
+                        }
+                    }
+                }
                 float[] soffitWidth={b-B,R-r,T-t,l-L};
                 float ProjectionFor(int edge)=>IsFascia(detail.edgeStyle)&&edge!=highEdge&&exposed[edge]&&runs[edge].Count>0?
                     Mathf.Clamp(detail.fasciaProjection,0,.25f):0;
@@ -907,7 +928,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                     foreach(var run in runs[edge]){
                         bool joinStart=run.atStart&&TouchEnd(previous),joinEnd=run.atEnd&&TouchStart(next);
                         float projection=ProjectionFor(edge);
-                        if(detail.edgeStyle!=WorkshopRoofEdgeStyle.None&&edge!=highEdge){
+                        if(!wrapParapet&&detail.edgeStyle!=WorkshopRoofEdgeStyle.None&&edge!=highEdge){
                             bool fasciaStart=joinStart&&previous!=highEdge,fasciaEnd=joinEnd&&next!=highEdge;
                             SweepEdge(run.start,run.end,EdgeProfile(detail.edgeStyle,ew,eh,drop),edgeTris,fasciaStart,fasciaEnd,!fasciaStart,!fasciaEnd,
                                 projection,ProjectionFor(previous),ProjectionFor(next));

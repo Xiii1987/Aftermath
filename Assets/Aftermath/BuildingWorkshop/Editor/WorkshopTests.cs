@@ -534,6 +534,26 @@ namespace Aftermath.BuildingWorkshop.Editor
                     d.walls.Add(new WorkshopWall{x=1,y=i,vertical=true});d.walls.Add(new WorkshopWall{x=5,y=i,vertical=true});
                 }
                 d.roadFrontage=Aftermath.Buildings.Frontage.South;
+                var originalDirection=d.RoofDirection;
+                d.RoofType=WorkshopRoofType.MonoPitch;d.RoofPitch=7;
+                d.RoofDetail=new WorkshopRoofDetail{edgeStyle=WorkshopRoofEdgeStyle.Parapet,edgeMaterial=trim,overhang=0};
+                foreach(var direction in new[]{WorkshopRoofDirection.North,WorkshopRoofDirection.East,WorkshopRoofDirection.South,WorkshopRoofDirection.West}){
+                    d.RoofDirection=direction;
+                    using(var rim=WorkshopRoof.Build(d,0)){
+                        var vertices=rim.mesh.vertices;
+                        var indices=rim.mesh.GetTriangles(Array.IndexOf(rim.materials,trim));
+                        int sides=0;
+                        for(int k=0;k<indices.Length;k+=3){
+                            var centre=(vertices[indices[k]]+vertices[indices[k+1]]+vertices[indices[k+2]])/3f;
+                            if(centre.y<1.5f)sides|=1;
+                            if(centre.x>4.5f)sides|=2;
+                            if(centre.y>4.5f)sides|=4;
+                            if(centre.x<1.5f)sides|=8;
+                        }
+                        Check(sides==15,"Incomplete mono parapet "+direction);
+                    }
+                }
+                d.RoofDirection=originalDirection;
                 var styles=new[]{WorkshopRoofEdgeStyle.Fascia,WorkshopRoofEdgeStyle.SteppedFascia,WorkshopRoofEdgeStyle.BevelledFascia,WorkshopRoofEdgeStyle.MouldedFascia,WorkshopRoofEdgeStyle.FasciaAndSoffit,WorkshopRoofEdgeStyle.Flashing,WorkshopRoofEdgeStyle.Parapet};
                 float l=1-d.exteriorThickness*.5f,r=5+d.exteriorThickness*.5f;
                 foreach(var type in new[]{WorkshopRoofType.Flat,WorkshopRoofType.MonoPitch,WorkshopRoofType.GabledTerrace,WorkshopRoofType.Hipped}){
