@@ -48,39 +48,23 @@ Shader "Aftermath/Stylise/World" {
  struct V { float4 positionCS:SV_POSITION; float2 uv:TEXCOORD0; float3 n:TEXCOORD1; float4 t:TEXCOORD2; float3 world:TEXCOORD3; float cutawayMask:TEXCOORD4; float2 shellPlane:TEXCOORD5; half tileShade:TEXCOORD6; UNITY_VERTEX_OUTPUT_STEREO };
  V vert(A a) { V o=(V)0; UNITY_SETUP_INSTANCE_ID(a); UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o); o.positionCS=TransformObjectToHClip(a.positionOS.xyz); o.tileShade=all(abs(a.tint.gba*255-float3(0,173,57))<0.5)?a.tint.r*(255.0/128.0):1; o.world=TransformObjectToWorld(a.positionOS.xyz); o.uv=TRANSFORM_TEX(a.uv,_BaseMap); o.cutawayMask=a.cutawayMask.x; o.shellPlane=float2(a.positionOS.z,abs(a.normalOS.z)); o.n=TransformObjectToWorldNormal(a.normalOS); o.t=float4(TransformObjectToWorldDir(a.tangentOS.xyz),a.tangentOS.w*GetOddNegativeScale()); return o; }
  float _AMHidden, _AMCutawayKind;
- StructuredBuffer<float4> _AMSurvivors;
- int _AMSurvivorCount;
  float4 _AMWallCut, _AMSelectedFocus;
- // The cut follows the camera-to-survivor line, not a world-space bubble.
- // In orthographic view this is a parallel ray; in perspective it uses the
- // fragment's actual eye ray. There is no distance limit along the ray.
- float AMRayCut(float3 p,float3 target,float3 toward,float radius,float edge) {
-    float3 delta=target-p;
-    float depth=dot(delta,toward);
-    if(depth>=0) return 0;
-    float dist=length(delta-depth*toward);
-    return 1-smoothstep(radius,radius+max(.01,edge),dist);
- }
  float AMCutaway(float3 p) {
-    if(_AMCutawayKind<.5 || _AMCutawayKind>4.5) return 0;
-    bool canopy=_AMCutawayKind>1.5 && _AMCutawayKind<2.5;
-    bool roof=_AMCutawayKind>2.5 && _AMCutawayKind<3.5;
-    float radius=canopy?_AMWallCut.z:_AMWallCut.x;
-    float edge=canopy?_AMWallCut.w:_AMWallCut.y;
-    if(radius<=0) return 0;
+    // Kind 1 is the building shell. Joinery, fences, trees and roofs
+    // retain their normal rendering and the independent building fade.
+    if(abs(_AMCutawayKind-1)>.1 || _AMSelectedFocus.w<.5 || _AMWallCut.x<=0) return 0;
     float3 toward=GetWorldSpaceNormalizeViewDir(p);
-    float hide=0;
-    if(_AMSelectedFocus.w>.5)
-        hide=AMRayCut(p,_AMSelectedFocus.xyz,toward,radius,edge);
-    // Roofs and upper storeys still fade per building, but a roof in front
-    // of the selected actor may also cut. Global X-ray retains its old scope.
-    if(roof || hide>=1) return hide;
-    [loop] for(int k=0;k<_AMSurvivorCount;k++){
-        float2 q=_AMSurvivors[k].xy;
-        hide=max(hide,AMRayCut(p,float3(q.x,.85,q.y),toward,radius,edge));
-        if(hide>=1) break;
-    }
-    return hide;
+    float3 delta=p-_AMSelectedFocus.xyz;
+    // Reject walls past the survivor in plan view, even at the top of a tall wall.
+    float planarDepth=dot(delta.xz,toward.xz);
+    if(planarDepth<=0 || dot(delta,toward)<=0) return 0;
+    // Project the upright body segment onto the camera plane. Limit the
+    // legacy multi-metre radius to the silhouette of one selected person.
+    float3 projected=delta-toward*dot(delta,toward);
+    float3 axis=float3(0,1,0)-toward*toward.y;
+    float h=clamp(dot(projected,axis)/max(.0001,dot(axis,axis)),-.65,.65);
+    float radius=min(.42,_AMWallCut.x);
+    return 1-smoothstep(radius,radius+clamp(_AMWallCut.y,.01,.16),length(projected-axis*h));
  }
  half4 frag(V i):SV_Target {
  // Existing bakes may have arbitrary UV2 data. Never let that data protect
@@ -90,7 +74,7 @@ Shader "Aftermath/Stylise/World" {
      ((abs(i.shellPlane.x)<.08 && i.shellPlane.y>.9) ||
       (i.world.y<.08 && abs(normalize(i.n).y)>.9) ||
       (i.cutawayMask<-.5 && i.world.y<.12 && abs(normalize(i.n).y)>.9));
- float hidden=groundFloor?0:max(_AMHidden,AMCutaway(i.world));
+ float hidden=groundFloor?0:max(_AMHidden,i.cutawayMask<-.5||abs(normalize(i.n).y)>.9?0:AMCutaway(i.world));
  if(hidden>0)clip(frac(52.9829189*frac(dot(floor(i.positionCS.xy),float2(.06711056,.00583715))))-hidden);
  half4 c=SAMPLE_TEXTURE2D(_BaseMap,sampler_BaseMap,i.uv)*_BaseColor;
  c.rgb*=i.tileShade;

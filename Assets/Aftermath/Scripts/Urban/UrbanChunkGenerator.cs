@@ -122,6 +122,27 @@ namespace Aftermath.Prototype
                 else if(!plot){c.navigation[i]=Tile.Grass;c.surface[i]=UrbanSurface.None;}
             }
             using(UrbanGenerationProfile.Measure("Apply authored external surface masks"))UrbanSurfaceConnections.Apply(c,library);
+            if(c.blockIds!=null)for(int i=0;i<c.blockIds.Length;i++){
+                int id=c.blockIds[i];
+                // Rasterised kerbs are outside the zoning flood fill. Back the
+                // uncovered portion of each neighbouring pavement cell as well.
+                if(id<0&&c.surface[i]==UrbanSurface.Pavement){
+                    int x=i%N,y=i/N;
+                    for(int dy=-1;dy<=1&&id<0;dy++)for(int dx=-1;dx<=1;dx++){
+                        if(x+dx<0||x+dx>=N||y+dy<0||y+dy>=N)continue;
+                        int neighbour=c.blockIds[i+dy*N+dx];
+                        if(neighbour>=0&&c.blocks[neighbour].zone==UrbanZone.Industrial){id=neighbour;break;}
+                    }
+                }
+                if(id<0||c.blocks[id].zone!=UrbanZone.Industrial||c.authoredGround[i]||
+                   c.surfaceOverrides[i]!=null||c.groundPieces[i]!=null||c.navigation[i]==Tile.Road)continue;
+                // Cover the backing tile even under a fractional pavement edge.
+                if(c.surface[i]==UrbanSurface.None||c.surface[i]==UrbanSurface.Pavement||c.surface[i]==UrbanSurface.Garden){
+                    c.surface[i]=UrbanSurface.FrontagePaving;
+                    if(c.navigation[i]==Tile.Grass)c.navigation[i]=Tile.Pavement;
+                }
+            }
+
             using(UrbanGenerationProfile.Measure("Resolve plot road access"))foreach(var p in c.plots){var q=p.plotAccess;for(int k=0;k<12&&UrbanChunk.In(q);k++,q-=p.away){if(c.IsRoad(q)){p.roadAccess=q;break;}}}
         }
         // Solid placement clearance remains conservative. No plot is shifted after packing.

@@ -11,6 +11,9 @@ namespace Aftermath.Prototype
     {
         const int N=UrbanChunk.Size;
         const int Sub=4;
+        // Transparent pavement, asphalt and kerbs occupy orders -5 through 0.
+        // Only upright shrubs should draw over them.
+        static int DrawOrder(Placement p)=>p.dirt?(p.garden?-13:-18):(p.category==1||p.category==2)?1:-11;
         public struct Stats { public int plants,dirtPatches,transitionCells,meshBatches; }
         public struct Placement { public Texture2D texture; public Vector2 center,size; public float angle; public Color tint; public bool garden,dirt; public int category; }
         // 0 = excluded, 1 = unclaimed grass, 2 = authored grass, 3 = hard surface.
@@ -191,7 +194,7 @@ namespace Aftermath.Prototype
         public static Stats Build(UrbanChunk c,UrbanSurfaceLibrary lib,Transform parent,List<Object> owned,float viewYaw=AftermathCamera.DefaultYaw,float viewPitch=AftermathCamera.DefaultPitch)
         {
             var stats=new Stats();if(lib==null||lib.decorations==null)return stats;var shader=Shader.Find("Aftermath/Urban Surface Unlit");if(shader==null||!shader.isSupported){Debug.LogWarning("Aftermath: ground decoration shader unavailable; skipping decoration visuals.");return stats;}var mat=new Material(shader){name="Ground decoration base"};owned.Add(mat);
-            using(UrbanGenerationProfile.Measure("Dirt transition sampling and meshes"))stats.transitionCells=Transitions(c,lib,parent,mat,owned,ref stats);var batches=new Dictionary<(Texture2D,int),Batch>();var cameraRotation=Quaternion.Euler(viewPitch,viewYaw,0);var inverse=Quaternion.Inverse(WorldPlane.GridRotation);var billboardRight=inverse*(cameraRotation*Vector3.right);var billboardUp=inverse*(cameraRotation*Vector3.up);using(UrbanGenerationProfile.Measure("Vegetation scatter and batch assembly"))foreach(var p in Plan(c,lib)){int order=p.dirt?(p.garden?-13:-18):-11;var key=(p.texture,order);if(!batches.TryGetValue(key,out var batch)){batch=new Batch();batches.Add(key,batch);}batch.Add(p,billboardRight,billboardUp);if(p.dirt)stats.dirtPatches++;else stats.plants++;}
+            using(UrbanGenerationProfile.Measure("Dirt transition sampling and meshes"))stats.transitionCells=Transitions(c,lib,parent,mat,owned,ref stats);var batches=new Dictionary<(Texture2D,int),Batch>();var cameraRotation=Quaternion.Euler(viewPitch,viewYaw,0);var inverse=Quaternion.Inverse(WorldPlane.GridRotation);var billboardRight=inverse*(cameraRotation*Vector3.right);var billboardUp=inverse*(cameraRotation*Vector3.up);using(UrbanGenerationProfile.Measure("Vegetation scatter and batch assembly"))foreach(var p in Plan(c,lib)){int order=DrawOrder(p);var key=(p.texture,order);if(!batches.TryGetValue(key,out var batch)){batch=new Batch();batches.Add(key,batch);}batch.Add(p,billboardRight,billboardUp);if(p.dirt)stats.dirtPatches++;else stats.plants++;}
             using(UrbanGenerationProfile.Measure("Upload vegetation meshes"))foreach(var kv in batches)if(kv.Value.Render("Ground detail / "+kv.Key.Item1.name+" / "+kv.Key.Item2,parent,kv.Key.Item2,mat,kv.Key.Item1,owned))stats.meshBatches++;return stats;
         }
     }

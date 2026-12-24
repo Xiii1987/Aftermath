@@ -63,23 +63,38 @@ namespace Aftermath.Prototype
                 }
             }
 
+            // Prefer blocks with an uninterrupted frontage for the largest
+            // enabled warehouse. Packing still checks actual solid clearance.
+            int warehouseWidth=0,warehouseDepth=0;
+            if(p.templates!=null)foreach(var template in p.templates){
+                if(template==null||template.category!=BuildingCategory.Industrial||
+                   (template.uniquePerChunk&&template.allowMirroredPlots)||!DesignerPlotPacker.IsSpawnable(template))continue;
+                bool turned=template.frontage==Frontage.East||template.frontage==Frontage.West;
+                int width=(turned?template.height:template.width)*(template.allowMirroredPlots?2:1);
+                int requiredDepth=turned?template.width:template.height;
+                if(width*requiredDepth<=warehouseWidth*warehouseDepth)continue;
+                warehouseWidth=width;warehouseDepth=requiredDepth;
+            }
+            var warehouseFit=new bool[c.blocks.Count];
             // Test real straight road frontage and usable depth, not just bounding
             // rectangles. A large but narrow or curved block is not a factory site.
             foreach(var away in Dirs){
                 var right=new Vector2Int(away.y,-away.x);
                 for(int line=0;line<N;line++){
-                    int industrialRun=0,commercialRun=0,last=-1;
+                    int industrialRun=0,commercialRun=0,warehouseRun=0,last=-1;
                     for(int u=0;u<N;u++){
                         int v=right.x+right.y>0?u:N-1-u;
                         var f=away.x==0?new Vector2Int(v,line):new Vector2Int(line,v);
                         int id=c.blockIds[UrbanChunk.I(f)];
-                        if(id<0||!UrbanChunkGenerator.RoadAccess(c,f,away,out _)){industrialRun=commercialRun=0;last=-1;continue;}
-                        if(id!=last){industrialRun=commercialRun=0;last=id;}
+                        if(id<0||!UrbanChunkGenerator.RoadAccess(c,f,away,out _)){industrialRun=commercialRun=warehouseRun=0;last=-1;continue;}
+                        if(id!=last){industrialRun=commercialRun=warehouseRun=0;last=id;}
                         int depth=0;
-                        while(depth<18){
+                        while(depth<Mathf.Max(18,warehouseDepth)){
                             var q=f+away*depth;if(!UrbanChunk.In(q)||c.blockIds[UrbanChunk.I(q)]!=id||!UrbanChunkGenerator.SafePlotCell(c,q,depth))break;
                             depth++;
                         }
+                        warehouseRun=depth>=warehouseDepth?warehouseRun+1:0;
+                        if(warehouseWidth>0&&warehouseRun>=warehouseWidth)warehouseFit[id]=true;
                         industrialRun=depth>=18?industrialRun+1:0;
                         commercialRun=depth>=12?commercialRun+1:0;
                         if(industrialRun>=12)c.blocks[id].industrialFit=true;
@@ -112,8 +127,8 @@ namespace Aftermath.Prototype
             }
             int Adjacent(UrbanBlock b,UrbanZone zone){int n=0;foreach(int j in b.neighbours)if(c.blocks[j].zone==zone)n++;return n;}
             float cluster=Mathf.Clamp01(p.industrialClustering/100f);
-            Allocate(UrbanZone.Industrial,industrial,b=>b.industrialFit,
-                b=>Mathf.Min(2,b.area/1500f)-b.mainRoadDistance/N+Adjacent(b,UrbanZone.Industrial)*cluster*5);
+            Allocate(UrbanZone.Industrial,industrial,b=>b.industrialFit||warehouseFit[b.id],
+                b=>(warehouseFit[b.id]?3f:0f)+Mathf.Min(2,b.area/1500f)-b.mainRoadDistance/N+Adjacent(b,UrbanZone.Industrial)*cluster*5);
             Allocate(UrbanZone.Commercial,commercial,b=>b.commercialFit,
                 b=>2-b.mainRoadDistance/45f+Adjacent(b,UrbanZone.Commercial)*.6f);
             Allocate(UrbanZone.Green,green,b=>true,

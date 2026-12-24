@@ -321,7 +321,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             var access=EditorGUILayout.Vector2IntField("Road access (-1 auto)",draft.roadAccessCell);
             int weight=Mathf.Max(0,EditorGUILayout.IntField(new GUIContent("Placement weight","Relative weight among eligible designs, not a percentage."),draft.placementWeight));
             bool rear=EditorGUILayout.Toggle("Rear expansion",draft.allowRearExpansion),side=EditorGUILayout.Toggle("Side expansion",draft.allowSideExpansion);
-            bool mirror=EditorGUILayout.Toggle(new GUIContent("Mirror plots","Allow a left/right reflected spawn. Adjacent matching plots alternate when both fit."),draft.allowMirroredPlots);
+            bool mirror=EditorGUILayout.Toggle(new GUIContent("Mirror plots","Require two adjacent, opposite-handed copies of this design. Both must fit."),draft.allowMirroredPlots);
             bool unique=EditorGUILayout.Toggle("Unique per chunk",draft.uniquePerChunk);
             if(unique&&category==BuildingCategory.SemiDetached)EditorGUILayout.HelpBox("Unique buildings cannot form a mandatory same-design semi-detached pair.",MessageType.Warning);
             bool colony=EditorGUILayout.Toggle("Colony eligible",draft.colonyEligible);

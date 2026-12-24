@@ -44,7 +44,7 @@ namespace Aftermath.Prototype
         readonly FocusPass pass;
         readonly BuildingFocus buildings;
         Vector4[] eyes=new Vector4[16];
-        ComputeBuffer eyeBuffer;
+
         readonly Dictionary<int,Vector4> lastEyes=new();
         readonly HashSet<int> living=new();
         readonly List<int> expired=new();
@@ -146,7 +146,7 @@ namespace Aftermath.Prototype
             coverageMask.SetPixelData(coveragePixels,0);
             coverageMask.Apply(false,false);
         }
-        public void Tick(SurvivorActor selected,bool globalXray)
+        public void Tick(SurvivorActor selected,bool selectedXray)
         {
             options=controller?controller.visibility??defaults:defaults;
             count=0;living.Clear();
@@ -170,23 +170,13 @@ namespace Aftermath.Prototype
                 if(count==eyes.Length)System.Array.Resize(ref eyes,eyes.Length*2);
                 eyes[count++]=eye;
             }
-            if(eyeBuffer==null||eyeBuffer.count<eyes.Length){
-                eyeBuffer?.Release();
-                eyeBuffer=new ComputeBuffer(eyes.Length,16);
-            }
-            // Selected X-ray is independent of the optional all-survivor buffer.
-            // A selected survivor must remain visible even with Global X-ray off.
             Vector4 selectedFocus=Vector4.zero;
-            if(selected!=null){
+            if(selectedXray&&selected!=null&&selected.state.health>0){
                 var p=selected.state.position;
                 selectedFocus=new Vector4(p.x,.85f,p.y,1);
             }
             Shader.SetGlobalVector("_AMSelectedFocus",selectedFocus);
-            int cuts=globalXray?livingCount:0;
-            if(cuts>0)eyeBuffer.SetData(eyes,0,0,cuts);
-            Shader.SetGlobalBuffer("_AMSurvivors",eyeBuffer);
-            Shader.SetGlobalInt("_AMSurvivorCount",cuts);
-            Shader.SetGlobalVector("_AMWallCut",new Vector4(options.cutWalls?options.wallRadius:0,options.wallFalloff,options.cutCanopies?options.canopyRadius:0,options.canopyFalloff));
+            Shader.SetGlobalVector("_AMWallCut",new Vector4(options.cutWalls?options.wallRadius:0,options.wallFalloff,0,0));
             UpdateCoverageMask();
             pass.Update(options);
             count=livingCount;
@@ -215,12 +205,12 @@ namespace Aftermath.Prototype
         public void Dispose()
         {
             actors.fadeOnUnload=null;
-            Shader.SetGlobalInt("_AMSurvivorCount",0);
+
             Shader.SetGlobalVector("_AMSelectedFocus",Vector4.zero);
             Shader.SetGlobalVector("_AM_VisibilitySettings",Vector4.zero);
             if(coverageMask)Object.Destroy(coverageMask);
             pass.Dispose();
-            eyeBuffer?.Release();eyeBuffer=null;
+
             buildings.Dispose();
             foreach(var z in retiring)if(z.view)actors.ReturnView(z.view);
             foreach(var pair in leases){

@@ -93,7 +93,7 @@ namespace Aftermath.Prototype
         Action pendingHudAction;
         void DeferHud(Action action){pendingHudAction+=action;}
         int uiMouseCapture; // bit per mouse button; retained until release even outside a panel
-        const float HudMargin=12f, TopHeight=96f;
+        const float HudMargin=12f, TopHeight=124f;
         static readonly float[] Speeds={1f,3f,8f};
         static readonly Color PanelColor=new Color(.075f,.09f,.10f,.94f), TitleColor=new Color(.16f,.19f,.20f,.98f), Accent=new Color(.83f,.68f,.43f);
         float HudScale=>Mathf.Min(1f,Mathf.Min(Screen.width/960f,Screen.height/600f));
@@ -108,7 +108,7 @@ namespace Aftermath.Prototype
         // The supplied scene has no dependencies. If the component was removed, this is a fallback.
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)] static void Bootstrap(){if(SceneManager.GetActiveScene().name=="AftermathDemo"&&FindFirstObjectByType<AftermathGame>()==null)new GameObject("Aftermath Game").AddComponent<AftermathGame>();}
         VisibilityDirector visibility;
-        bool tracking,globalXray;
+        bool tracking,selectedXray=true;
         void LateUpdate(){
             if(!ready)return;
             visibility ??= new VisibilityDirector(cam,town,actors,editorPreview.transform);
@@ -116,11 +116,11 @@ namespace Aftermath.Prototype
             if(selected!=null&&selected.state.health<=0)tracking=false;
             if(selected==null)tracking=false;
             if(tracking)cameraTarget=selected.state.position;
-            visibility.Tick(selected!=null&&selected.state.health>0?selected:null,globalXray);
+            visibility.Tick(selected!=null&&selected.state.health>0?selected:null,selectedXray);
         }
         void OnDisable(){visibility?.Dispose();visibility=null;}
         void Start(){Application.targetFrameRate=60;Application.runInBackground=true;white=new Texture2D(1,1);white.SetPixel(0,0,Color.white);white.Apply();avatarFallback=CreateAvatarFallback();cameraRig=AftermathCamera.Resolve(gameObject,gameplayCamera,out _);cam=cameraRig.ViewCamera;gameplayCamera=cam;settings=preset!=null?Instantiate(preset):ScriptableObject.CreateInstance<SandboxSettings>();if(preset==null){var asset=Resources.Load<SandboxSettings>("AftermathDefault");if(asset!=null){Destroy(settings);settings=Instantiate(asset);}}if(bakedChunk==null||editorPreview==null){Debug.LogError("Aftermath: no baked baseline. Generate it in World Builder before Play.",this);return;}try{settings.seed=bakedChunk.seed;seedText=settings.seed.ToString();NewWorld(settings.seed,null);}catch(Exception ex){Debug.LogException(ex,this);}}
-        void NewWorld(int seed,SavedTown saved){if(bakedChunk==null||editorPreview==null||seed!=bakedChunk.seed)throw new InvalidDataException("Generate the requested baseline in World Builder first.");var nextTown=Town.FromGeometry(settings,bakedChunk.Restore());visibility?.Dispose();visibility=null;tracking=globalXray=false;ready=false;selected=null;selectedBuilding=null;placingFire=false;manualOrders=false;historyLimit=100;lastHistorySurvivor=-2;autosaveTimer=0;colonyDropdown=false;logScroll=Vector2.zero;survivorScroll=Vector2.zero;if(view!=null)view.Dispose();if(worldRoot!=null){worldRoot.SetActive(false);Destroy(worldRoot);}worldRoot=new GameObject("Aftermath runtime actors");worldRoot.transform.SetParent(transform,false);settings.seed=seed;town=nextTown;sim=new WorldSimulation(town,settings);
+        void NewWorld(int seed,SavedTown saved){if(bakedChunk==null||editorPreview==null||seed!=bakedChunk.seed)throw new InvalidDataException("Generate the requested baseline in World Builder first.");var nextTown=Town.FromGeometry(settings,bakedChunk.Restore());visibility?.Dispose();visibility=null;tracking=false;selectedXray=true;ready=false;selected=null;selectedBuilding=null;placingFire=false;manualOrders=false;historyLimit=100;lastHistorySurvivor=-2;autosaveTimer=0;colonyDropdown=false;logScroll=Vector2.zero;survivorScroll=Vector2.zero;if(view!=null)view.Dispose();if(worldRoot!=null){worldRoot.SetActive(false);Destroy(worldRoot);}worldRoot=new GameObject("Aftermath runtime actors");worldRoot.transform.SetParent(transform,false);settings.seed=seed;town=nextTown;sim=new WorldSimulation(town,settings);
             if(saved!=null){if(saved.buildings==null||saved.regions==null||saved.survivors==null||saved.buildings.Count!=town.buildings.Count||saved.regions.Count!=town.regions.Count)throw new InvalidDataException("Save map does not match generated town.");for(int i=0;i<town.buildings.Count;i++){saved.buildings[i].businessName=town.buildings[i].businessName;saved.buildings[i].streetAddress=town.buildings[i].streetAddress;town.buildings[i]=saved.buildings[i];if(saved.buildings[i].colony)town.colonyId=i;}for(int i=0;i<town.regions.Count;i++)town.regions[i]=saved.regions[i];sim.minute=saved.minute;sim.weather=saved.weather;sim.temperature=saved.temperature;sim.rain=saved.rain;sim.wind=saved.wind;sim.surfaces=saved.surfaces;town.zombieKills=saved.zombieKills;town.initialZombies=Mathf.Max(saved.initialZombies,sim.ZombieTotal()+town.zombieKills);}
             var taken=new HashSet<string>();
             if(saved?.survivors!=null)foreach(var existing in saved.survivors)taken.Add(existing.appearanceId);
@@ -170,8 +170,8 @@ namespace Aftermath.Prototype
         Rect SurvivorRect=>new Rect(212,HudMargin,Mathf.Max(280,HudWidth-510),TopHeight);
         Rect ClockRect=>new Rect(HudWidth-286,HudMargin,274,76);
         Rect MenuRect=>new Rect(HudMargin,colonyDropdown&&showColony?156:116,156,showMenu?304:30);
-        Rect InspectorRect=>new Rect(HudWidth-312,116,300,Mathf.Min(350,HudHeight-128));
-        Rect SandboxRect=>new Rect(HudWidth-342,116,330,HudHeight-128);
+        Rect InspectorRect=>new Rect(HudWidth-312,showSurvivors?142:116,300,Mathf.Min(350,HudHeight-(showSurvivors?154:128)));
+        Rect SandboxRect=>new Rect(HudWidth-342,showSurvivors?142:116,330,HudHeight-(showSurvivors?154:128));
         Rect DropdownRect=>new Rect(ColonyRect.x,ColonyRect.yMax+2,ColonyRect.width,72);
         void ClampLog(){
             logRect.width=Mathf.Clamp(logRect.width,280,Mathf.Max(280,HudWidth-24));
@@ -276,7 +276,7 @@ namespace Aftermath.Prototype
             if(ToggleButton(new Rect(x,y,w,24),"Event log",showLog))DeferHud(()=>{showLog=!showLog;draggingLog=resizingLog=false;});y+=27;
             if(ToggleButton(new Rect(x,y,w,24),"Inspector",showInspector&&!showSandbox))DeferHud(()=>{showInspector=!showInspector||showSandbox;showSandbox=false;placingFire=false;});y+=27;
             if(ToggleButton(new Rect(x,y,w,24),"Sandbox / debug",showSandbox))DeferHud(()=>{showSandbox=!showSandbox;placingFire=false;sidebarScroll=Vector2.zero;});y+=27;
-            if(ToggleButton(new Rect(x,y,w,24),"Global X-ray",globalXray))globalXray=!globalXray;y+=27;
+            if(ToggleButton(new Rect(x,y,w,24),"Selected wall X-ray",selectedXray))selectedXray=!selectedXray;y+=27;
             if(ToggleButton(new Rect(x,y,w,24),"Follow selected",tracking)&&selected!=null)tracking=!tracking;y+=27;
             if(GUI.Button(new Rect(x,y,w,24),"Focus colony",button))FocusHome();y+=27;
             if(GUI.Button(new Rect(x,y,(w-4)/2,24),"Save",button))Save();
@@ -301,11 +301,11 @@ namespace Aftermath.Prototype
             Rect r=SurvivorRect;Panel(r,(allSurvivors?"Survivors":"Colony survivors")+"  •  "+actors.survivors.Count);
             if(CloseButton(r))DeferHud(()=>showSurvivors=false);
             Rect viewport=new Rect(r.x+5,r.y+27,r.width-10,r.height-30);
-            const float tileWidth=66;
+            const float tileWidth=104;
             float contentWidth=Mathf.Max(viewport.width-2,actors.survivors.Count*tileWidth);
-            survivorScroll=GUI.BeginScrollView(viewport,survivorScroll,new Rect(0,0,contentWidth,48),false,false);
+            survivorScroll=GUI.BeginScrollView(viewport,survivorScroll,new Rect(0,0,contentWidth,74),false,false);
             for(int i=0;i<actors.survivors.Count;i++){
-                var a=actors.survivors[i];var s=a.state;Rect tile=new Rect(i*tileWidth,0,tileWidth-3,47);
+                var a=actors.survivors[i];var s=a.state;Rect tile=new Rect(i*tileWidth,0,tileWidth-5,72);
                 Color oldBackground=GUI.backgroundColor;if(a==selected)GUI.backgroundColor=Accent;
                 if(GUI.Button(tile,new GUIContent("",s.name+" — "+s.activity),button))DeferHud(()=>SelectSurvivor(a,true));
                 GUI.backgroundColor=oldBackground;
@@ -314,11 +314,11 @@ namespace Aftermath.Prototype
                 Color old=GUI.color;
                 if(s.health<=0)GUI.color=new Color(.48f,.48f,.48f);
                 else if(portrait==null)GUI.color=new Color(.70f,.75f,.74f);
-                GUI.DrawTexture(new Rect(tile.x+17,tile.y+1,28,28),portrait!=null?portrait:avatarFallback,ScaleMode.ScaleToFit,true);
+                GUI.DrawTexture(new Rect(tile.center.x-19,tile.y+5,38,38),portrait!=null?portrait:avatarFallback,ScaleMode.ScaleToFit,true);
                 GUI.color=old;
-                GUI.Label(new Rect(tile.x+1,tile.y+26,tile.width-2,15),s.name,avatarName);
-                Fill(new Rect(tile.x+5,tile.yMax-5,tile.width-10,3),new Color(.28f,.29f,.29f));
-                Fill(new Rect(tile.x+5,tile.yMax-5,(tile.width-10)*Mathf.Clamp01(s.health/100f),3),s.health<35?new Color(.8f,.3f,.25f):new Color(.44f,.73f,.50f));
+                GUI.Label(new Rect(tile.x+4,tile.y+44,tile.width-8,17),s.name,avatarName);
+                Fill(new Rect(tile.x+5,tile.yMax-8,tile.width-10,3),new Color(.28f,.29f,.29f));
+                Fill(new Rect(tile.x+5,tile.yMax-8,(tile.width-10)*Mathf.Clamp01(s.health/100f),3),s.health<35?new Color(.8f,.3f,.25f):new Color(.44f,.73f,.50f));
             }
             GUI.EndScrollView();
         }

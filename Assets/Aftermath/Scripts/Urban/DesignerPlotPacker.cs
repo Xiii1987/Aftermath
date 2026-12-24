@@ -88,9 +88,13 @@ namespace Aftermath.Prototype
         }
         static bool Pair(Design d,out Design left){
             left=null;var mirror=Prepare(d.asset,true);if(mirror==null)return false;
-            int side=PartySide(d);if(side==0||PartySide(mirror)!=-side)return false;
+            int side=PartySide(d);
+            if(side==0){
+                if(d.asset.category==BuildingCategory.SemiDetached)return false;
+                side=1; // Regular mirrored plots need no party-wall metadata.
+            }else if(PartySide(mirror)!=-side)return false;
             left=side==1?d:mirror;left.pair=side==1?mirror:d;
-            left.gap=Mathf.Clamp(d.asset.semiDetachedGap,1,8);
+            left.gap=d.asset.category==BuildingCategory.SemiDetached?Mathf.Clamp(d.asset.semiDetachedGap,1,8):0;
             return true;
         }
         static int Width(Design d)=>d.pair==null?d.w+d.side:2*d.w+2*d.gap;
@@ -110,18 +114,23 @@ namespace Aftermath.Prototype
         public static void Pack(UrbanChunk c,BuildingTemplate[] library,System.Random rng,int maxDepth,int fill,int rearAlley=0,int terraceRowChance=80)
         {
             var designs=new List<Design>();foreach(var t in library){var d=Prepare(t);if(d!=null){
+                if(t.allowMirroredPlots||t.category==BuildingCategory.SemiDetached){
+                    if(t.uniquePerChunk||!Pair(d,out var pair)){
+                        Debug.LogWarning("Aftermath: cannot pair "+t.name+". Check unique-per-chunk and semi-detached party walls.");
+                        continue;
+                    }
+                    d=pair;
+                }
                 if(t.TerracedPlacement){
                     d.side=0;d.terraceEdge=TerraceEdge(d);
-                    if(d.terraceEdge!=null){
-                        designs.Add(d);
-                        if(t.allowMirroredPlots){var other=Prepare(t,true);if(other!=null){other.side=0;other.terraceEdge=TerraceEdge(other);if(other.terraceEdge!=null)designs.Add(other);}}
-                    }else Debug.LogWarning("Aftermath: skipping terrace "+t.name+"; matching party walls required on both plot sides.");
-                }else if(t.category==BuildingCategory.SemiDetached){
-                    if(t.uniquePerChunk){Debug.LogWarning("Aftermath: unique per chunk is incompatible with mandatory semi-detached pairs: "+t.name);continue;}
-                    if(Pair(d,out var pair))designs.Add(pair);else Debug.LogWarning("Aftermath: skipping semi-detached "+t.name+"; designate a party wall on exactly one side of its plot and republish.");
-                }else{designs.Add(d);if(t.allowMirroredPlots){var other=Prepare(t,true);if(other!=null)designs.Add(other);}}
+                    if(d.terraceEdge==null||(d.pair!=null&&TerraceEdge(d.pair)!=d.terraceEdge)){
+                        Debug.LogWarning("Aftermath: skipping terrace "+t.name+"; matching party walls required on both plot sides.");
+                        continue;
+                    }
+                }
+                designs.Add(d);
             }else if(t!=null&&t.placementWeight>0)Debug.LogWarning("Aftermath: skipping invalid building template "+t.name+" (check door, floor and road access).");}
-            if(designs.Count==0&&Array.Exists(library,t=>t!=null&&t.TerracedPlacement&&Prepare(t)!=null))return;
+            if(designs.Count==0&&Array.Exists(library,t=>t!=null&&(t.TerracedPlacement||t.allowMirroredPlots||t.category==BuildingCategory.SemiDetached)&&Prepare(t)!=null))return;
             if(designs.Count==0)throw new InvalidOperationException("No spawnable designer templates. Create a reachable building or restore starter designs.");
             int minDepth=100,maxWidth=0;foreach(var d in designs){minDepth=Mathf.Min(minDepth,d.h);maxWidth=Mathf.Max(maxWidth,Width(d));}
             var usedUnique=new HashSet<BuildingTemplate>();
@@ -173,48 +182,51 @@ namespace Aftermath.Prototype
                     for(int j=0;j<length;j++){
                         foreach(var first in singles[j]){
                             var row=new List<Choice>{first};int end=j+first.w;
+                            int units=first.d.pair==null?1:2;
                             int minimum=Mathf.Clamp(first.d.asset.minimumTerraceLength,3,12);
-                            while(end<length&&row.Count<12){
-                                var candidates=singles[end].FindAll(o=>o.d.terraceEdge==first.d.terraceEdge&&o.h==first.h&&
+                            while(end<length&&units<12){
+                                var candidates=singles[end].FindAll(o=>units+(o.d.pair==null?1:2)<=12&&o.d.terraceEdge==first.d.terraceEdge&&o.h==first.h&&
                                     o.d.asset.category==first.d.asset.category&&(!o.d.asset.uniquePerChunk||(!usedUnique.Contains(o.d.asset)&&!row.Exists(member=>member.d.asset==o.d.asset))));
                                 if(candidates.Count==0)break;
                                 long sum=0;foreach(var o in candidates)sum+=o.d.weight;
                                 double r=rng.NextDouble()*sum;var next=candidates[candidates.Count-1];
                                 foreach(var o in candidates){r-=o.d.weight;if(r<0){next=o;break;}}
-                                row.Add(next);end+=next.w;minimum=Mathf.Max(minimum,Mathf.Clamp(next.d.asset.minimumTerraceLength,3,12));
-                                if(row.Count>=minimum)options[j].Add(new Choice(first.d,end-j,first.h){row=new List<Choice>(row)});
+                                row.Add(next);units+=next.d.pair==null?1:2;end+=next.w;minimum=Mathf.Max(minimum,Mathf.Clamp(next.d.asset.minimumTerraceLength,3,12));
+                                if(units>=minimum)options[j].Add(new Choice(first.d,end-j,first.h){row=new List<Choice>(row)});
                             }
                         }
                     }
-                    for(int j=length-1;j>=0;j--){best[j]=best[j+1];foreach(var o in options[j])best[j]=Mathf.Max(best[j],o.w+best[j+o.w]);}
-                    int pos=0;while(pos<length){var valid=new List<Choice>();long total=0;foreach(var o in options[pos])if(Available(o)&&o.w+best[pos+o.w]==best[pos]&&!(corner&&block.cornerUsed&&o.d.asset.category==BuildingCategory.Shop)){valid.Add(o);total+=Weight(o,terraceRow,zone);}
+                    // Industrial estates value occupied area. A deep warehouse can
+                    // beat narrow sheds even if the sheds cover more road frontage.
+                    int Score(Choice option)=>zone==UrbanZone.Industrial?
+                        option.w*option.d.h:option.w;
+                    for(int j=length-1;j>=0;j--){best[j]=best[j+1];foreach(var o in options[j])best[j]=Mathf.Max(best[j],Score(o)+best[j+o.w]);}
+                    int pos=0;while(pos<length){var valid=new List<Choice>();long total=0;foreach(var o in options[pos])if(Available(o)&&Score(o)+best[pos+o.w]==best[pos]&&!(corner&&block.cornerUsed&&o.d.asset.category==BuildingCategory.Shop)){valid.Add(o);total+=Weight(o,terraceRow,zone);}
                         // Once a designated corner shop is possible on an optimal
                         // frontage, prefer it; never scatter more than one per block.
                         if(corner&&!block.cornerUsed){
                             var shops=valid.FindAll(o=>o.d.asset.category==BuildingCategory.Shop);
                             if(shops.Count>0){valid=shops;total=0;foreach(var o in valid)total+=Weight(o,terraceRow,zone);}
                         }
+                        if(valid.Count==0&&zone==UrbanZone.Industrial&&best[pos+1]==best[pos]){pos++;continue;}
                         if(valid.Count==0){foreach(var o in options[pos])if(Available(o)&&!(corner&&block.cornerUsed&&o.d.asset.category==BuildingCategory.Shop)){valid.Add(o);total+=Weight(o,terraceRow,zone);}}
                         if(valid.Count==0){pos++;continue;}double roll=rng.NextDouble()*total;var chosen=valid[valid.Count-1];foreach(var o in valid){roll-=Weight(o,terraceRow,zone);if(roll<0){chosen=o;break;}}
-                        // Alternate adjacent matching designs when the opposite orientation fits.
-                        if(chosen.row==null&&chosen.d.pair==null&&chosen.d.asset.allowMirroredPlots&&c.plots.Count>0){
-                            var previous=c.plots[c.plots.Count-1];
-                            if(previous.template==chosen.d.asset&&previous.away==away&&previous.front+right*previous.width==f+right*pos&&previous.mirrored==chosen.d.mirrored)
-                                foreach(var alternative in valid)
-                                    if(alternative.row==null&&alternative.d.asset==chosen.d.asset&&alternative.d.mirrored!=chosen.d.mirrored&&alternative.w==chosen.w&&alternative.h==chosen.h){chosen=alternative;break;}
-                        }
                         Mark(chosen);
-                        if(chosen.row!=null){
-                            int offset=pos;foreach(var member in chosen.row){Stamp(c,f+right*offset,away,right,member);offset+=member.w;}
-                        }else if(chosen.d.pair==null)Stamp(c,f+right*pos,away,right,chosen);
-                        else{
-                            var d=chosen.d;var startCell=f+right*pos;
-                            Stamp(c,startCell+right*d.gap,away,right,new Choice(d,d.w,chosen.h));
-                            Stamp(c,startCell+right*(d.gap+d.w),away,right,new Choice(d.pair,d.w,chosen.h));
-                            // Reserve exterior separation as unowned garden so another frontage cannot fill it.
-                            for(int y=0;y<chosen.h;y++)for(int x=0;x<d.gap;x++){
-                                foreach(int offset in new[]{x,chosen.w-1-x}){int index=UrbanChunk.I(startCell+right*offset+away*y);c.surface[index]=UrbanSurface.Garden;c.navigation[index]=Tile.Garden;}
+                        void Place(Choice member,int offset){
+                            var d=member.d;var startCell=f+right*offset;
+                            if(d.pair==null){Stamp(c,startCell,away,right,member);return;}
+                            Stamp(c,startCell+right*d.gap,away,right,new Choice(d,d.w,member.h));
+                            Stamp(c,startCell+right*(d.gap+d.w),away,right,new Choice(d.pair,d.w,member.h));
+                            for(int y=0;y<member.h;y++)for(int x=0;x<d.gap;x++){
+                                foreach(int margin in new[]{x,member.w-1-x}){
+                                    int index=UrbanChunk.I(startCell+right*margin+away*y);
+                                    c.surface[index]=UrbanSurface.Garden;c.navigation[index]=Tile.Garden;
+                                }
                             }
+                        }
+                        if(chosen.row==null)Place(chosen,pos);
+                        else{
+                            int cursor=pos;foreach(var member in chosen.row){Place(member,cursor);cursor+=member.w;}
                         }if(corner&&chosen.d.asset.category==BuildingCategory.Shop)block.cornerUsed=true;pos+=chosen.w;}
                     u+=length;
                 }}

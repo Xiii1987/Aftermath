@@ -81,6 +81,13 @@ namespace Aftermath.Prototype.Editor
             cfg.enableDecorations=false;Check(UrbanGroundDecorations.Plan(c,lib).Count==0,"Decoration toggle failed");cfg.enableDecorations=true;cfg.decorateGardenGrass=false;
             root=new GameObject("Ground detail tests");var stats=UrbanGroundDecorations.Build(c,lib,root.transform,owned);Check(stats.plants+stats.dirtPatches==a.Count,"Render count mismatch");Check(stats.transitionCells>0&&stats.meshBatches>=3,"Missing transition or decoration batches");
             bool baseBlend=false,gardenBlend=false,billboards=false,flatDetails=false;foreach(var mf in root.GetComponentsInChildren<MeshFilter>()){var m=mf.sharedMesh;Check(m!=null&&m.vertexCount>0&&m.uv.Length==m.vertexCount&&m.colors32.Length==m.vertexCount,"Invalid mesh attributes");foreach(var v in m.vertices){Check(v.x>=-.001f&&v.y>=-.001f&&v.x<=UrbanChunk.Size+.001f&&v.y<=UrbanChunk.Size+.001f,"Mesh outside chunk");if(mf.name.StartsWith("Ground detail")){if(v.z<-.01f)billboards=true;if(Mathf.Abs(v.z)<.001f)flatDetails=true;}}if(mf.name.Contains("transitions")){bool partial=false;foreach(var col in m.colors32)if(col.a>0&&col.a<200)partial=true;Check(partial,"Transition has no partial alpha");if(mf.name.StartsWith("Garden"))gardenBlend=true;else baseBlend=true;}}
+            foreach(var mf in root.GetComponentsInChildren<MeshFilter>()){
+                if(!mf.name.StartsWith("Ground detail"))continue;
+                var vertices=mf.sharedMesh.vertices;
+                for(int i=0;i+3<vertices.Length;i+=4)
+                    if(vertices[i].z<-.01f&&vertices[i+2].z<vertices[i].z)
+                        Check(mf.GetComponent<MeshRenderer>().sortingOrder>0,"Bush draws behind pavement");
+            }
             Check(baseBlend&&gardenBlend,"Expected both base and garden transitions");Check(billboards&&flatDetails,"Expected angled bushes/weeds and flat ground details in the existing batches");Check(c.LayoutHash()==hash,"Visual generation mutated the world layout");
             ContinuousTransitionRegression(lib,owned);
             cfg.enableTransitions=false;cfg.enableDecorations=false;var off=UrbanGroundDecorations.Build(c,lib,root.transform,owned);Check(off.meshBatches==0&&off.transitionCells==0&&off.plants==0,"Visual toggles failed");
