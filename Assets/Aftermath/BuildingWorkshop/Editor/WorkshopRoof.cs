@@ -208,7 +208,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(rect.width<1||rect.height<1||rect.xMin<0||rect.yMin<0||rect.xMax>d.width||rect.yMax>d.depth){reason="Roof rectangle must fit inside the plot.";return false;}
             var cells=AvailableCells(d,level,false);
             foreach(var q in rect.allPositionsWithin)if(!cells.Contains(q)){
-                reason=d.ContainsCell(level,q.x,q.y)?$"Cell {q.x}, {q.y} is blocked by the floor above. Use Fit upper footprint to walls or erase its unused Floors cells.":$"Cell {q.x}, {q.y} has no structural floor on this storey. Paint it in the Floor plan / Floors layer (not Materials or Ground).";return false;
+                reason=d.ContainsCell(level,q.x,q.y)?$"Cell {q.x}, {q.y} is blocked by the footprint above. Use Fit upper footprint to walls or shrink it in Floors > Footprint.":$"Cell {q.x}, {q.y} is outside this storey footprint. Extend it in the Floors tool.";return false;
             }
             var data=d.Snapshot(level);
             if(data.manualRoofs&&data.roofSections!=null)foreach(var other in data.roofSections)if(other!=null&&other!=ignore&&other.rect.Overlaps(rect)&&!CrossGable(d,ignore??FromLegacy(data,rect),other)){reason="Only perpendicular gables can overlap. Rotate the ridge in New section defaults.";return false;}

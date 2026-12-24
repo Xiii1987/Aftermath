@@ -297,6 +297,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             p.alignment=FaceAlignment(openingAlignment,face);
             return p;
         }
+        bool editFootprint;
         void DrawPalette(){
             EditorGUILayout.BeginVertical("box",GUILayout.Height(paletteHeight),GUILayout.ExpandHeight(false),GUILayout.ExpandWidth(true));
             EditorGUILayout.BeginHorizontal();GUILayout.Label(roofPalette!=0?"Roof — material library":ToolName(tool)+" — tools & assets",EditorStyles.boldLabel);GUILayout.FlexibleSpace();if(GUILayout.Button("Refresh assets"))RefreshAssets();EditorGUILayout.EndHorizontal();
@@ -328,7 +329,20 @@ namespace Aftermath.BuildingWorkshop.Editor
             else if(tool==Tool.Paint)GUILayout.Label("Hover to highlight. Click or drag to paint. Alt-click to sample.",EditorStyles.wordWrappedMiniLabel);
             else if(tool==Tool.Access)GUILayout.Label("Click the outer plot boundary to set road frontage and access together.",EditorStyles.wordWrappedMiniLabel);
             else if(tool==Tool.Entrance)GUILayout.Label("Select the exterior face of a door.",EditorStyles.wordWrappedMiniLabel);
-            else if(tool==Tool.Floor){GUILayout.Label("Structural floor footprint",EditorStyles.miniBoldLabel);GUILayout.Label("Drag to create floor cells. Use Painting for decorative floor materials.",EditorStyles.wordWrappedMiniLabel);GUILayout.Label("Shift-drag or Erase to remove cells.",EditorStyles.wordWrappedMiniLabel);}
+            else if(tool==Tool.Floor){
+                if(draft.activeStorey>0){
+                    editFootprint=SuiteNavigation.Row(editFootprint?1:0,new[]{"Floor panels","Footprint"},24)==1;
+                    if(!editFootprint){
+                        using(new EditorGUILayout.HorizontalScope()){
+                            if(GUILayout.Button("Open all below")){Change("Remove upper flooring");draft.SetUpperPanels(false);}
+                            if(GUILayout.Button("Fill all")){Change("Restore upper flooring");draft.SetUpperPanels(true);}
+                        }
+                        GUILayout.Label("Drag to fill. Shift-drag to open to below (dark blue). Walls and roofs stay in place.",EditorStyles.wordWrappedMiniLabel);
+                    }
+                }
+                if(draft.activeStorey==0||editFootprint)
+                    GUILayout.Label("Drag to extend the storey footprint. Shift-drag to shrink it. This changes wall and roof support.",EditorStyles.wordWrappedMiniLabel);
+            }
             else GUILayout.Label("Draw or select grid edges. Materials are applied in Painting mode.",EditorStyles.wordWrappedMiniLabel);
             DrawCatalogueAssetViewer(SelectedCatalogueAsset());
             EditorGUILayout.EndScrollView();

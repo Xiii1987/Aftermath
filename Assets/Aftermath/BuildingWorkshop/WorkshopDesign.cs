@@ -175,6 +175,7 @@ namespace Aftermath.BuildingWorkshop
     [Serializable] public sealed class WorkshopFloor
     {
         public int x,y;
+        public bool openBelow; // Preserve footprint, paint and roof support when flooring is removed.
         public BuildingPiece piece; // legacy logical floor type, independent of material
         public BuildingPiece surface; // optional authored surface classification, independent of paint
         public Material material;
@@ -363,6 +364,18 @@ namespace Aftermath.BuildingWorkshop
         public List<WorkshopAnchor> anchors {get=>Active?.anchors??groundAnchors;set{if(Active!=null)Active.anchors=value;else groundAnchors=value;}}
         public bool hasEntrance {get=>activeStorey==0&&groundEntrance;set{if(activeStorey==0)groundEntrance=value;}}
         public bool RenderFloor=>Active==null||Active.renderFloor;
+        public bool HasFloorPanel(WorkshopFloor cell)=>Active==null||(RenderFloor&&!cell.openBelow);
+        public void SetUpperPanels(bool present){
+            if(Active==null)return;
+            Active.renderFloor=true;
+            foreach(var cell in floors)cell.openBelow=!present;
+        }
+        public void SetUpperPanel(WorkshopFloor cell,bool present){
+            if(Active==null||cell==null)return;
+            // Convert a legacy hidden floor to individual voids before restoring one tile.
+            if(!RenderFloor)SetUpperPanels(false);
+            cell.openBelow=!present;
+        }
         public List<WorkshopFloor> FloorsAt(int level)=>level==0?groundFloors:upperStoreys[level-1].floors;
         public bool ContainsCell(int level,int x,int y)=>FloorsAt(level).Exists(f=>f!=null&&f.x==x&&f.y==y);
         public bool SupportsEdge(int level,int x,int y,bool vertical)=>ContainsCell(level,x,y)||ContainsCell(level,x-(vertical?1:0),y-(vertical?0:1));

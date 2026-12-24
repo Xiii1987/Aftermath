@@ -9,6 +9,26 @@ namespace Aftermath.BuildingWorkshop.Editor
         static void Check(bool ok,string name){if(!ok)throw new InvalidOperationException("Workshop: "+name);}
         static void Near(float a,float b,string name)=>Check(Mathf.Abs(a-b)<.002f,name);
         static void MeshCheck(Mesh mesh){var v=mesh.vertices;var n=mesh.normals;var uv=mesh.uv;Check(v.Length>0&&n.Length==v.Length&&uv.Length==v.Length,"Missing vertex data");for(int sub=0;sub<mesh.subMeshCount;sub++){var t=mesh.GetTriangles(sub);for(int i=0;i<t.Length;i+=3){var cross=Vector3.Cross(v[t[i+1]]-v[t[i]],v[t[i+2]]-v[t[i]]);Check(cross.sqrMagnitude>1e-12f,"Degenerate triangle");Check(Vector3.Dot(cross,n[t[i]])>0,"Incorrect triangle normal");}}}
+        static void OpenStoreyRegression(Material material){
+            var d=ScriptableObject.CreateInstance<WorkshopDesign>();
+            try{
+                d.width=d.depth=6;
+                for(int x=1;x<5;x++)for(int y=1;y<5;y++)d.floors.Add(new WorkshopFloor{x=x,y=y});
+                var upper=d.AddStorey();d.activeStorey=1;
+                upper.walls.Add(new WorkshopWall{x=1,y=1});
+                var tile=d.FindFloor(2,2);tile.material=material;
+                d.SetUpperPanel(tile,true);
+                Check(!d.HasFloorPanel(d.FindFloor(3,3)),"Legacy hidden floor restored extra panels");
+                d.SetUpperPanels(false);
+                Check(WorkshopRoof.ValidSection(d,1,new RectInt(1,1,4,4),null,out _),"Void blocked upper roof");
+                using(var g=WorkshopGeometry.Build(d,material))
+                    Check(!g.picks.Exists(t=>t.pick.floor!=null)&&g.picks.Exists(t=>t.pick.wall!=null),"Open storey lost wall or retained floor");
+                d.SetUpperPanel(tile,true);
+                using(var g=WorkshopGeometry.Build(d,material))
+                    Check(g.picks.FindAll(t=>t.pick.floor!=null).Count==2&&tile.material==material,"Partial floor restoration failed");
+                Check(d.FloorsAt(0).Count==16&&upper.floors.Count==16,"Floor edits changed footprint");
+            }finally{Object.DestroyImmediate(d);}
+        }
         static void IndustrialRegression(Material brick,Material trim){
             var d=ScriptableObject.CreateInstance<WorkshopDesign>();
             try{
@@ -1141,6 +1161,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             using(var geo=WorkshopGeometry.Build(d,b)){MeshCheck(geo.shell.mesh);Check(geo.Raycast(new Ray(new Vector3(2,1,-4),Vector3.forward),out _),"T-junction has no cap");Check(geo.Raycast(new Ray(new Vector3(1.5f,1.5f,-4),Vector3.forward),out var hit)&&hit.floor!=null,"Floor picking");}
             var anchor=WorkshopGeometry.AnchorPosition(d,w,WallFace.A,.5f,1.2f);Near(anchor.x,1.5f,"Anchor along wall");Near(anchor.z,-1.2f,"Anchor height axis");Check(anchor.y>1.1f,"Anchor outside wall face");
             d.walls.Add(new WorkshopWall{x=1,y=1});Check(WorkshopAssets.Validate(d)!=null,"Duplicate edge not rejected");
+            OpenStoreyRegression(a);
             IndustrialRegression(a,b);FacadeRegression(a,b);HighStreetRegression(a);ShopfrontUpdateRegression(a,b);BoundaryRegression(a);OpeningRegression(a);CustomOpeningRegression(a);AlignmentRegression(a);StoreyRegression(a);WorkshopV31Regression(a);RoofFitRegression(a);ExternalPlotRoofRegression(a,b);RoofDetailRegression(a,b);WallDetailRegression(a,b);WorkshopBrickLab.CheckGenerator();MonoPitchCornerRegression(a,b);FasciaProfileRegression(a,b);CornerWindowRegression(a,b);UVCheckerRegression(a);ManualRoofAndCornerRegression(a,b);RoofOrientationAndCheckerRegression(a);ExternalGutterRegression(a,b);Sitrep07Regression(a,b);IndependentFrontRegression(a);CrossGableRegression(a,b);IntersectingEaveRegression(a,b);MonoOverhangRegression(a);GableAndPipeRegression(a,b);
             const string msg="Geometry checks passed: multi-segment openings, double leaves, paint picking, adjacent plot clearance, party-wall rules, fitted door/window inserts, thin walls, normals/UVs, material buckets, face picking, open doors/windows, separate inserts, T-junction, floors, anchor orientation, duplicate-edge validation, roof profiles, corner-window clearance and UV checker defaults. Inspect the example and bake in Unity for visual/asset verification.";Debug.Log(msg);EditorUtility.DisplayDialog("Building Workshop checks",msg,"OK");
         }catch(Exception ex){Debug.LogException(ex);EditorUtility.DisplayDialog("Building Workshop checks",ex.Message,"OK");}finally{Object.DestroyImmediate(d);if(a!=null)Object.DestroyImmediate(a);if(b!=null)Object.DestroyImmediate(b);}}

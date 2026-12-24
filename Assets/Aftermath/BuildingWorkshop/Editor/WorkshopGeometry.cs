@@ -328,7 +328,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                     }
                 }
             }finally{d.activeStorey=target;}
-            if(d.RenderFloor)foreach(var f in d.floors)FloorPanel(b,d,f,slots);
+            foreach(var f in d.floors)if(d.HasFloorPanel(f))FloorPanel(b,d,f,slots);
             foreach(var w in d.walls){if(w.openingOffset>0)continue;var n0=nodes[w.Start];var n1=nodes[End(w)];bool open0=n0.edges.Count==1,open1=n1.edges.Count==1;float s=open0||StraightJoin(d,w.Start,n0)?0:n0.half,e=open1||StraightJoin(d,End(w),n1)?d.Span(w):d.Span(w)-n1.half;float h=d.Thickness(w)*.5f,H=d.wallHeight;var a=Face(d,w,WallFace.A);var other=Face(d,w,WallFace.B);var cap=Cap(d,w);
                 var facade=FacadeFor(d,w,facadeTopology);
                 if(facade!=null)
