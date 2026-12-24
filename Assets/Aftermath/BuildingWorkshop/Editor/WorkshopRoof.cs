@@ -276,7 +276,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             var orientation=section!=null?section.direction:data.roofDirection;
             var footprint=new HashSet<Vector2Int>();foreach(var floor in data.floors)footprint.Add(new Vector2Int(floor.x,floor.y));
             var wallByEdge=new Dictionary<Vector3Int,WorkshopWall>();foreach(var wall in data.walls)if(wall!=null)wallByEdge[new Vector3Int(wall.x,wall.y,wall.vertical?1:0)]=wall;
-            var fit=new WorkshopGeometry.BoundaryFit(d,data.walls);
+            var fit=new WorkshopGeometry.BoundaryFit(d,data.walls,level);
             // A cross gable can hide only part of an edge. Classify each
             // logical wall segment, and allow the roof envelope to extend across
             // the hidden segments when the intersecting roof covers them.
@@ -296,7 +296,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                     int ex=x+(vertical?0:i),ey=y+(vertical?i:0);
                     var neighbour=OutsideCell(ex,ey,vertical,outside);
                     if(!footprint.Contains(neighbour)&&wallByEdge.TryGetValue(new Vector3Int(ex,ey,vertical?1:0),out var wall)&&wall.exterior)
-                        half=Mathf.Min(half,d.Thickness(wall)*.5f);
+                        half=Mathf.Min(half,d.Thickness(wall,level)*.5f+(wall.partyWall?0:Mathf.Clamp(data.wallDetail?.outwardProjection??0,0,.3f)));
                     else if(!JoinedCell(owner,neighbour))return 0;
                 }
                 return float.IsInfinity(half)?0:half;
@@ -614,8 +614,8 @@ namespace Aftermath.BuildingWorkshop.Editor
                         float otherLength=WorkshopGeometry.CornerWingWidth(d,level,other,other.Start==corner,wing,wallDetail.PlinthFor(other).Top,baseHigh);
                         if(length<.005f||otherLength<.005f)continue;
                         float a=start?0:1-length,c=start?length:1;
-                        float half=d.Thickness(wall)*.5f,depth=Projection(wall,n,band.depth);
-                        float ext=d.Thickness(other)*.5f,outer=ext+Projection(other,on,band.depth);
+                        float half=d.Thickness(wall,level)*.5f+(wall.partyWall?0:Mathf.Clamp(data.wallDetail?.outwardProjection??0,0,.3f)),depth=Projection(wall,n,band.depth);
+                        float ext=d.Thickness(other,level)*.5f+Mathf.Clamp(data.wallDetail?.outwardProjection??0,0,.3f),outer=ext+Projection(other,on,band.depth);
                         float ai=a-(start?ext:0),ci=c+(start?0:ext);a-=start?outer:0;c+=start?0:outer;
                         var origin=new Vector3(wall.x,wall.y,0);var dir=WorkshopGeometry.Direction(wall);
                         Vector3 At(float along,float side,bool top){
@@ -859,7 +859,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 }
                 if((detail.topFlashing||detail.edgeStyle==WorkshopRoofEdgeStyle.Flashing)&&level+1<d.StoreyCount){
                     var above=d.Snapshot(level+1);
-                    var upperFit=new WorkshopGeometry.BoundaryFit(d,above.walls);
+                    var upperFit=new WorkshopGeometry.BoundaryFit(d,above.walls,level+1);
                     for(int edge=0;edge<4;edge++){
                         bool vertical=edge==1||edge==3;int count=vertical?h:w;
                         int ex=edge==1?x+w:x,ey=edge==2?y+h:y;
@@ -870,7 +870,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                             int wx=ex+(vertical?0:i),wy=ey+(vertical?i:0);
                             var wall=above.walls.Find(q=>q!=null&&q.exterior&&q.x==wx&&q.y==wy&&q.vertical==vertical);
                             if(wall==null)continue;
-                            float half=d.Thickness(wall)*.5f;
+                            float half=d.Thickness(wall,level+1)*.5f+(wall.partyWall?0:Mathf.Clamp(above.wallDetail?.outwardProjection??0,0,.3f));
                             // Stay outside even where the panel is recessed (brick borders may remain).
                             float offset=half+.004f;
                             var aa=new Vector2(wx,wy)+inward*offset;

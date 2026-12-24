@@ -292,7 +292,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             p.span=Mathf.Clamp(openingTileSpan,1,Mathf.Max(draft.width,draft.depth));
             p.width=Mathf.Clamp(openingWidth>0?openingWidth:p.width,.1f,p.span);
             p.sill=tool==Tool.Door?0:Mathf.Clamp(openingSill>=0?openingSill:p.sill,0,draft.wallHeight-.15f);
-            p.height=Mathf.Clamp(openingHeight>0?openingHeight:p.height,.1f,draft.wallHeight-p.sill-.05f);
+            p.height=Mathf.Clamp(openingHeight>0?openingHeight:p.height,.1f,draft.OpeningCeiling-p.sill);
             p.rotation=openingPrefab!=null?openingRotation:Vector3.zero;
             p.alignment=FaceAlignment(openingAlignment,face);
             return p;

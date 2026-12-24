@@ -158,7 +158,9 @@ namespace Aftermath.BuildingWorkshop.Editor
             openingTileSpan=Mathf.Clamp(EditorGUILayout.IntField("Tile span",preset.span),1,Mathf.Max(draft.width,draft.depth));
             openingWidth=Mathf.Clamp(EditorGUILayout.DelayedFloatField("Width (m)",openingWidth>0?openingWidth:preset.width),.1f,openingTileSpan);
             openingSill=tool==Tool.Door?0:Mathf.Clamp(EditorGUILayout.DelayedFloatField("Sill (m)",preset.sill),0,draft.wallHeight-.15f);
-            openingHeight=Mathf.Clamp(EditorGUILayout.DelayedFloatField("Height (m)",openingHeight>0?openingHeight:preset.height),.1f,Mathf.Max(.1f,draft.wallHeight-openingSill-.05f));
+            openingHeight=Mathf.Clamp(EditorGUILayout.DelayedFloatField("Height (m)",openingHeight>0?openingHeight:preset.height),.1f,Mathf.Max(.1f,draft.OpeningCeiling-openingSill));
+            if(openingHeight+openingSill>draft.wallHeight)
+                EditorGUILayout.HelpBox("Cuts aligned walls above. Edit or remove the opening on this storey.",MessageType.Info);
             if(openingPrefab!=null){
                 openingRotation=EditorGUILayout.Vector3Field("Model rotation offset",openingRotation);
                 GUILayout.Label("Rotation is local to the opening. For a flat model try X = 90 or -90.",EditorStyles.wordWrappedMiniLabel);

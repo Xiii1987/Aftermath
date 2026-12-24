@@ -38,9 +38,13 @@ namespace Aftermath.BuildingWorkshop.Editor
             readonly List<Vector3> vertices=new List<Vector3>(),normals=new List<Vector3>(); readonly List<Vector2> uv=new List<Vector2>(),cutawayMask=new List<Vector2>();
             readonly List<Material> materials=new List<Material>(); readonly List<List<int>> indices=new List<List<int>>();
             readonly List<Triangle> picks; readonly Material fallback;
+            internal Func<Vector3,Vector3> project;
             internal Builder(Material fallback,List<Triangle> picks=null){this.fallback=fallback;this.picks=picks;}
             internal void Quad(Vector3 a,Vector3 b,Vector3 c,Vector3 d,Vector3 normal,Material material,Pick pick,Func<Vector3,Vector2> map,bool pickable=true,Func<Vector3,Color32> shade=null)
             {
+                if(project!=null&&pick.floor==null&&pick.surface!=Surface.Frame&&pick.surface!=Surface.Insert){
+                    a=project(a);b=project(b);c=project(c);d=project(d);
+                }
                 if(Vector3.Cross(b-a,c-a).sqrMagnitude<1e-12f)return;
                 if(Vector3.Dot(Vector3.Cross(b-a,c-a),normal)<0){var t=b;b=d;d=t;}
                 material=material!=null?material:fallback;int sub=materials.IndexOf(material);if(sub<0){sub=materials.Count;materials.Add(material);indices.Add(new List<int>());}
@@ -63,8 +67,8 @@ namespace Aftermath.BuildingWorkshop.Editor
         internal readonly struct BoundaryFit
         {
             readonly float width,depth,half;
-            internal BoundaryFit(WorkshopDesign d):this(d,d.walls){}
-            internal BoundaryFit(WorkshopDesign d,List<WorkshopWall> walls){
+            internal BoundaryFit(WorkshopDesign d):this(d,d.walls,d.activeStorey){}
+            internal BoundaryFit(WorkshopDesign d,List<WorkshopWall> walls,int level){
                 width=d.width;depth=d.depth;half=.02f;
                 west=east=south=north=false;
                 foreach(var w in walls){
@@ -72,7 +76,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                     if(w.vertical){if(w.x==0)west=true;if(w.x==width)east=true;}
                     else {if(w.y==0)south=true;if(w.y==depth)north=true;}
                 }
-                foreach(var w in walls)if(w!=null)half=Mathf.Max(half,d.Thickness(w)*.5f);
+                foreach(var w in walls)if(w!=null)half=Mathf.Max(half,d.Thickness(w,level)*.5f);
             }
             // Reserve space on shop edges for projected trim. Keep the opening centre
             // and the inner half of the wall fixed so glass, hinges and picks still agree.
@@ -95,7 +99,12 @@ namespace Aftermath.BuildingWorkshop.Editor
                 return boundary?(half-BoundaryClearance)/(2*half):1;
             }
         }
-        internal static Vector3 FittedPoint(WorkshopDesign d,WorkshopWall w,float t,float side,float height)=>new BoundaryFit(d).Map(Point(w,t,side,height));
+        internal static Vector3 FittedPoint(WorkshopDesign d,WorkshopWall w,float t,float side,float height){
+            if(w.exterior&&!w.partyWall&&d.WallDetail.outwardProjection>0&&Mathf.Abs(side)>=d.Thickness(w)*.5f-.0001f&&
+               new ExteriorTopology(d,d.activeStorey).Outside(w,out var n)&&Vector3.Dot(n,Normal(w))*side>0)
+                side+=Mathf.Sign(side)*Mathf.Clamp(d.WallDetail.outwardProjection,0,.3f);
+            return new BoundaryFit(d).Map(Point(w,t,side,height));
+        }
         internal static Vector3 AnchorPosition(WorkshopDesign d,WorkshopWall w,WallFace face,float along,float height)=>FittedPoint(d,w,Mathf.Clamp01(along),(face==WallFace.A?1:-1)*(d.Thickness(w)*.5f+.003f),Mathf.Clamp(height,0,d.wallHeight));
         static void FitPart(Part part,BoundaryFit fit){
             var old=part.matrix;var position=fit.Map(old.GetColumn(3));var rot=old.rotation;
@@ -183,7 +192,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(attached==null)Side(-h,h);else{Side(-h,-inner);Side(inner,h);}
             }
         }
-        internal static void Opening(WorkshopDesign d,WorkshopWall w,float start,float end,out float l,out float r,out float low,out float high){float span=d.Span(w),mid=span*.5f+w.openingAlignment;float width=w.openingWidth>0?w.openingWidth:w.kind==WallKind.Door?d.doorWidth:d.windowWidth;WorkshopOpenings.RunLimits(d,w,(int)span,out float min,out float max);width=Mathf.Clamp(width,.1f,Mathf.Max(.1f,2*Mathf.Min(mid-min,max-mid)));l=mid-width*.5f;r=mid+width*.5f;low=w.kind==WallKind.Door?0:Mathf.Clamp((w.openingWidth>0||w.openingHeight>0)&&w.openingSill>=0?w.openingSill:d.windowSill,0,d.wallHeight-.15f);high=Mathf.Clamp(low+(w.openingHeight>0?w.openingHeight:w.kind==WallKind.Door?d.doorHeight:d.windowHeight),low+.1f,d.wallHeight-.05f);}
+        internal static void Opening(WorkshopDesign d,WorkshopWall w,float start,float end,out float l,out float r,out float low,out float high){float span=d.Span(w),mid=span*.5f+w.openingAlignment;float width=w.openingWidth>0?w.openingWidth:w.kind==WallKind.Door?d.doorWidth:d.windowWidth;WorkshopOpenings.RunLimits(d,w,(int)span,out float min,out float max);width=Mathf.Clamp(width,.1f,Mathf.Max(.1f,2*Mathf.Min(mid-min,max-mid)));l=mid-width*.5f;r=mid+width*.5f;low=w.kind==WallKind.Door?0:Mathf.Clamp((w.openingWidth>0||w.openingHeight>0)&&w.openingSill>=0?w.openingSill:d.windowSill,0,d.wallHeight-.15f);high=Mathf.Clamp(low+(w.openingHeight>0?w.openingHeight:w.kind==WallKind.Door?d.doorHeight:d.windowHeight),low+.1f,d.OpeningCeiling);}
         // Cut the union of the actual openings from each wall strip. The logical
         // reservation stays on the grid, but a shifted hole may span adjoining strips.
         static void CutStrip(Builder b,WorkshopWall w,float start,float end,float half,float height,Material a,Material other,Material cap,bool openStart,bool openEnd,bool straightStart,bool straightEnd,List<(float l,float r,float low,float high)> holes){
@@ -241,24 +250,85 @@ namespace Aftermath.BuildingWorkshop.Editor
                 }
             }
         }
+        // Clip only the narrow strip of floor crossing the jamb. Logical cells
+        // remain intact for room detection, roofs and subsequent edits.
+        static void FloorPanel(Builder b,WorkshopDesign d,WorkshopFloor f,List<Rect> slots){
+            var pieces=new List<Rect>{new Rect(f.x,f.y,1,1)};
+            foreach(var slot in slots){
+                for(int i=pieces.Count-1;i>=0;i--){
+                    var p=pieces[i];if(!p.Overlaps(slot))continue;
+                    pieces.RemoveAt(i);
+                    float l=Mathf.Max(slot.xMin,p.xMin),r=Mathf.Min(slot.xMax,p.xMax);
+                    float lo=Mathf.Max(slot.yMin,p.yMin),hi=Mathf.Min(slot.yMax,p.yMax);
+                    void Keep(float x,float y,float end,float top){
+                        if(end-x>.0001f&&top-y>.0001f)pieces.Add(Rect.MinMaxRect(x,y,end,top));
+                    }
+                    Keep(p.xMin,p.yMin,l,p.yMax);Keep(r,p.yMin,p.xMax,p.yMax);
+                    Keep(l,p.yMin,r,lo);Keep(l,hi,r,p.yMax);
+                }
+            }
+            foreach(var p in pieces){
+                const float z=.001f;
+                b.Quad(new Vector3(p.xMin,p.yMin,z),new Vector3(p.xMax,p.yMin,z),new Vector3(p.xMax,p.yMax,z),new Vector3(p.xMin,p.yMax,z),Vector3.back,f.material!=null?f.material:d.floor,new Pick{floor=f},HorizontalUV);
+            }
+        }
+        // Extend only exposed sides of the shell. Corners inherit both axes.
+        // Keep centre-line inserts and the interior face on the authored grid.
+        static Func<Vector3,Vector3> ExteriorMap(WorkshopDesign d){
+            float amount=Mathf.Clamp(d.WallDetail.outwardProjection,0,.3f);
+            if(amount<=0)return null;
+            var topology=new ExteriorTopology(d,d.activeStorey);
+            var edges=new Dictionary<Vector3Int,Vector3>();
+            foreach(var w in d.walls)if(topology.Outside(w,out var n))
+                edges[new Vector3Int(w.x,w.y,w.vertical?1:0)]=n;
+            float Shift(float cross,float along,bool vertical){
+                int line=Mathf.RoundToInt(cross),cell=Mathf.FloorToInt(along);
+                float delta=cross-line;
+                if(Mathf.Abs(delta)<.00001f)return 0;
+                for(int i=cell-1;i<=cell+1;i++){
+                    if(along<i-.49f||along>i+1.49f)continue;
+                    var key=vertical?new Vector3Int(line,i,1):new Vector3Int(i,line,0);
+                    if(!edges.TryGetValue(key,out var outward))continue;
+                    float sign=vertical?outward.x:outward.y;
+                    if(delta*sign>0)return sign*amount;
+                }
+                return 0;
+            }
+            return p=>new Vector3(p.x+Shift(p.x,p.y,true),p.y+Shift(p.y,p.x,false),p.z);
+        }
         internal static Result Build(WorkshopDesign d,Material fallback,Func<WorkshopPlotItem,Material> groundPreview=null)
         {
             var result=new Result();try{
-            var b=new Builder(fallback,result.picks);var nodes=new Dictionary<Vector2Int,Node>();
+            var b=new Builder(fallback,result.picks){project=ExteriorMap(d)};var nodes=new Dictionary<Vector2Int,Node>();
             void Add(Vector2Int p,WorkshopWall w){if(!nodes.TryGetValue(p,out var n)){n=new Node();nodes.Add(p,n);}n.edges.Add(w);n.half=Mathf.Max(n.half,d.Thickness(w)*.5f);}
             Vector2Int End(WorkshopWall w)=>w.Start+(w.vertical?Vector2Int.up:Vector2Int.right)*d.Span(w);
             foreach(var w in d.walls){if(w.openingOffset>0)continue;Add(w.Start,w);Add(End(w),w);}
-            if(d.RenderFloor)foreach(var f in d.floors){float x=f.x,y=f.y;const float z=.001f;b.Quad(new Vector3(x,y,z),new Vector3(x+1,y,z),new Vector3(x+1,y+1,z),new Vector3(x,y+1,z),Vector3.back,f.material!=null?f.material:d.floor,new Pick{floor=f},HorizontalUV);}
+            var slots=new List<Rect>();
             var facadeTopology=d.walls.Exists(w=>w?.facade?.enabled==true)?new ExteriorTopology(d,d.activeStorey):null;
             foreach(var kv in nodes)Junction(b,d,kv.Key,kv.Value,facadeTopology);
             var holesByLine=new Dictionary<(bool vertical,int line),List<(float l,float r,float low,float high)>>();
             (bool vertical,int line) Key(WorkshopWall w)=>(w.vertical,w.vertical?w.x:w.y);
-            foreach(var w in d.walls){
-                if(w.kind==WallKind.Solid||w.openingOffset>0)continue;
-                Opening(d,w,0,d.Span(w),out float l,out float r,out float low,out float high);
-                if(!holesByLine.TryGetValue(Key(w),out var holes)){holes=new List<(float l,float r,float low,float high)>();holesByLine.Add(Key(w),holes);}
-                float origin=WorkshopOpenings.Along(w);holes.Add((origin+l,origin+r,low,high));
-            }
+            int target=d.activeStorey;
+            try{
+                for(int level=0;level<=target;level++){
+                    d.activeStorey=level;
+                    float rise=(target-level)*d.wallHeight;
+                    foreach(var w in d.walls){
+                        if(w.kind==WallKind.Solid||w.openingOffset>0)continue;
+                        Opening(d,w,0,d.Span(w),out float l,out float r,out float low,out float high);
+                        if(high<=rise+.0001f)continue;
+                        if(!holesByLine.TryGetValue(Key(w),out var holes)){
+                            holes=new List<(float l,float r,float low,float high)>();holesByLine.Add(Key(w),holes);
+                        }
+                        float origin=WorkshopOpenings.Along(w);
+                        holes.Add((origin+l,origin+r,Mathf.Max(0,low-rise),Mathf.Min(d.wallHeight,high-rise)));
+                        if(level==target)continue;
+                        float half=Mathf.Max(d.Thickness(w),d.Thickness(w,target))*.5f;
+                        slots.Add(w.vertical?new Rect(w.x-half,origin+l,2*half,r-l):new Rect(origin+l,w.y-half,r-l,2*half));
+                    }
+                }
+            }finally{d.activeStorey=target;}
+            if(d.RenderFloor)foreach(var f in d.floors)FloorPanel(b,d,f,slots);
             foreach(var w in d.walls){if(w.openingOffset>0)continue;var n0=nodes[w.Start];var n1=nodes[End(w)];bool open0=n0.edges.Count==1,open1=n1.edges.Count==1;float s=open0||StraightJoin(d,w.Start,n0)?0:n0.half,e=open1||StraightJoin(d,End(w),n1)?d.Span(w):d.Span(w)-n1.half;float h=d.Thickness(w)*.5f,H=d.wallHeight;var a=Face(d,w,WallFace.A);var other=Face(d,w,WallFace.B);var cap=Cap(d,w);
                 var facade=FacadeFor(d,w,facadeTopology);
                 if(facade!=null)
@@ -836,7 +906,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         }
         static void BuildWallDetails(WorkshopDesign d,Builder b,Dictionary<(bool vertical,int line),List<(float l,float r,float low,float high)>> holes){
             var settings=d.WallDetail;
-            if(!settings.corners&&!settings.plinth&&!d.walls.Exists(w=>w!=null&&w.overridePlinth)&&!settings.stringCourse&&d.CornerOverrides.Count==0){BuildOpeningDetails(d,b,new ExteriorTopology(d,d.activeStorey));return;}
+            if(settings.topBand?.enabled!=true&&settings.bottomBand?.enabled!=true&&!settings.corners&&!settings.plinth&&!d.walls.Exists(w=>w!=null&&w.overridePlinth)&&!settings.stringCourse&&d.CornerOverrides.Count==0){BuildOpeningDetails(d,b,new ExteriorTopology(d,d.activeStorey));return;}
             var topology=new ExteriorTopology(d,d.activeStorey);
             bool Outside(WorkshopWall w,out Vector3 normal)=>topology.Outside(w,out normal);
             bool Corner(Vector2Int p,out WorkshopWall h,out WorkshopWall v)=>topology.Corner(p,out h,out v);
@@ -873,6 +943,80 @@ namespace Aftermath.BuildingWorkshop.Editor
                     }
                 }return result;
             }
+            // Sweep a profile along exposed wall cells. Matching end sections
+            // share a mitre at turns and use metre-based UVs along straight runs.
+            void EdgeBand(WorkshopWall w,WorkshopWallBand band,bool top){
+                if(band?.enabled!=true||!Outside(w,out var n))return;
+                var dir=Direction(w);
+                float height=Mathf.Clamp(band.height,.03f,H*.5f),offset=Mathf.Clamp(band.offset,0,H-height);
+                float bottom=top?H-offset-height:offset,upper=bottom+height;
+                float depth=Mathf.Clamp(band.projection,.005f,.18f),half=d.Thickness(w)*.5f;
+                var mat=band.material??d.cap??d.brick;
+                var scale=band.tiling==Vector2.zero?Vector2.one:band.tiling;
+                Vector2 UV(Vector3 p)=>Vector2.Scale(new Vector2(Vector3.Dot(p,dir),-p.z),scale)+band.uvOffset;
+                Vector2 Flat(Vector3 p)=>Vector2.Scale(new Vector2(Vector3.Dot(p,dir),Vector3.Dot(p,n)),scale)+band.uvOffset;
+                Vector2 EndUV(Vector3 p)=>Vector2.Scale(new Vector2(Vector3.Dot(p,n),-p.z),scale)+band.uvOffset;
+                // The perpendicular wall normal determines convex vs concave.
+                (float turn,bool joined) Join(bool start){
+                    var point=start?w.Start:w.End;
+                    var same=d.FindWall(point.x-(start&&!w.vertical?1:0),point.y-(start&&w.vertical?1:0),w.vertical);
+                    if(same!=null&&Outside(same,out var adjacent)&&adjacent==n)return (0,true);
+                    for(int i=0;i<2;i++){
+                        var next=d.FindWall(point.x-(w.vertical?i:0),point.y-(w.vertical?0:i),!w.vertical);
+                        if(next!=null&&Outside(next,out var side))return (Vector3.Dot(side,dir),true);
+                    }
+                    return (0,false);
+                }
+                var left=Join(true);var right=Join(false);
+                float bevel=Mathf.Min(depth*.5f,height*.24f);
+                var levels=new List<float>{bottom,upper};
+                if(band.profile!=WallBandProfile.Square){levels.Add(bottom+bevel);levels.Add(upper-bevel);}
+                if(holes.TryGetValue((w.vertical,w.vertical?w.x:w.y),out var line))
+                    foreach(var hole in line){
+                        if(hole.low>bottom&&hole.low<upper)levels.Add(hole.low);
+                        if(hole.high>bottom&&hole.high<upper)levels.Add(hole.high);
+                    }
+                levels.Sort();
+                for(int i=1;i<levels.Count;i++){
+                    float lo=levels[i-1],hi=levels[i];if(hi-lo<.0001f)continue;
+                    float DepthAt(float z){
+                        if(band.profile==WallBandProfile.Stepped)
+                            return (hi<=bottom+bevel||lo>=upper-bevel)?depth*.55f:depth;
+                        return band.profile==WallBandProfile.Bevelled?depth-Mathf.Max(0,bevel-Mathf.Min(z-bottom,upper-z)):depth;
+                    }
+                    foreach(var span in Solid(w,0,1,lo,hi)){
+                        bool joinL=span.x<.0001f&&left.joined,joinR=span.y>.9999f&&right.joined;
+                        Vector3 At(bool start,float extra,float z){
+                            float side=half+extra;
+                            float t=start?span.x+(joinL?left.turn*side:0):span.y+(joinR?right.turn*side:0);
+                            return new Vector3(w.x,w.y,-z)+dir*t+n*side;
+                        }
+                        float dl=DepthAt(lo),dh=DepthAt(hi);
+                        var a=At(true,dl,lo);var c=At(false,dl,lo);var e=At(false,dh,hi);var g=At(true,dh,hi);
+                        b.Quad(a,c,e,g,n,mat,default,UV,false);
+                        if(!joinL)b.Quad(At(true,0,lo),a,g,At(true,0,hi),-dir,mat,default,EndUV,false);
+                        if(!joinR)b.Quad(c,At(false,0,lo),At(false,0,hi),e,dir,mat,default,EndUV,false);
+                        void CapEdge(float z,float outer,bool up){
+                            float sample=z+(up?.0002f:-.0002f);
+                            float inner=sample<bottom||sample>upper?0:
+                                band.profile==WallBandProfile.Stepped&&(sample<bottom+bevel||sample>upper-bevel)?depth*.55f:outer;
+                            var normal=up?Vector3.back:Vector3.forward;
+                            if(inner<outer-.0001f)b.Quad(At(true,inner,z),At(false,inner,z),At(false,outer,z),At(true,outer,z),normal,mat,default,Flat,false);
+                            // Close the exposed underside or sill where a hole ends within the band.
+                            if(inner<=0||line==null)return;
+                            foreach(var hole in line){
+                                if(sample<=hole.low||sample>=hole.high)continue;
+                                float l=Mathf.Max(span.x,hole.l-WorkshopOpenings.Along(w));
+                                float r=Mathf.Min(span.y,hole.r-WorkshopOpenings.Along(w));
+                                if(r-l<.0001f)continue;
+                                Vector3 Lip(float t,float extra)=>new Vector3(w.x,w.y,-z)+dir*t+n*(half+extra);
+                                b.Quad(Lip(l,0),Lip(r,0),Lip(r,inner),Lip(l,inner),normal,mat,default,Flat,false);
+                            }
+                        }
+                        CapEdge(lo,dl,false);CapEdge(hi,dh,true);
+                    }
+                }
+            }
             void StripDetail(WorkshopWall w,float start,float end,float low,float high,Material material,bool joinStart,bool joinEnd,bool cornerUV,float projection,bool bevel=false){
                 if(end-start<.0001f||high-low<.0001f||!Outside(w,out var n))return;
                 float half=d.Thickness(w)*.5f,depth=Projection(w,n,projection);
@@ -904,6 +1048,8 @@ namespace Aftermath.BuildingWorkshop.Editor
                         StripDetail(w,span.x,span.y,low,high,m??d.cap??d.brick,j0,j1,false,settings.projection);
                     }
                 }
+                EdgeBand(w,settings.topBand,true);
+                EdgeBand(w,settings.bottomBand,false);
                 var opt=settings.PlinthFor(w);
                 bool shop=shopWalls.Contains(w);
                 float plinth=Mathf.Min(opt.Top,H-course);

@@ -9,6 +9,50 @@ namespace Aftermath.BuildingWorkshop.Editor
         static void Check(bool ok,string name){if(!ok)throw new InvalidOperationException("Workshop: "+name);}
         static void Near(float a,float b,string name)=>Check(Mathf.Abs(a-b)<.002f,name);
         static void MeshCheck(Mesh mesh){var v=mesh.vertices;var n=mesh.normals;var uv=mesh.uv;Check(v.Length>0&&n.Length==v.Length&&uv.Length==v.Length,"Missing vertex data");for(int sub=0;sub<mesh.subMeshCount;sub++){var t=mesh.GetTriangles(sub);for(int i=0;i<t.Length;i+=3){var cross=Vector3.Cross(v[t[i+1]]-v[t[i]],v[t[i+2]]-v[t[i]]);Check(cross.sqrMagnitude>1e-12f,"Degenerate triangle");Check(Vector3.Dot(cross,n[t[i]])>0,"Incorrect triangle normal");}}}
+        static void IndustrialRegression(Material brick,Material trim){
+            var d=ScriptableObject.CreateInstance<WorkshopDesign>();
+            try{
+                d.width=10;d.depth=6;d.wallHeight=2.5f;d.exteriorThickness=.2f;
+                d.brick=d.plaster=d.cap=d.floor=d.frame=d.door=brick;
+                for(int x=1;x<=7;x++){
+                    d.walls.Add(new WorkshopWall{x=x,y=1});
+                    d.floors.Add(new WorkshopFloor{x=x,y=1});
+                }
+                var upper=d.AddStorey();upper.renderFloor=true;
+                foreach(var w in d.walls)upper.walls.Add(new WorkshopWall{x=w.x,y=w.y});
+                var detail=upper.wallDetail;
+                detail.overrideThickness=true;detail.exteriorThickness=.3f;detail.outwardProjection=.12f;
+                detail.topBand.enabled=true;detail.topBand.material=trim;detail.topBand.height=.2f;
+                detail.bottomBand.enabled=true;detail.bottomBand.material=trim;
+                var preset=WorkshopOpenings.Doors[WorkshopOpenings.Doors.Length-1];
+                var lead=d.FindWall(2,1,false);
+                upper.walls[3].partyWall=true;
+                Check(WorkshopOpenings.CanPlace(d,lead,5,preset.width,0,preset.height)!=null,"Tall shutter crossed party wall");
+                Check(d.activeStorey==0,"Validation changed storey");
+                upper.walls[3].partyWall=false;
+                WorkshopOpenings.Apply(d,lead,WallKind.Door,preset);
+                Near(d.Thickness(lead),.2f,"Ground wall thickness changed");
+                using(var g=WorkshopGeometry.Build(d,brick)){
+                    Check(g.inserts.Count==1,"Expected one shutter");
+                    Check(g.inserts[0].mesh.bounds.size.y>4,"Shutter clamped to ground floor");
+                }
+                d.activeStorey=1;
+                Check(WorkshopOpenings.CanPlace(d,upper.walls[3],1,.8f)!=null,"Upper opening overlapped shutter");
+                using(var g=WorkshopGeometry.Build(d,brick)){
+                    MeshCheck(g.shell.mesh);
+                    Check(g.inserts.Count==0,"Duplicate upper shutter");
+                    Check(!g.Raycast(new Ray(new Vector3(4.3f,0,-1),Vector3.up),out _),"Upper wall blocks shutter");
+                    Check(g.Raycast(new Ray(new Vector3(4.3f,0,-2.1f),Vector3.up),out _,out float hit),"Missing shutter header");
+                    Near(hit,.73f,"Upper projection incorrect");
+                    Check(!g.Raycast(new Ray(new Vector3(4.3f,1.03f,-1),Vector3.forward),out _),"Floor crosses opening");
+                    Check(g.Raycast(new Ray(new Vector3(4.3f,1.5f,-1),Vector3.forward),out var p)&&p.floor!=null,"Floor beyond opening removed");
+                    Check(Array.IndexOf(g.shell.materials,trim)>=0,"Wall trim missing");
+                }
+                d.activeStorey=0;WorkshopOpenings.Clear(d,lead);d.activeStorey=1;
+                using(var g=WorkshopGeometry.Build(d,brick))
+                    Check(g.Raycast(new Ray(new Vector3(4.3f,0,-1),Vector3.up),out _),"Wall failed to restore");
+            }finally{Object.DestroyImmediate(d);}
+        }
         static void FacadeRegression(Material brick,Material cladding){
             var d=ScriptableObject.CreateInstance<WorkshopDesign>();
             try{
@@ -1097,7 +1141,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             using(var geo=WorkshopGeometry.Build(d,b)){MeshCheck(geo.shell.mesh);Check(geo.Raycast(new Ray(new Vector3(2,1,-4),Vector3.forward),out _),"T-junction has no cap");Check(geo.Raycast(new Ray(new Vector3(1.5f,1.5f,-4),Vector3.forward),out var hit)&&hit.floor!=null,"Floor picking");}
             var anchor=WorkshopGeometry.AnchorPosition(d,w,WallFace.A,.5f,1.2f);Near(anchor.x,1.5f,"Anchor along wall");Near(anchor.z,-1.2f,"Anchor height axis");Check(anchor.y>1.1f,"Anchor outside wall face");
             d.walls.Add(new WorkshopWall{x=1,y=1});Check(WorkshopAssets.Validate(d)!=null,"Duplicate edge not rejected");
-            FacadeRegression(a,b);HighStreetRegression(a);ShopfrontUpdateRegression(a,b);BoundaryRegression(a);OpeningRegression(a);CustomOpeningRegression(a);AlignmentRegression(a);StoreyRegression(a);WorkshopV31Regression(a);RoofFitRegression(a);ExternalPlotRoofRegression(a,b);RoofDetailRegression(a,b);WallDetailRegression(a,b);WorkshopBrickLab.CheckGenerator();MonoPitchCornerRegression(a,b);FasciaProfileRegression(a,b);CornerWindowRegression(a,b);UVCheckerRegression(a);ManualRoofAndCornerRegression(a,b);RoofOrientationAndCheckerRegression(a);ExternalGutterRegression(a,b);Sitrep07Regression(a,b);IndependentFrontRegression(a);CrossGableRegression(a,b);IntersectingEaveRegression(a,b);MonoOverhangRegression(a);GableAndPipeRegression(a,b);
+            IndustrialRegression(a,b);FacadeRegression(a,b);HighStreetRegression(a);ShopfrontUpdateRegression(a,b);BoundaryRegression(a);OpeningRegression(a);CustomOpeningRegression(a);AlignmentRegression(a);StoreyRegression(a);WorkshopV31Regression(a);RoofFitRegression(a);ExternalPlotRoofRegression(a,b);RoofDetailRegression(a,b);WallDetailRegression(a,b);WorkshopBrickLab.CheckGenerator();MonoPitchCornerRegression(a,b);FasciaProfileRegression(a,b);CornerWindowRegression(a,b);UVCheckerRegression(a);ManualRoofAndCornerRegression(a,b);RoofOrientationAndCheckerRegression(a);ExternalGutterRegression(a,b);Sitrep07Regression(a,b);IndependentFrontRegression(a);CrossGableRegression(a,b);IntersectingEaveRegression(a,b);MonoOverhangRegression(a);GableAndPipeRegression(a,b);
             const string msg="Geometry checks passed: multi-segment openings, double leaves, paint picking, adjacent plot clearance, party-wall rules, fitted door/window inserts, thin walls, normals/UVs, material buckets, face picking, open doors/windows, separate inserts, T-junction, floors, anchor orientation, duplicate-edge validation, roof profiles, corner-window clearance and UV checker defaults. Inspect the example and bake in Unity for visual/asset verification.";Debug.Log(msg);EditorUtility.DisplayDialog("Building Workshop checks",msg,"OK");
         }catch(Exception ex){Debug.LogException(ex);EditorUtility.DisplayDialog("Building Workshop checks",ex.Message,"OK");}finally{Object.DestroyImmediate(d);if(a!=null)Object.DestroyImmediate(a);if(b!=null)Object.DestroyImmediate(b);}}
     }

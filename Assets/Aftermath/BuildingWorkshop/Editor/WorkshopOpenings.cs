@@ -13,13 +13,14 @@ namespace Aftermath.BuildingWorkshop.Editor
             new Preset("Large residential",1.6f,1.3f,.75f,2),new Preset("Shopfront",2.7f,1.9f,.25f,3),new Preset("Industrial",1.7f,1.4f,1.1f,2)};
         internal static readonly Preset[] Doors={
             new Preset("Single door",.8f,2.05f,0),new Preset("Double doors",1.65f,2.1f,0,2,WorkshopOpeningStyle.Double),new Preset("Glass shop entrance",1.6f,2.2f,0,2,WorkshopOpeningStyle.GlassDouble),
-            new Preset("Garage door",2.65f,2.2f,0,3),new Preset("Roller shutter",3.65f,3f,0,4,WorkshopOpeningStyle.Shutter)};
+            new Preset("Garage door",2.65f,2.2f,0,3),new Preset("Roller shutter",3.65f,2.45f,0,4,WorkshopOpeningStyle.Shutter),
+            new Preset("Industrial roller shutter",4.6f,4.4f,0,5,WorkshopOpeningStyle.Shutter)};
         static WorkshopWall At(WorkshopDesign d,WorkshopWall w,int offset)=>d.FindWall(w.x+(w.vertical?0:offset),w.y+(w.vertical?offset:0),w.vertical);
         static bool Junction(WorkshopDesign d,WorkshopWall w,int offset){
             int x=w.x+(w.vertical?0:offset),y=w.y+(w.vertical?offset:0);
             return w.vertical?d.FindWall(x,y,false)!=null||d.FindWall(x-1,y,false)!=null:d.FindWall(x,y,true)!=null||d.FindWall(x,y-1,true)!=null;
         }
-        internal static string CanPlace(WorkshopDesign d,WorkshopWall w,int span,float width=0,float alignment=0){
+        internal static string CanPlace(WorkshopDesign d,WorkshopWall w,int span,float width=0,float alignment=0,float head=0){
             if(w==null||w.partyWall)return "Choose a non-party wall.";
             if(span<1||span>Mathf.Max(d.width,d.depth))return "Invalid opening span.";
             if(w.kind!=WallKind.Solid||w.openingOffset!=0)return "Opening overlaps an existing door or window. Erase it first.";
@@ -29,7 +30,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(q.kind!=WallKind.Solid||q.openingOffset!=0)return "Opening overlaps an existing door or window. Erase it first.";
                 if(i>0&&Junction(d,w,i))return "Opening cannot cross a wall junction.";
             }
-            if(width>0){var error=CanPosition(d,w,span,width,alignment);if(error!=null)return error;}
+            if(width>0){var error=CanPosition(d,w,span,width,alignment,head);if(error!=null)return error;}
             return null;
         }
         internal static float AvailableWidth(WorkshopDesign d,WorkshopWall w,int span){
@@ -70,7 +71,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             }
             min=first+Clearance(first,first-1);max=last-Clearance(last,last);
         }
-        internal static string CanPosition(WorkshopDesign d,WorkshopWall w,int span,float width,float alignment){
+        internal static string CanPosition(WorkshopDesign d,WorkshopWall w,int span,float width,float alignment,float head=0){
             if(w==null||float.IsNaN(alignment)||float.IsInfinity(alignment)||Mathf.Abs(alignment)>1.0001f||
                float.IsNaN(width)||float.IsInfinity(width)||width<.1f||width>span+.0001f)return "Invalid opening width or alignment.";
             RunLimits(d,w,span,out float min,out float max);
@@ -82,7 +83,42 @@ namespace Aftermath.BuildingWorkshop.Editor
                 float offset=Along(other)-Along(w);
                 if(l<b+offset-.0001f&&r>a+offset+.0001f)return "Opening overlaps a neighbouring door or window.";
             }
-            return null;
+            if(head<=0)head=w.openingHeight+Mathf.Max(0,w.openingSill);
+            return CheckLevels(d,w,l+Along(w),r+Along(w),head);
+        }
+        // Work in absolute wall coordinates. Upper cells remain ordinary solid walls.
+        static string CheckLevels(WorkshopDesign d,WorkshopWall w,float left,float right,float head){
+            int home=d.activeStorey;
+            try{
+                for(int level=0;level<home;level++){
+                    d.activeStorey=level;
+                    foreach(var lower in d.walls){
+                        if(lower==null||lower.kind==WallKind.Solid||lower.openingOffset!=0||!SameLine(w,lower))continue;
+                        WorkshopGeometry.Opening(d,lower,0,d.Span(lower),out float a,out float b,out _,out float top);
+                        if(top>(home-level)*d.wallHeight+.0001f&&left<Along(lower)+b&&right>Along(lower)+a)
+                            return "This space is occupied by an opening from below.";
+                    }
+                }
+                for(int level=home+1;level<d.StoreyCount&&head>(level-home)*d.wallHeight+.0001f;level++){
+                    d.activeStorey=level;
+                    int first=Mathf.FloorToInt(left+.0001f),last=Mathf.CeilToInt(right-.0001f);
+                    var start=At(d,w,first-Along(w));
+                    for(int i=first;i<last;i++){
+                        var q=At(d,w,i-Along(w));
+                        if(q==null||q.partyWall||q.exterior!=w.exterior||q.kind!=WallKind.Solid||q.hasShop||
+                           (i>first&&Junction(d,w,i-Along(w))))
+                            return "Provide a continuous solid wall above, clear of openings, junctions and party walls.";
+                    }
+                    RunLimits(d,start,last-first,out float min,out float max);
+                    if(left<first+min-.0001f||right>first+max+.0001f)return "Opening conflicts with an upper corner.";
+                    foreach(var other in d.walls){
+                        if(other==null||other.kind==WallKind.Solid||other.openingOffset!=0||!SameLine(w,other))continue;
+                        WorkshopGeometry.Opening(d,other,0,d.Span(other),out float a,out float b,out _,out _);
+                        if(left<Along(other)+b&&right>Along(other)+a)return "Opening overlaps a shifted upper opening.";
+                    }
+                }
+                return null;
+            }finally{d.activeStorey=home;}
         }
         internal static WorkshopWall OpeningAt(WorkshopDesign d,WorkshopWall edge,float along){
             if(edge==null)return null;
@@ -102,7 +138,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(d.IsEntrance(w))d.hasEntrance=false;
         }
         internal static WorkshopWall Apply(WorkshopDesign d,WorkshopWall w,WallKind kind,Preset p){
-            var error=CanPlace(d,w,p.span,p.width,p.alignment);if(error!=null)throw new InvalidOperationException(error);
+            var error=CanPlace(d,w,p.span,p.width,p.alignment,p.sill+p.height);if(error!=null)throw new InvalidOperationException(error);
             for(int i=0;i<p.span;i++){
                 var q=At(d,w,i);q.kind=kind;q.openingOffset=i;q.openingSpan=i==0?p.span:0;q.openingWidth=p.width;q.openingHeight=p.height;q.openingSill=p.sill;q.openingStyle=p.style;q.openingRotation=p.rotation;q.openingAlignment=p.alignment;
             }
@@ -114,6 +150,11 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(w.openingOffset>0){var leader=d.OpeningLeader(w);if(leader==null||leader.openingOffset!=0||d.Span(leader)<=w.openingOffset||leader.kind!=w.kind)return "Orphaned opening segment.";continue;}
                 int span=d.Span(w);
                 if(w.kind!=WallKind.Solid&&Mathf.Abs(w.openingAlignment)>.0001f){var error=CanPosition(d,w,span,w.openingWidth,w.openingAlignment);if(error!=null)return error;}
+                if(w.kind!=WallKind.Solid&&w.openingHeight+Mathf.Max(0,w.openingSill)>d.wallHeight){
+                    WorkshopGeometry.Opening(d,w,0,span,out float l,out float r,out _,out float top);
+                    var conflict=CheckLevels(d,w,Along(w)+l,Along(w)+r,top);
+                    if(conflict!=null)return conflict;
+                }
                 if(span==1)continue;
                 if(w.kind==WallKind.Solid||span>Mathf.Max(d.width,d.depth)||w.partyWall)return "Invalid multi-segment opening.";
                 for(int i=1;i<span;i++){var q=At(d,w,i);if(q==null||q.openingOffset!=i||q.kind!=w.kind||q.partyWall||q.exterior!=w.exterior||Junction(d,w,i))return "Opening crosses an incompatible wall or junction.";}

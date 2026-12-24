@@ -281,6 +281,16 @@ namespace Aftermath.BuildingWorkshop
         public WorkshopOpeningTrim sill=new WorkshopOpeningTrim(),lintel=new WorkshopOpeningTrim(),surround=new WorkshopOpeningTrim();
         public WorkshopOpeningDetail Copy()=>new WorkshopOpeningDetail{sill=sill?.Copy()??new WorkshopOpeningTrim(),lintel=lintel?.Copy()??new WorkshopOpeningTrim(),surround=surround?.Copy()??new WorkshopOpeningTrim()};
     }
+    public enum WallBandProfile { Square, Bevelled, Stepped }
+    [Serializable] public sealed class WorkshopWallBand
+    {
+        public bool enabled;
+        public float height=.22f,projection=.08f,offset;
+        public WallBandProfile profile;
+        public Material material;
+        public Vector2 tiling=Vector2.one,uvOffset;
+        public WorkshopWallBand Copy()=>(WorkshopWallBand)MemberwiseClone();
+    }
     [Serializable] public sealed class WorkshopWallDetail
     {
         public bool corners,plinth,stringCourse;
@@ -296,7 +306,15 @@ namespace Aftermath.BuildingWorkshop
         public WorkshopCornerProfile cornerProfile;
         public float cornerSegmentHeight=.24f,cornerMortarGap=.008f;
         public bool reverseCorners;
-        public WorkshopWallDetail Copy()=>(WorkshopWallDetail)MemberwiseClone();
+        public bool overrideThickness;
+        public float exteriorThickness=.2f,interiorThickness=.1f,outwardProjection;
+        public WorkshopWallBand topBand=new WorkshopWallBand(),bottomBand=new WorkshopWallBand();
+        public WorkshopWallDetail Copy(){
+            var copy=(WorkshopWallDetail)MemberwiseClone();
+            copy.topBand=topBand?.Copy()??new WorkshopWallBand();
+            copy.bottomBand=bottomBand?.Copy()??new WorkshopWallBand();
+            return copy;
+        }
     }
     [Serializable] public sealed class WorkshopStorey
     {
@@ -427,7 +445,14 @@ namespace Aftermath.BuildingWorkshop
         public WorkshopWall FindWall(int x,int y,bool vertical)=>walls.Find(w=>w!=null&&w.x==x&&w.y==y&&w.vertical==vertical);
         public WorkshopFloor FindFloor(int x,int y)=>floors.Find(f=>f!=null&&f.x==x&&f.y==y);
         public bool ValidEdge(int x,int y,bool vertical)=>x>=0&&y>=0&&(vertical?x<=width&&y<depth:x<width&&y<=depth);
-        public float Thickness(WorkshopWall w)=>Mathf.Clamp(w.exterior?exteriorThickness:interiorThickness,.04f,.4f);
+        public float Thickness(WorkshopWall w)=>Thickness(w,activeStorey);
+        public float Thickness(WorkshopWall w,int level){
+            var detail=level>0&&level<StoreyCount?upperStoreys[level-1].wallDetail:groundWallDetail;
+            if(detail!=null&&detail.overrideThickness)
+                return Mathf.Clamp(w.exterior?detail.exteriorThickness:detail.interiorThickness,.04f,.6f);
+            return Mathf.Clamp(w.exterior?exteriorThickness:interiorThickness,.04f,.4f);
+        }
+        public float OpeningCeiling=>wallHeight*(StoreyCount-activeStorey)-.05f;
         public WorkshopWall OpeningLeader(WorkshopWall w)=>w==null||w.openingOffset<=0?w:FindWall(w.x-(w.vertical?0:w.openingOffset),w.y-(w.vertical?w.openingOffset:0),w.vertical);
         public int Span(WorkshopWall w)=>Mathf.Max(1,w.openingSpan);
         public bool IsEntrance(WorkshopWall w)=>hasEntrance&&w!=null&&w.x==entranceX&&w.y==entranceY&&w.vertical==entranceVertical;

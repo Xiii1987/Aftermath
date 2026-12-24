@@ -187,6 +187,33 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(!wallDetailOpen)return;
             var settings=draft.WallDetail.Copy();
             EditorGUI.BeginChangeCheck();
+            EditorGUILayout.LabelField("Walls · "+(draft.activeStorey==0?"Ground":"Storey "+draft.activeStorey),EditorStyles.boldLabel);
+            bool custom=EditorGUILayout.Toggle("Override thickness",settings.overrideThickness);
+            if(custom&&!settings.overrideThickness){
+                settings.exteriorThickness=draft.exteriorThickness;
+                settings.interiorThickness=draft.interiorThickness;
+            }
+            settings.overrideThickness=custom;
+            if(custom){
+                settings.exteriorThickness=EditorGUILayout.Slider("Exterior (m)",settings.exteriorThickness,.04f,.6f);
+                settings.interiorThickness=EditorGUILayout.Slider("Interior (m)",settings.interiorThickness,.04f,.6f);
+            }
+            settings.outwardProjection=EditorGUILayout.Slider("Project exterior (m)",settings.outwardProjection,0,.3f);
+            void DrawBand(string label,WorkshopWallBand band){
+                band.enabled=EditorGUILayout.Toggle(label,band.enabled);
+                if(!band.enabled)return;
+                using(new EditorGUI.IndentLevelScope()){
+                    band.profile=(WallBandProfile)EditorGUILayout.EnumPopup("Profile",band.profile);
+                    band.height=EditorGUILayout.Slider("Height (m)",band.height,.03f,draft.wallHeight*.5f);
+                    band.offset=EditorGUILayout.Slider("Inset from edge (m)",band.offset,0,draft.wallHeight-band.height);
+                    band.projection=EditorGUILayout.Slider("Projection (m)",band.projection,.005f,.18f);
+                    band.material=WorkshopMaterialField(label+" material",band.material);
+                    band.tiling=EditorGUILayout.Vector2Field("UV tiling",band.tiling);
+                    band.uvOffset=EditorGUILayout.Vector2Field("UV offset",band.uvOffset);
+                }
+            }
+            DrawBand("Top edge trim",settings.topBand);
+            DrawBand("Bottom edge trim",settings.bottomBand);
             settings.corners=EditorGUILayout.Toggle("Corner trim",settings.corners);
             if(settings.corners){
                 using(new EditorGUILayout.HorizontalScope()){DrawProfileIcon(CornerIcon(settings.cornerProfile));settings.cornerProfile=(WorkshopCornerProfile)EditorGUILayout.EnumPopup("Corner profile",settings.cornerProfile);}
