@@ -116,7 +116,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 }
                 if(p.piece!=null){
                     if(p.piece.material!=brush){Change("Paint shopfront piece");p.piece.material=brush;}
-                    Select(p.wall);frontIndex=p.wall.shop.pieces.IndexOf(p.piece);return;
+                    Select(p.wall);FocusFrontPick(p);return;
                 }
                 var shop=WorkshopShopfront.Leader(draft,p.wall);
                 if(shop!=null&&((int)p.surface>=(int)WorkshopGeometry.Surface.ShopFascia||(!shop.shop.surroundOnly&&p.surface==WorkshopGeometry.Surface.Frame))){
@@ -262,7 +262,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                         if((ev.type==EventType.MouseDown||tool==Tool.Paint&&paintingStroke&&ev.type==EventType.MouseDrag)&&ev.button==0){
                             if(tool==Tool.Paint&&ev.type==EventType.MouseDown&&!ev.alt){Undo.IncrementCurrentGroup();paintUndoGroup=Undo.GetCurrentGroup();Undo.SetCurrentGroupName("Paint stroke");paintingStroke=true;}
                             if(tool==Tool.Anchor){if(layerErase||ev.shift){if(pick.anchor!=null)RemoveAnchor(pick.anchor);}else if(pick.anchor!=null)SelectAnchor(pick.anchor);else PlaceAnchor(pick,hit);}else if(tool==Tool.Select&&pick.anchor!=null)SelectAnchor(pick.anchor);else if(tool==Tool.Select&&pick.prop!=null)SelectProp(pick.prop);else if(tool==Tool.Erase&&pick.anchor!=null)RemoveAnchor(pick.anchor);else if(tool==Tool.Erase&&pick.prop!=null)RemoveProp(pick.prop);else if(tool==Tool.Paint){if(ev.alt)SamplePaint(pick);else Paint(pick);if(pick.wall!=null)selectedFace=pick.face;}else if(tool==Tool.Door||tool==Tool.Window||tool==Tool.Erase){EditOpening3D(pick,layerErase||ev.shift||tool==Tool.Erase);}else if(tool==Tool.Select){ReleaseMaterialInspector();if(pick.wall!=null){Select(pick.wall);selectedFace=pick.face;
-                                if(pick.piece!=null){frontIndex=pick.wall.shop.pieces.IndexOf(pick.piece);shopInspectorTab=1;shopInspectorLeader=pick.wall;}}else if(pick.floor!=null)Select(pick.floor);else ClearSelection();}
+                                FocusFrontPick(pick);}else if(pick.floor!=null)Select(pick.floor);else ClearSelection();}
                             ev.Use();Repaint();
                         }
                     }else if(!showExterior&&tool==Tool.Select&&ev.type==EventType.MouseDown&&ev.button==0){ClearSelection();ev.Use();Repaint();}

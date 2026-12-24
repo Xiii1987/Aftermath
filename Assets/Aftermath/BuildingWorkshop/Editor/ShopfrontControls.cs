@@ -9,13 +9,36 @@ namespace Aftermath.BuildingWorkshop.Editor
     public sealed partial class WorkshopWindow
     {
         ShopfrontPreset frontPreset;
-        FrontPart newPart=FrontPart.Pilaster,uvPart;
         ShopFace uvFace;
         int frontIndex,selectionA,selectionB,fontPercent=100;
+        int borderPieceIndex=-1;
         Color tagColour=Color.white;
         bool localFaces;
         FrontPart focusPart=FrontPart.Fascia;
-        int frontPage;
+        readonly Dictionary<string,bool> frontGroups=new Dictionary<string,bool>();
+        bool FrontGroup(string title,bool defaultOpen=true,string key=null){
+            bool changed=GUI.changed;
+            key=key??title;
+            bool open=frontGroups.TryGetValue(key,out var value)?value:defaultOpen;
+            open=EditorGUILayout.Foldout(open,title,true);
+            frontGroups[key]=open;GUI.changed=changed;return open;
+        }
+        void FocusFrontPick(WorkshopGeometry.Pick pick){
+            if(pick.wall==null||pick.wall.shop==null||(int)pick.surface<(int)WorkshopGeometry.Surface.ShopFascia)return;
+            var part=(FrontPart)((int)pick.surface-(int)WorkshopGeometry.Surface.ShopFascia);
+            focusPart=part==FrontPart.Border?FrontPart.Fascia:part;
+            if(pick.piece!=null){
+                int index=pick.wall.shop.pieces.IndexOf(pick.piece);
+                if(part==FrontPart.Border)borderPieceIndex=index;else frontIndex=index;
+            }
+            shopInspectorTab=1;shopInspectorLeader=pick.wall;
+            ClearDetailMaterialPicker();
+        }
+        static string FrontLabel(FrontPart part)=>part switch{
+            FrontPart.Fascia=>"Sign",FrontPart.Pilaster=>"Pillars / pilasters",FrontPart.Frame=>"Opening surrounds",
+            FrontPart.Panel=>"Main panel / infill",FrontPart.Stallriser=>"Stallrisers",FrontPart.Housing=>"Shutter housing",
+            FrontPart.Border=>"Sign border",_=>part.ToString()
+        };
         WorkshopWall diagramWall;
         WorkshopGeometry.Surface diagramSurface;
 
@@ -32,7 +55,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 bool active=s.Visible(part)&&(part!=FrontPart.Border||s.framed)&&(part!=FrontPart.Housing||s.shutters);
                 bool hot=box.Contains(ev.mousePosition);
                 if(hot)hit=part;
-                Color tint=part==focusPart?new Color(.16f,.57f,.48f):new Color(.36f,.41f,.44f);
+                Color tint=(part==focusPart||part==FrontPart.Border&&focusPart==FrontPart.Fascia)?new Color(.16f,.57f,.48f):new Color(.36f,.41f,.44f);
                 if(!active)tint*=.55f;
                 if(hot)tint=new Color(.22f,.59f,.76f);
                 EditorGUI.DrawRect(box,tint);
@@ -54,39 +77,38 @@ namespace Aftermath.BuildingWorkshop.Editor
                 diagramWall=wall;diagramSurface=(WorkshopGeometry.Surface)((int)WorkshopGeometry.Surface.ShopFascia+(int)hit.Value);
             }
             if(ev.type==EventType.MouseDown&&ev.button==0&&hit.HasValue){
-                focusPart=hit.Value;frontPage=0;uvPart=focusPart;
+                focusPart=hit.Value==FrontPart.Border?FrontPart.Fascia:hit.Value;
                 if(s.manual){
                     int index=s.pieces.FindIndex(piece=>piece.part==focusPart);
                     if(index>=0)frontIndex=index;
-                    newPart=focusPart;
                 }
                 ClearDetailMaterialPicker();ev.Use();Repaint();
             }
-            EditorGUILayout.LabelField(hit.HasValue?"Edit "+hit.Value:"Select a shopfront part",EditorStyles.miniLabel);
-            int page=GUILayout.Toolbar(frontPage,new[]{"Part","Sign text / image","Materials","UVs"});
-            if(page!=frontPage){frontPage=page;ClearDetailMaterialPicker();}
+            // Shutters and narrow diagram targets remain reachable by keyboard/menu.
+            var parts=new[]{FrontPart.Fascia,FrontPart.Cornice,FrontPart.Pilaster,FrontPart.Frame,FrontPart.Stallriser,FrontPart.Panel,FrontPart.Housing,FrontPart.Shutter};
+            int current=Array.IndexOf(parts,focusPart);
+            int selected=EditorGUILayout.Popup("Component",Mathf.Max(0,current),parts.Select(FrontLabel).ToArray());
+            if(selected!=current){focusPart=parts[selected];ClearDetailMaterialPicker();Repaint();}
+            EditorGUILayout.LabelField(FrontLabel(focusPart)+" properties",EditorStyles.boldLabel);
             GUI.changed=changed;
-            if(frontPage!=0)return;
-            if(s.manual&&focusPart!=FrontPart.Border)return;
-            if(focusPart==FrontPart.Border){
-                s.framed=EditorGUILayout.Toggle("Sign border",s.framed);
-                if(s.framed){
-                    s.borderWidth=EditorGUILayout.Slider("Width (m)",s.borderWidth,.005f,.15f);
+        }
+        void BorderControls(ShopFront s){
+            bool enabled=s.framed&&s.Visible(FrontPart.Border);
+            bool next=EditorGUILayout.Toggle("Sign border",enabled);
+            if(next!=enabled){s.framed=next;s.hiddenParts&=~(1<<(int)FrontPart.Border);}
+            if(next){
+                    s.borderWidth=EditorGUILayout.Slider("Border width, outside face (m)",s.borderWidth,.005f,.15f);
                     s.borderDepth=EditorGUILayout.Slider("Face recess (m)",s.borderDepth,0,.08f);
                     using(new EditorGUILayout.HorizontalScope()){
                         DrawProfileIcon(WorkshopGeometry.ShopProfile(s.borderProfile,1));
                         s.borderProfile=(ShopTrimProfile)EditorGUILayout.EnumPopup("Border profile",s.borderProfile);
                     }
-                }
-                return;
             }
-            if(focusPart==FrontPart.Housing&&!s.manual){
-                s.shutters=EditorGUILayout.Toggle("Shutter housings",s.shutters);
-                s.hiddenParts&=~(1<<(int)FrontPart.Housing);
-                return;
-            }
+        }
+        void FrontVisibility(ShopFront s){
+            if(focusPart==FrontPart.Housing&&!s.manual)s.shutters=EditorGUILayout.Toggle("Shutter housings",s.shutters);
             int bit=1<<(int)focusPart;
-            if(EditorGUILayout.Toggle("Show "+focusPart,s.Visible(focusPart)))s.hiddenParts&=~bit;
+            if(EditorGUILayout.Toggle("Show "+FrontLabel(focusPart),s.Visible(focusPart)))s.hiddenParts&=~bit;
             else s.hiddenParts|=bit;
         }
 
@@ -135,20 +157,21 @@ namespace Aftermath.BuildingWorkshop.Editor
                 s.manual=false;s.pieces.Clear();ClearDetailMaterialPicker();GUI.changed=true;
             }
         }
-        void ManualPieces(ShopFront s){
-            using(new EditorGUILayout.HorizontalScope()){
-                newPart=(FrontPart)EditorGUILayout.EnumPopup(newPart);
-                if(GUILayout.Button("+ Piece")){
-                    bool rail=newPart==FrontPart.Fascia||newPart==FrontPart.Cornice||newPart==FrontPart.Stallriser;
-                    s.pieces.Add(new FrontPiece{part=newPart,horizontal=rail,width=rail?s.span:.12f,height=rail?.3f:draft.wallHeight-.3f,
-                        bottom=newPart==FrontPart.Fascia?draft.wallHeight-.3f:newPart==FrontPart.Cornice?draft.wallHeight:0});
-                    frontIndex=s.pieces.Count-1;s.hiddenParts&=~(1<<(int)newPart);GUI.changed=true;
-                }
+        FrontPiece ManualPieces(ShopFront s,FrontPart part){
+            var indices=Enumerable.Range(0,s.pieces.Count).Where(i=>s.pieces[i].part==part).ToList();
+            ref int index=ref (part==FrontPart.Border?ref borderPieceIndex:ref frontIndex);
+            if(GUILayout.Button("+ "+FrontLabel(part)+" piece")){
+                bool rail=part==FrontPart.Fascia||part==FrontPart.Cornice||part==FrontPart.Stallriser||part==FrontPart.Border;
+                s.pieces.Add(new FrontPiece{part=part,horizontal=rail,width=rail?s.span:.12f,height=rail?.3f:draft.wallHeight-.3f,
+                    bottom=part==FrontPart.Fascia||part==FrontPart.Border?draft.wallHeight-.3f:part==FrontPart.Cornice?draft.wallHeight:0});
+                index=s.pieces.Count-1;indices.Add(index);s.hiddenParts&=~(1<<(int)part);GUI.changed=true;
+                ClearDetailMaterialPicker();
             }
-            if(s.pieces.Count==0)return;
-            frontIndex=EditorGUILayout.Popup("Edit piece",Mathf.Clamp(frontIndex,0,s.pieces.Count-1),
-                s.pieces.Select((item,i)=>$"{i+1}  {item.part} ({item.x:0.##}, {item.bottom:0.##})").ToArray());
-            var p=s.pieces[frontIndex];
+            if(indices.Count==0)return null;
+            int local=EditorGUILayout.Popup("Edit piece",Mathf.Max(0,indices.IndexOf(index)),
+                indices.Select(i=>$"{i+1} ({s.pieces[i].x:0.##}, {s.pieces[i].bottom:0.##})").ToArray());
+            if(index!=indices[local]){index=indices[local];ClearDetailMaterialPicker();}
+            var p=s.pieces[index];
             int bit=1<<(int)p.part;
             if(EditorGUILayout.Toggle("Show all "+p.part,s.Visible(p.part)))s.hiddenParts&=~bit;else s.hiddenParts|=bit;
             p.hidden=EditorGUILayout.Toggle("Hide piece",p.hidden);
@@ -168,17 +191,15 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(GUILayout.Button("Distribute across frontage")){p.step=new Vector2((s.span-p.width-p.x)/(count-1),0);GUI.changed=true;}
             }
             using(new EditorGUILayout.HorizontalScope()){
-                if(GUILayout.Button("Duplicate piece")){var copy=p.Copy();copy.x+=p.width;s.pieces.Add(copy);frontIndex=s.pieces.Count-1;GUI.changed=true;}
-                if(GUILayout.Button("Remove piece")){s.pieces.RemoveAt(frontIndex);ClearDetailMaterialPicker();GUI.changed=true;}
+                if(GUILayout.Button("Duplicate piece")){var copy=p.Copy();copy.x+=p.width;s.pieces.Add(copy);index=s.pieces.Count-1;p=copy;ClearDetailMaterialPicker();GUI.changed=true;}
+                if(GUILayout.Button("Remove piece")){s.pieces.RemoveAt(index);ClearDetailMaterialPicker();GUI.changed=true;return null;}
             }
+            return p;
         }
-        void SurfaceMapping(ShopFront s){
-            s.sharedFrontUV=EditorGUILayout.Toggle("Shared front layout",s.sharedFrontUV);
-            bool local=s.manual&&s.pieces.Count>0&&(localFaces=EditorGUILayout.Toggle("Selected piece only",localFaces));
-            var list=s.faces;
-            if(local){
-                var piece=s.pieces[Mathf.Clamp(frontIndex,0,s.pieces.Count-1)];list=piece.faces;uvPart=piece.part;
-            }else uvPart=(FrontPart)EditorGUILayout.EnumPopup("Part",uvPart);
+        void SurfaceMapping(ShopFront s,FrontPart part,FrontPiece piece=null){
+            bool local=piece!=null&&(localFaces=EditorGUILayout.Toggle("Selected piece only",localFaces));
+            var list=local?piece.faces:s.faces;
+            var uvPart=part;
             uvFace=(ShopFace)EditorGUILayout.EnumPopup("Face",uvFace);
             var rule=list.Find(f=>f.part==uvPart&&f.face==uvFace);
             if(rule==null){

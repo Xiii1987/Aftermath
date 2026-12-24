@@ -12,10 +12,27 @@ namespace Aftermath.BuildingWorkshop.Editor
         Func<Material> detailMaterialRead;
         string detailMaterialLabel;
         void ClearDetailMaterialPicker(){detailMaterialAssign=null;detailMaterialRead=null;detailMaterialLabel=null;}
-        void BrowseDetailMaterial(string label,Material current,Func<Material> read,Action<Material> assign){
-            EditorGUILayout.LabelField(label,current?current.name:"Default");
-            if(GUILayout.Button("Browse "+label.ToLowerInvariant()+" materials")){
-                detailMaterialLabel=label;detailMaterialRead=read;detailMaterialAssign=assign;Repaint();
+        void BrowseDetailMaterial(string label,Material current,Func<Material> read,Action<Material> assign,Material inherited=null){
+            var material=current?current:inherited;
+            var caption=material?material.name+(current?"":" (inherited)"):"Default";
+            using(new EditorGUILayout.HorizontalScope(EditorStyles.helpBox)){
+                var rect=GUILayoutUtility.GetRect(48,48,GUILayout.Width(48),GUILayout.Height(48));
+                var thumb=AssetThumbnail(material);
+                if(thumb){
+                    var previous=GUI.color;
+                    if(material&&material.HasProperty("_BaseMap")&&thumb==material.GetTexture("_BaseMap"))
+                        GUI.color=previous*ColorOf(material,Color.white);
+                    GUI.DrawTexture(rect,thumb,ScaleMode.ScaleToFit);
+                    GUI.color=previous;
+                }else EditorGUI.DrawRect(rect,ColorOf(material,new Color(.3f,.3f,.3f)));
+                TrackAssetHover(material,caption,rect);
+                using(new EditorGUILayout.VerticalScope()){
+                    GUILayout.Label(label,EditorStyles.miniBoldLabel);
+                    GUILayout.Label(new GUIContent(caption,caption),EditorStyles.wordWrappedMiniLabel);
+                    if(GUILayout.Button("Browse materials")){
+                        detailMaterialLabel=label;detailMaterialRead=read;detailMaterialAssign=assign;Repaint();
+                    }
+                }
             }
         }
         void DrawPlinth(PlinthOptions p,WorkshopWall wall=null){

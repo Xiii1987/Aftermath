@@ -174,9 +174,9 @@ namespace Aftermath.BuildingWorkshop.Editor
             DrawOverlays(r);
             EditorGUILayout.EndVertical();
             var side=GUILayoutUtility.GetRect(7,1,GUILayout.Width(7),GUILayout.ExpandHeight(true));Split(side,true);
-            DrawRight(workspaceHeight);EditorGUILayout.EndHorizontal();
+            frameHoverAsset=null;DrawRight(workspaceHeight);EditorGUILayout.EndHorizontal();
             var split=GUILayoutUtility.GetRect(1,7,GUILayout.ExpandWidth(true));Split(split,false);
-            frameHoverAsset=null;DrawPalette();
+            DrawPalette();
             EditorGUILayout.HelpBox(status,MessageType.None);DrawAssetHover();
         }
         bool CompactControls(Rect r)=>r.height<330;

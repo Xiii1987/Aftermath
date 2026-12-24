@@ -521,8 +521,10 @@ namespace Aftermath.BuildingWorkshop.Editor
             float shift=(span-width)*.5f;
             mid=s.span*.5f+Mathf.Clamp(s.signOffset,-shift,shift);
         }
-        static float FrameInset(ShopFront s,float width,float height)=>
-            s.framed&&s.Visible(FrontPart.Border)?Mathf.Clamp(s.borderWidth,.002f,.45f*Mathf.Min(width,height)):0;
+        // The authored rectangle is the visible face. Frame width is an
+        // outward extension, independent of both face dimensions and lettering.
+        static float FrameWidth(ShopFront s)=>
+            s.framed&&s.Visible(FrontPart.Border)?Mathf.Clamp(s.borderWidth,.002f,.15f):0;
         static float FaceDepth(ShopFront s,float z)=>z-Mathf.Clamp(s.borderDepth,0,z*.85f);
         static void ShopHeader(WorkshopDesign d,ShopFront s,List<(float l,float r,float low,float high,bool window)> holes,out float head,out float cornice){
             head=d.wallHeight-s.fascia;cornice=s.cornice;
@@ -550,8 +552,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                     z=ShopDepth(d,s,origin,n,anchor.depth);
                 }
                 if(!s.Visible(FrontPart.Fascia)||top<=head)continue;
-                float inset=z>0?FrameInset(s,width,top-head):0;
-                if(inset>0){width-=2*inset;head+=inset;top-=inset;z=FaceDepth(s,z);}
+                if(z>0&&FrameWidth(s)>0)z=FaceDepth(s,z);
                 var centre=origin+Direction(lead)*mid+n*z+Vector3.back*((head+top)*.5f);
                 var go=new GameObject("Shop lettering");
                 UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(go,parent.gameObject.scene);
@@ -586,7 +587,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             float depthFront=Mathf.Max(.03f,s.projection);
             var trim=s.trim?s.trim:d.frame;
             float Projection(Surface surface)=>ShopProjection(s,surface);
-            void Panel(float a,float c,float low,float high,float depth,Material material,Surface surface,bool horizontal=false,bool profiled=false,FrontPiece piece=null){
+            void Panel(float a,float c,float low,float high,float depth,Material material,Surface surface,bool horizontal=false,bool profiled=false,FrontPiece piece=null,float frameWidth=0){
                 var kind=(FrontPart)((int)surface-(int)Surface.ShopFascia);
                 if(c-a<.001f||high-low<.001f||!s.Visible(kind))return;
                 var shape=piece!=null?piece.profile:!profiled?ShopTrimProfile.Square:surface==Surface.ShopPilaster?s.pillarProfile:s.frameProfile;
@@ -597,10 +598,10 @@ namespace Aftermath.BuildingWorkshop.Editor
                 }
                 float z=ShopDepth(d,s,origin,n,depth);
                 if(z<=0&&kind==FrontPart.Border)return;
-                if(z>0&&kind==FrontPart.Fascia&&FrameInset(s,c-a,high-low)>0){
-                    Panel(a,c,low,high,depth,s.borderMaterial?s.borderMaterial:trim,Surface.ShopBorder);
-                    float inset=FrameInset(s,c-a,high-low);
-                    a+=inset;c-=inset;low+=inset;high-=inset;z=FaceDepth(s,z);
+                if(z>0&&kind==FrontPart.Fascia&&FrameWidth(s)>0){
+                    float width=FrameWidth(s);
+                    Panel(a-width,c+width,low-width,high+width,depth,s.borderMaterial?s.borderMaterial:trim,Surface.ShopBorder,frameWidth:width);
+                    z=FaceDepth(s,z);
                     shape=ShopTrimProfile.Square;
                 }
                 var pick=new Pick{wall=lead,piece=piece,surface=surface,face=Vector3.Dot(n,Normal(lead))>0?WallFace.A:WallFace.B};
@@ -633,7 +634,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(kind==FrontPart.Border){
                     // Concentric rectangles share their mitres. Close the outside
                     // back to the wall and the inside down to the sign face.
-                    float inset=Mathf.Clamp(s.borderWidth,.002f,.45f*Mathf.Min(c-a,high-low));
+                    float inset=frameWidth>0?frameWidth:Mathf.Clamp(s.borderWidth,.002f,.45f*Mathf.Min(c-a,high-low));
                     float baseZ=FaceDepth(s,z);
                     var path=ShopProfile(s.borderProfile,1);
                     Vector3 Corner(int i,Vector2 point){
@@ -724,7 +725,11 @@ namespace Aftermath.BuildingWorkshop.Editor
             SignBounds(s,out float mid,out float signWidth);
             float signLeft=mid-signWidth*.5f,signRight=mid+signWidth*.5f;
             Panel(signLeft,signRight,head,H-cornice,Projection(Surface.ShopFascia),s.sign?s.sign:trim,Surface.ShopFascia);
-            Panel(s.linkCornice?signLeft:-s.overhang,s.linkCornice?signRight:s.span+s.overhang,H-cornice,H,Projection(Surface.ShopCornice),s.corniceMaterial?s.corniceMaterial:trim,Surface.ShopCornice);
+            float borderRise=s.Visible(FrontPart.Fascia)&&H-cornice-head>=.001f&&ShopDepth(d,s,origin,n,Projection(Surface.ShopFascia))>0?FrameWidth(s):0;
+            // Rest the generated cornice above the outward frame. Manual cornices
+            // retain their authored coordinates.
+            Panel(s.linkCornice?signLeft-borderRise:-s.overhang,s.linkCornice?signRight+borderRise:s.span+s.overhang,
+                H-cornice+borderRise,H+borderRise,Projection(Surface.ShopCornice),s.corniceMaterial?s.corniceMaterial:trim,Surface.ShopCornice);
             if(s.surroundOnly){
                 // All trim lies on solid wall outside the cutouts. Clip to the frontage,
                 // and subtract every opening even when an opening crosses the run edge.

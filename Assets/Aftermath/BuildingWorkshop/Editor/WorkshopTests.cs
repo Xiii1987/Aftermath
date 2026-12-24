@@ -761,27 +761,47 @@ namespace Aftermath.BuildingWorkshop.Editor
                 VerifySurround();
                 shop.signWidth=2;shop.signOffset=.5f;shop.linkCornice=true;shop.framed=true;
                 shop.borderWidth=.02f;shop.borderDepth=.012f;
+                shop.signMode=ShopSignMode.RichText;
                 var fitted=WorkshopGeometry.EditableFront(d,first);
-                foreach(var part in new[]{FrontPart.Fascia,FrontPart.Cornice}){
-                    var item=fitted.Find(p=>p.part==part);
-                    Near(item.width,2,"Sign or linked cornice width");Near(item.x,2,"Sign offset");
-                }
+                var face=fitted.Find(p=>p.part==FrontPart.Fascia);
+                var cornice=fitted.Find(p=>p.part==FrontPart.Cornice);
+                Near(face.width,2,"Sign width");Near(face.x,2,"Sign offset");
+                Near(cornice.width,2.04f,"Linked cornice follows outer frame");
+                Near(cornice.x,1.98f,"Linked cornice offset");
+                float height=face.height;
                 foreach(ShopTrimProfile profile in Enum.GetValues(typeof(ShopTrimProfile))){
                     shop.borderProfile=profile;
-                    using(var framed=WorkshopGeometry.Build(d,material)){
-                        MeshCheck(framed.shell.mesh);
-                        Check(framed.picks.Exists(t=>t.pick.surface==WorkshopGeometry.Surface.ShopBorder),"Missing border picks");
+                    foreach(float width in new[]{2f,.2f})foreach(float border in new[]{.02f,.12f}){
+                        shop.signWidth=width;shop.borderWidth=border;
+                        using(var framed=WorkshopGeometry.Build(d,material)){
+                            MeshCheck(framed.shell.mesh);
+                            Bounds BoundsOf(WorkshopGeometry.Surface surface){
+                                var selected=framed.picks.FindAll(t=>t.pick.surface==surface);
+                                Check(selected.Count>0,"Missing "+surface);
+                                var bounds=new Bounds(selected[0].a,Vector3.zero);
+                                foreach(var t in selected){bounds.Encapsulate(t.a);bounds.Encapsulate(t.b);bounds.Encapsulate(t.c);}
+                                return bounds;
+                            }
+                            var signFace=BoundsOf(WorkshopGeometry.Surface.ShopFascia);
+                            var frame=BoundsOf(WorkshopGeometry.Surface.ShopBorder);
+                            Near(signFace.size.x,width,"Face width");Near(signFace.size.z,height,"Width changed face height");
+                            Near(frame.size.x,width+2*border,"Border outside face width");
+                            Near(frame.size.z,height+2*border,"Border outside face height");
+                            Near(frame.center.x,signFace.center.x,"Frame centre X");Near(frame.center.z,signFace.center.z,"Frame centre Z");
+                        }
+                        var signRoot=new GameObject("Framed sign test");
+                        try{
+                            WorkshopGeometry.BakeSigns(d,signRoot.transform,true);
+                            var insetSign=signRoot.GetComponentInChildren<ShopSign>();
+                            Check(insetSign!=null,"Missing sign");
+                            Near(insetSign.size.x,width,"Border changed lettering width");
+                            Near(insetSign.size.y,height,"Border changed lettering height");
+                            Near(insetSign.transform.localPosition.x,4,"Offset sign centre");
+                            Near(insetSign.transform.localPosition.y,1-d.Thickness(first)*.5f-shop.fasciaProjection+.012f-.0015f,"Recess mismatch");
+                        }finally{Object.DestroyImmediate(signRoot);}
                     }
                 }
-                var signRoot=new GameObject("Framed sign test");
-                try{
-                    shop.signMode=ShopSignMode.RichText;
-                    WorkshopGeometry.BakeSigns(d,signRoot.transform,true);
-                    var insetSign=signRoot.GetComponentInChildren<ShopSign>();
-                    Near(insetSign.size.x,1.96f,"Artwork crossed frame");
-                    Near(insetSign.transform.localPosition.x,4,"Offset sign centre");
-                    Near(insetSign.transform.localPosition.y,1-d.Thickness(first)*.5f-shop.fasciaProjection+.012f-.0015f,"Recess mismatch");
-                }finally{Object.DestroyImmediate(signRoot);}
+                shop.signWidth=2;shop.borderWidth=.02f;
                 shop.framed=false;
                 shop.raiseTop=.75f;
                 shop.horizontalBars=2;shop.verticalBars=3;
