@@ -411,7 +411,8 @@ namespace Aftermath.BuildingWorkshop.Editor
         void SamplePaint(WorkshopGeometry.Pick p){
             Material m=null;
             var shop=WorkshopShopfront.Leader(draft,p.wall);
-            if(p.imported&&p.wall!=null&&p.wall.insertPrefab!=null){
+            if(p.piece!=null&&p.piece.material)m=p.piece.material;
+            else if(p.imported&&p.wall!=null&&p.wall.insertPrefab!=null){
                 var rr=p.wall.insertPrefab.GetComponentsInChildren<MeshRenderer>(true);
                 if(p.renderer>=0&&p.renderer<rr.Length){var mats=rr[p.renderer].sharedMaterials;if(p.slot>=0&&p.slot<mats.Length)m=WorkshopGeometry.OpeningPaintMaterial(p.wall,p.renderer,p.slot,mats[p.slot]);}
             }

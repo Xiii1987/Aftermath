@@ -131,6 +131,22 @@ namespace Aftermath.Prototype
                 Check(Vector3.Dot(visual.transform.up,Vector3.up)>.9999f,"Sprite is not upright");
                 Check(Mathf.Abs(visual.transform.localScale.y*Mathf.Cos(30*Mathf.Deg2Rad)-profile.Scale)<.0001f,"Projected height changed");
                 Check(Mathf.Abs(visual.transform.position.y-(-.2f+profile.footHeightOffset))<.0001f,"Foot anchor moved");
+                var roster=ScriptableObject.CreateInstance<CharacterLibrary>();owned.Add(roster);
+                var job=new LabProfession{name="Mechanic"};job.bonuses.strength=2;
+                job.skills.Add(new LabSkill{skill="Repair",bonus=3});roster.professions.Add(job);
+                var entry=new CharacterPoolEntry{characterId="lab-test",pool=CharacterPool.FemaleSurvivor,
+                    model=agent,professionId=job.id,unique=true,displayName="Test"};
+                entry.modifiers.strength=1;roster.prefabs.Add(entry);
+                Check(roster.Pick(entry.pool,17,1)==entry.characterId,"Weighted character missing");
+                Check(roster.Pick(entry.pool,17,2,new HashSet<string>{entry.characterId})=="","Unique character repeated");
+                entry.disabled=true;
+                Check(roster.Pick(entry.pool,17,3)==""&&roster.Resolve(entry.characterId,entry.pool)==entry,"Disabled profile broke an existing appearance");
+                var state=new SurvivorState{id=3};roster.Initialise(state,entry,17);
+                Check(state.attributes[0]==13&&state.profession=="Mechanic"&&state.skills[0].bonus==3,"Profile bonuses missing");
+                state.skills[0].bonus=0;state.motion.walk=1;state.stamina=12;
+                var restored=JsonUtility.FromJson<SurvivorState>(JsonUtility.ToJson(state));
+                roster.Initialise(restored,entry,17);
+                Check(restored.stamina==12&&job.skills[0].bonus==3&&roster.defaults.walk!=1,"Save or profile isolation failed");
                 CheckSpacing();
                 CheckHumanoid();
                 var forward30=WorldPlane.Forward(30);

@@ -99,6 +99,9 @@ namespace Aftermath.BuildingWorkshop.Editor
         static void ShopfrontUpdateRegression(Material frame,Material fascia){
             var rng=new System.Random(37);
             var used=new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            const string rich="<size=35%>EST. 1978</size>\n<size=100%>{BusinessName}</size>\n<size=50%>FOOD</size>";
+            Check(ShopSign.FormatName(rich,"Big T's")==rich.Replace("{BusinessName}","Big T's"),"Name substitution lost rich text");
+            Check(ShopSign.FormatName(rich,null)==""&&ShopSign.FormatName("OPEN",null)=="OPEN","Static or exhausted sign incorrect");
             var names=new ShopFront{fixedName="Pillar Box News"};
             names.fixedNames.Add("The Corner Paper & Post");
             names.fixedNames.Add(" pillar box news ");
@@ -756,6 +759,26 @@ namespace Aftermath.BuildingWorkshop.Editor
                 var after=WorkshopGeometry.ShopFrontUVs(d,first);
                 Check(before.Count!=after.Count||!before.TrueForAll(v=>after.Contains(v)),"Surround UVs did not follow moved window");
                 VerifySurround();
+                shop.raiseTop=.75f;
+                shop.horizontalBars=2;shop.verticalBars=3;
+                var parts=WorkshopGeometry.EditableFront(d,first);
+                Check(parts.Exists(p=>p.part==FrontPart.Fascia&&p.bottom+p.height>d.wallHeight),"Fascia clipped at storey");
+                var generated=WorkshopGeometry.ShopFrontUVs(d,first);
+                shop.pieces=parts;shop.manual=true;
+                var manual=WorkshopGeometry.ShopFrontUVs(d,first);
+                Check(generated.Count==manual.Count,"Converting generated trim lost surfaces");
+                var fasciaPiece=parts.Find(p=>p.part==FrontPart.Fascia);
+                fasciaPiece.faces.Add(new FrontUV{part=FrontPart.Fascia,offset=Vector2.right});
+                var edited=WorkshopGeometry.ShopFrontUVs(d,first);
+                Near(edited[0].x,manual[0].x+1,"Piece UV offset ignored");
+                Near(edited[edited.Count-1].x,manual[manual.Count-1].x,"Piece UV leaked to other parts");
+                var snapshot=shop.Copy();snapshot.pieces[0].faces[0].offset=Vector2.zero;
+                Check(fasciaPiece.faces[0].offset==Vector2.right,"Shared mutable preset UVs");
+                shop.hiddenParts=1<<(int)FrontPart.Fascia;
+                using(var result=WorkshopGeometry.Build(d,material)){
+                    MeshCheck(result.shell.mesh);
+                    Check(!result.picks.Exists(t=>t.pick.surface==WorkshopGeometry.Surface.ShopFascia),"Hidden fascia still emitted");
+                }
             }finally{Object.DestroyImmediate(d);}
         }
         static void GableAndPipeRegression(Material material,Material gutter){

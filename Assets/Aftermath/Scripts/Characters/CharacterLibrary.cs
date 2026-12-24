@@ -6,10 +6,40 @@ namespace Aftermath.Prototype
 {
     public enum CharacterPool { Zombie, MaleSurvivor, FemaleSurvivor }
 
+    [Serializable] public class LabStats {
+        public int strength,dexterity,constitution,intelligence,wisdom,charisma;
+        public int[] Values()=>new[]{strength,dexterity,constitution,intelligence,wisdom,charisma};
+    }
+    [Serializable] public class LabProfession {
+        public string id=Guid.NewGuid().ToString("N"),name="New profession";
+        public LabStats bonuses=new LabStats();
+        public List<LabSkill> skills=new List<LabSkill>();
+    }
+    [Serializable] public class LabSkill { public string skill; public int bonus; }
+    [Serializable] public class LabMovement {
+        [Min(.1f)] public float walk=1.45f,jog=2.6f;
+        [Tooltip("Zero uses Sandbox survivor speed.")] [Min(0)] public float sprint;
+        [Min(1)] public float capacity=100;
+        [Min(0)] public float drain=12,recovery=8;
+        [Range(.1f,1)] public float resume=.65f;
+        public LabMovement Copy()=>(LabMovement)MemberwiseClone();
+    }
     [Serializable]
     public sealed class CharacterPoolEntry
     {
         public string characterId;
+        public string displayName,professionId;
+        public bool fixedName,unique,disabled,overrideMovement;
+        [Range(18,100)] public int age=35;
+        public LabStats modifiers=new LabStats();
+        public LabMovement movement=new LabMovement();
+        public AnimationClip idleClip;
+        [Min(0)] public float zombieWalk,zombieRun,sight,damage,cooldown;
+        public Vector2 portraitOffset;
+        [Range(.4f,2.5f)] public float portraitZoom=1;
+        public float portraitYaw;
+        public Color portraitBackground=new Color(.16f,.18f,.2f);
+        public string Label=>!string.IsNullOrWhiteSpace(displayName)?displayName.Trim():model?model.name:characterId;
         public CharacterPool pool;
         public GameObject model;
         [Min(0)] public float spawnWeight=1;
@@ -26,6 +56,25 @@ namespace Aftermath.Prototype
     [CreateAssetMenu(menuName="Aftermath/Character Library",fileName="CharacterLibrary")]
     public sealed class CharacterLibrary : ScriptableObject
     {
+        public LabMovement defaults=new LabMovement();
+        public LabStats baseStats=new LabStats{strength=10,dexterity=10,constitution=10,intelligence=10,wisdom=10,charisma=10};
+        public int minimum=1,maximum=20;
+        [Range(0,10)] public int variation;
+        public List<LabProfession> professions=new List<LabProfession>();
+        public LabProfession Profession(string id)=>string.IsNullOrEmpty(id)?null:professions?.Find(p=>p!=null&&p.id==id);
+        public void Initialise(SurvivorState state,CharacterPoolEntry entry,int seed){
+            if(entry==null||state.attributes?.Length==6)return;
+            var job=Profession(entry.professionId);
+            state.age=entry.age;state.profession=job?.name??"";
+            state.skills=job?.skills?.ConvertAll(s=>new LabSkill{skill=s.skill,bonus=s.bonus})??new List<LabSkill>();
+            var stats=baseStats.Values();var bonus=job?.bonuses?.Values();var personal=entry.modifiers?.Values();
+            var random=new System.Random(unchecked(seed*397^state.id*131));
+            for(int i=0;i<6;i++)stats[i]=Mathf.Clamp(stats[i]+(bonus?[i]??0)+(personal?[i]??0)+random.Next(-variation,variation+1),minimum,Mathf.Max(minimum,maximum));
+            state.attributes=stats;
+            var motion=entry.overrideMovement?entry.movement:defaults;
+            state.motion=motion?.Copy()??new LabMovement();
+            state.stamina=state.motion.capacity;
+        }
         public List<CharacterPoolEntry> prefabs=new List<CharacterPoolEntry>();
         [HideInInspector] public List<HumanoidCharacterCalibration> characters=new List<HumanoidCharacterCalibration>();
         public HumanoidCharacterCalibration Find(string id,CharacterPool pool)
@@ -48,11 +97,11 @@ namespace Aftermath.Prototype
             foreach(var e in Entries(pool))if(e.characterId==id)return e;
             return null;
         }
-        public string Pick(CharacterPool pool,int seed,int actorId)
+        public string Pick(CharacterPool pool,int seed,int actorId,HashSet<string> taken=null)
         {
             var eligible=new List<CharacterPoolEntry>();
             foreach(var e in Entries(pool))
-                if(e.spawnWeight>0&&!float.IsInfinity(e.spawnWeight))eligible.Add(e);
+                if(!e.disabled&&(!e.unique||taken==null||!taken.Contains(e.characterId))&&e.spawnWeight>0&&!float.IsInfinity(e.spawnWeight))eligible.Add(e);
             eligible.Sort((a,b)=>string.CompareOrdinal(a.characterId,b.characterId));
             double total=0;foreach(var c in eligible)total+=c.spawnWeight;
             if(total<=0)return "";

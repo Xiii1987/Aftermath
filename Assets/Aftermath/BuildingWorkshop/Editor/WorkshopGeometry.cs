@@ -9,7 +9,7 @@ namespace Aftermath.BuildingWorkshop.Editor
     internal static partial class WorkshopGeometry
     {
         internal enum Surface { Shell, Frame, Insert, Facade, ShopFascia, ShopCornice, ShopPilaster, ShopStallriser, ShopFrame, ShopShutter, ShopHousing, ShopPanel }
-        internal struct Pick { public Surface surface; public WorkshopWall wall; public WorkshopFloor floor; public WorkshopPlotItem ground,prop; public WorkshopAnchor anchor; public WallFace face; public bool cap; public bool imported; public int renderer,slot; }
+        internal struct Pick { public Surface surface; public WorkshopWall wall; public WorkshopFloor floor; public WorkshopPlotItem ground,prop; public WorkshopAnchor anchor; public WallFace face; public bool cap; public FrontPiece piece; public bool imported; public int renderer,slot; }
         internal sealed class Part : IDisposable
         {
             internal string name; internal Mesh mesh; internal Material[] materials; internal Matrix4x4 matrix=Matrix4x4.identity;
@@ -498,7 +498,8 @@ namespace Aftermath.BuildingWorkshop.Editor
             float max= Mathf.Max(.03f,s.projection)+.065f;
             if(s.surroundOnly&&s.independentProjections)
                 max=Mathf.Max(.0015f,Mathf.Max(s.panelProjection,s.pillarProjection,s.frameProjection,s.fasciaProjection,s.corniceProjection,s.stallriserProjection,s.style==1?Mathf.Min(.30f,s.pillarProjection+.02f):0,s.shutters?Mathf.Min(.30f,s.fasciaProjection+.065f):0));
-            return Mathf.Min(depth,available*depth/max);
+            if(s.manual&&s.pieces!=null)foreach(var piece in s.pieces)if(!piece.hidden&&s.Visible(piece.part))max=Mathf.Max(max,piece.depth);
+            return Mathf.Min(depth,available*depth/Mathf.Max(depth,max));
         }
         // Use the same actual cutout bounds as the wall mesh, including alignment and borrowed tiles.
         static List<(float l,float r,float low,float high,bool window)> ShopOpenings(WorkshopDesign d,WorkshopWall lead,ShopFront s){
@@ -517,8 +518,9 @@ namespace Aftermath.BuildingWorkshop.Editor
         static void ShopHeader(WorkshopDesign d,ShopFront s,List<(float l,float r,float low,float high,bool window)> holes,out float head,out float cornice){
             head=d.wallHeight-s.fascia;cornice=s.cornice;
             if(!s.surroundOnly)return;
+            head+=s.headerOffset;
             foreach(var h in holes)head=Mathf.Max(head,h.high);
-            cornice=Mathf.Min(cornice,Mathf.Max(0,d.wallHeight-head-.025f));
+            cornice=s.Visible(FrontPart.Cornice)?Mathf.Min(cornice,Mathf.Max(0,d.wallHeight+s.raiseTop-head-.025f)):0;
         }
         internal static void BakeSigns(WorkshopDesign d,Transform parent,bool editorPreview=false){
             var fit=new BoundaryFit(d);
@@ -530,7 +532,15 @@ namespace Aftermath.BuildingWorkshop.Editor
                 var origin=new Vector3(lead.x,lead.y,0)+n*d.Thickness(lead)*.5f;
                 float z=ShopDepth(d,s,origin,n,ShopProjection(s,Surface.ShopFascia));
                 ShopHeader(d,s,ShopOpenings(d,lead,s),out float head,out float cornice);
-                var centre=origin+Direction(lead)*(s.span*.5f)+n*z+Vector3.back*((head+d.wallHeight-cornice)*.5f);
+                float mid=s.span*.5f,width=s.span+2*s.overhang,top=d.wallHeight+s.raiseTop-cornice;
+                if(s.manual){
+                    var anchor=s.pieces?.Find(p=>p.part==FrontPart.Fascia&&!p.hidden);
+                    if(anchor==null)continue;
+                    head=anchor.bottom;top=head+anchor.height;mid=anchor.x+anchor.width*.5f;width=anchor.width;
+                    z=ShopDepth(d,s,origin,n,anchor.depth);
+                }
+                if(!s.Visible(FrontPart.Fascia)||top<=head)continue;
+                var centre=origin+Direction(lead)*mid+n*z+Vector3.back*((head+top)*.5f);
                 var go=new GameObject("Shop lettering");
                 UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(go,parent.gameObject.scene);
                 go.transform.SetParent(parent,false);
@@ -538,7 +548,8 @@ namespace Aftermath.BuildingWorkshop.Editor
                 go.transform.localRotation=Quaternion.LookRotation(-n,Vector3.back);
                 var sign=go.AddComponent<ShopSign>();
                 sign.settings=s.Copy();if(!editorPreview)sign.settings.previewText=null;
-                sign.size=new Vector2(s.span-.24f,Mathf.Max(s.surroundOnly?.01f:.04f,(d.wallHeight-head-cornice)*.8f))*Mathf.Clamp(s.letteringScale<=0?1:s.letteringScale,.1f,1);
+                if(s.signMode!=ShopSignMode.Legacy){sign.size=new Vector2(width,top-head);continue;}
+                sign.size=new Vector2(Mathf.Max(.01f,width-.24f),Mathf.Max(s.surroundOnly?.01f:.04f,(top-head)*.8f))*Mathf.Clamp(s.letteringScale<=0?1:s.letteringScale,.1f,1);
                 go.transform.localPosition+=go.transform.right*s.letteringOffset.x+go.transform.up*s.letteringOffset.y;
             }
         }
@@ -547,53 +558,92 @@ namespace Aftermath.BuildingWorkshop.Editor
             BuildShop(d,null,lead,corners);
             return corners;
         }
-        static void BuildShop(WorkshopDesign d,Builder b,WorkshopWall lead,List<Vector2> corners=null){
+        internal static List<FrontPiece> EditableFront(WorkshopDesign d,WorkshopWall lead){
+            var pieces=new List<FrontPiece>();BuildShop(d,null,lead,null,pieces);return pieces;
+        }
+        static void BuildShop(WorkshopDesign d,Builder b,WorkshopWall lead,List<Vector2> corners=null,List<FrontPiece> record=null){
             var s=lead.shop;
             if(!WorkshopShopfront.Intact(d,lead,s))return;
             var topology=new ExteriorTopology(d,d.activeStorey);
             if(!topology.Outside(lead,out var n))return;
             var axis=Direction(lead);
             var origin=new Vector3(lead.x,lead.y,0)+n*d.Thickness(lead)*.5f;
-            float H=d.wallHeight;
+            float H=d.wallHeight+s.raiseTop;
             var holes=ShopOpenings(d,lead,s);
             ShopHeader(d,s,holes,out float head,out float cornice);
             float depthFront=Mathf.Max(.03f,s.projection);
             var trim=s.trim?s.trim:d.frame;
             float Projection(Surface surface)=>ShopProjection(s,surface);
-            void Panel(float a,float c,float low,float high,float depth,Material material,Surface surface,bool horizontal=false,bool profiled=false){
-                if(c-a<.001f||high-low<.001f)return;
-                float z=ShopDepth(d,s,origin,n,depth);
-                var pick=new Pick{wall=lead,surface=surface,face=Vector3.Dot(n,Normal(lead))>0?WallFace.A:WallFace.B};
-                Vector3 P(float u,float h,float v)=>origin+axis*u+n*v+Vector3.back*h;
-                Vector2 Face(Vector3 p){
-                    float u=Vector3.Dot(p-origin,axis);
-                    if(!s.sharedFrontUV)return new Vector2((u-a)/(c-a),(-p.z-low)/(high-low));
-                    // Include projecting Victorian pilaster caps. Read left to right from outside.
-                    float x=(u+.025f)/(s.span+.05f);
-                    return new Vector2(Vector3.Dot(n,Normal(lead))>0?1-x:x,-p.z/H);
+            void Panel(float a,float c,float low,float high,float depth,Material material,Surface surface,bool horizontal=false,bool profiled=false,FrontPiece piece=null){
+                var kind=(FrontPart)((int)surface-(int)Surface.ShopFascia);
+                if(c-a<.001f||high-low<.001f||!s.Visible(kind))return;
+                var shape=piece!=null?piece.profile:!profiled?ShopTrimProfile.Square:surface==Surface.ShopPilaster?s.pillarProfile:s.frameProfile;
+                float amount=piece!=null?piece.relief:surface==Surface.ShopPilaster?s.pillarProfileAmount:s.frameProfileAmount;
+                if(record!=null){
+                    record.Add(new FrontPiece{part=kind,x=a,bottom=low,width=c-a,height=high-low,depth=depth,horizontal=horizontal,profile=shape,relief=amount});
+                    return;
                 }
-                Vector2 Side(Vector3 p)=>new Vector2(Vector3.Dot(p,n),-p.z);
-                Vector2 Top(Vector3 p)=>new Vector2(Vector3.Dot(p,axis),Vector3.Dot(p,n));
-                if(profiled){
-                    var profile=ShopProfile(surface==Surface.ShopPilaster?s.pillarProfile:s.frameProfile,surface==Surface.ShopPilaster?s.pillarProfileAmount:s.frameProfileAmount);
+                float z=ShopDepth(d,s,origin,n,depth);
+                var pick=new Pick{wall=lead,piece=piece,surface=surface,face=Vector3.Dot(n,Normal(lead))>0?WallFace.A:WallFace.B};
+                Vector3 P(float u,float h,float v)=>origin+axis*u+n*v+Vector3.back*h;
+                FrontUV Rule(ShopFace face)=>piece?.faces?.Find(f=>f.face==face)??s.faces?.Find(f=>f.part==kind&&f.face==face);
+                var front=Rule(ShopFace.Front);var bevel=Rule(ShopFace.Bevel)??front;
+                var side=Rule(ShopFace.Side);var cap=Rule(ShopFace.Cap);
+                Vector2 MapFront(Vector3 p,FrontUV rule){
+                    float u=Vector3.Dot(p-origin,axis);
+                    var fit=new Vector2((u-a)/(c-a),(-p.z-low)/(high-low));
+                    float x=(u+.025f)/(s.span+.05f);
+                    var shared=new Vector2(Vector3.Dot(n,Normal(lead))>0?1-x:x,-p.z/H);
+                    var original=s.sharedFrontUV?shared:fit;
+                    return rule?.Map(original,new Vector2(u-a,-p.z-low),fit)??original;
+                }
+                Vector2 Face(Vector3 p)=>MapFront(p,front);
+                Vector2 Slope(Vector3 p)=>MapFront(p,bevel);
+                Vector2 Side(Vector3 p){
+                    var rule=horizontal?cap:side;
+                    var v=new Vector2(Vector3.Dot(p-origin,n),-p.z-low);
+                    var original=new Vector2(Vector3.Dot(p,n),-p.z);
+                    return rule?.Map(original,v,new Vector2(v.x/z,v.y/(high-low)))??original;
+                }
+                Vector2 Top(Vector3 p){
+                    var rule=horizontal?side:cap;
+                    var v=new Vector2(Vector3.Dot(p-origin,axis)-a,Vector3.Dot(p-origin,n));
+                    var original=new Vector2(Vector3.Dot(p,axis),Vector3.Dot(p,n));
+                    return rule?.Map(original,v,new Vector2(v.x/(c-a),v.y/z))??original;
+                }
+                if(profiled&&shape!=ShopTrimProfile.Square&&amount>0){
+                    var profile=ShopProfile(shape,amount);
                     Vector3 Q(float u,float t,float v)=>horizontal?P(Mathf.Lerp(a,c,t),Mathf.Lerp(low,high,u),v):P(Mathf.Lerp(a,c,u),Mathf.Lerp(low,high,t),v);
                     Vector3 cross=horizontal?Vector3.back:axis,longitudinal=horizontal?axis:Vector3.back;
+                    // Return to a full rectangular section at both connections. Relief runs
+                    // between the two short transitions, never shortening the rail or post.
+                    float collar=Mathf.Min(.24f,.012f/(horizontal?c-a:high-low));
+                    // A stepped profile has vertical risers. Keep a tiny finite
+                    // width at both ends so the return quads cannot collapse.
+                    for(int j=1;j<profile.Length;j++)if(profile[j].x==profile[j-1].x){
+                        profile[j-1].x-=.003f;profile[j].x+=.003f;
+                    }
+                    float[] cuts={0,collar,1-collar,1};
+                    Vector3 Ring(Vector2 pt,int k)=>Q(pt.x,cuts[k],k==0||k==3?z:pt.y*z);
                     for(int i=1;i<profile.Length;i++){
                         var x=profile[i-1];var y=profile[i];
-                        var p=Q(x.x,0,x.y*z);var q=Q(y.x,0,y.y*z);var r1=Q(y.x,1,y.y*z);var t=Q(x.x,1,x.y*z);
-                        if(corners!=null){corners.Add(Face(p));corners.Add(Face(q));corners.Add(Face(r1));corners.Add(Face(t));continue;}
-                        var normal=(n*((y.x-x.x)*(horizontal?high-low:c-a))-cross*((y.y-x.y)*z)).normalized;
-                        b.Quad(p,q,r1,t,normal,material,pick,Face);
-                        if(y.x>x.x){
-                            b.Quad(Q(x.x,0,0),Q(y.x,0,0),q,p,-longitudinal,material,pick,horizontal?(Func<Vector3,Vector2>)Side:Top);
-                            b.Quad(Q(x.x,1,0),t,r1,Q(y.x,1,0),longitudinal,material,pick,horizontal?(Func<Vector3,Vector2>)Side:Top);
+                        Func<Vector3,Vector2> uv=Mathf.Approximately(x.y,y.y)?Face:Slope;
+                        for(int k=0;k<3;k++){
+                            var p=Ring(x,k);var q=Ring(y,k);var r1=Ring(y,k+1);var t=Ring(x,k+1);
+                            if(corners!=null){corners.Add(uv(p));corners.Add(uv(q));corners.Add(uv(r1));corners.Add(uv(t));continue;}
+                            var normal=Vector3.Cross(q-p,t-p);
+                            if(Vector3.Dot(normal,n)<0)normal=-normal;
+                            b.Quad(p,q,r1,t,normal.normalized,material,pick,uv);
                         }
                     }
-                    if(corners==null){
-                        b.Quad(Q(0,0,0),Q(0,0,profile[0].y*z),Q(0,1,profile[0].y*z),Q(0,1,0),-cross,material,pick,horizontal?(Func<Vector3,Vector2>)Top:Side);
-                        float last=profile[profile.Length-1].y*z;
-                        b.Quad(Q(1,0,0),Q(1,1,0),Q(1,1,last),Q(1,0,last),cross,material,pick,horizontal?(Func<Vector3,Vector2>)Top:Side);
+                    if(corners!=null)return;
+                    for(int k=0;k<3;k++){
+                        b.Quad(Q(0,cuts[k],0),Ring(profile[0],k),Ring(profile[0],k+1),Q(0,cuts[k+1],0),-cross,material,pick,horizontal?(Func<Vector3,Vector2>)Top:Side);
+                        var last=profile[profile.Length-1];
+                        b.Quad(Q(1,cuts[k],0),Q(1,cuts[k+1],0),Ring(last,k+1),Ring(last,k),cross,material,pick,horizontal?(Func<Vector3,Vector2>)Top:Side);
                     }
+                    b.Quad(Q(0,0,0),Q(1,0,0),Q(1,0,z),Q(0,0,z),-longitudinal,material,pick,horizontal?(Func<Vector3,Vector2>)Side:Top);
+                    b.Quad(Q(0,1,0),Q(0,1,z),Q(1,1,z),Q(1,1,0),longitudinal,material,pick,horizontal?(Func<Vector3,Vector2>)Side:Top);
                     return;
                 }
                 var l=P(a,low,z);var r=P(c,low,z);var lt=P(a,high,z);var rt=P(c,high,z);
@@ -607,8 +657,20 @@ namespace Aftermath.BuildingWorkshop.Editor
                 b.Quad(lt,rt,P(c,high,0),P(a,high,0),Vector3.back,material,pick,Top);
                 b.Quad(l,r,P(c,low,0),P(a,low,0),Vector3.forward,material,pick,Top);
             }
-            Panel(0,s.span,head,H-cornice,Projection(Surface.ShopFascia),s.sign?s.sign:trim,Surface.ShopFascia);
-            Panel(0,s.span,H-cornice,H,Projection(Surface.ShopCornice),s.corniceMaterial?s.corniceMaterial:trim,Surface.ShopCornice);
+            if(s.manual){
+                foreach(var piece in s.pieces){
+                    if(piece.hidden)continue;
+                    var surface=(Surface)((int)Surface.ShopFascia+(int)piece.part);
+                    var material=piece.material?piece.material:WorkshopShopfront.SectionMaterial(d,s,surface);
+                    for(int i=0;i<Mathf.Clamp(piece.count,1,64);i++){
+                        float x=piece.x+i*piece.step.x,y=piece.bottom+i*piece.step.y;
+                        Panel(x,x+piece.width,y,y+piece.height,piece.depth,material,surface,piece.horizontal,true,piece);
+                    }
+                }
+                return;
+            }
+            Panel(-s.overhang,s.span+s.overhang,head,H-cornice,Projection(Surface.ShopFascia),s.sign?s.sign:trim,Surface.ShopFascia);
+            Panel(-s.overhang,s.span+s.overhang,H-cornice,H,Projection(Surface.ShopCornice),s.corniceMaterial?s.corniceMaterial:trim,Surface.ShopCornice);
             if(s.surroundOnly){
                 // All trim lies on solid wall outside the cutouts. Clip to the frontage,
                 // and subtract every opening even when an opening crosses the run edge.
@@ -676,6 +738,21 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(holes.Count==0){
                     Pier(0,s.pier,true,false);Infill(s.pier,s.span-s.pier,0,head);Pier(s.span-s.pier,s.span,false,true);
                 }else Pier(end,s.span,false,true);
+                for(int i=1;i<=s.extraPillars;i++){
+                    float x=s.span*i/(s.extraPillars+1f);
+                    Clipped(x-s.pier*.5f,x+s.pier*.5f,0,head,Projection(Surface.ShopPilaster)+.002f,pillar,Surface.ShopPilaster,profiled:true);
+                }
+                foreach(var h in holes)if(h.window){
+                    float w=Mathf.Min(border,(h.r-h.l)/(s.verticalBars+1), (h.high-h.low)/(s.horizontalBars+1));
+                    for(int i=1;i<=s.verticalBars;i++){
+                        float x=Mathf.Lerp(h.l,h.r,i/(s.verticalBars+1f));
+                        Panel(x-w*.5f,x+w*.5f,h.low,h.high,Projection(Surface.ShopFrame),trim,Surface.ShopFrame,false,true);
+                    }
+                    for(int i=1;i<=s.horizontalBars;i++){
+                        float y=Mathf.Lerp(h.low,h.high,i/(s.horizontalBars+1f));
+                        Panel(h.l,h.r,y-w*.5f,y+w*.5f,Projection(Surface.ShopFrame)+.001f,trim,Surface.ShopFrame,true,true);
+                    }
+                }
                 return;
             }
             foreach(int index in new[]{0,s.door,s.door+s.doorSpan,s.span}){

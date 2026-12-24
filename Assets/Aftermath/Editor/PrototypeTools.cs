@@ -67,7 +67,18 @@ namespace Aftermath.Prototype.Editor
                         }
                     }
                     if(section==3||section==4){
-                        EditorGUILayout.HelpBox("Register weighted 3D models in Character Lab. Assign the library to the scene; legacy model fields remain fallbacks.",MessageType.Info);
+                        var sceneGame=FindFirstObjectByType<AftermathGame>(FindObjectsInactive.Include);
+                        var roster=sceneGame?sceneGame.characterLibrary:null;
+                        if(roster){
+                            EditorGUILayout.LabelField("Character Lab",roster.name);
+                            EditorGUILayout.LabelField("Profiles",roster.prefabs.Count.ToString());
+                            if(section==3){
+                                EditorGUILayout.LabelField("Professions",roster.professions.Count.ToString());
+                                EditorGUILayout.LabelField("Walk / jog",$"{roster.defaults.walk:0.##} / {roster.defaults.jog:0.##} m/s");
+                                EditorGUILayout.LabelField("Stamina capacity",roster.defaults.capacity.ToString("0.#"));
+                            }
+                            EditorGUILayout.HelpBox("Character profiles override the fallback speeds below. New survivors inherit the library defaults.",MessageType.None);
+                        }else EditorGUILayout.HelpBox("Assign a Character Library to the scene in Character Lab to use character profiles.",MessageType.Info);
                         if(GUILayout.Button("Open Character Lab"))EditorApplication.ExecuteMenuItem("Window/Aftermath Utilities/Characters/Character Lab");
                     }
                     if(section==Sections.Length-1&&GUILayout.Button("Run simulation smoke tests")){Tests();V12Tests.RunActors();}

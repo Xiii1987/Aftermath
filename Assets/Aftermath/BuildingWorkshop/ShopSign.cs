@@ -57,7 +57,64 @@ namespace Aftermath.BuildingWorkshop
             }
             return ChooseFixed(); // Exhausted pools leave the sign blank, rather than duplicating a name.
         }
+        public static string FormatName(string template,string value){
+            if(string.IsNullOrWhiteSpace(template))return "";
+            if(template.Contains("{BusinessName}")&&string.IsNullOrWhiteSpace(value))return "";
+            return template.Replace("{BusinessName}",(value??"").Replace("<","‹").Replace(">","›"));
+        }
+        void RichSign(string value,bool mirrored,System.Random rng,List<UnityEngine.Object> owned){
+            var s=settings;
+            GameObject Layer(string title,float z){
+                var layer=new GameObject(title);
+                layer.transform.SetParent(transform,false);
+                layer.transform.localPosition=new Vector3(0,0,z);
+                layer.transform.localScale=new Vector3(mirrored?-1:1,1,1);
+                return layer;
+            }
+            if(s.signMode!=ShopSignMode.RichText&&s.artwork){
+                var image=Layer("Sign artwork",-.003f);
+                var tex=s.artwork;
+                var sprite=Sprite.Create(tex,new Rect(0,0,tex.width,tex.height),Vector2.one*.5f,1,0,SpriteMeshType.FullRect);
+                owned.Add(sprite);
+                var renderer=image.AddComponent<SpriteRenderer>();renderer.sprite=sprite;
+                float sx=size.x/tex.width,sy=size.y/tex.height;
+                if(s.keepAspect)sx=sy=Mathf.Min(sx,sy);
+                image.transform.localScale=new Vector3((mirrored?-1:1)*sx*s.imageScale.x,sy*s.imageScale.y,1);
+                image.transform.localPosition+=(Vector3)s.imageOffset;
+            }
+            if(s.signMode==ShopSignMode.Image)return;
+            string content=FormatName(s.template,value);
+            if(string.IsNullOrEmpty(content))return;
+            var font=s.typeface?s.typeface:TMPro.TMP_Settings.defaultFontAsset;
+            if(!font){Debug.LogWarning("Assign a TMP font to the shopfront or import TMP Essential Resources.",this);return;}
+            var label=Layer("Shop name",-.008f-s.textDepth);
+            var tmp=label.AddComponent<TMPro.TextMeshPro>();
+            tmp.font=font;tmp.richText=true;tmp.alignment=s.alignment;
+            int colour=rng.Next((s.inkOptions?.Count??0)+1);
+            tmp.color=colour==0?s.ink:s.inkOptions[colour-1];
+            tmp.characterSpacing=s.spacing;tmp.wordSpacing=s.wordGap;tmp.lineSpacing=s.lineGap;
+            tmp.enableWordWrapping=s.wrap;
+            tmp.fontSize=s.fontSize;tmp.enableAutoSizing=s.autoFit;
+            tmp.fontSizeMin=.1f;tmp.fontSizeMax=s.fontSize;
+            tmp.rectTransform.sizeDelta=Vector2.Scale(size,s.textBounds)*10;
+            tmp.rectTransform.localScale=new Vector3(mirrored?-.1f:.1f,.1f,.1f);
+            tmp.rectTransform.localRotation=Quaternion.Euler(0,0,s.textAngle);
+            tmp.rectTransform.localPosition=new Vector3(s.letteringOffset.x,s.letteringOffset.y,-.008f-s.textDepth);
+            if(s.outline>0||s.shadow){
+                var instance=new Material(font.material);owned.Add(instance);
+                instance.SetFloat("_OutlineWidth",s.outline);instance.SetColor("_OutlineColor",s.outlineColour);
+                if(s.shadow&&instance.HasProperty("_UnderlayColor")){
+                    instance.EnableKeyword("UNDERLAY_ON");
+                    instance.SetColor("_UnderlayColor",s.shadowColour);
+                    instance.SetFloat("_UnderlayOffsetX",s.shadowOffset.x);
+                    instance.SetFloat("_UnderlayOffsetY",s.shadowOffset.y);
+                }
+                tmp.fontSharedMaterial=instance;
+            }
+            tmp.text=content;tmp.ForceMeshUpdate();
+        }
         public void Letter(string value,bool mirrored,System.Random rng,Dictionary<Font,Material> materials,List<UnityEngine.Object> owned){
+            if(settings.signMode!=ShopSignMode.Legacy){RichSign(value,mirrored,rng,owned);return;}
             if(string.IsNullOrWhiteSpace(value))return;
             Font font=null;
             var fonts=settings.fonts;

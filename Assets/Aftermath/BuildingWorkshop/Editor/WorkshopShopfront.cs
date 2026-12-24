@@ -122,7 +122,7 @@ namespace Aftermath.BuildingWorkshop.Editor
 
     public sealed partial class WorkshopWindow
     {
-        ShopFront proposal=new ShopFront{surroundOnly=true,sharedFrontUV=true};
+        ShopFront proposal=new ShopFront{surroundOnly=true,sharedFrontUV=true,signMode=ShopSignMode.RichText};
         WorkshopWall shopLayoutFor,shopInspectorLeader;
         int shopInspectorTab;
         bool shopPanelOpen=true,shopPillarOpen=true,shopTrimOpen=true,shopBaseOpen,shopFasciaOpen=true,shopSignOpen,shopUVOpen;
@@ -184,7 +184,13 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(!first.hasShop&&shopLayoutFor!=first){
                 var start=WorkshopShopfront.FindRun(draft,first,proposal,out var fitted);
                 using(new EditorGUI.DisabledScope(start==null)){
-                    if(GUILayout.Button("Create shopfront",GUILayout.Height(30))){
+                    if(GUILayout.Button("Start empty shopfront")){
+                        Change("Manual shopfront");fitted.surroundOnly=true;fitted.manual=true;fitted.hiddenParts=0;
+                        fitted.pieces.Clear();WorkshopShopfront.Apply(draft,start,fitted);
+                        Select(start);shopLayoutFor=null;shopInspectorLeader=start;shopInspectorTab=1;return true;
+                    }
+                    if(GUILayout.Button("Generate shopfront",GUILayout.Height(30))){
+                        fitted.manual=false;
                         Change("Create shopfront");WorkshopShopfront.Apply(draft,start,fitted);
                         Select(start);shopLayoutFor=null;shopInspectorLeader=start;shopInspectorTab=1;return true;
                     }
@@ -240,7 +246,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                     else{assign(proposal,m);Repaint();}
                 });
             }
-            if(!editing||s.surroundOnly){
+            if(!s.manual&&(!editing||s.surroundOnly)){
                 int style=EditorGUILayout.Popup("Preset",s.style,new[]{"Independent","Victorian","Aluminium","1980s retail","Modern","Traditional pub"});
                 if(style!=s.style){
                     s.style=style;s.pier=new[]{.12f,.21f,.075f,.16f,.06f,.25f}[style];
@@ -279,38 +285,60 @@ namespace Aftermath.BuildingWorkshop.Editor
                     if(valid)s.span=span;else status="Frame must fit an uninterrupted exterior run.";
                 }
             }
-            if(s.surroundOnly)EditorGUILayout.HelpBox("Use the Doors and Windows layers, or the selected wall controls below, to configure each opening and prefab. Place the openings first. The surround follows their cutouts, with pilasters, stallrisers and trim.",MessageType.Info);
+            if(s.surroundOnly&&!s.manual)EditorGUILayout.HelpBox("Use the Doors and Windows layers, or the selected wall controls below, to configure each opening and prefab. Place the openings first. The surround follows their cutouts, with pilasters, stallrisers and trim.",MessageType.Info);
             if(s.surroundOnly){
+                FrontConstruction(first,ref s,editing);
+                if(s.manual)ManualPieces(s);
+                else{
                 if(shopPanelOpen=ShopFoldout(shopPanelOpen,"Main panel / infill")){
                     s.panelProjection=EditorGUILayout.Slider("Projection (m)",s.panelProjection,0,.30f);
-                    ShopMaterial("Panel material",q=>q.panelMaterial,(q,v)=>q.panelMaterial=v);
                 }
                 if(shopPillarOpen=ShopFoldout(shopPillarOpen,"Pillars / pilasters")){
+                    s.extraPillars=EditorGUILayout.IntSlider("Extra pillars",s.extraPillars,0,20);
                     s.pillarProjection=EditorGUILayout.Slider("Projection (m)",s.pillarProjection,0,.30f);
                     ShopProfileControls(ref s.pillarProfile,ref s.pillarProfileAmount,ref s.pier,.02f,.45f);
-                    ShopMaterial("Pilasters",q=>q.pilasterMaterial,(q,v)=>q.pilasterMaterial=v);
                 }
                 if(shopTrimOpen=ShopFoldout(shopTrimOpen,"Opening surrounds")){
+                    s.verticalBars=EditorGUILayout.IntSlider("Bars per window",s.verticalBars,0,20);
+                    s.horizontalBars=EditorGUILayout.IntSlider("Rails per window",s.horizontalBars,0,16);
                     s.frameProjection=EditorGUILayout.Slider("Projection (m)",s.frameProjection,0,.30f);
                     ShopProfileControls(ref s.frameProfile,ref s.frameProfileAmount,ref s.frame,.02f,.20f);
-                    ShopMaterial("Surround trim",q=>q.trim,(q,v)=>q.trim=v);
                 }
                 if(shopBaseOpen=ShopFoldout(shopBaseOpen,"Stallrisers")){
                     s.stallriserProjection=EditorGUILayout.Slider("Projection (m)",s.stallriserProjection,0,.30f);
-                    ShopMaterial("Stallrisers",q=>q.stallriserMaterial,(q,v)=>q.stallriserMaterial=v);
                 }
                 if(shopFasciaOpen=ShopFoldout(shopFasciaOpen,"Fascia / cornice")){
                     s.fascia=EditorGUILayout.Slider("Fascia height (m)",s.fascia,.2f,.8f);
+                    s.raiseTop=EditorGUILayout.Slider("Extend upwards (m)",s.raiseTop,0,5);
+                    s.headerOffset=EditorGUILayout.Slider("Lower edge offset",s.headerOffset,-1,Mathf.Min(s.raiseTop+s.fascia-.03f,5));
+                    s.overhang=EditorGUILayout.Slider("Side overhang",s.overhang,0,1);
                     s.fasciaProjection=EditorGUILayout.Slider("Fascia projection (m)",s.fasciaProjection,0,.30f);
                     s.cornice=EditorGUILayout.Slider("Cornice height (m)",s.cornice,0,.1f);
                     s.corniceProjection=EditorGUILayout.Slider("Cornice projection (m)",s.corniceProjection,0,.30f);
-                    ShopMaterial("Cornice",q=>q.corniceMaterial,(q,v)=>q.corniceMaterial=v);
-                    ShopMaterial("Fascia / sign",q=>q.sign,(q,v)=>q.sign=v);
                     s.shutters=EditorGUILayout.Toggle("Shutter housings",s.shutters);
-                    if(s.shutters)ShopMaterial("Shutter housing",q=>q.shutterHousingMaterial,(q,v)=>q.shutterHousingMaterial=v);
                 }
-                if(shopUVOpen=ShopFoldout(shopUVOpen,"UV layout"))s.sharedFrontUV=EditorGUILayout.Toggle("Shared front UVs",s.sharedFrontUV);
                 EditorGUILayout.HelpBox("Projection is measured from the outer wall and limited at plot boundaries to prevent overlaps.",MessageType.None);
+                }
+                if(materialList=ShopFoldout(materialList,"Materials")){
+                    ShopMaterial("Framework / shared trim",q=>q.trim,(q,v)=>q.trim=v);
+                    void Slot(string label,Func<ShopFront,Material> read,Action<ShopFront,Material> assign){
+                        ShopMaterial(label,read,assign);
+                        if(read(s)&&GUILayout.Button("Link "+label+" to shared trim")){assign(s,null);GUI.changed=true;}
+                    }
+                    Slot("Panel",q=>q.panelMaterial,(q,v)=>q.panelMaterial=v);
+                    Slot("Pilasters",q=>q.pilasterMaterial,(q,v)=>q.pilasterMaterial=v);
+                    Slot("Stallrisers",q=>q.stallriserMaterial,(q,v)=>q.stallriserMaterial=v);
+                    Slot("Fascia",q=>q.sign,(q,v)=>q.sign=v);
+                    Slot("Cornice",q=>q.corniceMaterial,(q,v)=>q.corniceMaterial=v);
+                    Slot("Shutter housing",q=>q.shutterHousingMaterial,(q,v)=>q.shutterHousingMaterial=v);
+                    Slot("Shutter",q=>q.shutter,(q,v)=>q.shutter=v);
+                    if(s.manual&&s.pieces.Count>0){
+                        int at=Mathf.Clamp(frontIndex,0,s.pieces.Count-1);
+                        ShopMaterial("Selected piece",q=>q.pieces.Count>at?q.pieces[at].material:null,(q,v)=>{if(q.pieces.Count>at)q.pieces[at].material=v;});
+                        if(GUILayout.Button("Use part material")){s.pieces[at].material=null;GUI.changed=true;}
+                    }
+                }
+                if(shopUVOpen=ShopFoldout(shopUVOpen,"Surface UVs"))SurfaceMapping(s);
             }else{
                 s.fascia=EditorGUILayout.Slider("Fascia height",s.fascia,.2f,.8f);
                 s.sharedFrontUV=EditorGUILayout.Toggle("Shared front UVs",s.sharedFrontUV);
@@ -323,8 +351,13 @@ namespace Aftermath.BuildingWorkshop.Editor
                 ShopMaterial("Fascia / sign",q=>q.sign,(q,v)=>q.sign=v);
             }
             if(!s.surroundOnly||(shopSignOpen=ShopFoldout(shopSignOpen,"Signage"))){
-            s.lettering=EditorGUILayout.Toggle("Shop lettering",s.lettering);
+            s.lettering=EditorGUILayout.Toggle("Signage enabled",s.lettering);
             if(s.lettering){
+                s.signMode=(ShopSignMode)EditorGUILayout.EnumPopup("Sign mode",s.signMode);
+                FormatSign(s);
+            }
+            if(s.lettering&&s.signMode!=ShopSignMode.Image){
+                if(s.UsesName){
                 s.previewText=EditorGUILayout.TextField("Preview text",s.previewText??"");
                 if(s.fixedNames.Count>0){
                     var names=new System.Collections.Generic.List<string>{"Choose a saved name..."};
@@ -332,8 +365,10 @@ namespace Aftermath.BuildingWorkshop.Editor
                     int choice=EditorGUILayout.Popup("Preview saved name",0,names.ToArray());
                     if(choice>0){s.previewText=names[choice];GUI.changed=true;}
                 }
-                s.letteringScale=EditorGUILayout.Slider("Letter size",s.letteringScale<=0?1:s.letteringScale,.1f,1);
+                }
+                if(s.signMode==ShopSignMode.Legacy)s.letteringScale=EditorGUILayout.Slider("Letter size",s.letteringScale<=0?1:s.letteringScale,.1f,1);
                 s.letteringOffset=EditorGUILayout.Vector2Field("Letter offset (m)",s.letteringOffset);
+                if(s.UsesName){
                 GUILayout.Label("Complete names (unique per town)",EditorStyles.boldLabel);
                 for(int i=0;i<s.fixedNames.Count;i++){
                     using(new EditorGUILayout.HorizontalScope()){
@@ -342,6 +377,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                     }
                 }
                 if(GUILayout.Button("+ Complete name")){s.fixedNames.Add("");GUI.changed=true;}
+                }
                 s.ink=EditorGUILayout.ColorField("Letter colour",s.ink);
                 for(int i=0;i<s.inkOptions.Count;i++){
                     using(new EditorGUILayout.HorizontalScope()){
@@ -350,7 +386,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                     }
                 }
                 if(GUILayout.Button("+ Alternative colour")){s.inkOptions.Add(s.ink);GUI.changed=true;}
-                {
+                if(s.UsesName){
                     GUILayout.Label("Business endings",EditorStyles.boldLabel);
                     for(int i=0;i<s.endings.Count;i++){
                         using(new EditorGUILayout.HorizontalScope()){
@@ -362,6 +398,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                     var sample=ShopSign.Choose(s,new System.Random(37),new System.Collections.Generic.HashSet<string>());
                     EditorGUILayout.HelpBox(sample==null?"Add a complete name or business ending.":"Example — "+sample,MessageType.Info);
                 }
+                if(s.signMode==ShopSignMode.Legacy){
                 GUILayout.Label("Random fonts • empty uses Unity default",EditorStyles.wordWrappedMiniLabel);
                 for(int i=0;i<s.fonts.Count;i++){
                     using(new EditorGUILayout.HorizontalScope()){
@@ -370,6 +407,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                     }
                 }
                 if(GUILayout.Button("+ Font")){s.fonts.Add(null);GUI.changed=true;}
+                }
             }
             }
             if(!s.surroundOnly){

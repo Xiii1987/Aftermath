@@ -9,7 +9,7 @@ using Aftermath.BuildingWorkshop.Editor;
 
 namespace Aftermath.Prototype
 {
-    internal sealed class CharacterAnimationPreviewWindow : EditorWindow
+    internal sealed partial class CharacterAnimationPreviewWindow : EditorWindow
     {
         private enum PreviewMode { Profile, SheetAsImported, AllFourSheetRows, Humanoid3D }
 
@@ -47,17 +47,6 @@ namespace Aftermath.Prototype
         internal WorkshopWindow host;
         void RefreshPreview(){if(host)host.Repaint();else Repaint();}
         internal void PausePreview(){humanoidPlaying=false;playing=false;float native=calibratedSpeed;bool hadMeasure=measured;ReleaseHumanoid();calibratedSpeed=native;measured=hadMeasure;}
-        internal void DrawInSuite(){
-            mode=PreviewMode.Humanoid3D;
-            using(var view=new EditorGUILayout.ScrollViewScope(scroll)){
-                scroll=view.scrollPosition;
-                DrawCharacterLibrary();
-                EditorGUILayout.Space(12);
-                showAnimation=EditorGUILayout.Foldout(showAnimation,"Shared animation calibration",true,EditorStyles.foldoutHeader);
-                if(showAnimation)DrawHumanoid();else if(humanoidPreview!=null)PausePreview();
-            }
-        }
-
         private void OnEnable()
         {
             ReloadSheet();
@@ -391,9 +380,9 @@ namespace Aftermath.Prototype
             if(groundMesh)DestroyImmediate(groundMesh);if(groundMaterial)DestroyImmediate(groundMaterial);
             groundMesh=null;groundMaterial=null;previewModel=null;previewAnimator=null;measured=false;calibratedSpeed=0;
         }
-        bool EnsureHumanoid(){
+        bool EnsureHumanoid(bool allowRest=false){
             if(humanoidPreview!=null)return previewAnimator!=null;
-            if(!humanoidModel||!humanoidClip)return false;
+            if(!humanoidModel||(!allowRest&&!humanoidClip))return false;
             try{
                 humanoidPreview=new PreviewRenderUtility();
                 previewModel=new GameObject("Character Lab model"){hideFlags=HideFlags.HideAndDontSave};
@@ -411,10 +400,12 @@ namespace Aftermath.Prototype
                     analysisMessage="No valid Humanoid Avatar. Select the source FBX, set Rig > Animation Type to Humanoid, configure the Avatar and Apply. Then retry.";previewAnimator=null;return false;
                 }
                 previewAnimator.runtimeAnimatorController=null;previewAnimator.applyRootMotion=false;previewAnimator.cullingMode=AnimatorCullingMode.AlwaysAnimate;
+                if(humanoidClip){
                 humanoidGraph=PlayableGraph.Create("Aftermath Character Lab");humanoidGraph.SetTimeUpdateMode(DirectorUpdateMode.Manual);
                 clipPlayable=AnimationClipPlayable.Create(humanoidGraph,humanoidClip);clipPlayable.SetApplyFootIK(false);
                 var output=AnimationPlayableOutput.Create(humanoidGraph,"Humanoid preview",previewAnimator);output.SetSourcePlayable(clipPlayable);humanoidGraph.Play();
                 SampleHumanoid(0);
+                }
                 var renderers=previewModel.GetComponentsInChildren<Renderer>(true);
                 if(renderers.Length==0){analysisMessage="No rendered model found.";previewAnimator=null;return false;}
                 modelBounds=renderers[0].bounds;foreach(var r in renderers)modelBounds.Encapsulate(r.bounds);
@@ -470,7 +461,7 @@ namespace Aftermath.Prototype
         }
         [SerializeField] CharacterLibrary library;
         [SerializeField] CharacterPool authoringPool;
-        [SerializeField] bool showAnimation=true;
+
         [SerializeField] int poolTab;
         GameObject pendingPrefab;
         static Color PoolColor(int i)=>Color.HSVToRGB(Mathf.Repeat(.57f+i*.618034f,1),.53f,.82f);
@@ -505,17 +496,19 @@ namespace Aftermath.Prototype
                     library.characters.Clear();SaveLibrary();
                 }
             }
+        }
+        void SpawnWeights(){
             int next=GUILayout.Toolbar(poolTab,new[]{"Zombies","Male survivors","Female survivors"});
             if(next!=poolTab){poolTab=next;pendingPrefab=null;}
             var pool=(CharacterPool)poolTab;
             if(library.prefabs==null)return;
             var rows=library.prefabs.Where(e=>e!=null&&e.pool==pool).ToList();
-            float total=rows.Where(e=>e.model).Sum(e=>Mathf.Max(0,e.spawnWeight));
+            float total=rows.Where(e=>e.model&&!e.disabled).Sum(e=>Mathf.Max(0,e.spawnWeight));
             Rect bar=GUILayoutUtility.GetRect(1,22,GUILayout.ExpandWidth(true));
             EditorGUI.DrawRect(bar,new Color(.18f,.18f,.18f));
             float x=bar.x;
             if(total>0)for(int i=0;i<rows.Count;i++){
-                var e=rows[i];if(!e.model||e.spawnWeight<=0)continue;
+                var e=rows[i];if(!e.model||e.disabled||e.spawnWeight<=0)continue;
                 float width=bar.width*e.spawnWeight/total;
                 var segment=new Rect(x,bar.y,width,bar.height);EditorGUI.DrawRect(segment,PoolColor(i));
                 if(width>65)GUI.Label(segment,new GUIContent(e.model.name+" "+(100*e.spawnWeight/total).ToString("0")+"%",e.model.name),EditorStyles.miniLabel);
@@ -534,9 +527,9 @@ namespace Aftermath.Prototype
                         float weight=EditorGUILayout.Slider("Weight",Mathf.Max(0,e.spawnWeight),0,Mathf.Max(10,e.spawnWeight));
                         if(EditorGUI.EndChangeCheck()){Undo.RecordObject(library,"Change character spawn weight");e.spawnWeight=weight;EditorUtility.SetDirty(library);}
                     }
-                    GUILayout.Label(total>0&&e.model?(100*e.spawnWeight/total).ToString("0.0")+"%":"0%",GUILayout.Width(55));
+                    GUILayout.Label(total>0&&e.model&&!e.disabled?(100*e.spawnWeight/total).ToString("0.0")+"%":"0%",GUILayout.Width(55));
                     using(new EditorGUI.DisabledScope(!e.model))if(GUILayout.Button("Preview",GUILayout.Width(65))){
-                        humanoidModel=e.model;modelScale=e.scale;modelYaw=e.yaw;ReleaseHumanoid();showAnimation=true;
+                        humanoidModel=e.model;modelScale=e.scale;modelYaw=e.yaw;ReleaseHumanoid();labPage=0;GUIUtility.ExitGUI();
                     }
                     if(GUILayout.Button("Remove",GUILayout.Width(65))&&EditorUtility.DisplayDialog("Remove prefab?","Saved characters using this ID will fall back to the scene model. Set weight to zero instead to preserve their appearance.","Remove","Cancel")){
                         Undo.RecordObject(library,"Remove character prefab");library.prefabs.Remove(e);SaveLibrary();GUIUtility.ExitGUI();

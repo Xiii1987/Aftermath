@@ -21,8 +21,62 @@ namespace Aftermath.BuildingWorkshop
     public enum WallFace { A, B }
     public enum WorkshopOpeningStyle { Plain, Double, GlassDouble, Shutter }
     public enum ShopTrimProfile { Square, Bevelled, Rounded, Stepped, Fluted }
+    public enum ShopSignMode { Legacy, RichText, Image, ImageAndText }
+    public enum FrontPart { Fascia, Cornice, Pilaster, Stallriser, Frame, Shutter, Housing, Panel }
+    public enum ShopFace { Front, Side, Bevel, Cap }
+    [Serializable] public class FrontUV {
+        public ShopFace face;
+        public FrontPart part;
+        public Vector2 tiling=Vector2.one,offset;
+        public bool flipU,flipV,metres,stretch;
+        public float angle;
+        public Vector2 Map(Vector2 original,Vector2 physical,Vector2 fit){
+            var uv=metres?physical:stretch?fit:original;
+            if(flipU)uv.x=1-uv.x;
+            if(flipV)uv.y=1-uv.y;
+            float radians=angle*Mathf.Deg2Rad,c=Mathf.Cos(radians),s=Mathf.Sin(radians);
+            return Vector2.Scale(new Vector2(c*uv.x-s*uv.y,s*uv.x+c*uv.y),tiling)+offset;
+        }
+        public FrontUV Copy()=>(FrontUV)MemberwiseClone();
+    }
+    [Serializable] public class FrontPiece {
+        public FrontPart part;
+        public bool hidden,horizontal;
+        public float x,bottom,width=.12f,height=2,depth=.12f;
+        public int count=1;
+        public Vector2 step;
+        public ShopTrimProfile profile;
+        public float relief=1;
+        public Material material;
+        public List<FrontUV> faces=new List<FrontUV>();
+        public FrontPiece Copy(){
+            var p=(FrontPiece)MemberwiseClone();
+            p.faces=faces?.ConvertAll(f=>f.Copy())??new List<FrontUV>();
+            return p;
+        }
+    }
     [Serializable] public sealed class ShopFront
     {
+        public bool manual;
+        public int hiddenParts;
+        public List<FrontPiece> pieces=new List<FrontPiece>();
+        public List<FrontUV> faces=new List<FrontUV>();
+        public bool Visible(FrontPart part)=>(hiddenParts&(1<<(int)part))==0;
+        public float raiseTop,headerOffset,overhang;
+        public int verticalBars,horizontalBars,extraPillars;
+        public ShopSignMode signMode;
+        public TMPro.TMP_FontAsset typeface;
+        public string template="{BusinessName}";
+        public Texture2D artwork;
+        public Vector2 imageScale=Vector2.one,imageOffset,textBounds=Vector2.one;
+        public bool keepAspect=true,autoFit=true,wrap;
+        public float fontSize=32,spacing,wordGap,lineGap,textAngle,textDepth,outline;
+        public Color outlineColour=Color.black;
+        public bool shadow;
+        public Vector2 shadowOffset=new Vector2(.25f,-.25f);
+        public Color shadowColour=new Color(0,0,0,.65f);
+        public TMPro.TextAlignmentOptions alignment=TMPro.TextAlignmentOptions.Center;
+        public bool UsesName=>signMode==ShopSignMode.Legacy||signMode!=ShopSignMode.Image&&(template??"").Contains("{BusinessName}");
         public int span=5,door=2,doorSpan=1,divisions=2,style;
         public float recess,fascia=.34f,projection=.09f,pier=.12f,baseHeight=.32f,frame=.05f,cornice=.055f;
         // Serialized opt-in preserves the look of existing authored frontages.
@@ -48,6 +102,8 @@ namespace Aftermath.BuildingWorkshop
         public List<Font> fonts=new List<Font>();
         public ShopFront Copy(){
             var copy=(ShopFront)MemberwiseClone();
+            copy.pieces=pieces?.ConvertAll(p=>p.Copy())??new List<FrontPiece>();
+            copy.faces=faces?.ConvertAll(f=>f.Copy())??new List<FrontUV>();
             copy.fixedNames=fixedNames==null?new List<string>():new List<string>(fixedNames);
             if(!string.IsNullOrWhiteSpace(copy.fixedName)){
                 string legacy=copy.fixedName.Trim();

@@ -7,6 +7,13 @@ namespace Aftermath.Prototype
     public enum SurvivorGender { Unspecified=0, Male=1, Female=2 }
     [Serializable] public sealed class SurvivorState
     {
+        public string profession;
+        public int age;
+        public int[] attributes;
+        public List<LabSkill> skills;
+        public LabMovement motion;
+        public float stamina;
+        public bool exhausted;
         public int id; public string appearanceId; public string name; public SurvivorGender gender;public Vector2 position;public float hunger,thirst,fatigue,health=100,rate=1;
         public int[] carried=new int[5];public bool automatic=true;public Activity activity;public int targetBuilding=-1;public Vector2Int destination;
         public int CarryTotal { get {int n=0;foreach(int x in carried)n+=x;return n;} }
@@ -18,6 +25,7 @@ namespace Aftermath.Prototype
     }
     public sealed class ZombieActor
     {
+        public CharacterPoolEntry profile;
         public ZombieRecord record;public string appearanceId;public Vector2 position;public GameObject view;public CharacterSpriteAnimator visual;public CharacterHumanoidAnimator humanoid;public readonly List<Vector2> path=new List<Vector2>();public int next,region,id;public float think,attack;public float health=100;public float memory,stalled;public Vector2 lastSeen;public Vector2Int routeGoal;public bool hasRouteGoal;
     }
     // Round route corners only; never replace the underlying navigation decisions.
@@ -84,7 +92,8 @@ namespace Aftermath.Prototype
         static readonly float[] AvoidanceAngles={0,35,-35,70,-70,110,-110,180};
         readonly HashSet<string> usedNames=new HashSet<string>();readonly System.Random nameRng;int nextZombieId;
         float reconcile,humanoidPlaybackRate=1f;
-        public LocalActors(Town town,WorldSimulation sim,Navigation nav,Func<string,Vector2,Color,float,GameObject> make,Action<GameObject> release,Func<Vector2,GameObject> makeZombie=null,Func<SurvivorState,GameObject> makeSurvivor=null,Func<ZombieRecord,GameObject> makeRecordedZombie=null,Func<SurvivorState,string> pickSurvivor=null){this.makeRecordedZombie=makeRecordedZombie;this.pickSurvivor=pickSurvivor;this.makeZombie=makeZombie;this.makeSurvivor=makeSurvivor;this.town=town;zombieSpacing=new ZombieSpacing(WalkSegment);this.sim=sim;this.nav=nav;settings=sim.settings;this.make=make;this.release=release;rng=new System.Random(town.seed^71357);nameRng=settings.randomizeNamesEachRun?new System.Random():new System.Random(town.seed^96713);sim.ActiveZombieCount=CountRegion;}
+        readonly CharacterLibrary library;
+        public LocalActors(Town town,WorldSimulation sim,Navigation nav,Func<string,Vector2,Color,float,GameObject> make,Action<GameObject> release,Func<Vector2,GameObject> makeZombie=null,Func<SurvivorState,GameObject> makeSurvivor=null,Func<ZombieRecord,GameObject> makeRecordedZombie=null,Func<SurvivorState,string> pickSurvivor=null,CharacterLibrary library=null){this.library=library;this.makeRecordedZombie=makeRecordedZombie;this.pickSurvivor=pickSurvivor;this.makeZombie=makeZombie;this.makeSurvivor=makeSurvivor;this.town=town;zombieSpacing=new ZombieSpacing(WalkSegment);this.sim=sim;this.nav=nav;settings=sim.settings;this.make=make;this.release=release;rng=new System.Random(town.seed^71357);nameRng=settings.randomizeNamesEachRun?new System.Random():new System.Random(town.seed^96713);sim.ActiveZombieCount=CountRegion;}
         public void Start(List<SurvivorState> saved=null){if(saved!=null){foreach(var s in saved){
                 var activity=s.activity;Add(s);
                 var a=survivors[survivors.Count-1];
@@ -95,10 +104,15 @@ namespace Aftermath.Prototype
                 }else s.activity=Activity.Idle;
             }return;}var b=town.Colony;b.stock[(int)Resource.Food]=18;b.stock[(int)Resource.Water]=20;b.stock[(int)Resource.Medicine]=5;b.stock[(int)Resource.Materials]=12;
             var spawn=new List<Vector2Int>();for(int y=b.y;y<b.y+b.h;y++)for(int x=b.x;x<b.x+b.w;x++){var p=new Vector2Int(x,y);if(town.BuildingAt(p)==b&&town.tiles[Town.Index(x,y)]==Tile.Floor)spawn.Add(p);}if(spawn.Count==0)spawn.Add(b.Interior);
-            for(int i=0;i<Mathf.Clamp(settings.survivors,1,12);i++){var p=spawn[i%spawn.Count];var gender=nameRng.Next(2)==0?SurvivorGender.Male:SurvivorGender.Female;Add(new SurvivorState{id=i,gender=gender,name=RandomName(i,gender),position=Town.Center(p),hunger=16+i*3,thirst=22+i*2,fatigue=10+i*2,rate=.85f+(float)rng.NextDouble()*.3f});Note(survivors[survivors.Count-1].state," joined the colony.","arrival");}}
+            for(int i=0;i<Mathf.Clamp(settings.survivors,1,12);i++){var p=spawn[i%spawn.Count];var gender=nameRng.Next(2)==0?SurvivorGender.Male:SurvivorGender.Female;Add(new SurvivorState{id=i,gender=gender,position=Town.Center(p),hunger=16+i*3,thirst=22+i*2,fatigue=10+i*2,rate=.85f+(float)rng.NextDouble()*.3f});Note(survivors[survivors.Count-1].state," joined the colony.","arrival");}}
         string RandomName(int id,SurvivorGender gender){var first=settings.FirstNamesFor(gender);var last=settings.surnames;for(int i=0;i<40;i++){string f=first!=null&&first.Length>0?first[nameRng.Next(first.Length)]:null;if(string.IsNullOrWhiteSpace(f))continue;string l=last!=null&&last.Length>0?last[nameRng.Next(last.Length)]:"";string name=(f+" "+l).Trim();if(!string.IsNullOrEmpty(name)&&usedNames.Add(name))return name;}string fallback=gender==SurvivorGender.Female?"Emily":"George";if(first!=null)foreach(var candidate in first)if(!string.IsNullOrWhiteSpace(candidate)){fallback=candidate;break;}
             string unique;int suffix=id+1;do{unique=fallback+" "+suffix++;}while(!usedNames.Add(unique));return unique;}
-        void Add(SurvivorState s){if(s.gender!=SurvivorGender.Male&&s.gender!=SurvivorGender.Female)s.gender=settings.InferLegacyGender(s.name,s.id);usedNames.Add(s.name);if(s.appearanceId==null)s.appearanceId=pickSurvivor?.Invoke(s)??"";var a=new SurvivorActor(s);a.view=makeSurvivor!=null?makeSurvivor(s):make(s.name,s.position,new Color(.24f,.79f,.97f),.64f);a.visual=a.view.GetComponent<CharacterSpriteAnimator>();a.humanoid=a.view.GetComponent<CharacterHumanoidAnimator>();if(a.visual!=null)a.visual.ResetForSpawn(s.id,ActorSurfaceHeight(s.position));if(a.humanoid!=null)a.humanoid.ResetForSpawn(s.id,ActorSurfaceHeight(s.position));if(s.health<=0)a.view.SetActive(false);a.think=(float)rng.NextDouble();survivors.Add(a);}
+        void Add(SurvivorState s){if(s.gender!=SurvivorGender.Male&&s.gender!=SurvivorGender.Female)s.gender=settings.InferLegacyGender(s.name,s.id);if(s.appearanceId==null)s.appearanceId=pickSurvivor?.Invoke(s)??"";
+            var profile=library?library.Resolve(s.appearanceId,s.gender==SurvivorGender.Female?CharacterPool.FemaleSurvivor:CharacterPool.MaleSurvivor):null;
+            if(library)library.Initialise(s,profile,town.seed);
+            if(string.IsNullOrWhiteSpace(s.name))s.name=profile!=null&&profile.fixedName?profile.Label:RandomName(s.id,s.gender);
+            usedNames.Add(s.name);
+            var a=new SurvivorActor(s);a.view=makeSurvivor!=null?makeSurvivor(s):make(s.name,s.position,new Color(.24f,.79f,.97f),.64f);a.visual=a.view.GetComponent<CharacterSpriteAnimator>();a.humanoid=a.view.GetComponent<CharacterHumanoidAnimator>();if(a.visual!=null)a.visual.ResetForSpawn(s.id,ActorSurfaceHeight(s.position));if(a.humanoid!=null)a.humanoid.ResetForSpawn(s.id,ActorSurfaceHeight(s.position));if(s.health<=0)a.view.SetActive(false);a.think=(float)rng.NextDouble();survivors.Add(a);}
         public void Minute(){foreach(var a in survivors){var s=a.state;if(s.health<=0)continue;s.hunger=Mathf.Clamp(s.hunger+settings.hungerPerHour*s.rate/60,0,100);s.thirst=Mathf.Clamp(s.thirst+settings.thirstPerHour*s.rate/60,0,100);s.fatigue=Mathf.Clamp(s.fatigue+settings.fatiguePerHour*s.rate/60,0,100);if(s.activity==Activity.Rest&&a.arrived)s.fatigue=Mathf.Max(0,s.fatigue-1.6f);
                 if(s.hunger>=99||s.thirst>=99)s.health-=.12f;var b=town.BuildingAt(Town.Cell(s.position));if(b!=null&&b.fire>.1f)s.health-=b.fire*.8f;if(s.health<80&&s.activity==Activity.Rest&&a.arrived&&town.Colony.stock[(int)Resource.Medicine]>0&&sim.minute%30==0){town.Colony.stock[(int)Resource.Medicine]--;s.health=Mathf.Min(100,s.health+12);Note(s," received medical treatment.","need");}
                 if(s.health<=0)Die(a);}}
@@ -113,6 +127,7 @@ namespace Aftermath.Prototype
             int steps=Mathf.Max(1,Mathf.CeilToInt(dt/.08f));float step=dt/steps;
             for(int sub=0;sub<steps;sub++){
                 foreach(var a in survivors){var s=a.state;if(s.health<=0)continue;Vector2 before=s.position;a.attack-=step;a.repath-=step;a.think-=step;
+                    if(s.motion!=null&&a.next>=a.path.Count)Recover(s,step);
                     bool defensive=RespondToThreat(a,step);
                     if(!defensive){
                         if(a.next<a.path.Count){
@@ -168,8 +183,23 @@ namespace Aftermath.Prototype
             var next=new List<Vector2>();if(!nav.Find(a.state.position,a.state.destination,next,true,ThreatMap(a)))return false;
             ActorPathSmoothing.Polish(town,a.state.position,next);a.path.Clear();a.path.AddRange(next);a.next=0;a.arrived=false;return true;
         }
+        static void Recover(SurvivorState s,float dt){
+            s.stamina=Mathf.Min(s.motion.capacity,s.stamina+s.motion.recovery*dt);
+            if(s.stamina>=s.motion.capacity*s.motion.resume)s.exhausted=false;
+        }
         void FollowSurvivor(SurvivorActor a,float dt){
-            float budget=Mathf.Max(0,settings.survivorSpeed)*dt;
+            var state=a.state;var motion=state.motion;
+            float speed=settings.survivorSpeed;
+            if(motion!=null){
+                if(state.exhausted){speed=motion.walk;Recover(state,dt);}
+                else{
+                    bool flee=state.activity==Activity.Flee;
+                    speed=flee?(motion.sprint>0?motion.sprint:speed):motion.jog;
+                    state.stamina=Mathf.Max(0,state.stamina-motion.drain*dt*(flee?1.5f:1));
+                    if(state.stamina<=0)state.exhausted=true;
+                }
+            }
+            float budget=Mathf.Max(0,speed)*dt;
             for(int iteration=0;iteration<12&&budget>0&&a.next<a.path.Count;iteration++){
                 var before=a.state.position;int waypoint=a.next;
                 FollowSurvivorStep(a,dt,budget);
@@ -392,6 +422,7 @@ namespace Aftermath.Prototype
                 z.view.SetActive(true);
             }else z.view=record!=null&&makeRecordedZombie!=null?makeRecordedZombie(record):makeZombie!=null?makeZombie(z.position):make("Zombie",z.position,new Color(.83f,.24f,.22f),.55f);
             viewKeys[z.view]=key;
+            if(library)z.profile=library.Resolve(z.appearanceId,CharacterPool.Zombie);
             z.visual=z.view.GetComponent<CharacterSpriteAnimator>();
             z.humanoid=z.view.GetComponent<CharacterHumanoidAnimator>();
             float surface=ActorSurfaceHeight(z.position);
@@ -434,16 +465,17 @@ namespace Aftermath.Prototype
             if(settings.zombieSeparationEnabled)zombieSpacing.Rebuild(zombies);
             foreach(var z in zombies){
                 z.think-=dt;z.attack-=dt;z.memory=Mathf.Max(0,z.memory-dt);
-                SurvivorActor prey=null;float dist=settings.zombieDetection;
+                SurvivorActor prey=null;float dist=z.profile?.sight>0?z.profile.sight:settings.zombieDetection;
                 foreach(var a in survivors){if(a.state.health<=0)continue;float d=Vector2.Distance(a.state.position,z.position);if(d<dist&&Visible(z.position,a.state.position)){dist=d;prey=a;}}
                 Vector2 before=z.position;
-                float step=Mathf.Max(0,settings.zombieSpeed)*dt;
+                float pace=prey!=null||z.memory>0?z.profile?.zombieRun??0:z.profile?.zombieWalk??0;
+                float step=(pace>0?pace:Mathf.Max(0,settings.zombieSpeed))*dt;
                 if(prey!=null){
                     // A visible target is a continuous position, not the center of its tile.
                     // All movement states share local spacing; melee can still act without moving.
                     z.lastSeen=prey.state.position;z.memory=3;z.path.Clear();z.next=0;z.hasRouteGoal=false;z.think=0;z.stalled=0;
                     if(dist<=settings.meleeRange){
-                        if(z.attack<=0){z.attack=Mathf.Max(.1f,settings.zombieAttackCooldown);prey.state.health-=Mathf.Max(0,settings.zombieAttackDamage);if(settings.zombieAttackDamage>0)Note(prey.state," was injured by a zombie (health "+Mathf.Max(0,prey.state.health).ToString("0")+").","injury");sim.Submit(new WorldRequest(RequestKind.Noise,z.region,.16f));if(prey.state.health<=0)Die(prey);}
+                        if(z.attack<=0){z.attack=Mathf.Max(.1f,z.profile?.cooldown>0?z.profile.cooldown:settings.zombieAttackCooldown);float damage=z.profile?.damage>0?z.profile.damage:settings.zombieAttackDamage;prey.state.health-=Mathf.Max(0,damage);if(damage>0)Note(prey.state," was injured by a zombie (health "+Mathf.Max(0,prey.state.health).ToString("0")+").","injury");sim.Submit(new WorldRequest(RequestKind.Noise,z.region,.16f));if(prey.state.health<=0)Die(prey);}
                         MoveZombie(z,z.position,step);
                     }else{
                         Vector2 desired=Vector2.MoveTowards(z.position,prey.state.position,step);

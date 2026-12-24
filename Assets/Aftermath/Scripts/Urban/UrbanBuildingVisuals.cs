@@ -166,7 +166,7 @@ namespace Aftermath.Prototype
                 p.businessName=null;
                 foreach(var sign in go.GetComponentsInChildren<ShopSign>(true)){
                     if(sign.settings==null||!sign.settings.lettering)continue;
-                    if(string.IsNullOrEmpty(p.businessName))p.businessName=ShopSign.Choose(sign.settings,rng,usedNames);
+                    if(sign.settings.UsesName&&string.IsNullOrEmpty(p.businessName))p.businessName=ShopSign.Choose(sign.settings,rng,usedNames);
                     sign.Letter(p.businessName,p.mirrored,rng,fonts,owned);
                 }
                 int index=0;

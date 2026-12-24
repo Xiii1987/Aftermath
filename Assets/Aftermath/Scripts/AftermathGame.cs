@@ -122,7 +122,25 @@ namespace Aftermath.Prototype
         void Start(){Application.targetFrameRate=60;Application.runInBackground=true;white=new Texture2D(1,1);white.SetPixel(0,0,Color.white);white.Apply();avatarFallback=CreateAvatarFallback();cameraRig=AftermathCamera.Resolve(gameObject,gameplayCamera,out _);cam=cameraRig.ViewCamera;gameplayCamera=cam;settings=preset!=null?Instantiate(preset):ScriptableObject.CreateInstance<SandboxSettings>();if(preset==null){var asset=Resources.Load<SandboxSettings>("AftermathDefault");if(asset!=null){Destroy(settings);settings=Instantiate(asset);}}if(bakedChunk==null||editorPreview==null){Debug.LogError("Aftermath: no baked baseline. Generate it in World Builder before Play.",this);return;}try{settings.seed=bakedChunk.seed;seedText=settings.seed.ToString();NewWorld(settings.seed,null);}catch(Exception ex){Debug.LogException(ex,this);}}
         void NewWorld(int seed,SavedTown saved){if(bakedChunk==null||editorPreview==null||seed!=bakedChunk.seed)throw new InvalidDataException("Generate the requested baseline in World Builder first.");var nextTown=Town.FromGeometry(settings,bakedChunk.Restore());visibility?.Dispose();visibility=null;tracking=globalXray=false;ready=false;selected=null;selectedBuilding=null;placingFire=false;manualOrders=false;historyLimit=100;lastHistorySurvivor=-2;autosaveTimer=0;colonyDropdown=false;logScroll=Vector2.zero;survivorScroll=Vector2.zero;if(view!=null)view.Dispose();if(worldRoot!=null){worldRoot.SetActive(false);Destroy(worldRoot);}worldRoot=new GameObject("Aftermath runtime actors");worldRoot.transform.SetParent(transform,false);settings.seed=seed;town=nextTown;sim=new WorldSimulation(town,settings);
             if(saved!=null){if(saved.buildings==null||saved.regions==null||saved.survivors==null||saved.buildings.Count!=town.buildings.Count||saved.regions.Count!=town.regions.Count)throw new InvalidDataException("Save map does not match generated town.");for(int i=0;i<town.buildings.Count;i++){saved.buildings[i].businessName=town.buildings[i].businessName;saved.buildings[i].streetAddress=town.buildings[i].streetAddress;town.buildings[i]=saved.buildings[i];if(saved.buildings[i].colony)town.colonyId=i;}for(int i=0;i<town.regions.Count;i++)town.regions[i]=saved.regions[i];sim.minute=saved.minute;sim.weather=saved.weather;sim.temperature=saved.temperature;sim.rain=saved.rain;sim.wind=saved.wind;sim.surfaces=saved.surfaces;town.zombieKills=saved.zombieKills;town.initialZombies=Mathf.Max(saved.initialZombies,sim.ZombieTotal()+town.zombieKills);}
-            sim.EnablePersistentPopulation(saved?.zombies,id=>Pick(CharacterPool.Zombie,id),saved!=null&&saved.version==3?saved.zombieKills:0);
+            var taken=new HashSet<string>();
+            if(saved?.survivors!=null)foreach(var existing in saved.survivors)taken.Add(existing.appearanceId);
+            if(saved?.zombies!=null)foreach(var existing in saved.zombies)taken.Add(existing.appearanceId);
+            string Allocate(CharacterPool pool,int id){
+                if(!characterLibrary)return "";
+                var key=characterLibrary.Pick(pool,seed,id,taken);
+                if(!string.IsNullOrEmpty(key))taken.Add(key);
+                return key;
+            }
+            string AllocateSurvivor(SurvivorState state){
+                var key=Allocate(Pool(state),state.id);
+                if(string.IsNullOrEmpty(key)&&saved==null){
+                    var other=state.gender==SurvivorGender.Male?CharacterPool.FemaleSurvivor:CharacterPool.MaleSurvivor;
+                    key=Allocate(other,state.id);
+                    if(!string.IsNullOrEmpty(key))state.gender=other==CharacterPool.FemaleSurvivor?SurvivorGender.Female:SurvivorGender.Male;
+                }
+                return key;
+            }
+            sim.EnablePersistentPopulation(saved?.zombies,id=>Allocate(CharacterPool.Zombie,id),saved!=null&&saved.version==3?saved.zombieKills:0);
             if(saved!=null){
                 sim.RestoreHistory(saved.events);
                 if(saved.version==3)sim.Note("Legacy save imported. Earlier individual zombie identities and event history were not stored.");
@@ -132,7 +150,7 @@ namespace Aftermath.Prototype
             if(string.IsNullOrEmpty(Pick(CharacterPool.MaleSurvivor,0))&&(maleSurvivorModel==null||humanoidController==null))Debug.LogWarning("Aftermath: assign Male Survivor Model and Humanoid Controller on Aftermath Game; male survivors will use markers until configured.",this);
             if(string.IsNullOrEmpty(Pick(CharacterPool.Zombie,0))&&(zombieModel==null||zombieController==null))Debug.LogWarning("Aftermath: assign Zombie Model and Zombie Controller on Aftermath Game; zombies will use markers until configured.",this);
             actors=new LocalActors(town,sim,nav,view.Marker,g=>Destroy(g),null,RecordedSurvivor,RecordedZombie,
-                s=>Pick(Pool(s),s.id));actors.SetZombieMarkers(showZombieMarkers);actors.Start(saved?.survivors);cameraRig.Begin(Town.Center(town.Colony.Interior),new Vector2(Town.Width,Town.Height));actors.Reconcile(cameraTarget);selected=null;minuteAccumulator=0;paintTimer=0;ready=true;sim.dirty=true;status=saved==null?"Town ready. Click a survivor or a building.":"Save loaded; active routes reconstructed.";Resize();}
+                AllocateSurvivor,characterLibrary);actors.SetZombieMarkers(showZombieMarkers);actors.Start(saved?.survivors);cameraRig.Begin(Town.Center(town.Colony.Interior),new Vector2(Town.Width,Town.Height));actors.Reconcile(cameraTarget);selected=null;minuteAccumulator=0;paintTimer=0;ready=true;sim.dirty=true;status=saved==null?"Town ready. Click a survivor or a building.":"Save loaded; active routes reconstructed.";Resize();}
         void Update(){if(!ready)return;if(Screen.width!=lastWidth||Screen.height!=lastHeight)Resize();float real=Mathf.Min(Time.unscaledDeltaTime,.1f);Vector2 pointer=new Vector2(Input.mousePosition.x,Screen.height-Input.mousePosition.y)/HudScale;
             if(!Input.GetMouseButton(0)){draggingLog=false;resizingLog=false;}
             for(int i=0;i<3;i++)if(!Input.GetMouseButton(i))uiMouseCapture&=~(1<<i);
@@ -325,7 +343,8 @@ namespace Aftermath.Prototype
             GUILayout.Label($"Survivors {living} alive / {actors.survivors.Count-living} dead | Zombies {sim.ZombieTotal()} alive / {town.zombieKills} killed",small);
             if(selected!=null){
                 var a=selected;var s=a.state;GUILayout.Space(7);GUILayout.Label(s.name,header);
-                GUILayout.Label(s.activity.ToString(),small);
+                GUILayout.Label(string.IsNullOrWhiteSpace(s.profession)?s.activity.ToString():s.profession+" · "+s.activity,small);
+                if(s.motion!=null&&s.motion.capacity>0)Bar("Stamina",s.stamina*100/s.motion.capacity,new Color(.35f,.68f,.93f));
                 Bar("Hunger",s.hunger,new Color(.88f,.55f,.23f));Bar("Thirst",s.thirst,new Color(.30f,.64f,.93f));Bar("Fatigue",s.fatigue,new Color(.62f,.48f,.8f));Bar("Health",s.health,new Color(.35f,.75f,.43f));
                 GUILayout.Label($"Carrying: {s.CarryTotal}/18  |  F {s.carried[0]}  W {s.carried[1]}",small);
                 if(manualOrders){
