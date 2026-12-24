@@ -17,6 +17,10 @@ namespace Aftermath.Stylise
             var settings=new StreetLighting();
             Check(settings.Active(23) && settings.Active(0) && !settings.Active(12),"Clock did not cross midnight.");
             Check(settings.Active(18) && !settings.Active(6),"Invalid lamp switching boundary.");
+            Check(settings.IntensityAt(12)==0&&settings.IntensityAt(0)==1,"Lamp fade endpoints");
+            Check(Mathf.Abs(settings.IntensityAt(18)-.5f)<.001f&&Mathf.Abs(settings.IntensityAt(6)-.5f)<.001f,"Lamp twilight midpoint");
+            Check(settings.IntensityAt(17.5f)>0&&settings.IntensityAt(17.5f)<settings.IntensityAt(18.5f),"Sunset must ramp up");
+            Check(settings.IntensityAt(5.5f)>settings.IntensityAt(6.5f)&&settings.IntensityAt(6.5f)>0,"Sunrise must ramp down");
             settings.enabled=false;
             Check(!settings.Active(23),"Disabled lights came on.");
             settings.enabled=true;

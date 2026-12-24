@@ -196,7 +196,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 detail.edgeWidth=EditorGUILayout.Slider("Edge width (m)",detail.edgeWidth,.02f,.5f);
                 detail.edgeHeight=EditorGUILayout.Slider("Edge height (m)",detail.edgeHeight,.02f,.8f);
                 if(WorkshopRoof.IsFascia(detail.edgeStyle)){
-                    detail.fasciaProjection=EditorGUILayout.Slider(new GUIContent("Outward thickness (m)","Extends the outer face of the fascia beyond the tile edge without changing roof overhang. Limited to the available plot clearance."),detail.fasciaProjection,0,.25f);
+                    detail.fasciaProjection=EditorGUILayout.Slider(new GUIContent("Outward thickness (m)","Extends the outer face of the fascia beyond the tile edge without changing roof overhang. Allowed beyond plot edges on exterior walls; party walls remain protected."),detail.fasciaProjection,0,.25f);
                     detail.edgeDrop=EditorGUILayout.Slider("Drop below roof (m)",detail.edgeDrop,0,.3f);
                 }
                 RoofPartUV("Fascia",ref detail.edgeUVScale,ref detail.edgeUVOffset);

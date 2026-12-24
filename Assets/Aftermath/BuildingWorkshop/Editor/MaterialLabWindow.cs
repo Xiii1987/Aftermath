@@ -22,6 +22,8 @@ namespace Aftermath.BuildingWorkshop.Editor
         float zoom=1,angle=35;
         Vector2 repeat=Vector2.one;
         bool linked;
+        int previewAspect=1; // Square, source texture, custom
+        Vector2 customAspect=new Vector2(1,2.5f);
         Mesh model;
         LabMap map;
         Wear add;
@@ -330,6 +332,14 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(view==4)model=(Mesh)ObjectField(model,typeof(Mesh),false);
                 light=Popup(light,new[]{"Neutral","Day","Night","Sodium","World globals"});
                 angle=Slider("Light angle",angle,-180,180);
+                if(view==1||view==3){
+                    previewAspect=Popup("Preview proportions",previewAspect,new[]{"Square","Texture ratio","Custom ratio"});
+                    if(previewAspect==2){
+                        customAspect=Vector2Field("Width : height",customAspect);
+                        customAspect.x=Mathf.Clamp(customAspect.x,.05f,20);customAspect.y=Mathf.Clamp(customAspect.y,.05f,20);
+                    }
+                    if(previewAspect==1)LabelField("Texture proportions",r.width+" : "+r.height);
+                }
 
                 if(GUILayout.Button("Reset orbit and zoom")){orbit=new Vector2(25,-15);zoom=1;}
             }
@@ -392,8 +402,15 @@ namespace Aftermath.BuildingWorkshop.Editor
             var cam=preview.camera;
             cam.transform.SetPositionAndRotation(new Vector3(0,0,-3*zoom),Quaternion.identity);
             cam.nearClipPlane=.01f;cam.farClipPlane=30;cam.fieldOfView=34;
+            Vector3 proportions=Vector3.one;
+            if((view==1||view==3)&&previewAspect!=0){
+                float ratio=previewAspect==1?r.width/(float)Mathf.Max(1,r.height):customAspect.x/Mathf.Max(.05f,customAspect.y);
+                ratio=Mathf.Clamp(ratio,.025f,40);
+                proportions=new Vector3(ratio,1,view==3?ratio:1);
+            }
+            var size3=Vector3.Scale(mesh.bounds.size,proportions);
             var transform=Matrix4x4.TRS(Vector3.zero,Quaternion.Euler(orbit.y,orbit.x,0),
-                Vector3.one*(1.25f/Mathf.Max(.001f,Mathf.Max(mesh.bounds.size.x,mesh.bounds.size.y,mesh.bounds.size.z))))*
+                proportions*(1.25f/Mathf.Max(.001f,Mathf.Max(size3.x,size3.y,size3.z))))*
                 Matrix4x4.Translate(-mesh.bounds.center);
             preview.BeginPreview(rect,GUIStyle.none);
             Texture result;

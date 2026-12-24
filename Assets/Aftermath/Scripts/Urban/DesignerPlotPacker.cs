@@ -219,6 +219,7 @@ namespace Aftermath.Prototype
                     u+=length;
                 }}
             }
+            UrbanBuildingVisuals.ResolveBoundaries(c);
         }
         // Optional shared paved rear passages between opposing compact rows. Only existing
         // one/two-cell gaps qualify; never move a house or pave another owner's land.
@@ -241,10 +242,6 @@ namespace Aftermath.Prototype
             foreach(var q in d.pieces){var world=p.At(q.x,q.y);int i=UrbanChunk.I(world);switch(q.piece.layer){case BuildingLayer.Ground:c.groundPieces[i]=q.piece;c.authoredGround[i]=q.groundMaterial!=null;break;case BuildingLayer.Floor:c.floor[i]=true;c.floorPieces[i]=q.piece;c.buildingIds[i]=p.id;c.navigation[i]=Tile.Floor;p.min=Vector2Int.Min(p.min,world);p.max=Vector2Int.Max(p.max,world);break;case BuildingLayer.Structure:c.wallPieces[i]=q.piece;c.wallRotation[i]=(byte)((q.rotation+turn)&3);c.wall[i]=q.piece.isDoor?(c.wallRotation[i]%2==0?UrbanWall.DoorHorizontal:UrbanWall.DoorVertical):(c.wallRotation[i]%2==0?UrbanWall.Horizontal:UrbanWall.Vertical);break;case BuildingLayer.Props:c.propPieces[i]=q.piece;c.propRotation[i]=(byte)((q.rotation+turn)&3);break;case BuildingLayer.Roof:c.roof[i]=true;c.roofPieces[i]=q.piece;break;}}
             // Apply blocking after floor paint (placement list order is arbitrary).
             foreach(var q in d.pieces){int i=UrbanChunk.I(p.At(q.x,q.y));if(q.piece.layer!=BuildingLayer.Roof&&q.piece.blocksMovement)c.navigation[i]=Tile.Wall;else if(q.piece.layer==BuildingLayer.Structure&&q.piece.isDoor&&!d.blocked[q.y*d.w+q.x])c.navigation[i]=Tile.Door;}
-            if(d.asset.boundaries!=null)foreach(var b in d.asset.boundaries)if(b.Blocks)for(int offset=0;offset<b.span;offset++){
-                b.Cells(offset,out var a,out var z);a=d.Norm(a);z=d.Norm(z);
-                BoundaryTraversal.Block(c.boundaryEdges,UrbanChunk.Size,UrbanChunk.Size,p.At(a.x,a.y),p.At(z.x,z.y));
-            }
             p.door=p.At(d.door.x,d.door.y);p.interior=p.At(d.interior.x,d.interior.y);p.exit=p.At(d.exit.x,d.exit.y);c.plots.Add(p);
         }
     }

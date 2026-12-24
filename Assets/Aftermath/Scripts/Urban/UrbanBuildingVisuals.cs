@@ -6,7 +6,7 @@ using Object=UnityEngine.Object;
 
 namespace Aftermath.Prototype
 {
-    // Visual-only. The plot packer and Town remain authoritative for gameplay.
+    // Building visuals and shared boundary planning. The plot packer and Town remain authoritative for gameplay.
     public sealed class UrbanBuildingVisuals
     {
         readonly bool[] spawned;
@@ -15,10 +15,85 @@ namespace Aftermath.Prototype
         readonly Dictionary<BuildingTemplate,Mesh> propMeshes=new Dictionary<BuildingTemplate,Mesh>();
         readonly List<Object> owned;
         readonly GameObject root;
-        readonly Dictionary<(Vector2Int,Vector2Int),WorkshopBuilding.BoundaryVisual> sharedBoundary=new Dictionary<(Vector2Int,Vector2Int),WorkshopBuilding.BoundaryVisual>();
-        readonly List<(Vector2Int vertex,GameObject visual)> pendingPosts=new List<(Vector2Int,GameObject)>();
-        readonly HashSet<Vector2Int> wallTerminations=new HashSet<Vector2Int>();
         readonly HashSet<(Vector2Int,Vector2Int)> sharedWalls=new HashSet<(Vector2Int,Vector2Int)>();
+        readonly Dictionary<int,WorkshopBuilding> boundaryBuildings=new Dictionary<int,WorkshopBuilding>();
+        // One unit edge is the authoritative record for both navigation and visuals.
+        public sealed class BoundaryEdge{
+            public UrbanPlot plot;
+            public BuildingBoundary source;
+            public Vector2Int a,b;
+        }
+        public static Dictionary<(Vector2Int,Vector2Int),BoundaryEdge> PlanBoundaries(UrbanChunk chunk){
+            var result=new Dictionary<(Vector2Int,Vector2Int),BoundaryEdge>();
+            foreach(var plot in chunk.plots){
+                var t=plot.template;if(t==null||t.boundaries==null)continue;
+                bool sideways=t.frontage==Frontage.East||t.frontage==Frontage.West;
+                int w=sideways?t.height:t.width,h=sideways?t.width:t.height;
+                int finalWidth=Mathf.Max(w,plot.width),finalDepth=Mathf.Max(h,plot.depth);
+                Vector2Int Normal(Vector2Int p){
+                    Vector2Int q;
+                    switch(t.frontage){
+                        case Frontage.East:q=new Vector2Int(p.y,t.width-p.x);break;
+                        case Frontage.North:q=new Vector2Int(t.width-p.x,t.height-p.y);break;
+                        case Frontage.West:q=new Vector2Int(t.height-p.y,p.x);break;
+                        default:q=p;break;
+                    }
+                    if(plot.mirrored)q.x=w-q.x;
+                    return q;
+                }
+                Vector2Int World(Vector2Int p){
+                    var corner=(Vector2)plot.front+Vector2.one*.5f-((Vector2)plot.right+(Vector2)plot.away)*.5f;
+                    return Vector2Int.RoundToInt(corner)+plot.right*p.x+plot.away*p.y;
+                }
+                foreach(var item in t.boundaries){
+                    if(item==null||item.kind==BoundaryKind.Bollard||!item.Model)continue;
+                    var a=Normal(item.Start);var b=Normal(item.End);
+                    bool vertical=a.x==b.x;
+                    bool perimeter=vertical?(a.x==0||a.x==w):(a.y==0||a.y==h);
+                    // Move only authored perimeter runs. Internal fences and access
+                    // points remain at their original positions relative to the house.
+                    if(perimeter){
+                        if(vertical&&a.x==w){a.x=b.x=finalWidth;}
+                        if(!vertical&&a.y==h){a.y=b.y=finalDepth;}
+                    }
+                    void Claim(Vector2Int from,Vector2Int to){
+                        var start=World(from);var end=World(to);var key=EdgeKey(start,end);
+                        var edge=new BoundaryEdge{plot=plot,source=item,a=start,b=end};
+                        if(!result.TryGetValue(key,out var existing)||
+                            (item.kind==BoundaryKind.Gate&&existing.source.kind!=BoundaryKind.Gate)||
+                            (item.kind==BoundaryKind.Gate&&existing.source.kind==BoundaryKind.Gate&&item.open&&!existing.source.open)||
+                            (item.kind==existing.source.kind&&(item.kind!=BoundaryKind.Gate||item.open==existing.source.open)&&plot.id<existing.plot.id))
+                            result[key]=edge;
+                    }
+                    var dir=new Vector2Int(System.Math.Sign(b.x-a.x),System.Math.Sign(b.y-a.y));
+                    for(var q=a;q!=b;q+=dir)Claim(q,q+dir);
+                    // Extend terminal fence panels, not gates, to the new plot
+                    // corners. A deliberately open boundary stays open.
+                    if(perimeter&&item.kind==BoundaryKind.Fence){
+                        if(vertical&&Mathf.Max(a.y,b.y)==h)
+                            for(int i=h;i<finalDepth;i++){
+                                var low=new Vector2Int(a.x,i);var high=low+Vector2Int.up;
+                                if(dir.y>0)Claim(low,high);else Claim(high,low);
+                            }
+                        if(!vertical&&Mathf.Max(a.x,b.x)==w)
+                            for(int i=w;i<finalWidth;i++){
+                                var low=new Vector2Int(i,a.y);var high=low+Vector2Int.right;
+                                if(dir.x>0)Claim(low,high);else Claim(high,low);
+                            }
+                    }
+                }
+            }
+            return result;
+        }
+        internal static void ResolveBoundaries(UrbanChunk chunk){
+            System.Array.Clear(chunk.boundaryEdges,0,chunk.boundaryEdges.Length);
+            foreach(var entry in PlanBoundaries(chunk)){
+                var edge=entry.Value;if(!edge.source.Blocks)continue;
+                var cell=entry.Key.Item1;
+                var other=cell-(entry.Key.Item2.x==cell.x?Vector2Int.right:Vector2Int.up);
+                BoundaryTraversal.Block(chunk.boundaryEdges,UrbanChunk.Size,UrbanChunk.Size,cell,other);
+            }
+        }
         static (Vector2Int,Vector2Int) EdgeKey(Vector2Int a,Vector2Int b)=>a.x<b.x||a.x==b.x&&a.y<b.y?(a,b):(b,a);
         static Vector2Int Vertex(Vector2Int p,Vector3 position,Quaternion rotation,Vector3 scale){
             var v=position+rotation*Vector3.Scale(new Vector3(p.x,p.y,0),scale);
@@ -54,58 +129,74 @@ namespace Aftermath.Prototype
                     BoundaryTraversal.Clear(chunk.boundaryEdges,UrbanChunk.Size,UrbanChunk.Size,cell,other);
             });
         }
-        void ShareBoundaries(WorkshopBuilding meta,Vector3 position,Quaternion rotation,Vector3 scale){
+        void HideBakedBoundaries(WorkshopBuilding meta){
             if(meta.boundaryVisuals==null)return;
-            foreach(var part in meta.boundaryVisuals){
-                if(part.visual==null||part.bollard)continue;
-                var a=Vertex(part.a,position,rotation,scale);var b=Vertex(part.b,position,rotation,scale);
-                if(part.post){pendingPosts.Add((a,part.visual));continue;}
-                // Resolve native 2 m panels per metre, even against staggered neighbours.
-                // A fence always blocks, so an accepted half cannot later lose to a gate.
-                if((b-a).sqrMagnitude==4){
-                    var mid=(a+b)/2;
-                    bool left=Claim(a,mid,part),right=Claim(mid,b,part);
-                    if(!left&&!right)part.visual.SetActive(false);
-                    else if(left!=right){
-                        var tr=part.visual.transform;
-                        var offset=(Vector2)(part.b-part.a)*(left?-.25f:.25f);
-                        tr.localPosition+=new Vector3(offset.x,offset.y,0);
-                        tr.localScale=Vector3.Scale(tr.localScale,new Vector3(.5f,1,1));
+            foreach(var part in meta.boundaryVisuals)
+                if(part.visual&&!part.bollard)part.visual.SetActive(false);
+        }
+        void BuildSharedBoundaries(UrbanChunk chunk){
+            var plan=PlanBoundaries(chunk);
+            var edges=new List<BoundaryEdge>();
+            foreach(var pair in plan)
+                if(!sharedWalls.Contains(pair.Key)&&boundaryBuildings.ContainsKey(pair.Value.plot.id))edges.Add(pair.Value);
+            // Order along the oriented source direction so adjacent units can
+            // become a true two-metre panel when that artwork exists.
+            edges.Sort((a,b)=>{
+                int cmp=a.plot.id.CompareTo(b.plot.id);if(cmp!=0)return cmp;
+                var ad=a.b-a.a;var bd=b.b-b.a;
+                cmp=ad.x.CompareTo(bd.x);if(cmp!=0)return cmp;
+                cmp=ad.y.CompareTo(bd.y);if(cmp!=0)return cmp;
+                int lineA=ad.x!=0?a.a.y:a.a.x,lineB=bd.x!=0?b.a.y:b.a.x;
+                cmp=lineA.CompareTo(lineB);if(cmp!=0)return cmp;
+                return (a.a.x*ad.x+a.a.y*ad.y).CompareTo(b.a.x*bd.x+b.a.y*bd.y);
+            });
+            var posts=new HashSet<Vector2Int>();
+            for(int i=0;i<edges.Count;i++){
+                var edge=edges[i];var item=edge.source.Copy();int span=1;var finish=edge.b;
+                if(item.kind==BoundaryKind.Fence&&item.style.twoMetrePanel&&i+1<edges.Count){
+                    var next=edges[i+1];
+                    if(next.plot==edge.plot&&next.source.kind==BoundaryKind.Fence&&next.source.style==item.style&&
+                        next.source.flipDirection==item.flipDirection&&next.a==edge.b&&next.b-next.a==edge.b-edge.a){
+                        span=2;finish=next.b;i++;
                     }
-                }else if(!Claim(a,b,part))part.visual.SetActive(false);
+                }
+                item.span=span;if(!item.Model)continue;
+                var meta=boundaryBuildings[edge.plot.id];var parent=meta.transform;
+                Vector2 Local(Vector2Int v){
+                    var p=parent.InverseTransformPoint(root.transform.TransformPoint(new Vector3(v.x,v.y,0)));
+                    return new Vector2(Mathf.Round(p.x),Mathf.Round(p.y));
+                }
+                var start=Local(edge.a);var end=Local(finish);var dir=(end-start).normalized;
+                var basis=Quaternion.AngleAxis(Mathf.Abs(dir.y)>.5f?90:0,Vector3.forward)*Quaternion.Euler(-90,0,0);
+                var rotation=basis;
+                if(item.kind==BoundaryKind.Fence&&item.flipDirection)rotation*=Quaternion.AngleAxis(180,Vector3.up);
+                if(item.kind==BoundaryKind.Gate&&item.open)rotation*=Quaternion.AngleAxis(item.reverseSwing?90:-90,Vector3.up);
+                void Spawn(GameObject model,Vector2 at,Quaternion rot,Vector3 scale,string name){
+                    var go=Object.Instantiate(model,parent,false);go.name=name;
+                    go.transform.localPosition=new Vector3(at.x,at.y,WorldPlane.TerrainLocalZ);
+                    go.transform.localRotation=rot*Quaternion.Euler(item.style.modelRotationX,0,0);
+                    go.transform.localScale=scale;
+                    foreach(var collider in go.GetComponentsInChildren<Collider>(true))collider.enabled=false;
+                    foreach(var collider in go.GetComponentsInChildren<Collider2D>(true))collider.enabled=false;
+                    foreach(var body in go.GetComponentsInChildren<Rigidbody>(true)){body.useGravity=false;body.isKinematic=true;}
+                    foreach(var body in go.GetComponentsInChildren<Rigidbody2D>(true))body.simulated=false;
+                }
+                Spawn(item.Model,start+dir*(item.kind==BoundaryKind.Gate?item.style.hingeInset:span*.5f),rotation,item.ModelScale,"Shared "+item.kind);
+                if(!item.style.usePosts||!item.style.post)continue;
+                void Post(Vector2Int v,Vector2 at){
+                    if(!posts.Add(v))return;
+                    // Reuse the exact authored post pose at unchanged wall
+                    // ends, otherwise insert a matching post on the new line.
+                    if(meta.boundaryVisuals!=null)foreach(var old in meta.boundaryVisuals){
+                        if(old.post&&old.visual&&old.a==Vector2Int.RoundToInt(at)){
+                            var oldPos=old.visual.transform.localPosition;
+                            at=new Vector2(oldPos.x,oldPos.y);break;
+                        }
+                    }
+                    Spawn(item.style.post,at,basis,item.style.post.transform.localScale,"Shared fence post");
+                }
+                Post(edge.a,start);Post(finish,end);
             }
-        }
-        void FinishBoundaryPosts(){
-            // A wall can replace an entire run, including the posts. Wait until all
-            // plots have claimed their surviving panels/gates, including half panels.
-            var needed=new HashSet<Vector2Int>();
-            foreach(var edge in sharedBoundary.Keys){
-                needed.Add(edge.Item1);needed.Add(edge.Item2);
-            }
-            // Keep one authored end post where a surviving fence terminates at a wall.
-            // Do not retain posts for completely redundant wall-length fences.
-            foreach(var post in pendingPosts)
-                if(!needed.Remove(post.vertex))post.visual.SetActive(false);
-            foreach(var vertex in needed){
-                if(!wallTerminations.Contains(vertex))continue;
-                int closest=int.MaxValue;GameObject template=null;Vector2Int source=default;
-                foreach(var post in pendingPosts){int distance=(post.vertex-vertex).sqrMagnitude;if(distance<closest){closest=distance;template=post.visual;source=post.vertex;}}
-                if(!template||closest>4)continue;
-                var extra=Object.Instantiate(template,template.transform.parent);
-                var delta=vertex-source;extra.transform.position=template.transform.position+root.transform.TransformVector(new Vector3(delta.x,delta.y,0));extra.SetActive(true);
-            }
-            wallTerminations.Clear();
-            pendingPosts.Clear();
-        }
-        bool Claim(Vector2Int a,Vector2Int b,WorkshopBuilding.BoundaryVisual part){
-                var key=EdgeKey(a,b);
-                if(sharedWalls.Contains(key)){wallTerminations.Add(a);wallTerminations.Add(b);return false;}
-                if(sharedBoundary.TryGetValue(key,out var existing)){
-                    // A solid boundary wins over an open gate: navigation is an OR of the two plots.
-                    if(part.blocks&&!existing.blocks){existing.visual.SetActive(false);sharedBoundary[key]=part;}
-                    else return false;
-                }else sharedBoundary.Add(key,part);
-                return true;
         }
         Material defaultRoof,defaultProp,commercialProp;
         bool roofVisible;
@@ -189,13 +280,13 @@ namespace Aftermath.Prototype
                 foreach(var body in go.GetComponentsInChildren<Rigidbody>(true)){body.useGravity=false;body.isKinematic=true;}
                 foreach(var body in go.GetComponentsInChildren<Rigidbody2D>(true))body.simulated=false;
                 var meta=go.GetComponent<WorkshopBuilding>();
-                ShareBoundaries(meta,position,rotation,scale);
+                HideBakedBoundaries(meta);boundaryBuildings[p.id]=meta;
                 var roof=meta.roof!=null&&meta.roof!=go?meta.roof:MakeRoof(t,go.transform);
                 MakeProps(t,meta,go.transform);
                 if(roof!=null){roof.SetActive(false);roofs.Add(roof);}
                 spawned[p.id]=true;Count++;
             }
-            FinishBoundaryPosts();
+            BuildSharedBoundaries(chunk);
         }
 
         // Bind existing baked objects, including Workshop upper storeys and roofs.

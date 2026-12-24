@@ -38,6 +38,8 @@ namespace Aftermath.Stylise
         [Range(0,1)] public float alleyOcclusion = .38f;
         [Range(0,1)] public float actorContact = .52f;
         public StreetLighting streets = new StreetLighting();
+        [Range(0.02f,1f),Tooltip("Night exposure multiplier, relative to the authored day/night brightness curve.")]
+        public float nightExposureMultiplier=.24f;
         public GroundMist mist = new GroundMist();
         public LightShafts shafts = new LightShafts();
         public IceCover ice = new IceCover();
@@ -99,7 +101,7 @@ namespace Aftermath.Stylise
             // Use vectors for weather/exposure multipliers: no inadvertent sRGB conversion.
             Color tint = globalTint * timeTint;
             Shader.SetGlobalColor("_AM_GlobalTint",tint);
-            Shader.SetGlobalFloat("_AM_Exposure",Mathf.Max(0,brightness));
+            Shader.SetGlobalFloat("_AM_Exposure",Mathf.Max(0,brightness)*Mathf.Lerp(nightExposureMultiplier,1,daylight));
             Shader.SetGlobalColor("_AM_ShadowTint",shadowTint);
             if (direction.sqrMagnitude < .00001f) direction = Vector3.up;
             direction.Normalize();
@@ -117,11 +119,11 @@ namespace Aftermath.Stylise
                 fog = preview.fog;
                 surfaces = new SurfaceWeather { wetness=preview.wetness, snow=preview.snow, frost=preview.frost };
             }
-            bool lit = streets.Active(hour);
+            float lamp = streets.IntensityAt(hour);
             if (UsePreview && preview.lamps != EnvironmentPreview.Switch.Clock)
-                lit = streets.enabled && preview.lamps == EnvironmentPreview.Switch.On;
+                lamp = streets.enabled && preview.lamps == EnvironmentPreview.Switch.On ? 1 : 0;
             Shader.SetGlobalVector("_AM_Lamp",new Vector4(streets.colour.r,streets.colour.g,streets.colour.b,
-                lit ? streets.intensity : 0));
+                lamp*streets.intensity));
             Shader.SetGlobalVector("_AM_LampShape",new Vector4(streets.height,streets.falloff,streets.radius,0));
             Shader.SetGlobalColor("_AM_MistColour",mist.colour);
             Shader.SetGlobalFloat("_AM_MistVariation",mist.variation);

@@ -132,6 +132,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             var fenceRoot=new GameObject("Fence fixture");
             var wallRoot=new GameObject("Wall fixture");
             var grid=new GameObject("World fixture");
+            var panelModel=new GameObject("Panel fixture");
             var owned=new List<Object>();
             try{
                 WorkshopBuilding Setup(BuildingTemplate t,GameObject root){
@@ -143,7 +144,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 }
                 var fence=Setup(fenceTemplate,fenceRoot);
                 var wall=Setup(wallTemplate,wallRoot);
-                style.panel=style.twoMetrePanel=style.post=fenceRoot;
+                style.twoMetrePanel=style.post=panelModel;style.panel=null;
                 fenceTemplate.boundaries.Add(new BuildingBoundary{x=4,y=0,vertical=true,style=style});
                 fenceTemplate.boundaries.Add(new BuildingBoundary{x=4,y=1,vertical=true,style=style,span=2});
                 fence.bakedBoundaries=fenceTemplate.boundaries.ToArray();
@@ -165,17 +166,66 @@ namespace Aftermath.BuildingWorkshop.Editor
                 var baked=grid.transform.Find("3D buildings").GetChild(0);
                 Check(!baked.Find("Covered panel").gameObject.activeSelf,"Wall did not replace fence panel");
                 Check(!baked.Find("Post 0").gameObject.activeSelf&&!baked.Find("Post 1").gameObject.activeSelf,"Wall left orphaned posts");
-                Check(baked.Find("Post 3").gameObject.activeSelf,"Surviving fence lost its end post");
-                var half=baked.Find("Half panel");
-                Check(half.gameObject.activeSelf&&Mathf.Approximately(half.localScale.x,.5f)&&Mathf.Approximately(half.localPosition.y,2.5f),"Partial overlap lost the remaining metre");
+                var half=baked.Find("Shared Fence");
+                Check(half!=null&&half.gameObject.activeSelf&&Mathf.Approximately(half.localScale.x,.5f)&&Mathf.Approximately(half.localPosition.y,2.5f),"Partial overlap lost the remaining metre");
+                int postCount=0;
+                foreach(Transform child in baked)if(child.gameObject.activeSelf&&child.name=="Shared fence post")postCount++;
+                Check(postCount==2,"Surviving fence lost its end post");
             }finally{
-                Object.DestroyImmediate(grid);Object.DestroyImmediate(fenceRoot);Object.DestroyImmediate(wallRoot);
+                Object.DestroyImmediate(grid);Object.DestroyImmediate(panelModel);Object.DestroyImmediate(fenceRoot);Object.DestroyImmediate(wallRoot);
                 foreach(var item in owned)if(item)Object.DestroyImmediate(item);
                 Object.DestroyImmediate(fenceTemplate);Object.DestroyImmediate(wallTemplate);Object.DestroyImmediate(style);
             }
         }
+        static void ExpansionTests(){
+            var left=ScriptableObject.CreateInstance<BuildingTemplate>();var right=ScriptableObject.CreateInstance<BuildingTemplate>();
+            var style=ScriptableObject.CreateInstance<BoundaryStyle>();var model=new GameObject("Expansion fixture");
+            try{
+                style.panel=style.twoMetrePanel=style.gateLeaf=model;
+                left.width=right.width=4;left.height=right.height=4;
+                left.frontage=right.frontage=Frontage.South;
+                left.boundaries.Add(new BuildingBoundary{x=4,y=2,vertical=true,span=2,style=style});
+                left.boundaries.Add(new BuildingBoundary{x=2,y=4,span=2,style=style});
+                right.boundaries.Add(new BuildingBoundary{x=0,y=2,vertical=true,span=2,style=style});
+                right.boundaries.Add(new BuildingBoundary{x=0,y=4,vertical=true,kind=BoundaryKind.Gate,open=true,style=style});
+                // Gate sits on the authored final metre, not beyond the plot.
+                right.boundaries[0].span=1;right.boundaries[1].y=3;
+                var chunk=new UrbanChunk(9,Vector2Int.zero);
+                chunk.plots.Add(new UrbanPlot{id=0,front=new Vector2Int(10,10),away=Vector2Int.up,right=Vector2Int.right,width=6,depth=6,template=left});
+                chunk.plots.Add(new UrbanPlot{id=1,front=new Vector2Int(16,10),away=Vector2Int.up,right=Vector2Int.right,width=4,depth=6,template=right});
+                var plan=UrbanBuildingVisuals.PlanBoundaries(chunk);
+                for(int y=12;y<16;y++){
+                    var a=new Vector2Int(16,y);var b=a+Vector2Int.up;
+                    Check(plan.ContainsKey((a,b)),"Expanded shared fence has a gap");
+                    Check(plan[(a,b)].source.kind==(y==13?BoundaryKind.Gate:BoundaryKind.Fence),"Shared gate ownership changed");
+                }
+                Check(!plan.ContainsKey((new Vector2Int(14,12),new Vector2Int(14,13))),"Old boundary retained");
+                Check(plan.ContainsKey((new Vector2Int(15,16),new Vector2Int(16,16))),"Rear fence failed to extend laterally");
+                // A boundary originally left open must not acquire a fence.
+                Check(!plan.ContainsKey((new Vector2Int(10,10),new Vector2Int(10,11))),"Open side acquired a fence");
+                foreach(Frontage frontage in Enum.GetValues(typeof(Frontage)))
+                foreach(bool mirrored in new[]{false,true})
+                foreach(var away in new[]{Vector2Int.up,Vector2Int.right,Vector2Int.down,Vector2Int.left}){
+                    left.frontage=frontage;
+                    var test=new UrbanChunk(11,Vector2Int.zero);
+                    var plot=new UrbanPlot{id=0,front=new Vector2Int(40,40),away=away,right=new Vector2Int(away.y,-away.x),width=4,depth=4,template=left,mirrored=mirrored};
+                    test.plots.Add(plot);
+                    var edges=UrbanBuildingVisuals.PlanBoundaries(test);
+                    UrbanBuildingVisuals.Pose(plot,left,out var position,out var rotation,out var scale);
+                    foreach(var item in left.boundaries)for(int offset=0;offset<item.span;offset++){
+                        var local=item.Start+item.Direction*offset;
+                        Vector2Int Vertex(Vector2Int at){
+                            var point=position+rotation*Vector3.Scale(new Vector3(at.x,at.y,0),scale);
+                            return new Vector2Int(Mathf.RoundToInt(point.x),Mathf.RoundToInt(point.y));
+                        }
+                        var a=Vertex(local);var b=Vertex(local+item.Direction);
+                        Check(edges.ContainsKey((a,b))||edges.ContainsKey((b,a)),"Expanded fence planner disagrees with mirrored pose");
+                    }
+                }
+            }finally{Object.DestroyImmediate(left);Object.DestroyImmediate(right);Object.DestroyImmediate(style);Object.DestroyImmediate(model);}
+        }
         internal static void Run(UrbanWorldProfile profile,SandboxSettings preset){
-            LayoutTests();WallOverlapTests();NavigationTests(profile,preset);
+            LayoutTests();ExpansionTests();WallOverlapTests();NavigationTests(profile,preset);
             Debug.Log("Boundary checks passed: shared posts, authored modules, blocked/open frontage, 16 orientations, diagonal movement, A* detour and baked round-trip.");
         }
     }

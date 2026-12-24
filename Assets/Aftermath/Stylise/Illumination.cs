@@ -22,6 +22,18 @@ namespace Aftermath.Stylise
         public GameObject prefab;
         [Min(.1f)] public float prefabHeight = 5;
 
+        [Range(.1f,4f),Tooltip("Hours over which streetlights ramp up or down around twilight.")] public float twilightHours=2;
+        // Retain the authored clock schedule, with a continuous cyclic fade.
+        // Both ends of the night share the same curve, including midnight.
+        public float IntensityAt(float hour){
+            if(!enabled)return 0;
+            float nightLength=Mathf.Repeat(offHour-onHour,24);
+            if(nightLength<.0001f)return 0;
+            float ramp=Mathf.Min(Mathf.Clamp(twilightHours,.1f,4f),Mathf.Min(nightLength,24-nightLength));
+            float t=Mathf.Repeat(hour-onHour+ramp*.5f,24)-ramp*.5f;
+            return Mathf.SmoothStep(0,1,Mathf.Clamp01((t+ramp*.5f)/ramp))*
+                (1-Mathf.SmoothStep(0,1,Mathf.Clamp01((t-nightLength+ramp*.5f)/ramp)));
+        }
         public bool Active(float hour) => enabled && (onHour > offHour ?
             hour >= onHour || hour < offHour : hour >= onHour && hour < offHour);
     }
