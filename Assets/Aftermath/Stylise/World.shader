@@ -50,21 +50,21 @@ Shader "Aftermath/Stylise/World" {
  float _AMHidden, _AMCutawayKind;
  float4 _AMWallCut, _AMSelectedFocus;
  float AMCutaway(float3 p) {
-    // Kind 1 is the building shell. Joinery, fences, trees and roofs
-    // retain their normal rendering and the independent building fade.
-    if(abs(_AMCutawayKind-1)>.1 || _AMSelectedFocus.w<.5 || _AMWallCut.x<=0) return 0;
+    // Ground shell and joinery (1), plus the combined upper storeys
+    // and roof (3). The whole-building dissolve remains independent.
+    if(_AMSelectedFocus.w<.5 || _AMWallCut.x<=0) return 0;
+    if(abs(_AMCutawayKind-1)>.1 && abs(_AMCutawayKind-3)>.1) return 0;
+
     float3 toward=GetWorldSpaceNormalizeViewDir(p);
     float3 delta=p-_AMSelectedFocus.xyz;
-    // Reject walls past the survivor in plan view, even at the top of a tall wall.
-    float planarDepth=dot(delta.xz,toward.xz);
-    if(planarDepth<=0 || dot(delta,toward)<=0) return 0;
-    // Project the upright body segment onto the camera plane. Limit the
-    // legacy multi-metre radius to the silhouette of one selected person.
-    float3 projected=delta-toward*dot(delta,toward);
-    float3 axis=float3(0,1,0)-toward*toward.y;
-    float h=clamp(dot(projected,axis)/max(.0001,dot(axis,axis)),-.65,.65);
-    float radius=min(.42,_AMWallCut.x);
-    return 1-smoothstep(radius,radius+clamp(_AMWallCut.y,.01,.16),length(projected-axis*h));
+    // A high point behind the actor can still have positive eye depth.
+    // Reject it in plan before measuring distance from the view ray.
+    if(dot(delta.xz,toward.xz)<=0) return 0;
+    float depth=dot(delta,toward);
+    if(depth<=0) return 0;
+    float distanceToRay=length(delta-toward*depth);
+    float radius=_AMWallCut.x;
+    return 1-smoothstep(radius,radius+max(.01,_AMWallCut.y),distanceToRay);
  }
  half4 frag(V i):SV_Target {
  // Existing bakes may have arbitrary UV2 data. Never let that data protect
@@ -74,7 +74,7 @@ Shader "Aftermath/Stylise/World" {
      ((abs(i.shellPlane.x)<.08 && i.shellPlane.y>.9) ||
       (i.world.y<.08 && abs(normalize(i.n).y)>.9) ||
       (i.cutawayMask<-.5 && i.world.y<.12 && abs(normalize(i.n).y)>.9));
- float hidden=groundFloor?0:max(_AMHidden,i.cutawayMask<-.5||abs(normalize(i.n).y)>.9?0:AMCutaway(i.world));
+ float hidden=groundFloor?0:max(_AMHidden,AMCutaway(i.world));
  if(hidden>0)clip(frac(52.9829189*frac(dot(floor(i.positionCS.xy),float2(.06711056,.00583715))))-hidden);
  half4 c=SAMPLE_TEXTURE2D(_BaseMap,sampler_BaseMap,i.uv)*_BaseColor;
  c.rgb*=i.tileShade;

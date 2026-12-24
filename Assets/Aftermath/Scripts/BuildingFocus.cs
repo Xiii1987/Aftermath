@@ -107,9 +107,9 @@ namespace Aftermath.Prototype
                 houses.Add(h);
                 var shell=child.Find("Static shell");
                 if(shell)foreach(var renderer in shell.GetComponentsInChildren<Renderer>(true))Mark(renderer,1);
-                // Joinery and boundary walls can also obscure the selected actor.
+                // Door and window inserts fill openings in the shell. Keep fences separate.
                 var openings=child.Find("Doors and windows");
-                if(openings)foreach(var renderer in openings.GetComponentsInChildren<Renderer>(true))Mark(renderer,4);
+                if(openings)foreach(var renderer in openings.GetComponentsInChildren<Renderer>(true))Mark(renderer,1);
                 if(meta&&meta.boundaryVisuals!=null)foreach(var boundary in meta.boundaryVisuals)
                     if(boundary.visual)foreach(var renderer in boundary.visual.GetComponentsInChildren<Renderer>(true))Mark(renderer,4);
                 if(roof){
