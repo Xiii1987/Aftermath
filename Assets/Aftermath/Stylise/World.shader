@@ -57,12 +57,10 @@ Shader "Aftermath/Stylise/World" {
 
     float3 toward=GetWorldSpaceNormalizeViewDir(p);
     float3 delta=p-_AMSelectedFocus.xyz;
-    if(abs(wallNormal.y)>.1) {
-        // Sloping and flat faces of the upper assembly can cover the same
-        // pixels as the walls below. Use view depth, not a wall plane, for
-        // those layers so both roof slopes clear the selected silhouette.
-        if(abs(_AMCutawayKind-3)>.1) return 0;
-    } else {
+    // Only upright faces need the wall-side test. Wall tops and bevels
+    // share the roof's depth and radius checks. The fragment stage
+    // separately protects ground floors in the same combined mesh.
+    if(abs(wallNormal.y)<=.1) {
         // The view ray must cross this wall plane before reaching the actor.
         // Use the parallel view direction for orthographic cameras. Multiplying
         // signed sides makes the test invariant under mirrored wall normals.
