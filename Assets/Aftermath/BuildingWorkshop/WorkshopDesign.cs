@@ -22,7 +22,7 @@ namespace Aftermath.BuildingWorkshop
     public enum WorkshopOpeningStyle { Plain, Double, GlassDouble, Shutter }
     public enum ShopTrimProfile { Square, Bevelled, Rounded, Stepped, Fluted }
     public enum ShopSignMode { Legacy, RichText, Image, ImageAndText }
-    public enum FrontPart { Fascia, Cornice, Pilaster, Stallriser, Frame, Shutter, Housing, Panel }
+    public enum FrontPart { Fascia, Cornice, Pilaster, Stallriser, Frame, Shutter, Housing, Panel, Border }
     public enum ShopFace { Front, Side, Bevel, Cap }
     [Serializable] public class FrontUV {
         public ShopFace face;
@@ -63,6 +63,12 @@ namespace Aftermath.BuildingWorkshop
         public List<FrontUV> faces=new List<FrontUV>();
         public bool Visible(FrontPart part)=>(hiddenParts&(1<<(int)part))==0;
         public float raiseTop,headerOffset,overhang;
+        // Zero width tracks the whole run, including legacy assets.
+        public float signWidth,signOffset;
+        public bool linkCornice,framed;
+        public float borderWidth=.02f,borderDepth=.012f;
+        public ShopTrimProfile borderProfile;
+        public Material borderMaterial;
         public int verticalBars,horizontalBars,extraPillars;
         public ShopSignMode signMode;
         public TMPro.TMP_FontAsset typeface;
@@ -222,6 +228,9 @@ namespace Aftermath.BuildingWorkshop
     {
         public RectInt rect;
         public WorkshopRoofType type=WorkshopRoofType.GabledTerrace;
+        public bool valleyFlashing=true;
+        public float valleyWidth=.18f;
+        public Material valleyMaterial;
         public WorkshopRoofDirection direction;
         public float pitch=35;
         public Material material,wallMaterial;

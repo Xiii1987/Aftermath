@@ -592,7 +592,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             Change("Draw roof section");var section=WorkshopRoof.FromLegacy(draft.Snapshot(draft.activeStorey),r);draft.RoofSections.Add(section);selectedRoofIndex=draft.RoofSections.Count-1;
         }
         void DrawManualRoofSettings(){
-            EditorGUILayout.HelpBox("Draw, select or cut rectangles in Floor plan. Shift-drag cuts. Blue = roof, white line = gable ridge, red = blocked by upper footprint. Separate roofs may touch but not overlap.",MessageType.None);
+            EditorGUILayout.HelpBox("Draw, select or cut rectangles in Floor plan. Shift-drag cuts. Blue = roof, white line = gable ridge, red = blocked by upper footprint. To join gables, choose New section defaults and draw a perpendicular gable into the main slope up to its ridge.",MessageType.None);
             roofAction=(RoofAction)SuiteNavigation.Row((int)roofAction,new[]{"Draw","Select","Cut"},24);
             var names=new string[draft.RoofSections.Count+1];names[0]="New section defaults";
             for(int i=0;i<draft.RoofSections.Count;i++){var r=draft.RoofSections[i].rect;names[i+1]=$"{i+1}: {draft.RoofSections[i].type} ({r.width}×{r.height} m)";}
@@ -619,7 +619,12 @@ namespace Aftermath.BuildingWorkshop.Editor
             float angle=s?.pitch??draft.RoofPitch;if(type!=WorkshopRoofType.Flat&&type!=WorkshopRoofType.None)angle=EditorGUILayout.Slider("Pitch",angle,5,60);
             var scale=EditorGUILayout.Vector2Field("UV tiling",s?.uvScale??draft.RoofUVScale);scale=new Vector2(Mathf.Max(.01f,scale.x),Mathf.Max(.01f,scale.y));
             var offset=EditorGUILayout.Vector2Field("UV offset",s?.uvOffset??draft.RoofUVOffset);
-            if(EditorGUI.EndChangeCheck()){Change("Edit roof section");if(s!=null){s.type=type;s.direction=direction;s.pitch=angle;s.uvScale=scale;s.uvOffset=offset;}else{draft.RoofType=type;draft.RoofDirection=direction;draft.RoofPitch=angle;draft.RoofUVScale=scale;draft.RoofUVOffset=offset;}}
+            if(EditorGUI.EndChangeCheck()){Change("Edit roof section");if(s!=null){
+                var candidate=s.Copy();candidate.type=type;candidate.direction=direction;
+                if(draft.RoofSections.Exists(q=>q!=null&&q!=s&&q.rect.Overlaps(s.rect)&&!WorkshopRoof.CrossGable(draft,candidate,q))){
+                    status="Separate joined roofs before changing the ridge axis or roof type.";return;
+                }
+                s.type=type;s.direction=direction;s.pitch=angle;s.uvScale=scale;s.uvOffset=offset;}else{draft.RoofType=type;draft.RoofDirection=direction;draft.RoofPitch=angle;draft.RoofUVScale=scale;draft.RoofUVOffset=offset;}}
             // UnityEngine.Object can be a destroyed/missing native object even
             // when its managed reference is non-null. Use Unity's null equality
             // instead of ?.name, which bypasses it and can abort the inspector.
@@ -627,6 +632,16 @@ namespace Aftermath.BuildingWorkshop.Editor
             var wallMaterial=s!=null?s.wallMaterial:draft.RoofWallMaterial;
             EditorGUILayout.LabelField("Roof surface",surfaceMaterial!=null?surfaceMaterial.name:"Default");if(GUILayout.Button("Browse roof surfaces"))roofPalette=1;
             EditorGUILayout.LabelField("Roof wall",wallMaterial!=null?wallMaterial.name:"UV checker (default)");if(GUILayout.Button("Browse roof wall materials"))roofPalette=2;
+            if(s!=null&&s.type==WorkshopRoofType.GabledTerrace){
+                EditorGUI.BeginChangeCheck();
+                bool show=EditorGUILayout.Toggle("Valley flashing",s.valleyFlashing);
+                float width=s.valleyWidth;var metal=s.valleyMaterial;
+                if(show){
+                    width=EditorGUILayout.Slider("Strip on this slope (m)",width,.03f,.5f);
+                    metal=(Material)EditorGUILayout.ObjectField("Valley material",metal,typeof(Material),false);
+                }
+                if(EditorGUI.EndChangeCheck()){Change("Edit valley flashing");s.valleyFlashing=show;s.valleyWidth=width;s.valleyMaterial=metal;}
+            }
             DrawRoofCourses(s);
             if(wallMaterial!=null&&GUILayout.Button("Reset roof wall to UV checker")){Change("Reset roof wall material");if(s!=null)s.wallMaterial=null;else draft.RoofWallMaterial=null;}
             if(GUILayout.Button(threeD?"Return to roof plan":"Preview roofs in 3D")){threeD=!threeD;SetRoofPreview(threeD);}

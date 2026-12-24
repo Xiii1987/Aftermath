@@ -13,7 +13,100 @@ namespace Aftermath.BuildingWorkshop.Editor
         ShopFace uvFace;
         int frontIndex,selectionA,selectionB,fontPercent=100;
         Color tagColour=Color.white;
-        bool partsOpen=true,materialList,localFaces;
+        bool localFaces;
+        FrontPart focusPart=FrontPart.Fascia;
+        int frontPage;
+        WorkshopWall diagramWall;
+        WorkshopGeometry.Surface diagramSurface;
+
+        void FrontDiagram(WorkshopWall wall,ShopFront s){
+            bool changed=GUI.changed;
+            var rect=GUILayoutUtility.GetRect(1,146,GUILayout.ExpandWidth(true));
+            var ev=Event.current;
+            var caption=new GUIStyle(EditorStyles.miniBoldLabel){alignment=TextAnchor.MiddleCenter};
+            caption.normal.textColor=Color.white;
+            EditorGUI.DrawRect(rect,new Color(.09f,.11f,.12f));
+            FrontPart? hit=null;
+            void Zone(FrontPart part,float x,float y,float width,float height,string label=""){
+                var box=new Rect(rect.x+rect.width*x,rect.y+y,rect.width*width,height);
+                bool active=s.Visible(part)&&(part!=FrontPart.Border||s.framed)&&(part!=FrontPart.Housing||s.shutters);
+                bool hot=box.Contains(ev.mousePosition);
+                if(hot)hit=part;
+                Color tint=part==focusPart?new Color(.16f,.57f,.48f):new Color(.36f,.41f,.44f);
+                if(!active)tint*=.55f;
+                if(hot)tint=new Color(.22f,.59f,.76f);
+                EditorGUI.DrawRect(box,tint);
+                if(label.Length>0)GUI.Label(box,label,caption);
+                EditorGUIUtility.AddCursorRect(box,MouseCursor.Link);
+            }
+            Zone(FrontPart.Cornice,.02f,3,.96f,17,"CORNICE");
+            Zone(FrontPart.Border,.04f,22,.92f,42);
+            Zone(FrontPart.Fascia,.09f,29,.82f,28,"SIGN");
+            Zone(FrontPart.Pilaster,.04f,66,.07f,76);
+            Zone(FrontPart.Pilaster,.89f,66,.07f,76);
+            Zone(FrontPart.Housing,.12f,66,.76f,16,"SHUTTER HOUSING");
+            Zone(FrontPart.Frame,.12f,84,.76f,58);
+            EditorGUI.DrawRect(new Rect(rect.x+rect.width*.14f,rect.y+89,rect.width*.41f,28),new Color(.14f,.24f,.29f));
+            EditorGUI.DrawRect(new Rect(rect.x+rect.width*.63f,rect.y+89,rect.width*.23f,53),new Color(.14f,.24f,.29f));
+            Zone(FrontPart.Panel,.57f,84,.04f,58);
+            Zone(FrontPart.Stallriser,.14f,120,.41f,22,"STALLRISER");
+            if(ev.type==EventType.Repaint&&hit.HasValue){
+                diagramWall=wall;diagramSurface=(WorkshopGeometry.Surface)((int)WorkshopGeometry.Surface.ShopFascia+(int)hit.Value);
+            }
+            if(ev.type==EventType.MouseDown&&ev.button==0&&hit.HasValue){
+                focusPart=hit.Value;frontPage=0;uvPart=focusPart;
+                if(s.manual){
+                    int index=s.pieces.FindIndex(piece=>piece.part==focusPart);
+                    if(index>=0)frontIndex=index;
+                    newPart=focusPart;
+                }
+                ClearDetailMaterialPicker();ev.Use();Repaint();
+            }
+            EditorGUILayout.LabelField(hit.HasValue?"Edit "+hit.Value:"Select a shopfront part",EditorStyles.miniLabel);
+            int page=GUILayout.Toolbar(frontPage,new[]{"Part","Sign text / image","Materials","UVs"});
+            if(page!=frontPage){frontPage=page;ClearDetailMaterialPicker();}
+            GUI.changed=changed;
+            if(frontPage!=0)return;
+            if(s.manual&&focusPart!=FrontPart.Border)return;
+            if(focusPart==FrontPart.Border){
+                s.framed=EditorGUILayout.Toggle("Sign border",s.framed);
+                if(s.framed){
+                    s.borderWidth=EditorGUILayout.Slider("Width (m)",s.borderWidth,.005f,.15f);
+                    s.borderDepth=EditorGUILayout.Slider("Face recess (m)",s.borderDepth,0,.08f);
+                    using(new EditorGUILayout.HorizontalScope()){
+                        DrawProfileIcon(WorkshopGeometry.ShopProfile(s.borderProfile,1));
+                        s.borderProfile=(ShopTrimProfile)EditorGUILayout.EnumPopup("Border profile",s.borderProfile);
+                    }
+                }
+                return;
+            }
+            if(focusPart==FrontPart.Housing&&!s.manual){
+                s.shutters=EditorGUILayout.Toggle("Shutter housings",s.shutters);
+                s.hiddenParts&=~(1<<(int)FrontPart.Housing);
+                return;
+            }
+            int bit=1<<(int)focusPart;
+            if(EditorGUILayout.Toggle("Show "+focusPart,s.Visible(focusPart)))s.hiddenParts&=~bit;
+            else s.hiddenParts|=bit;
+        }
+
+        void SignSpan(WorkshopWall wall,ShopFront s){
+            WorkshopGeometry.SignBounds(s,out float centre,out float width);
+            float span=s.span+2*s.overhang;
+            EditorGUI.BeginChangeCheck();
+            width=EditorGUILayout.Slider("Sign width (m)",width,.05f,span);
+            float limit=(span-width)*.5f;
+            float offset=limit>0?EditorGUILayout.Slider("Horizontal offset",centre-s.span*.5f,-limit,limit):0;
+            if(EditorGUI.EndChangeCheck()){s.signWidth=width;s.signOffset=offset;}
+            using(new EditorGUILayout.HorizontalScope()){
+                if(GUILayout.Button("Fit frontage")){s.signWidth=s.signOffset=0;GUI.changed=true;}
+                var holes=WorkshopGeometry.ShopOpenings(draft,wall,s);
+                using(new EditorGUI.DisabledScope(holes.Count==0))if(GUILayout.Button("Fit openings")){
+                    float left=Mathf.Max(0,holes.Min(h=>h.l)),right=Mathf.Min(s.span,holes.Max(h=>h.r));
+                    s.signWidth=right-left;s.signOffset=(left+right-s.span)*.5f;GUI.changed=true;
+                }
+            }
+        }
         string selectedTemplate;
         void FrontConstruction(WorkshopWall first,ref ShopFront s,bool editing){
             using(new EditorGUILayout.HorizontalScope()){
@@ -41,11 +134,6 @@ namespace Aftermath.BuildingWorkshop.Editor
             }else if(GUILayout.Button("Use automatic layout")&&EditorUtility.DisplayDialog("Regenerate surround?","Replace the manual pieces using the current openings.","Regenerate","Cancel")){
                 s.manual=false;s.pieces.Clear();ClearDetailMaterialPicker();GUI.changed=true;
             }
-            if(!(partsOpen=ShopFoldout(partsOpen,"Visible parts")))return;
-            foreach(FrontPart part in Enum.GetValues(typeof(FrontPart))){
-                int bit=1<<(int)part;
-                if(EditorGUILayout.Toggle(part.ToString(),s.Visible(part)))s.hiddenParts&=~bit;else s.hiddenParts|=bit;
-            }
         }
         void ManualPieces(ShopFront s){
             using(new EditorGUILayout.HorizontalScope()){
@@ -61,6 +149,8 @@ namespace Aftermath.BuildingWorkshop.Editor
             frontIndex=EditorGUILayout.Popup("Edit piece",Mathf.Clamp(frontIndex,0,s.pieces.Count-1),
                 s.pieces.Select((item,i)=>$"{i+1}  {item.part} ({item.x:0.##}, {item.bottom:0.##})").ToArray());
             var p=s.pieces[frontIndex];
+            int bit=1<<(int)p.part;
+            if(EditorGUILayout.Toggle("Show all "+p.part,s.Visible(p.part)))s.hiddenParts&=~bit;else s.hiddenParts|=bit;
             p.hidden=EditorGUILayout.Toggle("Hide piece",p.hidden);
             p.x=EditorGUILayout.FloatField("Start (m)",p.x);
             p.bottom=EditorGUILayout.FloatField("Bottom (m)",p.bottom);

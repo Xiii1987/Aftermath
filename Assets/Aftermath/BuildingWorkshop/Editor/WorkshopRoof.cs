@@ -170,6 +170,10 @@ namespace Aftermath.BuildingWorkshop.Editor
                 data.roofSections.Clear();data.roofSections.AddRange(sections);
             }
         }
+        internal static bool CrossGable(WorkshopDesign d,WorkshopRoofSection a,WorkshopRoofSection b){
+            return a.type==WorkshopRoofType.GabledTerrace&&b.type==a.type&&
+                RidgeRunsNorthSouth(a.direction,d.roadFrontage)!=RidgeRunsNorthSouth(b.direction,d.roadFrontage);
+        }
         internal static bool ValidSection(WorkshopDesign d,int level,RectInt rect,WorkshopRoofSection ignore,out string reason){
             if(level<0||level>=d.StoreyCount){reason="Choose a valid roof storey.";return false;}
             if(rect.width<1||rect.height<1||rect.xMin<0||rect.yMin<0||rect.xMax>d.width||rect.yMax>d.depth){reason="Roof rectangle must fit inside the plot.";return false;}
@@ -178,7 +182,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 reason=d.ContainsCell(level,q.x,q.y)?$"Cell {q.x}, {q.y} is blocked by the floor above. Use Fit upper footprint to walls or erase its unused Floors cells.":$"Cell {q.x}, {q.y} has no structural floor on this storey. Paint it in the Floor plan / Floors layer (not Materials or Ground).";return false;
             }
             var data=d.Snapshot(level);
-            if(data.manualRoofs&&data.roofSections!=null)foreach(var other in data.roofSections)if(other!=null&&other!=ignore&&other.rect.Overlaps(rect)){reason="Roof sections cannot overlap. Cut or resize the other section first.";return false;}
+            if(data.manualRoofs&&data.roofSections!=null)foreach(var other in data.roofSections)if(other!=null&&other!=ignore&&other.rect.Overlaps(rect)&&!CrossGable(d,ignore??FromLegacy(data,rect),other)){reason="Only perpendicular gables can overlap. Rotate the ridge in New section defaults.";return false;}
             reason=null;return true;
         }
         internal static List<WorkshopRoofSection> Cut(List<WorkshopRoofSection> sections,RectInt cut){
@@ -288,7 +292,58 @@ namespace Aftermath.BuildingWorkshop.Editor
             var shades=new List<Color32>();var verts=new List<Vector3>();var uv=new List<Vector2>();var roof=new List<int>();var ends=new List<int>();
             var flashingTris=new List<int>();var edgeTris=new List<int>();var ridgeTris=new List<int>();var gutterTris=new List<int>();var cornerBuckets=new List<(Material material,List<int> tris)>();var soffitTris=new List<int>();
             float slope=Mathf.Tan(Mathf.Clamp(roofPitch,5,60)*Mathf.Deg2Rad);
+            // Subtract the other gable's convex volume. Split UVs at precisely
+            // the same fraction as positions, including on raised tile courses.
+            var joins=new List<(RectInt bounds,Plane2[] planes,float slope,float lip)>();
+            float Lip(WorkshopRoofDetail opt)=>opt!=null&&opt.tileCourses?Mathf.Clamp(opt.courseLip,.005f,.06f):0;
+            if(section!=null&&data.roofSections!=null)foreach(var other in data.roofSections)
+                if(other!=null&&other!=section&&section.rect.Overlaps(other.rect)&&CrossGable(d,section,other))
+                    joins.Add((other.rect,SectionPlanes(other),Mathf.Tan(Mathf.Clamp(other.pitch,5,60)*Mathf.Deg2Rad),Lip(other.detail)));
+            var valleys=new List<int>();
+            Plane2 tilePlane=default;
             void Tri(Vector3 a,Vector3 b,Vector3 c,Vector3 desired,List<int> triangles,Vector2 ua,Vector2 ub,Vector2 uc,System.Func<Vector3,Color32> shade=null){
+                void Split(Vector3 p,Vector3 q,Vector3 r,Vector2 u,Vector2 v,Vector2 w,int index){
+                    if(index>=joins.Count){Emit(p,q,r,desired,triangles,u,v,w,shade);return;}
+                    var join=joins[index];var box=join.bounds;
+                    float Distance(Vector3 pt,int k){
+                        if(k==0)return pt.x-box.xMin;
+                        if(k==1)return box.xMax-pt.x;
+                        if(k==2)return pt.y-box.yMin;
+                        if(k==3)return box.yMax-pt.y;
+                        float height=triangles==roof?tilePlane.At(pt)*slope:-pt.z-d.wallHeight-.025f;
+                        return join.planes[k-4].At(pt)*join.slope-height;
+                    }
+                    // Most tiles miss the overlap entirely. Avoid allocations and
+                    // unnecessary splits for wholly exposed or buried triangles.
+                    bool buried=true;
+                    for(int k=0;k<6;k++){
+                        float dp=Distance(p,k),dq=Distance(q,k),dr=Distance(r,k);
+                        if(dp<0&&dq<0&&dr<0){Split(p,q,r,u,v,w,index+1);return;}
+                        if(dp<0||dq<0||dr<0)buried=false;
+                    }
+                    if(buried)return;
+                    var inside=new List<(Vector3 pt,Vector2 tex)>(9){(p,u),(q,v),(r,w)};
+                    var outside=new List<(Vector3 pt,Vector2 tex)>(9);
+                    var keep=new List<(Vector3 pt,Vector2 tex)>(9);
+                    for(int k=0;k<6&&inside.Count>=3;k++){
+                        keep.Clear();outside.Clear();
+                        for(int j=0;j<inside.Count;j++){
+                            var start=inside[j];var end=inside[(j+1)%inside.Count];
+                            float ds=Distance(start.pt,k),de=Distance(end.pt,k);
+                            if(ds>=0)keep.Add(start);else outside.Add(start);
+                            if((ds>=0)==(de>=0))continue;
+                            float t=ds/(ds-de);
+                            var cut=(Vector3.Lerp(start.pt,end.pt,t),Vector2.Lerp(start.tex,end.tex,t));
+                            keep.Add(cut);outside.Add(cut);
+                        }
+                        for(int j=2;j<outside.Count;j++)Split(outside[0].pt,outside[j-1].pt,outside[j].pt,
+                            outside[0].tex,outside[j-1].tex,outside[j].tex,index+1);
+                        var temp=inside;inside=keep;keep=temp;
+                    }
+                }
+                Split(a,b,c,ua,ub,uc,0);
+            }
+            void Emit(Vector3 a,Vector3 b,Vector3 c,Vector3 desired,List<int> triangles,Vector2 ua,Vector2 ub,Vector2 uc,System.Func<Vector3,Color32> shade=null){
                 var cross=Vector3.Cross(b-a,c-a);if(cross.sqrMagnitude<1e-10f)return;
                 if(Vector3.Dot(cross,desired)<0){var t=b;b=c;c=t;var u=ub;ub=uc;uc=u;}
                 if(shade==null){shades.Add(Color.white);shades.Add(Color.white);shades.Add(Color.white);}
@@ -424,6 +479,26 @@ namespace Aftermath.BuildingWorkshop.Editor
                 for(int i=0;i<planes.Length;i++){
                     var poly=new List<Vector2>(polygon);
                     for(int j=0;j<planes.Length&&poly.Count>0;j++)if(i!=j)poly=Clip(poly,planes[i],planes[j]);
+                    tilePlane=planes[i];
+                    // The valley is the zero contour of the height difference.
+                    // Each section supplies its own half, clipped to both ridges.
+                    if(section!=null&&section.valleyFlashing)foreach(var join in joins){
+                        var box=join.bounds;
+                        var zero=new Plane2(0,0,0);
+                        var area=Clip(Clip(Clip(Clip(poly,new Plane2(-1,0,box.xMin),zero),
+                            new Plane2(1,0,-box.xMax),zero),new Plane2(0,-1,box.yMin),zero),new Plane2(0,1,-box.yMax),zero);
+                        for(int side=0;side<2;side++){
+                            var facing=join.planes[side];
+                            var region=Clip(area,facing,join.planes[1-side]);
+                            var gradient=tilePlane.n*slope-facing.n*join.slope;
+                            var delta=new Plane2(gradient.x,gradient.y,tilePlane.c*slope-facing.c*join.slope);
+                            if(!region.Exists(pt=>delta.At(pt)<=.00001f)||!region.Exists(pt=>delta.At(pt)>.00001f))continue;
+                            var strip=Clip(Clip(region,zero,delta),delta,new Plane2(0,0,gradient.magnitude*Mathf.Clamp(section.valleyWidth,.03f,.5f)));
+                            float lift=Mathf.Max(Lip(detail),join.lip)+.003f;
+                            Vector3 Metal(Vector2 pt)=>P(pt)+Vector3.back*lift;
+                            for(int j=2;j<strip.Count;j++)Emit(Metal(strip[0]),Metal(strip[j-1]),Metal(strip[j]),Vector3.back,valleys,strip[0],strip[j-1],strip[j]);
+                        }
+                    }
                     Vector2 RoofUV(Vector2 p){
                         var n=planes[i].n;
                         Vector2 raw=n.sqrMagnitude<.5f?p:new Vector2(n.y!=0?p.x:p.y,planes[i].At(p)*Mathf.Sqrt(1+slope*slope));
@@ -436,6 +511,13 @@ namespace Aftermath.BuildingWorkshop.Editor
                         for(int k=i+1;k<planes.Length;k++)if(Mathf.Abs(planes[i].At(a)-planes[k].At(a))<.0005f&&Mathf.Abs(planes[i].At(c)-planes[k].At(c))<.0005f){Ridge(a,c);break;}
                     }
                     if(poly.Count<3)continue;
+                    // Close the bed beneath courses where two different lip
+                    // heights meet, even if both flashing strips are disabled.
+                    if(detail.tileCourses&&joins.Count>0){
+                        Vector3 Bed(Vector2 pt)=>P(pt)+Vector3.forward*.002f;
+                        for(int j=2;j<poly.Count;j++)Tri(Bed(poly[0]),Bed(poly[j-1]),Bed(poly[j]),Vector3.back,roof,
+                            RoofUV(poly[0]),RoofUV(poly[j-1]),RoofUV(poly[j]));
+                    }
                     if(detail.tileCourses&&(roofType==WorkshopRoofType.GabledTerrace||roofType==WorkshopRoofType.MonoPitch)){
                         // Split along the pitch. A short steep return creates a hard lower tile edge.
                         var plane=planes[i];
@@ -751,6 +833,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 int slot=materials.IndexOf(material);
                 if(slot<0){materials.Add(material);buckets.Add(tris);}else buckets[slot].AddRange(tris);
             }
+            if(section!=null)AddDetail(valleys,section.valleyMaterial??detail.flashingMaterial??detail.edgeMaterial);
             AddDetail(edgeTris,detail.edgeMaterial);AddDetail(flashingTris,detail.flashingMaterial??detail.edgeMaterial);AddDetail(soffitTris,detail.soffitMaterial);AddDetail(ridgeTris,detail.ridgeMaterial);AddDetail(gutterTris,detail.gutterMaterial);
             foreach(var bucket in cornerBuckets)AddDetail(bucket.tris,bucket.material);
             mesh.SetVertices(verts);if(shades.Exists(c=>c.a==57))mesh.SetColors(shades);mesh.SetUVs(0,uv);mesh.subMeshCount=buckets.Count;

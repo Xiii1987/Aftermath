@@ -84,7 +84,13 @@ namespace Aftermath.BuildingWorkshop.Editor
                 Report(ex);
             }finally{draft.activeStorey=previous;}
         }
-        void OnGUI(){DrawSuite();}
+        void OnGUI(){
+            var previous=diagramWall;var surface=diagramSurface;
+            if(Event.current.type==EventType.Repaint)diagramWall=null;
+            previewDiagramWall=previous;previewDiagramSurface=surface;
+            DrawSuite();
+            if(Event.current.type==EventType.Repaint&&(previous!=diagramWall||surface!=diagramSurface))Repaint();
+        }
         static Color ColorOf(Material m,Color fallback){if(m==null)return fallback;if(m.HasProperty("_BaseColor"))return m.GetColor("_BaseColor");if(m.HasProperty("_Color"))return m.GetColor("_Color");return fallback;}
         Vector2 PlanPos(Rect b,float size,float x,float y)=>new Vector2(b.x+x*size,b.yMax-y*size);
         Vector2 GridPos(Rect b,float size,Vector2 p)=>new Vector2((p.x-b.x)/size,(b.yMax-p.y)/size);
