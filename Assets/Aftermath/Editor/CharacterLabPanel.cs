@@ -16,7 +16,7 @@ namespace Aftermath.Prototype
         AnimationClip audition;
         bool rest,framing,autoPortrait=true;
         static readonly string[] Pages={"Animation Preview","Characters","Zombies","Professions","Attributes","Spawn Settings"};
-        void DrawInSuite(){
+        internal void DrawInSuite(){
             mode=PreviewMode.Humanoid3D;
             using(new EditorGUILayout.HorizontalScope()){
                 using(new EditorGUILayout.VerticalScope(GUILayout.Width(145))){
