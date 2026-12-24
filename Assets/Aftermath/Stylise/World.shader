@@ -57,16 +57,20 @@ Shader "Aftermath/Stylise/World" {
 
     float3 toward=GetWorldSpaceNormalizeViewDir(p);
     float3 delta=p-_AMSelectedFocus.xyz;
-    // Use the geometric wall normal before normal mapping. Upper walls
-    // share a render group with roofs and floors; only cut upright faces.
-    if(abs(wallNormal.y)>.1) return 0;
-    // The view ray must cross this wall plane before reaching the actor.
-    // Use the parallel view direction for orthographic cameras. Multiplying
-    // signed sides makes the test invariant under mirrored wall normals.
-    float2 planeNormal=wallNormal.xz;
-    float cameraSide=dot(toward.xz,planeNormal);
-    float actorSide=dot(-delta.xz,planeNormal);
-    if(abs(cameraSide)<.0001 || actorSide*sign(cameraSide)>=-.001) return 0;
+    if(abs(wallNormal.y)>.1) {
+        // Sloping and flat faces of the upper assembly can cover the same
+        // pixels as the walls below. Use view depth, not a wall plane, for
+        // those layers so both roof slopes clear the selected silhouette.
+        if(abs(_AMCutawayKind-3)>.1) return 0;
+    } else {
+        // The view ray must cross this wall plane before reaching the actor.
+        // Use the parallel view direction for orthographic cameras. Multiplying
+        // signed sides makes the test invariant under mirrored wall normals.
+        float2 planeNormal=wallNormal.xz;
+        float cameraSide=dot(toward.xz,planeNormal);
+        float actorSide=dot(-delta.xz,planeNormal);
+        if(abs(cameraSide)<.0001 || actorSide*sign(cameraSide)>=-.001) return 0;
+    }
 
     // Keep the existing finite cut and feathering on the camera side.
     if(dot(delta.xz,toward.xz)<=0) return 0;
