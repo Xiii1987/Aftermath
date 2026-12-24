@@ -49,7 +49,7 @@ Shader "Aftermath/Stylise/World" {
  V vert(A a) { V o=(V)0; UNITY_SETUP_INSTANCE_ID(a); UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o); o.positionCS=TransformObjectToHClip(a.positionOS.xyz); o.tileShade=all(abs(a.tint.gba*255-float3(0,173,57))<0.5)?a.tint.r*(255.0/128.0):1; o.world=TransformObjectToWorld(a.positionOS.xyz); o.uv=TRANSFORM_TEX(a.uv,_BaseMap); o.cutawayMask=a.cutawayMask.x; o.shellPlane=float2(a.positionOS.z,abs(a.normalOS.z)); o.n=TransformObjectToWorldNormal(a.normalOS); o.t=float4(TransformObjectToWorldDir(a.tangentOS.xyz),a.tangentOS.w*GetOddNegativeScale()); return o; }
  float _AMHidden, _AMCutawayKind;
  float4 _AMWallCut, _AMSelectedFocus;
- float AMCutaway(float3 p) {
+ float AMCutaway(float3 p,float3 wallNormal) {
     // Ground shell and joinery (1), plus the combined upper storeys
     // and roof (3). The whole-building dissolve remains independent.
     if(_AMSelectedFocus.w<.5 || _AMWallCut.x<=0) return 0;
@@ -57,8 +57,18 @@ Shader "Aftermath/Stylise/World" {
 
     float3 toward=GetWorldSpaceNormalizeViewDir(p);
     float3 delta=p-_AMSelectedFocus.xyz;
-    // A high point behind the actor can still have positive eye depth.
-    // Reject it in plan before measuring distance from the view ray.
+    // Use the geometric wall normal before normal mapping. Upper walls
+    // share a render group with roofs and floors; only cut upright faces.
+    if(abs(wallNormal.y)>.1) return 0;
+    // The view ray must cross this wall plane before reaching the actor.
+    // Use the parallel view direction for orthographic cameras. Multiplying
+    // signed sides makes the test invariant under mirrored wall normals.
+    float2 planeNormal=wallNormal.xz;
+    float cameraSide=dot(toward.xz,planeNormal);
+    float actorSide=dot(-delta.xz,planeNormal);
+    if(abs(cameraSide)<.0001 || actorSide*sign(cameraSide)>=-.001) return 0;
+
+    // Keep the existing finite cut and feathering on the camera side.
     if(dot(delta.xz,toward.xz)<=0) return 0;
     float depth=dot(delta,toward);
     if(depth<=0) return 0;
@@ -74,7 +84,7 @@ Shader "Aftermath/Stylise/World" {
      ((abs(i.shellPlane.x)<.08 && i.shellPlane.y>.9) ||
       (i.world.y<.08 && abs(normalize(i.n).y)>.9) ||
       (i.cutawayMask<-.5 && i.world.y<.12 && abs(normalize(i.n).y)>.9));
- float hidden=groundFloor?0:max(_AMHidden,AMCutaway(i.world));
+ float hidden=groundFloor?0:max(_AMHidden,AMCutaway(i.world,normalize(i.n)));
  if(hidden>0)clip(frac(52.9829189*frac(dot(floor(i.positionCS.xy),float2(.06711056,.00583715))))-hidden);
  half4 c=SAMPLE_TEXTURE2D(_BaseMap,sampler_BaseMap,i.uv)*_BaseColor;
  c.rgb*=i.tileShade;
