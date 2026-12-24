@@ -150,7 +150,7 @@ namespace Aftermath.Stylise
             }
             if(game && game.Simulation != null) game.Simulation.surfaceRates = rates;
             if(shadowField == null) shadowField = new StyliseShadowField();
-            shadowField.Bind(game,streets,lit && shafts.enabled && mist.enabled && fog>0);
+            shadowField.Bind(game,streets,lamp > 0f && shafts.enabled && mist.enabled && fog>0);
             Shader.SetGlobalFloat("_AM_Enabled",1);
         }
 
