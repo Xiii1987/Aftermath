@@ -856,6 +856,122 @@ namespace Aftermath.BuildingWorkshop.Editor
                 }
             }finally{Object.DestroyImmediate(d);}
         }
+        static void IntersectingEaveRegression(Material tiles,Material metal){
+            // Rotate the T footprint through all road-facing directions. Every
+            // exposed segment receives its own trim, with no gutter across the wing.
+            var d=ScriptableObject.CreateInstance<WorkshopDesign>();var fascia=new Material(tiles);
+            try{
+                d.width=12;d.depth=12;d.ManualRoofs=true;d.cap=d.brick=d.plaster=tiles;
+                for(int rotation=0;rotation<4;rotation++){
+                    d.floors.Clear();d.walls.Clear();d.RoofSections.Clear();
+                    Vector2Int RotateCell(int x,int y){
+                        for(int i=0;i<rotation;i++){int old=x;x=11-y;y=old;}
+                        return new Vector2Int(x,y);
+                    }
+                    Vector2 Unrotate(Vector3 p){
+                        float x=p.x,y=p.y;
+                        for(int i=0;i<rotation;i++){float old=x;x=y;y=12-old;}
+                        return new Vector2(x,y);
+                    }
+                    RectInt RotateRect(RectInt rect){
+                        var a=RotateCell(rect.xMin,rect.yMin);var b=RotateCell(rect.xMax-1,rect.yMax-1);
+                        return new RectInt(Mathf.Min(a.x,b.x),Mathf.Min(a.y,b.y),Mathf.Abs(a.x-b.x)+1,Mathf.Abs(a.y-b.y)+1);
+                    }
+                    var main=new WorkshopRoofSection{rect=RotateRect(new RectInt(2,5,8,4)),
+                        direction=rotation%2==0?WorkshopRoofDirection.North:WorkshopRoofDirection.East,material=tiles};
+                    var wing=new WorkshopRoofSection{rect=RotateRect(new RectInt(4,2,4,5)),
+                        direction=rotation%2==0?WorkshopRoofDirection.East:WorkshopRoofDirection.North,material=tiles};
+                    foreach(var section in new[]{main,wing}){
+                        section.valleyFlashing=false;
+                        section.detail=new WorkshopRoofDetail{edgeStyle=WorkshopRoofEdgeStyle.Fascia,overhang=.2f,edgeMaterial=fascia,gutter=true,gutterMaterial=metal};
+                        d.RoofSections.Add(section);
+                    }
+                    bool Has(int x,int y)=>main.rect.Contains(new Vector2Int(x,y))||wing.rect.Contains(new Vector2Int(x,y));
+                    for(int x=0;x<12;x++)for(int y=0;y<12;y++)if(Has(x,y)){
+                        d.floors.Add(new WorkshopFloor{x=x,y=y});
+                        if(!Has(x,y-1))d.walls.Add(new WorkshopWall{x=x,y=y});
+                        if(!Has(x,y+1))d.walls.Add(new WorkshopWall{x=x,y=y+1});
+                        if(!Has(x-1,y))d.walls.Add(new WorkshopWall{x=x,y=y,vertical=true});
+                        if(!Has(x+1,y))d.walls.Add(new WorkshopWall{x=x+1,y=y,vertical=true});
+                    }
+                    float extension=d.exteriorThickness*.5f+.2f;
+                    float eave=5-extension,area=0;
+                    foreach(var section in new[]{main,wing})using(var roof=WorkshopRoof.BuildSingle(d,0,section)){
+                        MeshCheck(roof.mesh);
+                        var points=roof.mesh.vertices;var tile=roof.mesh.GetTriangles(0);
+                        for(int i=0;i<tile.Length;i+=3)
+                            area+=Mathf.Abs(Vector3.Cross(points[tile[i+1]]-points[tile[i]],points[tile[i+2]]-points[tile[i]]).z)*.5f;
+                        if(section!=main)continue;
+                        foreach(var material in new[]{fascia,metal}){
+                            int slot=Array.IndexOf(roof.materials,material);Check(slot>=0,"Missing gable edge material");
+                            bool left=false,right=false,back=false;
+                            var trim=roof.mesh.GetTriangles(slot);
+                            for(int i=0;i<trim.Length;i+=3){
+                                var xy=Unrotate((points[trim[i]]+points[trim[i+1]]+points[trim[i+2]])/3);
+                                if(xy.y<eave+.06f){left|=xy.x<4-extension;right|=xy.x>8+extension;
+                                    if(material==metal)Check(xy.x<4+extension||xy.x>8-extension,"Gutter crosses the front wing");}
+                                back|=xy.y>9;
+                            }
+                            Check(left&&right&&back,"Partial front trim or rear trim missing");
+                        }
+                    }
+                    float expected=(8+2*extension)*(4+2*extension)+(4+2*extension)*3;
+                    Near(area,expected,"Expanded roofs overlap or leave holes");
+                }
+            }finally{Object.DestroyImmediate(d);Object.DestroyImmediate(fascia);}
+        }
+        static void MonoOverhangRegression(Material material){
+            var d=ScriptableObject.CreateInstance<WorkshopDesign>();
+            try{
+                d.width=10;d.depth=10;d.ManualRoofs=true;d.brick=d.plaster=d.cap=material;
+                for(int x=2;x<8;x++)for(int y=2;y<8;y++)d.floors.Add(new WorkshopFloor{x=x,y=y});
+                for(int i=2;i<8;i++){
+                    d.walls.Add(new WorkshopWall{x=i,y=2});d.walls.Add(new WorkshopWall{x=i,y=8});
+                    d.walls.Add(new WorkshopWall{x=2,y=i,vertical=true});d.walls.Add(new WorkshopWall{x=8,y=i,vertical=true});
+                }
+                var section=new WorkshopRoofSection{rect=new RectInt(2,2,6,6),type=WorkshopRoofType.MonoPitch,material=material};
+                d.RoofSections.Add(section);section.detail.tileCourses=true;
+                float edge=2-d.exteriorThickness*.5f;
+                foreach(var direction in new[]{WorkshopRoofDirection.North,WorkshopRoofDirection.East,WorkshopRoofDirection.South,WorkshopRoofDirection.West})
+                foreach(float pitch in new[]{20f,60f}){
+                    section.direction=direction;section.pitch=pitch;
+                    Vector2 Point(float distance){
+                        float at=edge+distance;
+                        switch(direction){
+                            case WorkshopRoofDirection.North:return new Vector2(4.317f,at);
+                            case WorkshopRoofDirection.South:return new Vector2(4.317f,10-at);
+                            case WorkshopRoofDirection.East:return new Vector2(at,4.317f);
+                            default:return new Vector2(10-at,4.317f);
+                        }
+                    }
+                    float Sample(WorkshopGeometry.Part roof,Vector2 pt){
+                        var vertices=roof.mesh.vertices;var indices=roof.mesh.GetTriangles(0);
+                        float high=float.NegativeInfinity;
+                        for(int i=0;i<indices.Length;i+=3){
+                            var a=vertices[indices[i]];var b=vertices[indices[i+1]];var c=vertices[indices[i+2]];
+                            Vector2 p0=a,p1=b,p2=c;
+                            float Cross(Vector2 lhs,Vector2 rhs)=>lhs.x*rhs.y-lhs.y*rhs.x;
+                            float denom=Cross(p1-p0,p2-p0);if(Mathf.Abs(denom)<1e-9f)continue;
+                            float u=Cross(pt-p0,p2-p0)/denom,v=Cross(p1-p0,pt-p0)/denom;
+                            if(u>=-1e-5f&&v>=-1e-5f&&u+v<=1.00001f)high=Mathf.Max(high,-(a.z+(b.z-a.z)*u+(c.z-a.z)*v));
+                        }
+                        return high;
+                    }
+                    section.detail.overhang=0;
+                    float before;
+                    using(var roof=WorkshopRoof.BuildSingle(d,0,section)){
+                        MeshCheck(roof.mesh);before=Sample(roof,Point(.173f));
+                        Check(before>d.wallHeight,"Mono-pitch clips wall face");
+                    }
+                    section.detail.overhang=.35f;
+                    using(var roof=WorkshopRoof.BuildSingle(d,0,section)){
+                        MeshCheck(roof.mesh);Near(Sample(roof,Point(.173f)),before,"Overhang moved existing tile courses");
+                        Check(Sample(roof,Point(.001f))>=d.wallHeight+.02f,"Overhang penetrates outer wall");
+                        Check(!float.IsInfinity(Sample(roof,Point(-.30f))),"Overhang tiles stop short");
+                    }
+                }
+            }finally{Object.DestroyImmediate(d);}
+        }
         static void GableAndPipeRegression(Material material,Material gutter){
             var d=ScriptableObject.CreateInstance<WorkshopDesign>();
             try{
@@ -912,7 +1028,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             using(var geo=WorkshopGeometry.Build(d,b)){MeshCheck(geo.shell.mesh);Check(geo.Raycast(new Ray(new Vector3(2,1,-4),Vector3.forward),out _),"T-junction has no cap");Check(geo.Raycast(new Ray(new Vector3(1.5f,1.5f,-4),Vector3.forward),out var hit)&&hit.floor!=null,"Floor picking");}
             var anchor=WorkshopGeometry.AnchorPosition(d,w,WallFace.A,.5f,1.2f);Near(anchor.x,1.5f,"Anchor along wall");Near(anchor.z,-1.2f,"Anchor height axis");Check(anchor.y>1.1f,"Anchor outside wall face");
             d.walls.Add(new WorkshopWall{x=1,y=1});Check(WorkshopAssets.Validate(d)!=null,"Duplicate edge not rejected");
-            FacadeRegression(a,b);HighStreetRegression(a);ShopfrontUpdateRegression(a,b);BoundaryRegression(a);OpeningRegression(a);CustomOpeningRegression(a);AlignmentRegression(a);StoreyRegression(a);WorkshopV31Regression(a);RoofFitRegression(a);RoofDetailRegression(a,b);WallDetailRegression(a,b);WorkshopBrickLab.CheckGenerator();MonoPitchCornerRegression(a,b);FasciaProfileRegression(a,b);CornerWindowRegression(a,b);UVCheckerRegression(a);ManualRoofAndCornerRegression(a,b);RoofOrientationAndCheckerRegression(a);ExternalGutterRegression(a,b);Sitrep07Regression(a,b);IndependentFrontRegression(a);CrossGableRegression(a,b);GableAndPipeRegression(a,b);
+            FacadeRegression(a,b);HighStreetRegression(a);ShopfrontUpdateRegression(a,b);BoundaryRegression(a);OpeningRegression(a);CustomOpeningRegression(a);AlignmentRegression(a);StoreyRegression(a);WorkshopV31Regression(a);RoofFitRegression(a);RoofDetailRegression(a,b);WallDetailRegression(a,b);WorkshopBrickLab.CheckGenerator();MonoPitchCornerRegression(a,b);FasciaProfileRegression(a,b);CornerWindowRegression(a,b);UVCheckerRegression(a);ManualRoofAndCornerRegression(a,b);RoofOrientationAndCheckerRegression(a);ExternalGutterRegression(a,b);Sitrep07Regression(a,b);IndependentFrontRegression(a);CrossGableRegression(a,b);IntersectingEaveRegression(a,b);MonoOverhangRegression(a);GableAndPipeRegression(a,b);
             const string msg="Geometry checks passed: multi-segment openings, double leaves, paint picking, adjacent plot clearance, party-wall rules, fitted door/window inserts, thin walls, normals/UVs, material buckets, face picking, open doors/windows, separate inserts, T-junction, floors, anchor orientation, duplicate-edge validation, roof profiles, corner-window clearance and UV checker defaults. Inspect the example and bake in Unity for visual/asset verification.";Debug.Log(msg);EditorUtility.DisplayDialog("Building Workshop checks",msg,"OK");
         }catch(Exception ex){Debug.LogException(ex);EditorUtility.DisplayDialog("Building Workshop checks",ex.Message,"OK");}finally{Object.DestroyImmediate(d);if(a!=null)Object.DestroyImmediate(a);if(b!=null)Object.DestroyImmediate(b);}}
     }
