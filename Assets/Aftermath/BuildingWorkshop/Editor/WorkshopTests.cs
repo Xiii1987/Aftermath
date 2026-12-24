@@ -492,10 +492,42 @@ namespace Aftermath.BuildingWorkshop.Editor
                         }
                     }
                 }
+                // Inward width must remain unchanged when the outer fascia
+                // face is thickened. Roof tiles and the fitted walls stay put.
+                d.RoofType=WorkshopRoofType.GabledTerrace;
+                d.RoofDirection=WorkshopRoofDirection.North;d.RoofPitch=35;
+                var projected=new WorkshopRoofDetail{edgeStyle=WorkshopRoofEdgeStyle.Fascia,edgeWidth=.15f,edgeHeight=.25f,
+                    overhang=.06f,edgeMaterial=trim,gutter=true,gutterMaterial=soffit,gutterWidth=.12f};
+                d.RoofDetail=projected;
+                Bounds MaterialBounds(WorkshopGeometry.Part part,Material m){
+                    int sub=Array.IndexOf(part.materials,m);Check(sub>=0,"Projection test material missing");
+                    var points=part.mesh.vertices;var ids=part.mesh.GetTriangles(sub);Check(ids.Length>0,"Projection test mesh empty");
+                    var bounds=new Bounds(points[ids[0]],Vector3.zero);
+                    foreach(int index in ids)bounds.Encapsulate(points[index]);
+                    return bounds;
+                }
+                Bounds originalTiles,originalFascia,originalGutter;
+                using(var roof=WorkshopRoof.Build(d,0)){
+                    originalTiles=MaterialBounds(roof,material);originalFascia=MaterialBounds(roof,trim);originalGutter=MaterialBounds(roof,soffit);
+                }
+                projected.fasciaProjection=.10f;
+                using(var roof=WorkshopRoof.Build(d,0)){
+                    MeshCheck(roof.mesh);
+                    var tiles=MaterialBounds(roof,material);var fascia=MaterialBounds(roof,trim);var gutter=MaterialBounds(roof,soffit);
+                    Check((tiles.min-originalTiles.min).sqrMagnitude<1e-8f&&(tiles.max-originalTiles.max).sqrMagnitude<1e-8f,"Fascia thickness moved roof tiles");
+                    Near(fascia.min.x,originalFascia.min.x-.10f,"West fascia projection");
+                    Near(fascia.max.x,originalFascia.max.x+.10f,"East fascia projection");
+                    Near(fascia.min.y,originalFascia.min.y-.10f,"South fascia projection");
+                    Near(fascia.max.y,originalFascia.max.y+.10f,"North fascia projection");
+                    Near(gutter.min.y,originalGutter.min.y-.10f,"South gutter follows fascia");
+                    Near(gutter.max.y,originalGutter.max.y+.10f,"North gutter follows fascia");
+                    // Clear even the largest supported corner projection (.12 m).
+                    Check(fascia.min.x<l-.123f&&fascia.min.y<l-.123f,"Fascia still intersects projecting corner masonry");
+                }
                 // A party wall must not receive its own length of fascia.
                 foreach(var wall in d.walls)if(wall.vertical&&wall.x==5)wall.partyWall=true;
                 d.RoofType=WorkshopRoofType.GabledTerrace;
-                d.RoofDetail=new WorkshopRoofDetail{edgeStyle=WorkshopRoofEdgeStyle.MouldedFascia,edgeWidth=.08f,edgeHeight=.2f,edgeMaterial=trim};
+                d.RoofDetail=new WorkshopRoofDetail{edgeStyle=WorkshopRoofEdgeStyle.MouldedFascia,edgeWidth=.08f,edgeHeight=.2f,edgeMaterial=trim,fasciaProjection=.10f};
                 using(var roof=WorkshopRoof.Build(d,0)){
                     MeshCheck(roof.mesh);var vertices=roof.mesh.vertices;
                     foreach(int i in roof.mesh.GetTriangles(Array.IndexOf(roof.materials,trim))){

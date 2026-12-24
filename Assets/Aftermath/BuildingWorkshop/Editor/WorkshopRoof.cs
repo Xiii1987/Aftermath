@@ -25,6 +25,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         }
         // Profiles are clockwise cross-sections: X is inward from the finished roof
         // perimeter, Y is a vertical offset from the roof plane at that point.
+        internal static bool IsFascia(WorkshopRoofEdgeStyle style)=>style!=WorkshopRoofEdgeStyle.None&&style!=WorkshopRoofEdgeStyle.Flashing&&style!=WorkshopRoofEdgeStyle.Parapet;
         internal static Vector2[] EdgeProfile(WorkshopRoofEdgeStyle style,float width,float height,float drop){
             float top=-.002f-Mathf.Max(0,drop),bottom=top-height;
             Vector2 V(float x,float y)=>new Vector2(x,y);
@@ -406,7 +407,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                     // overhang and trim, including when the lower roof has a
                     // wider authored overhang than the higher roof.
                     if(triangles!=ends){
-                        float extra=(triangles==gutterTris||triangles==edgeTris||triangles==soffitTris)?.4f:0;
+                        float extra=(triangles==gutterTris||triangles==edgeTris||triangles==soffitTris)?.4f+Mathf.Clamp(detail.fasciaProjection,0,.25f):0;
                         if(Same(currentWall.xMin,join.wallBounds.xMin))box.xMin=Mathf.Min(box.xMin,currentBounds.xMin-extra);
                         if(Same(currentWall.xMax,join.wallBounds.xMax))box.xMax=Mathf.Max(box.xMax,currentBounds.xMax+extra);
                         if(Same(currentWall.yMin,join.wallBounds.yMin))box.yMin=Mathf.Min(box.yMin,currentBounds.yMin-extra);
@@ -783,18 +784,24 @@ namespace Aftermath.BuildingWorkshop.Editor
                 float drop=detail.edgeStyle==WorkshopRoofEdgeStyle.Flashing||detail.edgeStyle==WorkshopRoofEdgeStyle.Parapet?0:Mathf.Clamp(detail.edgeDrop,0,.3f);
                 // Miter the ends of each section into the neighbouring exposed
                 // run. One continuous ring at convex corners, no overlapping end caps.
-                void SweepEdge(Vector2 a,Vector2 c,Vector2[] profile,List<int> bucket,bool joinStart,bool joinEnd,bool capStart,bool capEnd){
+                void SweepEdge(Vector2 a,Vector2 c,Vector2[] profile,List<int> bucket,bool joinStart,bool joinEnd,bool capStart,bool capEnd,float projection=0,float startProjection=0,float endProjection=0){
                     if(profile.Length<3||Vector2.Distance(a,c)<.001f)return;
                     var dir=(c-a).normalized;var inward=new Vector2(-dir.y,dir.x);
                     float length=Vector2.Distance(a,c),v=0;
                     ProfileVertex At(Vector2 vtx,bool end,Vector2 uv0){
-                        float depth=vtx.x;
-                        var p=end?c+inward*depth-dir*(joinEnd?depth:0):a+inward*depth+dir*(joinStart?depth:0);
+                        // Stretch the cross section outward while retaining its
+                        // inner edge. At a miter, use the adjoining edge's
+                        // actual clearance rather than assuming equal offsets.
+                        float weight=1-Mathf.Clamp01(vtx.x/Mathf.Max(.001f,ew));
+                        float depth=vtx.x-projection*weight;
+                        float adjacent=vtx.x-(end?endProjection:startProjection)*weight;
+                        var p=end?c+inward*depth-dir*(joinEnd?adjacent:0):a+inward*depth+dir*(joinStart?adjacent:0);
                         return new ProfileVertex(p,vtx.y,uv0);
                     }
                     for(int k=0;k<profile.Length;k++){
                         int j=(k+1)%profile.Length;
-                        float next=v+Vector2.Distance(profile[k],profile[j]);
+                        Vector2 Expanded(Vector2 point)=>new Vector2(point.x-projection*(1-Mathf.Clamp01(point.x/Mathf.Max(.001f,ew))),point.y);
+                        float next=v+Vector2.Distance(Expanded(profile[k]),Expanded(profile[j]));
                         var p=At(profile[k],false,new Vector2(0,v));var q=At(profile[j],false,new Vector2(0,next));
                         var m=At(profile[j],true,new Vector2(length,next));var n=At(profile[k],true,new Vector2(length,v));
                         ProfileTriangle(p,q,m,bucket);ProfileTriangle(p,m,n,bucket);
@@ -874,14 +881,21 @@ namespace Aftermath.BuildingWorkshop.Editor
                     }
                 }
                 float[] soffitWidth={b-B,R-r,T-t,l-L};
+                float EdgeRoom(int edge)=>Mathf.Max(0,edge==0?B-clear:edge==1?d.width-clear-R:edge==2?d.depth-clear-T:L-clear);
+                float ProjectionFor(int edge)=>IsFascia(detail.edgeStyle)&&edge!=highEdge&&exposed[edge]&&runs[edge].Count>0?
+                    Mathf.Min(Mathf.Clamp(detail.fasciaProjection,0,.25f),EdgeRoom(edge)):0;
                 bool HasSoffit(int edge)=>exposed[edge]&&detail.edgeStyle==WorkshopRoofEdgeStyle.FasciaAndSoffit&&Mathf.Min(maxWidth,soffitWidth[edge])>ew+.002f;
                 for(int edge=0;edge<4;edge++){
                     if(!exposed[edge])continue;
                     int previous=(edge+3)%4,next=(edge+1)%4;
                     foreach(var run in runs[edge]){
                         bool joinStart=run.atStart&&TouchEnd(previous),joinEnd=run.atEnd&&TouchStart(next);
-                        if(detail.edgeStyle!=WorkshopRoofEdgeStyle.None&&edge!=highEdge)
-                            SweepEdge(run.start,run.end,EdgeProfile(detail.edgeStyle,ew,eh,drop),edgeTris,joinStart,joinEnd,!joinStart,!joinEnd);
+                        float projection=ProjectionFor(edge);
+                        if(detail.edgeStyle!=WorkshopRoofEdgeStyle.None&&edge!=highEdge){
+                            bool fasciaStart=joinStart&&previous!=highEdge,fasciaEnd=joinEnd&&next!=highEdge;
+                            SweepEdge(run.start,run.end,EdgeProfile(detail.edgeStyle,ew,eh,drop),edgeTris,fasciaStart,fasciaEnd,!fasciaStart,!fasciaEnd,
+                                projection,ProjectionFor(previous),ProjectionFor(next));
+                        }
                         if(HasSoffit(edge)){
                             float width=Mathf.Min(maxWidth,soffitWidth[edge]),bottom=-.002f-drop-eh;
                             var soffit=new[]{new Vector2(ew,bottom+.012f),new Vector2(width,bottom+.012f),new Vector2(width,bottom),new Vector2(ew,bottom)};
@@ -906,7 +920,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                                 // Gutters belong on its outside, underneath the drip edge.
                                 // Do not use Section(), which clips everything to the roof.
                                 var outward=-inward;
-                                float room=edge==0?B-clear:edge==1?d.width-clear-R:edge==2?d.depth-clear-T:L-clear;
+                                float room=EdgeRoom(edge)-projection;
                                 float width=Mathf.Min(gw,room);
                                 // Never invade a neighbouring fitted plot. If there is no
                                 // room for a usable trough, omit it rather than bury it.
@@ -917,7 +931,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                                 // Flipping the across vector reverses the profile handedness.
                                 System.Array.Reverse(profile);
                                 Vector3[] GutterSection(Vector2 at){
-                                    var result=new Vector3[profile.Length];float eaveHeight=Height(at);
+                                    var result=new Vector3[profile.Length];at+=outward*projection;float eaveHeight=Height(at);
                                     for(int i=0;i<profile.Length;i++){
                                         var pos=at+outward*profile[i].x;
                                         result[i]=new Vector3(pos.x,pos.y,-eaveHeight-profile[i].y);
@@ -928,9 +942,9 @@ namespace Aftermath.BuildingWorkshop.Editor
                                 if(detail.downpipes&&Vector2.Distance(p,q)>.25f){
                                     float radius=Mathf.Clamp(detail.downpipeDiameter,.04f,.12f)*.5f;
                                     var end=Vector2.Lerp(p,q,Mathf.Min(.5f,.16f/Vector2.Distance(p,q)));
-                                    var start=end+outward*width*.5f;
+                                    var start=end+outward*(projection+width*.5f);
                                     var against=end+inward*(soffitWidth[edge]-radius-.015f);
-                                    var v0=new Vector3(start.x,start.y,-Height(end)-lower);
+                                    var v0=new Vector3(start.x,start.y,-Height(end+outward*projection)-lower);
                                     var v1=v0+Vector3.forward*.10f;
                                     var v2=new Vector3(against.x,against.y,v1.z+Vector2.Distance(start,against));
                                     int descent=detail.downpipeStoreys==0?level+1:Mathf.Clamp(detail.downpipeStoreys,1,level+1);

@@ -226,6 +226,8 @@ namespace Aftermath.BuildingWorkshop
         public WorkshopTileFinish tiles=WorkshopTileFinish.Slate;
         public float courseSpacing=.32f,courseLip=.02f;
         public float overhang;
+        // Extra thickness outside the tile edge; edgeWidth remains the inward depth.
+        public float fasciaProjection;
         public float edgeWidth=.12f,edgeHeight=.15f,ridgeWidth=.25f,ridgeHeight=.08f,gutterWidth=.12f,gutterDepth=.08f;
         [Min(0)] public float edgeDrop;
         public Material edgeMaterial,ridgeMaterial,gutterMaterial,soffitMaterial,flashingMaterial;
