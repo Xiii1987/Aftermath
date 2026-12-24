@@ -1030,7 +1030,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 void Panel(Vector2[] quad,WorkshopOpeningTrim t,float depth,bool capStart=true,bool bevel=false,bool capEnd=true){
                     var mat=t.material??d.cap??d.brick;var dir=Direction(w);
                     Vector3 P(Vector2 v,float side)=>Point(w,v.x,0,v.y)+n*side;
-                    Vector2 UV(Vector3 p)=>new Vector2(Vector3.Dot(p,dir),-p.z);
+                    Vector2 UV(Vector3 p)=>t.MapUV(new Vector2(Vector3.Dot(p,dir),-p.z));
                     var front=new Vector3[4];var back=new Vector3[4];
                     float baseDepth=half;
                     if(facade!=null){bool covered=true;foreach(var point in quad)if(!facade.Contains(origin+point.x,point.y))covered=false;if(covered)baseDepth-=facade.recess-facade.lip;}
@@ -1044,7 +1044,11 @@ namespace Aftermath.BuildingWorkshop.Editor
                         var centre=(front[0]+front[1]+front[2]+front[3])*.25f;
                         var edgeCentre=(front[i]+front[j])*.5f;
                         if(Vector3.Dot(desired,edgeCentre-centre)<0)desired=-desired;
-                        b.Quad(front[i],back[i],back[j],front[j],desired.normalized,mat,default,UV,false);
+                        Vector2 ReturnUV(Vector3 p){
+                            float depthUV=Vector3.Dot(p,n);
+                            return t.MapUV(i%2==0?new Vector2(Vector3.Dot(p,dir),depthUV):new Vector2(depthUV,-p.z));
+                        }
+                        b.Quad(front[i],back[i],back[j],front[j],desired.normalized,mat,default,ReturnUV,false);
                     }
                 }
                 void Box(float a,float z,float bottom,float top,WorkshopOpeningTrim t,float dep){

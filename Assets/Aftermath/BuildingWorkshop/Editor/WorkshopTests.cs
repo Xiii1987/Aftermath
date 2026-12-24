@@ -592,6 +592,13 @@ namespace Aftermath.BuildingWorkshop.Editor
                 var window=d.FindWall(2,5,false);window.kind=WallKind.Window;
                 window.architecturalDetail=new WorkshopOpeningDetail{sill=new WorkshopOpeningTrim{profile=WorkshopOpeningTrimProfile.Square,material=trim},lintel=new WorkshopOpeningTrim{profile=WorkshopOpeningTrimProfile.SegmentalArch,material=trim}};
                 using(var geo=WorkshopGeometry.Build(d,material)){MeshCheck(geo.shell.mesh);Check(Array.IndexOf(geo.shell.materials,trim)>=0,"Opening and corner trim missing");}
+                var lintel=window.architecturalDetail.lintel;
+                var original=lintel.MapUV(new Vector2(.2f,.4f));
+                Near(original.x,.2f,"Default lintel U");Near(original.y,.4f,"Default lintel V");
+                lintel.uvScale=new Vector2(2,3);lintel.uvAngle=90;lintel.uvOffset=new Vector2(.25f,.5f);
+                var transformed=lintel.MapUV(new Vector2(.2f,.4f));
+                Near(transformed.x,-.95f,"Lintel U scale/rotation/offset");Near(transformed.y,.9f,"Lintel V scale/rotation/offset");
+                using(var geo=WorkshopGeometry.Build(d,material)){MeshCheck(geo.shell.mesh);}
                 var retained=d.floors.Find(f=>f.x==1&&f.y==1);retained.material=trim;
                 Check(WorkshopRoof.BlockedCells(d,0).Count==24,"Copied footprint not blocking ground roof");
                 Check(WorkshopRoof.TryFootprintTrim(d,1,out var removed,out _)&&removed.Count==8,"Fit upper shell did not find copied extension cells");
@@ -877,9 +884,9 @@ namespace Aftermath.BuildingWorkshop.Editor
                         var a=RotateCell(rect.xMin,rect.yMin);var b=RotateCell(rect.xMax-1,rect.yMax-1);
                         return new RectInt(Mathf.Min(a.x,b.x),Mathf.Min(a.y,b.y),Mathf.Abs(a.x-b.x)+1,Mathf.Abs(a.y-b.y)+1);
                     }
-                    var main=new WorkshopRoofSection{rect=RotateRect(new RectInt(2,5,8,4)),
+                    var main=new WorkshopRoofSection{rect=RotateRect(new RectInt(2,5,8,4)),mergeId="main",
                         direction=rotation%2==0?WorkshopRoofDirection.North:WorkshopRoofDirection.East,material=tiles};
-                    var wing=new WorkshopRoofSection{rect=RotateRect(new RectInt(4,2,4,5)),
+                    var wing=new WorkshopRoofSection{rect=RotateRect(new RectInt(4,2,4,3)),mergeInto="main",
                         direction=rotation%2==0?WorkshopRoofDirection.East:WorkshopRoofDirection.North,material=tiles};
                     foreach(var section in new[]{main,wing}){
                         section.valleyFlashing=false;
@@ -894,6 +901,9 @@ namespace Aftermath.BuildingWorkshop.Editor
                         if(!Has(x-1,y))d.walls.Add(new WorkshopWall{x=x,y=y,vertical=true});
                         if(!Has(x+1,y))d.walls.Add(new WorkshopWall{x=x+1,y=y,vertical=true});
                     }
+                    Check(WorkshopRoof.EffectiveSectionRect(d,0,wing).Equals(RotateRect(new RectInt(4,2,4,5))),"Merge did not extend wing to ridge");
+                    Check(wing.rect.Equals(RotateRect(new RectInt(4,2,4,3))),"Merge changed authored bounds");
+                    wing.mergeInto=null;Check(WorkshopRoof.EffectiveSectionRect(d,0,wing).Equals(wing.rect),"Unmerge lost authored bounds");wing.mergeInto="main";
                     float extension=d.exteriorThickness*.5f+.2f;
                     float eave=5-extension,area=0;
                     foreach(var section in new[]{main,wing})using(var roof=WorkshopRoof.BuildSingle(d,0,section)){
@@ -969,6 +979,13 @@ namespace Aftermath.BuildingWorkshop.Editor
                         Check(Sample(roof,Point(.001f))>=d.wallHeight+.02f,"Overhang penetrates outer wall");
                         Check(!float.IsInfinity(Sample(roof,Point(-.30f))),"Overhang tiles stop short");
                     }
+                }
+                section.detail.tileCourses=false;section.detail.separateOverhang=true;
+                section.detail.sideOverhang=new Vector4(.1f,.2f,.3f,.4f);
+                using(var roof=WorkshopRoof.BuildSingle(d,0,section)){
+                    MeshCheck(roof.mesh);var bounds=roof.mesh.bounds;
+                    Near(bounds.min.x,edge-.4f,"West overhang");Near(bounds.max.x,10-edge+.2f,"East overhang");
+                    Near(bounds.min.y,edge-.1f,"South overhang");Near(bounds.max.y,10-edge+.3f,"North overhang");
                 }
             }finally{Object.DestroyImmediate(d);}
         }

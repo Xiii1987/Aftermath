@@ -214,7 +214,15 @@ namespace Aftermath.BuildingWorkshop
         [Min(0)] public int downpipeStoreys; // zero = reach ground automatically
         public float flashingWidth=.18f,flashingHeight=.15f,downpipeDiameter=.075f;
         public float flashingStartExtension,flashingEndExtension;
+        public float flashingThickness=.012f;
+        public bool separateOverhang;
+        public Vector4 sideOverhang; // south, east, north, west
+        public float Overhang(int side)=>separateOverhang?sideOverhang[side]:overhang;
         public Vector2 ridgeUVScale=Vector2.one,ridgeUVOffset=Vector2.zero;
+        public Vector2 edgeUVScale=Vector2.one,edgeUVOffset;
+        public Vector2 gutterUVScale=Vector2.one,gutterUVOffset;
+        public Vector2 soffitUVScale=Vector2.one,soffitUVOffset;
+        public Vector2 flashingUVScale=Vector2.one,flashingUVOffset;
         public WorkshopTileFinish tiles=WorkshopTileFinish.Slate;
         public float courseSpacing=.32f,courseLip=.02f;
         public float overhang;
@@ -227,9 +235,11 @@ namespace Aftermath.BuildingWorkshop
     [Serializable] public sealed class WorkshopRoofSection
     {
         public RectInt rect;
+        public string mergeId,mergeInto;
         public WorkshopRoofType type=WorkshopRoofType.GabledTerrace;
         public bool valleyFlashing=true;
         public float valleyWidth=.18f;
+        public Vector2 valleyUVScale=Vector2.one,valleyUVOffset;
         public Material valleyMaterial;
         public WorkshopRoofDirection direction;
         public float pitch=35;
@@ -254,6 +264,13 @@ namespace Aftermath.BuildingWorkshop
     {
         public WorkshopOpeningTrimProfile profile;
         public float height=.12f,projection=.08f,extension=.10f;
+        public Vector2 uvScale=Vector2.one,uvOffset;
+        public float uvAngle;
+        public Vector2 MapUV(Vector2 value){
+            var uv=Vector2.Scale(value,uvScale==Vector2.zero?Vector2.one:uvScale);
+            float angle=uvAngle*Mathf.Deg2Rad,c=Mathf.Cos(angle),s=Mathf.Sin(angle);
+            return new Vector2(c*uv.x-s*uv.y,s*uv.x+c*uv.y)+uvOffset;
+        }
         public Material material;
         public WorkshopOpeningTrim Copy()=>(WorkshopOpeningTrim)MemberwiseClone();
     }
