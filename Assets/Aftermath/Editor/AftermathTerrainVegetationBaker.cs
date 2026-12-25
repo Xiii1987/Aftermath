@@ -125,11 +125,11 @@ namespace Aftermath.Prototype.Editor
             EditorGUILayout.HelpBox("Use the shared Aftermath lighting shader for the terrain surface and Unity's native camera-facing details. The billboard shader setting is URP-wide; no vegetation or terrain data is regenerated.", MessageType.Info);
             using (new EditorGUI.DisabledScope(EditorApplication.isPlayingOrWillChangePlaymode || !terrain || !targetValid))
             {
-                EditorGUILayout.LabelField("Lighting", Aftermath.Stylise.Editor.TerrainLightingSetup.IsApplied(terrain) ? "Aftermath" : "Default / other");
+                EditorGUILayout.LabelField("Lighting", Aftermath.Stylise.EditorTools.TerrainLightingSetup.IsApplied(terrain) ? "Aftermath" : "Default / other");
                 if (GUILayout.Button("Apply Aftermath terrain lighting", GUILayout.Height(30)))
-                    status = Aftermath.Stylise.Editor.TerrainLightingSetup.Apply(terrain, false);
+                    status = Aftermath.Stylise.EditorTools.TerrainLightingSetup.Apply(terrain, false);
                 if (GUILayout.Button("Restore Unity terrain lighting"))
-                    status = Aftermath.Stylise.Editor.TerrainLightingSetup.Apply(terrain, true);
+                    status = Aftermath.Stylise.EditorTools.TerrainLightingSetup.Apply(terrain, true);
             }
             if (!string.IsNullOrEmpty(status)) EditorGUILayout.HelpBox(status, MessageType.None);
             EditorGUILayout.EndScrollView();

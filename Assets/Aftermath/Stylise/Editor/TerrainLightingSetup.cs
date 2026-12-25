@@ -7,7 +7,7 @@ using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 using UnityEngine.SceneManagement;
 
-namespace Aftermath.Stylise.Editor
+namespace Aftermath.Stylise.EditorTools
 {
     // Unity 6 URP owns native detail materials. Its shader-resource entry is the
     // supported place to change the native billboard shader (not the terrain material).
