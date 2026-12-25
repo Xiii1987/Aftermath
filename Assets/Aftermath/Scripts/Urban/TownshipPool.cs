@@ -24,6 +24,8 @@ namespace Aftermath.Prototype
             readonly List<(GameObject prefab, GameObject instance)> rented=new List<(GameObject,GameObject)>();
             readonly List<(Transform parent,int count)> generated=new List<(Transform,int)>();
             readonly List<(PropInstance prop,GameObject original)> props=new List<(PropInstance,GameObject)>();
+            // An interrupted load can discard a root before Unity ever calls OnDisable.
+            public readonly List<TownshipPlants> foliage=new List<TownshipPlants>();
             public readonly List<Object> owned=new List<Object>();
             public Lease(TownshipPool pool){this.pool=pool;}
 
@@ -58,6 +60,8 @@ namespace Aftermath.Prototype
 
             public void DisposeResources()
             {
+                foreach(var group in foliage) if(group) group.ReleaseBuffer();
+                foliage.Clear();
                 foreach(var item in owned) if(item) Object.Destroy(item);
                 owned.Clear();
             }

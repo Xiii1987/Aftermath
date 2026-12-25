@@ -148,7 +148,12 @@ namespace Aftermath.Prototype
                 var group=Node("Plants",grid,Vector3.forward*p.z).gameObject.AddComponent<TownshipPlants>();
                 group.plants=p.records; group.upright=p.upright; group.zoom=p.zoom; group.range=p.range;
                 group.quad=Card(p.upright); group.material=Art(payload.plantShader,p.texture,p.tint,payload.wind);
+                lease.foliage.Add(group);
+                group.Prepare();
+                budget+=p.records?.Length??0;
+                if(budget>=32768){budget=0;yield return null;}
             }
+            budget=0;
             if(payload.trees.Count>0)
             {
                 var forest=Node("Trees",grid,Vector3.zero);
