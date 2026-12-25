@@ -17,9 +17,10 @@ namespace Aftermath.Prototype.Editor
         public static void Validate(TownshipBake data)
         {
             Require(data && data.plan && data.settings!=null && data.settings.surfaces,"Missing bake inputs.");
-            Require(data.slices.Length==Total && data.plan.chunks.Length==Total,"This bake needs re-slicing. Open it under Mockups and bake again.");
+            Require(data.slices.Length==Total && data.plan.chunks.Length==Total,"This bake needs re-slicing. Update the building mockup again.");
             var counted=new HashSet<int>();
             var exclusive=new HashSet<(int,BuildingTemplate)>();
+            var amounts=new Dictionary<BuildingTemplate,int>();
             int total=0,lamps=0;
             for(int i=0;i<Total;i++)
             {
@@ -51,6 +52,8 @@ namespace Aftermath.Prototype.Editor
                     Require(!mixed || t.TerracedPlacement,"Invalid terrace member.");
                     Require(!t.TerracedPlacement || row.count>=Mathf.Max(3,t.minimumTerraceLength),"Incomplete terrace.");
                     Require(!t.uniquePerChunk || (row.count==1 && exclusive.Add((row.owner,t))),"Repeated unique template.");
+                    amounts.TryGetValue(t,out int used);
+                    amounts[t]=used+1;
                     width+=TownshipBake.Row.WidthOf(t);
                     depth=Mathf.Max(depth,TownshipBake.Row.DepthOf(t));
                 }
@@ -58,6 +61,10 @@ namespace Aftermath.Prototype.Editor
                 Require(row.apron.Length==(int)row.span+1 && Mathf.Abs(row.right.sqrMagnitude-1)<.001f,"Invalid frontage frame.");
                 total+=row.count;
             }
+            if(data.settings.weights!=null)
+                foreach(var limit in data.settings.weights)
+                    if(limit.template && limit.maximum>0 && amounts.TryGetValue(limit.template,out int n))
+                        Require(n<=limit.maximum,"Town limit exceeded for "+limit.template.name);
             Require(total==data.plan.plots.Length,"2D and 3D building counts disagree.");
         }
 

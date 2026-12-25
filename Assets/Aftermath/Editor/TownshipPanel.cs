@@ -12,7 +12,7 @@ namespace Aftermath.Prototype.Editor
         [SerializeField] Rules draft = new Rules();
         [SerializeField] TownshipPlan plan;
         [SerializeField] int selected = 119;
-        [SerializeField] int tab=8;
+        [SerializeField] int tab=0;
         bool grid, boundaries=true, labels=true, roadsOnly;
         float zoom=1;
         Vector2 focus=new Vector2(.5f,.5f);
@@ -70,12 +70,12 @@ namespace Aftermath.Prototype.Editor
 
 
         static readonly string[] Sections={"World","Roads","Estates","Buildings","Surfaces","Decals",
-            "Vegetation","Lighting","Mockups","Start Area","Diagnostics"};
+            "Vegetation","Lighting","Town review","Diagnostics"};
 
         void Switch(int page)
         {
             tab=page; scroll=Vector2.zero;
-            if (page==9) zoom=1;
+            if (page==8) zoom=1;
         }
 
         void DrawSection()
@@ -84,6 +84,7 @@ namespace Aftermath.Prototype.Editor
             {
                 case 0: World(); break;
                 case 1:
+                    draft.layout=(Layout)EditorGUILayout.EnumPopup("Street layout",draft.layout);
                     draft.mains=EditorGUILayout.IntSlider("Main roads",draft.mains,1,5);
                     draft.feeders=EditorGUILayout.IntSlider("Secondary target",draft.feeders,0,24);
                     draft.links=EditorGUILayout.IntSlider("B-road target",draft.links,0,28);
@@ -97,7 +98,8 @@ namespace Aftermath.Prototype.Editor
                     RoadSettings(); break;
                 case 2:
                     GUILayout.Label("Housing estates",EditorStyles.boldLabel);
-                    draft.layout=(Layout)EditorGUILayout.EnumPopup("Street layout",draft.layout);
+                    draft.density=EditorGUILayout.Slider("Density",draft.density,0,1);
+                    draft.falloff=EditorGUILayout.Slider("Edge falloff",draft.falloff,0,1.5f);
                     draft.housing=EditorGUILayout.IntSlider("Housing weight",draft.housing,0,100);
                     draft.frontage=EditorGUILayout.Slider("Frontage (m)",draft.frontage,7,16);
                     draft.gardenDepth=EditorGUILayout.Slider("Plot depth (m)",draft.gardenDepth,12,30);
@@ -118,9 +120,8 @@ namespace Aftermath.Prototype.Editor
                 case 5: Decals(); break;
                 case 6: Vegetation(); break;
                 case 7: Lighting(); break;
-                case 8: Mockups(); break;
-                case 9: StartArea(); break;
-                case 10:
+                case 8: Review(); break;
+                case 9:
                     GUILayout.Label($"Workshop catalogue   {setup.catalogue.Length} templates");
                     if (baked)
                     {
@@ -146,6 +147,7 @@ namespace Aftermath.Prototype.Editor
                 return;
             }
             Initialise();
+            tab=Mathf.Clamp(tab,0,Sections.Length-1);
             using var row=new EditorGUILayout.HorizontalScope();
             using (new EditorGUILayout.VerticalScope(GUILayout.Width(110)))
             {
@@ -158,18 +160,23 @@ namespace Aftermath.Prototype.Editor
                 }
             }
             EditorGUI.BeginChangeCheck();
-            using (var controls=new EditorGUILayout.ScrollViewScope(scroll,GUILayout.Width(345)))
+            using (var controls=new EditorGUILayout.ScrollViewScope(scroll,GUILayout.Width(panelWidth)))
             {
                 scroll=controls.scrollPosition;
                 GUILayout.Label(Sections[tab],EditorStyles.boldLabel);
-                using (new EditorGUI.DisabledScope(TownshipOutput.Busy)) DrawSection();
-                if (TownshipOutput.Busy && GUILayout.Button("Cancel construction")) TownshipOutput.Cancel();
-                if (!string.IsNullOrEmpty(notice) && (tab==8 || tab==9 || tab==10 || tab==3))
-                    EditorGUILayout.HelpBox(notice,MessageType.None);
-                if (plan && (tab==8 || tab==9 || tab==10)) Inspector();
-                if (tab!=8 && tab!=9 && GUILayout.Button("Generate mockup",GUILayout.Height(28)) && !TownshipOutput.Busy)
-                { Switch(8); Generate(); }
+                using (new EditorGUI.DisabledScope(TownshipOutput.Busy || TownshipQueue.Busy))
+                {
+                    string before=Inputs();
+                    EditorGUI.BeginChangeCheck();
+                    DrawSection();
+                    if(EditorGUI.EndChangeCheck() && before!=Inputs()) Invalidate(tab);
+                    Actions();
+                }
+                TownshipQueue.Draw();
+                if (!string.IsNullOrEmpty(notice)) EditorGUILayout.HelpBox(notice,MessageType.None);
+                if (plan) Inspector();
             }
+            Splitter();
             if (plan)
             {
                 if (!preview && Event.current.type==EventType.Repaint) Bake();
@@ -177,7 +184,7 @@ namespace Aftermath.Prototype.Editor
                 float size=Mathf.Min(area.width,area.height);
                 if (size>1 && preview) Map(new Rect(area.center.x-size*.5f,area.y,size,size));
             }
-            else EditorGUILayout.HelpBox("Generate or load a plan in Mockups to preview the town.",MessageType.Info);
+            else EditorGUILayout.HelpBox("Create or load a town in World, then update the road mockup.",MessageType.Info);
             if (EditorGUI.EndChangeCheck()) Remember();
         }
 
@@ -238,10 +245,12 @@ namespace Aftermath.Prototype.Editor
             else
             {
                 for (int i=0;i<pixels.Length;i++) pixels[i]=Palette[0];
+                var colours=PlotColours();
+                int lotIndex=0;
                 if (!roadsOnly)
                 foreach (var lot in plan.plots)
                 {
-                    var tint=Palette[(int)lot.use];
+                    var tint=lotIndex<colours.Count?colours[lotIndex++]:Palette[(int)lot.use];
                     Color32 garden=Color.Lerp(Palette[0],tint,.19f);
                     Color32 line=Color.Lerp(Palette[0],tint,.42f);
                     float w=lot.frontage*.5f, h=lot.depth*.5f;
@@ -317,7 +326,7 @@ namespace Aftermath.Prototype.Editor
             focus=new Vector2(Mathf.Clamp(focus.x,half,1-half),Mathf.Clamp(focus.y,half,1-half));
             GUI.DrawTextureWithTexCoords(bounds,preview,new Rect(focus.x-half,focus.y-half,2*half,2*half));
             Vector2 ScreenPoint(float x,float y) => new Vector2((x-focus.x+half)*size*zoom,(focus.y+half-y)*size*zoom);
-            if (grid || tab==9)
+            if (grid || tab==8)
             {
                 float step=size*zoom/Across;
                 var origin=ScreenPoint((selected%Across)/(float)Across,(selected/Across+1)/(float)Across);
@@ -341,7 +350,7 @@ namespace Aftermath.Prototype.Editor
                     GUI.Label(box,name,EditorStyles.whiteMiniLabel);
                 }
             }
-            if(tab==9)
+            if(tab==8)
             {
                 var region=TownshipPlan.Window(selected,radius);
                 var tl=ScreenPoint(region.xMin/(float)Across,region.yMax/(float)Across);

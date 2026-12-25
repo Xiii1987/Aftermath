@@ -5,7 +5,7 @@ using static Aftermath.Prototype.TownshipPlan;
 
 namespace Aftermath.Prototype.Editor
 {
-    // Grow routes in metres. The 250m storage boundaries never enter the layout rules.
+    // Grow routes in metres. The 125m storage boundaries never enter the layout rules.
     internal sealed partial class TownshipPlanner
     {
         const int Size = Width * Metres;
@@ -265,6 +265,18 @@ namespace Aftermath.Prototype.Editor
                         Array.FindAll(a.routes,x=>x.use==Use.Arterial).Length!=settings.mains ||
                         a.chunks.Length!=Across*Across || (settings.density==0 && a.plots.Length!=0))
                         throw new InvalidOperationException("Township regression at seed "+settings.seed);
+                    new TownshipPlanner(settings).Build(b,null,true);
+                    if(b.plots.Length!=0 || b.routes.Length!=a.routes.Length)
+                        throw new InvalidOperationException("Road preview included estates or lost roads.");
+                    new TownshipPlanner(settings).Build(b,b.routes);
+                    for(int i=0;i<a.routes.Length;i++)
+                    {
+                        var original=a.routes[i]; var updated=b.routes[i];
+                        if(original.use!=updated.use || original.points.Length!=updated.points.Length)
+                            throw new InvalidOperationException("Estates replaced road geometry.");
+                        for(int j=0;j<original.points.Length;j++)
+                            if(original.points[j]!=updated.points[j]) throw new InvalidOperationException("Estates moved road points.");
+                    }
                     var points=new HashSet<Vector2>();
                     foreach (var route in a.routes)
                     {
@@ -291,12 +303,17 @@ namespace Aftermath.Prototype.Editor
             }
         }
 
-        public void Build(TownshipPlan output)
+        public void Build(TownshipPlan output, Route[] preserve=null, bool roadsOnly=false)
         {
+            if (preserve!=null) roads.AddRange(preserve);
+            else
+            {
             ThroughRoads();
             Grow(r.feeders,Use.Secondary);
             Grow(r.links,Use.Link);
             Grow(r.streets,Use.Local);
+            }
+            if (roadsOnly) { ReserveRoads(); Export(output); return; }
             if (r.shops>0) PlaceDistricts(Use.Shops,r.centres,r.retailRadius);
             if (r.industry>0) PlaceDistricts(Use.Industry,r.estates,r.industrialRadius);
             ReserveRoads();

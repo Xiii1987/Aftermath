@@ -459,18 +459,18 @@ namespace Aftermath.Prototype.Editor
             return sources;
         }
 
-        static void BakeSurfaces(TerrainData data, UrbanSurfaceLibrary lib, List<TerrainLayer> created, List<string> newLayerPaths)
+        internal static void BakeSurfaces(TerrainData data, UrbanSurfaceLibrary lib, List<TerrainLayer> created, List<string> newLayerPaths, string output=Output)
         {
             var sources = CollectSurfaces(lib);
             if (sources.Count == 0 || sources[0].surface != lib.grass)
                 throw new InvalidOperationException("World Builder grass surface needs assigned artwork.");
 
             // Create native TerrainLayer assets before assigning the array.
-            if (!AssetDatabase.IsValidFolder(Output))
+            if (!AssetDatabase.IsValidFolder(output))
                 AssetDatabase.CreateFolder("Assets/Aftermath", "TerrainTest");
-            string layerFolder = Output + "/SurfaceLayers";
+            string layerFolder = output + "/SurfaceLayers";
             if (!AssetDatabase.IsValidFolder(layerFolder))
-                AssetDatabase.CreateFolder(Output, "SurfaceLayers");
+                AssetDatabase.CreateFolder(output, "SurfaceLayers");
 
             var available = new List<TerrainLayer>();
             foreach (var guid in AssetDatabase.FindAssets("t:TerrainLayer", new[] { layerFolder }))

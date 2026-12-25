@@ -17,7 +17,7 @@ namespace Aftermath.Prototype.Editor
             [Serializable] public class Weight
             {
                 public BuildingTemplate template;
-                public int amount;
+                public int amount, maximum;
             }
             public List<Weight> weights=new List<Weight>();
             public int WeightOf(BuildingTemplate t)
@@ -29,6 +29,12 @@ namespace Aftermath.Prototype.Editor
             public float tolerance=1.8f, setback=.6f;
             public bool vegetation=true, trees=true, lights=true, decals=true;
             public GameObject lamp;
+            [Serializable] public class Fixture { public GameObject prefab; public int weight=1; }
+            public List<Fixture> fixtures=new List<Fixture>();
+            public Vector2[] ranges={Vector2.zero,new Vector2(400,500),new Vector2(250,350),
+                new Vector2(100,150),new Vector2(60,100),new Vector2(70,100),new Vector2(650,800)};
+            public float[] zoomLimits={0,240,145,85,60,70,500};
+            public float wind=.08f;
             public Vector4 spacing=new Vector4(28,32,36,42);
             public float lampHeight=6, intensity=2;
         }

@@ -12,6 +12,11 @@ namespace Aftermath.Prototype.Editor
         public TownshipBake bake;
         public int selected=119, radius=4;
         public float shade=.72f;
+        public TerrainData terrain;
+        public int stage, completed, start=-1;
+        public string[] paths=new string[5];
+        public long[] sizes=new long[5];
+        public int[] totals=new int[5];
 
         // Only artwork and Workshop assets are shared. Editable library records
         // belong to the settings file or to an individual immutable bake.

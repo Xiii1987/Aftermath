@@ -58,9 +58,14 @@ namespace Aftermath.Prototype.Editor
 
         void Initialise()
         {
-            if (settings) return;
+            if (settings)
+            {
+                if(baked && counts.Count==0 && baked.rows!=null && baked.rows.Length>0) Recount();
+                return;
+            }
             if (!AssetDatabase.IsValidFolder(Output)) AssetDatabase.CreateFolder("Assets/Aftermath","TownshipData");
-            string path=Output+"/TownshipSettings.asset";
+            string path=EditorPrefs.GetString(PrefKey,Output+"/TownshipSettings.asset");
+            if(!AssetDatabase.LoadAssetAtPath<TownshipSettings>(path)) path=Output+"/TownshipSettings.asset";
             settings=AssetDatabase.LoadAssetAtPath<TownshipSettings>(path);
             if (!settings)
             {
@@ -81,6 +86,7 @@ namespace Aftermath.Prototype.Editor
                 baked=settings.bake;
                 if (settings.mockup) Show(settings.mockup);
                 draft=settings.rules;
+                Recount();
                 if (setup.weights==null) setup.weights=new List<TownshipBake.Options.Weight>();
             }
         }
@@ -104,10 +110,7 @@ namespace Aftermath.Prototype.Editor
         void World()
         {
             GUILayout.Label("2 km × 2 km   /   256 chunks   /   125 m",EditorStyles.boldLabel);
-            draft.seed=EditorGUILayout.IntField("Seed",draft.seed);
-            draft.density=EditorGUILayout.Slider("Density",draft.density,0,1);
-            draft.falloff=EditorGUILayout.Slider("Edge falloff",draft.falloff,0,1.5f);
-            EditorGUILayout.HelpBox("Township saves these settings automatically. Generate a layout in Mockups, then choose a starting area.",MessageType.Info);
+            TownControls();
             setup.palette=(UrbanTilePalette)EditorGUILayout.ObjectField("Tile palette",setup.palette,typeof(UrbanTilePalette),false);
             if (GUILayout.Button("Locate Township settings")) EditorGUIUtility.PingObject(settings);
         }
@@ -132,21 +135,11 @@ namespace Aftermath.Prototype.Editor
                 setup.terraceChance=EditorGUILayout.IntSlider("Terrace bias %",setup.terraceChance,0,100);
                 setup.setback=EditorGUILayout.Slider("Setback (m)",setup.setback,.25f,4);
                 setup.tolerance=EditorGUILayout.Slider("Bend tolerance (m)",setup.tolerance,.1f,4);
-                if (GUILayout.Button("Find published Workshop templates")) Discover();
+                if (GUILayout.Button("Find published Workshop templates")) { Discover(); Invalidate(3); }
                 buildingCategory=GUILayout.Toolbar(buildingCategory,new[]{"Housing","Shops","Industry"});
                 GUILayout.Label("Township spawn weights",EditorStyles.boldLabel);
-                foreach(var t in setup.catalogue)
-                {
-                    if (!t) continue;
-                    int group=t.category==BuildingCategory.Shop?1:t.category==BuildingCategory.Industrial?2:0;
-                    if(group!=buildingCategory) continue;
-                    int before=setup.WeightOf(t);
-                    int next=Mathf.Clamp(EditorGUILayout.IntField(string.IsNullOrEmpty(t.displayName)?t.name:t.displayName,before),0,100000);
-                    if(next==before) continue;
-                    setup.weights.RemoveAll(w=>w.template==t);
-                    if(next!=t.placementWeight) setup.weights.Add(new TownshipBake.Options.Weight{template=t,amount=next});
-                }
-                if(GUILayout.Button("Reset to Workshop weights")) { setup.weights.Clear(); Remember(); }
+                TemplateControls();
+                if(GUILayout.Button("Reset to Workshop weights")) { setup.weights.Clear(); Invalidate(3); }
                 showTemplates=EditorGUILayout.Foldout(showTemplates,$"Catalogue ({setup.catalogue.Length})",true);
                 if (showTemplates)
                 {
@@ -164,6 +157,7 @@ namespace Aftermath.Prototype.Editor
                 if (setup.lights)
                 {
                     setup.lamp=(GameObject)EditorGUILayout.ObjectField("Optional prefab",setup.lamp,typeof(GameObject),false);
+                    Fixtures();
                     setup.lampHeight=EditorGUILayout.Slider("Height (m)",setup.lampHeight,3,12);
                     setup.intensity=EditorGUILayout.Slider("Light intensity",setup.intensity,0,20);
                     GUILayout.Label("Lamp spacing in metres • zero disables");
@@ -193,28 +187,43 @@ namespace Aftermath.Prototype.Editor
                     EditorGUILayout.PropertyField(detail.FindProperty(key),true);
                 if (detail.hasModifiedProperties && detail.FindProperty("allowVegetation").boolValue!=list[surfaceIndex].allowVegetation)
                     detail.FindProperty("vegetationConfigured").boolValue=true;
-                detail.ApplyModifiedProperties();
+                if(detail.ApplyModifiedProperties())
+                {
+                    var edited=list[surfaceIndex];
+                    Invalidate(4);
+                    if(edited==lib.asphalt || edited==lib.kerb || edited==lib.pavement) settings.completed&=~1;
+                }
             }
+            var edges=new SerializedObject(lib.decorations);
+            GUILayout.Label("Dirt and grass edges",EditorStyles.boldLabel);
+            foreach(var key in new[]{"enableTransitions","edgeWidth","edgeRoughness","edgeOpacity","edgeTint","dirtRepeat","dirtPatches"})
+                EditorGUILayout.PropertyField(edges.FindProperty(key),true);
+            edges.ApplyModifiedProperties();
             var so=new SerializedObject(lib);
-            foreach(var key in new[]{"kerbTop","kerbFace","kerbRepeatLength","kerbFaceWidth","kerbWidth","plotMappings"})
+            foreach(var key in new[]{"kerbTop","kerbFace","kerbRepeatLength","kerbFaceWidth","kerbWidth"})
                 EditorGUILayout.PropertyField(so.FindProperty(key),true);
+            if(so.ApplyModifiedProperties()){ settings.completed&=~5; Remember(); }
+            EditorGUILayout.PropertyField(so.FindProperty("plotMappings"),true);
             so.ApplyModifiedProperties();
         }
 
         void Vegetation()
         {
-            setup.vegetation=GUILayout.Toggle(setup.vegetation,"Vegetation and dirt");
+            setup.vegetation=GUILayout.Toggle(setup.vegetation,"Ground vegetation");
             setup.trees=GUILayout.Toggle(setup.trees,"Trees");
             var cfg=setup.surfaces.decorations;
             var so=new SerializedObject(cfg);
-            category=GUILayout.SelectionGrid(category,new[]{"Global","Dirt","Large bushes","Small bushes","Long grass","Short grass","Weeds","Trees"},2);
+            category=GUILayout.SelectionGrid(category,new[]{"Global","Dirt (Surfaces)","Large bushes","Small bushes","Long grass","Short grass","Weeds","Trees"},2);
+            if(category==1){ EditorGUILayout.HelpBox("Adjust dirt in Surfaces.",MessageType.Info); return; }
+            VegetationControls(cfg);
             string[] categories={"","dirtPatches","largeBushes","smallBushes","longGrass","shortGrass","weeds"};
             var field=so.GetIterator();
             bool enter=true;
             while(field.NextVisible(enter))
             {
                 enter=false;
-                if (field.name=="m_Script") continue;
+                if (field.name=="m_Script" || field.name.StartsWith("edge") || field.name=="enableTransitions" ||
+                    field.name=="blendGardenEdges" || field.name=="dirtRepeat") continue;
                 bool tree=field.name.StartsWith("tree") || field.name=="enableTrees";
                 int index=Array.IndexOf(categories,field.name);
                 if (category!=(tree?7:Mathf.Max(0,index))) continue;
@@ -246,7 +255,7 @@ namespace Aftermath.Prototype.Editor
                 new TownshipPlanner(result.plan.rules).Resolve(result);
                 TownshipChecks.Validate(result);
                 if (!AssetDatabase.IsValidFolder(Output)) AssetDatabase.CreateFolder("Assets/Aftermath","TownshipData");
-                string path=AssetDatabase.GenerateUniqueAssetPath(Output+"/Township_"+draft.seed+".asset");
+                string path=AssetDatabase.GenerateUniqueAssetPath(Folder+"/Packed_"+draft.seed+".asset");
                 AssetDatabase.CreateAsset(result,path);
                 AssetDatabase.AddObjectToAsset(result.plan,result);
                 var transient=result.settings.surfaces;
@@ -257,7 +266,9 @@ namespace Aftermath.Prototype.Editor
                 baked=result;
                 Show(result.plan);
                 Remember();
-                notice="Baked 256 chunks. "+result.rejectedTemplates+" invalid or oversized templates skipped. "+
+                settings.stage=3; settings.completed=0; settings.start=-1;
+                Recount();
+                notice="Building preview ready. "+result.rejectedTemplates+" invalid or oversized templates skipped. "+
                     result.unfilled+" frontage attempts had no fit.";
             }
             catch(Exception ex)
@@ -271,114 +282,5 @@ namespace Aftermath.Prototype.Editor
         }
 
 
-        void Generate()
-        {
-            var next=CreateInstance<TownshipPlan>();
-            next.hideFlags=HideFlags.HideAndDontSave;
-            next.rules=draft;
-            new TownshipPlanner(draft).Build(next);
-            baked=null;
-            Show(next);
-            notice="Layout generated. Save a mockup or bake to pack actual buildings.";
-            Remember();
-            GUIUtility.ExitGUI();
-        }
-
-        bool Ready=>plan && plan.routes!=null && plan.routes.Length>0 && JsonUtility.ToJson(draft)==JsonUtility.ToJson(plan.rules);
-
-        void Mockups()
-        {
-            if (GUILayout.Button("Generate mockup",GUILayout.Height(32))) Generate();
-            var chosen=(TownshipBake)EditorGUILayout.ObjectField("Load bake",baked,typeof(TownshipBake),false);
-            if (chosen && chosen!=baked && chosen.plan)
-            {
-                Show(chosen.plan);
-                baked=plan==chosen.plan && chosen.slices.Length==TownshipPlan.Total?chosen:null;
-                notice=baked?"Saved bake loaded. Re-bake to apply the current construction settings.":"Legacy layout opened. Bake again for 125 m chunks.";
-                Remember();
-                GUIUtility.ExitGUI();
-            }
-                var saved = (TownshipPlan)EditorGUILayout.ObjectField("Load plan",
-                    plan && EditorUtility.IsPersistent(plan) ? plan : null,typeof(TownshipPlan),false);
-                if (saved && saved != plan) { baked=null; Show(saved); Remember(); GUIUtility.ExitGUI(); }
-                if (!plan) return;
-                if (JsonUtility.ToJson(draft)!=JsonUtility.ToJson(plan.rules))
-                    EditorGUILayout.HelpBox("Settings changed. Generate to apply. Save uses the displayed plan.",MessageType.Info);
-                if (GUILayout.Button("Save displayed plan as new asset"))
-                {
-                    string path = EditorUtility.SaveFilePanelInProject("Save township","Township_"+plan.rules.seed,"asset","Choose a location");
-                    if (!string.IsNullOrEmpty(path))
-                    {
-                        var copy = Instantiate(plan);
-                        copy.hideFlags = HideFlags.None;
-                        AssetDatabase.CreateAsset(copy,AssetDatabase.GenerateUniqueAssetPath(path));
-                        AssetDatabase.SaveAssetIfDirty(copy);
-                        baked=null; Show(copy); Remember();
-                        GUIUtility.ExitGUI();
-                    }
-                }
-
-            using(new EditorGUI.DisabledScope(!Ready))
-                if(GUILayout.Button("Bake & choose starting area",GUILayout.Height(32)))
-                {
-                    BakeTown();
-                    if (baked && plan==baked.plan) Switch(9);
-                    GUIUtility.ExitGUI();
-                }
-        }
-
-        void StartArea()
-        {
-            if(!plan)
-            {
-                EditorGUILayout.HelpBox("Generate or load a mockup first.",MessageType.Info);
-                if(GUILayout.Button("Open Mockups")) Switch(8);
-                return;
-            }
-            GUILayout.Label("Click the map to choose a centre.",EditorStyles.wordWrappedLabel);
-            int x=EditorGUILayout.IntSlider("Column",selected%TownshipPlan.Across+1,1,TownshipPlan.Across)-1;
-            int y=EditorGUILayout.IntSlider("Row",selected/TownshipPlan.Across+1,1,TownshipPlan.Across)-1;
-            selected=y*TownshipPlan.Across+x;
-            radius=EditorGUILayout.IntSlider("Radius in chunks",radius,0,4);
-            shade=EditorGUILayout.Slider("Outside shading",shade,0,1);
-            var area=TownshipPlan.Window(selected,radius);
-            int count=area.width*area.height;
-            GUILayout.Label($"{area.width} × {area.height}   /   {count} chunks",EditorStyles.boldLabel);
-            GUILayout.Label($"{area.width*TownshipPlan.ChunkSize} × {area.height*TownshipPlan.ChunkSize} metres");
-            if (baked && baked.plan==plan)
-            {
-                var rows=new HashSet<int>();
-                int buildings=0,trees=0,lamps=0;
-                foreach(var cell in area.allPositionsWithin)
-                {
-                    var slice=baked.slices[cell.x+cell.y*TownshipPlan.Across];
-                    foreach(int id in slice.rows) if(rows.Add(id)) buildings+=baked.rows[id].count;
-                    trees+=slice.trees.Count; lamps+=slice.lamps.Count;
-                }
-                GUILayout.Label($"{buildings:N0} buildings  •  {trees:N0} trees  •  {lamps:N0} lamps");
-            }
-            if (count>25) EditorGUILayout.HelpBox("Large preview. Try radius 1 or 2 first if memory is tight.",MessageType.Warning);
-            EditorGUILayout.HelpBox("Generation opens a standalone inspection scene. Save any preview you want to keep before replacing it.",MessageType.None);
-            using(new EditorGUI.DisabledScope(!Ready))
-            {
-                if (baked && plan==baked.plan && GUILayout.Button("Generate starting area",GUILayout.Height(34)))
-                {
-                    Remember();
-                    TownshipOutput.Begin(baked,selected,radius,shade);
-                    GUIUtility.ExitGUI();
-                }
-                if(GUILayout.Button("Bake current settings & generate",GUILayout.Height(28)))
-                {
-                    var previous=baked;
-                    BakeTown();
-                    if(baked && baked!=previous) TownshipOutput.Begin(baked,selected,radius,shade);
-                    GUIUtility.ExitGUI();
-                }
-            }
-            if (!Ready) EditorGUILayout.HelpBox("Regenerate the mockup to apply your layout changes.",MessageType.Info);
-            if (TownshipOutput.CanSave && GUILayout.Button("Save 3D snapshot")) TownshipOutput.Save();
-            if (GUILayout.Button("Clear generated area")) TownshipOutput.Clear();
-            if (!string.IsNullOrEmpty(TownshipOutput.Status)) EditorGUILayout.HelpBox(TownshipOutput.Status,MessageType.Info);
-        }
     }
 }

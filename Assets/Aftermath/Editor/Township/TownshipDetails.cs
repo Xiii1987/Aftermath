@@ -54,12 +54,12 @@ namespace Aftermath.Prototype.Editor
 
         // A single world-space pass covers open grass, gardens and slivers between plots.
         // Parcel reservations restrict trees, dirt patches and large bushes only.
-        void Scatter(Action<Placement> emit)
+        void Scatter(Action<Placement> emit,int first=0,int last=5)
         {
             var c=chunk;
             var plants=new PlantIndex();
             var categories=new[]{cfg.dirtPatches,cfg.largeBushes,cfg.smallBushes,cfg.longGrass,cfg.shortGrass,cfg.weeds};
-            for(int k=0;k<categories.Length;k++){
+            for(int k=first;k<=last;k++){
                 var cat=categories[k];if(cat==null||!cat.enabled||cat.density<=0||cat.textures==null)continue;
                 var textures=new List<Texture2D>();foreach(var t in cat.textures)if(t!=null&&!textures.Contains(t))textures.Add(t);if(textures.Count==0)continue;
                 var weights=new float[textures.Count];var sizes=new float[textures.Count];float totalWeight=0;bool uniform=true;
@@ -168,7 +168,47 @@ namespace Aftermath.Prototype.Editor
             batch.Render("Township dirt edges",grid,-19,material,texture,owned);
         }
 
-        public void Render(Transform grid,Material material,List<Object> owned)
+        public int Plants(Transform grid,List<Object> owned,TownshipBake.Options opt)
+        {
+            if(!cfg || !opt.vegetation) return 0;
+            var shader=Shader.Find("Aftermath/Township Plants");
+            if(!shader) throw new InvalidOperationException("Missing Township plant shader");
+            var groups=new Dictionary<(Texture2D,int),List<TownshipPlants.Plant>>();
+            int count=0;
+            Scatter(p=>{
+                var key=(p.texture,p.category);
+                if(!groups.TryGetValue(key,out var list)) groups[key]=list=new List<TownshipPlants.Plant>();
+                list.Add(new TownshipPlants.Plant{point=p.center,size=p.size,angle=p.angle,
+                    rank=Rand(chunk.seed,(int)(p.center.x*1000),(int)(p.center.y*1000),p.category+713)});
+                count++;
+            },1);
+            var cats=new[]{cfg.dirtPatches,cfg.largeBushes,cfg.smallBushes,cfg.longGrass,cfg.shortGrass,cfg.weeds};
+            foreach(var group in groups)
+            {
+                var (tex,k)=group.Key;
+                var go=new GameObject(tex.name);
+                go.transform.SetParent(grid,false);
+                go.transform.localPosition=Vector3.forward*(k==5?-.01f:k<=2?-.015f:WorldPlane.GroundOverlayLocalZ(-11));
+                var plants=go.AddComponent<TownshipPlants>();
+                plants.range=opt.ranges[k]; plants.zoom=opt.zoomLimits[k];
+                plants.plants=group.Value.ToArray();
+                plants.upright=k<=2 || k==5;
+                float y=plants.upright?0:-.5f;
+                var quad=plants.quad=new Mesh{name="Plant card"};
+                quad.vertices=new[]{new Vector3(-.5f,y),new Vector3(.5f,y),new Vector3(.5f,y+1),new Vector3(-.5f,y+1)};
+                quad.colors=new[]{Color.white,Color.white,Color.white,Color.white};
+                quad.uv=new[]{Vector2.zero,Vector2.right,Vector2.one,Vector2.up};
+                quad.triangles=new[]{0,2,1,0,3,2};
+                owned.Add(quad);
+                var mat=plants.material=new Material(shader){name=tex.name,enableInstancing=true};
+                mat.SetTexture("_MainTex",tex); mat.SetColor("_Color",cats[k].tint);
+                mat.SetFloat("_Wind",opt.wind);
+                owned.Add(mat);
+            }
+            return count;
+        }
+
+        public void Render(Transform grid,Material material,List<Object> owned,bool dirtOnly=false)
         {
             if (!cfg) return;
 
@@ -182,7 +222,7 @@ namespace Aftermath.Prototype.Editor
                 if (!batches.TryGetValue(key,out var batch)) batches.Add(key,batch=new Batch());
                 batch.Add(item,right,up);
             }
-            Scatter(Add);
+            Scatter(Add,0,dirtOnly?0:5);
             if (cfg.enableTransitions && cfg.edgeOpacity>0) Dirt(grid,material,owned);
             foreach(var pair in batches)
                 pair.Value.Render("Township vegetation / "+pair.Key.Item1.name,grid,pair.Key.Item2,material,pair.Key.Item1,owned);

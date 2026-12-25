@@ -87,7 +87,17 @@ namespace Aftermath.Prototype.Editor
                 Object.DestroyImmediate(go.GetComponent<Collider>());
                 if (mat) go.GetComponent<Renderer>().sharedMaterial=mat;
             }
-            if (opt.lamp) Object.Instantiate(opt.lamp,pole,false);
+            var prefab=opt.lamp;
+            float total=0;
+            foreach(var item in opt.fixtures) if(item.prefab) total+=item.weight;
+            if(total>0)
+            {
+                var random=new System.Random(unchecked(bake.plan.rules.seed^(int)(lamp.point.x*7919)^(int)(lamp.point.y*101)));
+                double pick=random.NextDouble()*total;
+                foreach(var item in opt.fixtures)
+                    if(item.prefab && item.weight>0 && (pick-=item.weight)<0){ prefab=item.prefab; break; }
+            }
+            if (prefab) Object.Instantiate(prefab,pole,false);
             else
             {
                 Part("Column",Vector3.up*h*.5f,new Vector3(.12f,h,.12f),metal);
@@ -201,7 +211,7 @@ namespace Aftermath.Prototype.Editor
             foreach(var pair in batches) Surface("Workshop surface • "+pair.Key.name,pair.Value,basis,-7,pair.Key);
         }
 
-        void Buildings(int id,Row row,TownshipDetails details)
+        void Buildings(int id,Row row,TownshipDetails details,bool groundPass=true)
         {
             if (!spawned.Add(id)) { PlotGround(row,id,null,details); return; }
             for(int i=0;i<row.count;i++)
@@ -220,7 +230,7 @@ namespace Aftermath.Prototype.Editor
             var shifted=Child("Workshop",basis,Vector3.down*phase);
             var visuals=new UrbanBuildingVisuals(scratch,shifted,resources);
             visuals.SetRoofs(true);
-            PlotGround(row,id,basis,details);
+            if(groundPass) PlotGround(row,id,basis,details);
         }
 
         void Surface(string name,SurfaceBatch batch,Transform grid,int order,UrbanSurfaceDefinition surface)
@@ -241,6 +251,65 @@ namespace Aftermath.Prototype.Editor
                 if (a<-.7f || a>row.span+.7f || b< -row.apron[Mathf.Clamp(Mathf.RoundToInt(a),0,row.apron.Length-1)]-1 || b>row.depth+.7f) continue;
                 c.reserved[y*TownshipChunk.Size+x]=true;
             }
+        }
+
+        public int Layer(int index,int pass)
+        {
+            var slice=bake.slices[index];
+            var origin=Origin(index);
+            var grid=Child("Chunk "+(index+1),world,origin);
+            if(pass==4)
+            {
+                foreach(var lamp in slice.lamps) Streetlight(lamp,grid,origin);
+                return slice.lamps.Count;
+            }
+            var c=new TownshipChunk(bake.plan.rules.seed,index);
+            var geo=new TownshipRoadGeometry(bake.plan,slice.routes.ToArray(),origin);
+            geo.Rasterize(c);
+            try
+            {
+                if(pass==2) return TownshipRoadDecals.Build(c,geo,lib,grid,ground,resources);
+                var details=new TownshipDetails(c,geo,lib,pass!=0);
+                int count=0;
+                foreach(int id in slice.rows)
+                {
+                    var row=bake.rows[id];
+                    if(pass==0)
+                    {
+                        if(row.owner!=index) continue;
+                        Buildings(id,row,details,false);
+                        count+=row.count;
+                        continue;
+                    }
+                    Exclude(c,row,origin);
+                    Transform basis=null;
+                    if(pass==1 && row.owner==index)
+                    {
+                        basis=Child("Plot "+id,world,row.origin);
+                        basis.localRotation=Quaternion.AngleAxis(Mathf.Atan2(row.right.y,row.right.x)*Mathf.Rad2Deg,Vector3.forward);
+                        count+=row.count;
+                    }
+                    PlotGround(row,id,basis,details);
+                }
+                if(pass==0 && slice.routes.Count>0) TownshipRoadVisuals.Build(c,geo,lib,grid,ground,resources,decals:false);
+                if(pass==1) details.Render(grid,ground,resources,true);
+                if(pass==3)
+                {
+                    if(bake.settings.trees && slice.trees.Count>0)
+                    {
+                        scratch.trees.AddRange(slice.trees);
+                        foreach(var tree in slice.trees) c.navigation[tree.cell.y*TownshipChunk.Size+tree.cell.x]=Tile.Divider;
+                        var forest=Child("Trees",grid,Vector3.zero);
+                        UrbanTrees.Build(scratch,forest);
+                        var lod=forest.gameObject.AddComponent<TownshipTreeRange>();
+                        lod.range=bake.settings.ranges[6]; lod.zoom=bake.settings.zoomLimits[6];
+                        count+=slice.trees.Count;
+                    }
+                    count+=details.Plants(grid,resources,bake.settings);
+                }
+                return count;
+            }
+            finally { geo.ReleaseVisualSamples(); }
         }
 
         public void Construct(int index)

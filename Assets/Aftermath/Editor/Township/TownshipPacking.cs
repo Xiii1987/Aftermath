@@ -83,6 +83,7 @@ namespace Aftermath.Prototype.Editor
         readonly List<Design> choices=new List<Design>();
         readonly Dictionary<int,List<Plot>> footprints=new Dictionary<int,List<Plot>>();
         TownshipBake manifest;
+        readonly Dictionary<BuildingTemplate,int> counts=new Dictionary<BuildingTemplate,int>();
 
         static bool Separated(Plot a, Plot b, Vector2 axis)
         {
@@ -167,6 +168,13 @@ namespace Aftermath.Prototype.Editor
             for(int j=0;j<count;j++)
             {
                 var item=mix==null?d:mix[j];
+                int limit=manifest.settings.weights?.Find(w=>w.template==item.asset)?.maximum??0;
+                if (limit>0)
+                {
+                    counts.TryGetValue(item.asset,out int used);
+                    for(int k=0;k<=j;k++) if ((mix==null?d:mix[k]).asset==item.asset) used++;
+                    if (used>limit) return false;
+                }
                 span+=item.w;
                 depth=Mathf.Max(depth,item.h);
             }
@@ -208,6 +216,8 @@ namespace Aftermath.Prototype.Editor
             for(int j=0;j<count;j++)
             {
                 var item=mix==null?d:mix[j];
+                counts.TryGetValue(item.asset,out int already);
+                counts[item.asset]=already+1;
                 lot.frontage=item.w;
                 lot.depth=item.h;
                 lot.centre=row.origin+right*(cursor+.5f*item.w)+away*(item.h*.5f);
@@ -258,13 +268,34 @@ namespace Aftermath.Prototype.Editor
             var use=roads[id].use;
             float spacing=opt.spacing[4-Priority(use)];
             if (spacing<1) return;
-            int side=1;
+            // Project each actual plot boundary to the pavement along the row normal.
+            // The apron overlaps the pavement by .4 m. Never fall back to mid-frontage.
+            var candidates=new List<(Vector2 point,Vector2 inward)>();
+            foreach(var row in manifest.rows)
+            {
+                if(row.route!=id) continue;
+                int x=row.gap;
+                for(int j=0;j<=row.count;j++)
+                {
+                    var edge=row.origin+row.right*x;
+                    var point=edge-row.Away*(row.apron[x]-.4f+r.pavement*.4f);
+                    candidates.Add((point,-row.Away));
+                    if(j<row.count) x+=Row.WidthOf(row.At(j));
+                }
+            }
             for(float s=spacing*.5f;s<street.Length-5;s+=spacing)
             {
-                var p=street.At(s);
-                var dir=Normal((street.At(s+1)-street.At(s-1)).normalized)*side;
-                side=-side;
-                var at=p+dir*(Asphalt(r,use)*.5f+r.pavement*.60f);
+                var target=street.At(s);
+                float best=spacing*spacing*.36f+100;
+                int pick=-1;
+                for(int j=0;j<candidates.Count;j++)
+                {
+                    float d=(target-candidates[j].point).sqrMagnitude;
+                    if(d<best){ pick=j; best=d; }
+                }
+                if(pick<0) continue;
+                var (at,direction)=candidates[pick];
+                candidates.RemoveAt(pick);
                 if (!Inside(at)) continue;
                 int owner=Owner(at);
                 bool clear=true;
@@ -276,7 +307,7 @@ namespace Aftermath.Prototype.Editor
                     if (!clear) break;
                 }
                 if (!clear) continue;
-                manifest.slices[owner].lamps.Add(new Lamp{point=at,inward=-dir});
+                manifest.slices[owner].lamps.Add(new Lamp{point=at,inward=direction});
                 manifest.lampCount++;
             }
         }
@@ -322,6 +353,30 @@ namespace Aftermath.Prototype.Editor
             }
         }
 
+        public void Refresh(TownshipBake data,int layer)
+        {
+            manifest=data;
+            if(roads.Count==0)
+            {
+                roads.AddRange(data.plan.routes);
+                if(layer==3)
+                {
+                    ReserveRoads();
+                    foreach(var row in data.rows)
+                        Stamp(new Plot{centre=row.origin+(row.right*row.span+row.Away*row.depth)*.5f,
+                            along=row.right,frontage=row.span,depth=row.depth,use=Use.Housing},true);
+                }
+            }
+            if(layer==3)
+                for(int i=0;i<Total;i++){ data.slices[i].trees.Clear(); Trees(i); }
+            if(layer==4)
+            {
+                data.lampCount=0;
+                foreach(var slice in data.slices) slice.lamps.Clear();
+                for(int i=0;i<roads.Count;i++) Lamps(i,new Street(roads[i].points));
+            }
+        }
+
         public void Resolve(TownshipBake bake)
         {
             manifest=bake;
@@ -346,7 +401,7 @@ namespace Aftermath.Prototype.Editor
             for(int i=0;i<roads.Count;i++)
             {
                 var street=new Street(roads[i].points);
-                Pack(i,1,street); Pack(i,-1,street); Lamps(i,street);
+                Pack(i,1,street); Pack(i,-1,street);
             }
             bake.rows=placed.ToArray();
             for(int i=0;i<placed.Count;i++)
@@ -359,7 +414,8 @@ namespace Aftermath.Prototype.Editor
                 for(int y=min/Across;y<=max/Across;y++)
                 for(int x=min%Across;x<=max%Across;x++) bake.slices[y*Across+x].rows.Add(i);
             }
-            for(int i=0;i<Total;i++) Trees(i);
+            Refresh(bake,3);
+            Refresh(bake,4);
             Export(bake.plan);
         }
     }
