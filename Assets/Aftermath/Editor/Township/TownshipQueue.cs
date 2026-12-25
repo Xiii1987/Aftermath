@@ -22,11 +22,12 @@ namespace Aftermath.Prototype.Editor
         static AsyncOperation cleanup;
         static bool paused;
         static readonly List<int> changed=new List<int>();
-        static readonly Dictionary<int,string> references=new Dictionary<int,string>();
+        static readonly Dictionary<string,string> references=new Dictionary<string,string>();
         static TownshipSettings.ChunkRecord[] records;
         static string global;
         static string[] routes,rows;
-        static readonly Regex Instance=new Regex(@"""instanceID""\s*:\s*(-?\d+)");
+        static readonly Regex Instance=new Regex(@"""(?:instanceID|entityId)""\s*:\s*-?\d+",RegexOptions.IgnoreCase);
+        [Serializable] sealed class Reference { public Object target=null; }
 
         // JsonUtility uses temporary instance IDs. Persist GUID + local file ID
         // so that reopening Unity doesn't make every chunk look different.
@@ -34,11 +35,14 @@ namespace Aftermath.Prototype.Editor
         {
             if(value==null) return "null";
             return Instance.Replace(JsonUtility.ToJson(value),match=>{
-                int id=int.Parse(match.Groups[1].Value);
-                if(id==0) return "null";
+                string id=match.Value;
+                if(id.EndsWith(":0",StringComparison.Ordinal)) return "null";
                 if(references.TryGetValue(id,out string known)) return known;
-                var obj=EditorUtility.InstanceIDToObject(id);
-                if(!obj || !AssetDatabase.TryGetGUIDAndLocalFileIdentifier(obj,out string guid,out long local))
+                // Round-trip Unity's own reference token within the current session.
+                // A legacy instance ID cannot safely be cast to a native EntityId.
+                var obj=JsonUtility.FromJson<Reference>("{\"target\":{"+id+"}}").target;
+                if(!obj) return references[id]=match.Value;
+                if(!AssetDatabase.TryGetGUIDAndLocalFileIdentifier(obj,out string guid,out long local))
                     return match.Value;
                 string identity=guid+":"+local;
                 // Prefab contents and Workshop geometry are baked into the output.
