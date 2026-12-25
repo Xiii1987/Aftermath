@@ -107,7 +107,7 @@ namespace Aftermath.Prototype.Editor
             int variants = cfg ? CollectDetails(cfg, seed).SumCount() : 0;
             EditorGUILayout.LabelField("Native detail layers", variants.ToString());
             EditorGUILayout.HelpBox(
-                "One-time editor bake: current textures, weights, widths, scales, tints and approximate clustered densities. Native billboards replace the original flat grass meshes. No town exclusions, dirt decals or custom shader changes. Existing terrain data is copied, not overwritten.",
+                "One-time editor bake: current textures, weights, widths, scales, tints and approximate clustered densities. Native billboards replace the original flat grass meshes. No town exclusions or dirt decals. Lighting is configured separately below. Existing terrain data is copied, not overwritten.",
                 MessageType.Info);
             if (resolution >= 4096)
                 EditorGUILayout.HelpBox("4096 detail resolution is much more expensive. Start at 2048 or 1024 for this memory test.", MessageType.Warning);
@@ -119,6 +119,18 @@ namespace Aftermath.Prototype.Editor
             }
 
             if (!usable) EditorGUILayout.HelpBox("Select the World Builder profile with enabled vegetation and assigned artwork.", MessageType.Warning);
+
+            EditorGUILayout.Space();
+            EditorGUILayout.LabelField("Aftermath lighting", EditorStyles.boldLabel);
+            EditorGUILayout.HelpBox("Use the shared Aftermath lighting shader for the terrain surface and Unity's native camera-facing details. The billboard shader setting is URP-wide; no vegetation or terrain data is regenerated.", MessageType.Info);
+            using (new EditorGUI.DisabledScope(EditorApplication.isPlayingOrWillChangePlaymode || !terrain || !targetValid))
+            {
+                EditorGUILayout.LabelField("Lighting", Aftermath.Stylise.Editor.TerrainLightingSetup.IsApplied(terrain) ? "Aftermath" : "Default / other");
+                if (GUILayout.Button("Apply Aftermath terrain lighting", GUILayout.Height(30)))
+                    status = Aftermath.Stylise.Editor.TerrainLightingSetup.Apply(terrain, false);
+                if (GUILayout.Button("Restore Unity terrain lighting"))
+                    status = Aftermath.Stylise.Editor.TerrainLightingSetup.Apply(terrain, true);
+            }
             if (!string.IsNullOrEmpty(status)) EditorGUILayout.HelpBox(status, MessageType.None);
             EditorGUILayout.EndScrollView();
         }
