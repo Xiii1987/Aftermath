@@ -147,48 +147,115 @@ namespace Aftermath.Prototype.Editor
         public static string Message { get; private set; }
         public static readonly string[] Names={"Roads and buildings","Surfaces","Decals","Vegetation","Lighting"};
 
-        public static void Begin(TownshipSettings settings,int pass)
+        static readonly string[] Units={"buildings","plots","decals","plants and trees","lights"};
+        static readonly List<string> events=new List<string>();
+        static Vector2 logScroll;
+        static string logTown;
+        static int first,last,rebuilt,reused;
+        static bool prepare,success;
+        static double elapsed;
+
+        static void Log(string line)
+        {
+            events.Add(DateTime.Now.ToString("HH:mm:ss")+"   "+line);
+        }
+
+        public static void Begin(TownshipSettings settings,int pass,bool allLayers=false)
         {
             if(Busy || !settings.bake || !settings.terrain) return;
-            if(settings.bake.plan!=settings.mockup) throw new InvalidOperationException("Update the building mockup before baking.");
-            string folder=Path.GetDirectoryName(AssetDatabase.GetAssetPath(settings)).Replace('\\','/');
-            string guid=AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(settings));
+            town=settings;
+            logTown=AssetDatabase.GetAssetPath(settings);
+            events.Clear();
+            logScroll=Vector2.zero;
+            first=layer=pass;
+            last=allLayers?Names.Length-1:pass;
+            index=rebuilt=reused=0;
+            paused=success=false;
+            prepare=true;
+            cleanup=null;
+            began=EditorApplication.timeSinceStartup;
+            Message=allLayers?"Starting all five layers":"Starting "+Names[layer];
+            Log(settings.name+" • "+Message);
+            EditorApplication.update+=Tick;
+            AssemblyReloadEvents.beforeAssemblyReload+=Cancel;
+            EditorApplication.quitting+=Cancel;
+        }
+
+        static void PreparePass()
+        {
+            if(!town || !town.bake || town.bake.plan!=town.mockup)
+                throw new InvalidOperationException("Update the building mockup before baking.");
+            string folder=Path.GetDirectoryName(logTown).Replace('\\','/');
+            string guid=AssetDatabase.AssetPathToGUID(logTown);
             if(!AssetDatabase.IsValidFolder(folder+"/Resources")) AssetDatabase.CreateFolder(folder,"Resources");
-            key="Town_"+guid+"_"+pass;
+            key="Town_"+guid+"_"+layer;
             destination=folder+"/Resources/"+key;
             pending=null;
             changed.Clear();
             int length=Names.Length*TownshipPlan.Total;
-            records=settings.records?.Length==length?(TownshipSettings.ChunkRecord[])settings.records.Clone():new TownshipSettings.ChunkRecord[length];
-            town=settings; layer=pass; index=total=0; bytes=0;
-            paused=false; cleanup=null; began=EditorApplication.timeSinceStartup;
-            try
-            {
-                TownshipChecks.Validate(settings.bake);
-                data=Object.Instantiate(settings.bake);
-                data.settings=settings.options;
-                if(pass>=3) new TownshipPlanner(data.plan.rules).Refresh(data,pass);
-                PrepareKeys();
-                EditorApplication.update+=Tick;
-                AssemblyReloadEvents.beforeAssemblyReload+=Cancel;
-                EditorApplication.quitting+=Cancel;
-                Message="Preparing "+Names[layer];
-            }
-            catch(Exception e){ Finish(e.Message); Debug.LogException(e); }
+            records=town.records?.Length==length?(TownshipSettings.ChunkRecord[])town.records.Clone():new TownshipSettings.ChunkRecord[length];
+            total=0; bytes=0;
+            TownshipChecks.Validate(town.bake);
+            data=Object.Instantiate(town.bake);
+            data.settings=town.options;
+            if(layer>=3) new TownshipPlanner(data.plan.rules).Refresh(data,layer);
+            PrepareKeys();
+            prepare=false;
+            Message="Processing "+Names[layer];
+            Log(Message);
         }
 
-        public static void Draw()
+        public static void Draw(TownshipSettings settings,bool expanded)
         {
-            if(!string.IsNullOrEmpty(Message)) EditorGUILayout.HelpBox(Message,MessageType.Info);
-            if(!Busy) return;
-            EditorGUI.ProgressBar(EditorGUILayout.GetControlRect(false,20),index/(float)TownshipPlan.Total,
-                $"{Names[layer]}   {index} / {TownshipPlan.Total}");
-            GUILayout.Label($"{EditorApplication.timeSinceStartup-began:0}s elapsed   •   Unity allocated {UnityEngine.Profiling.Profiler.GetTotalAllocatedMemoryLong()/1048576} MB");
-            using(new EditorGUILayout.HorizontalScope())
+            bool hasRun=events.Count>0 && logTown==AssetDatabase.GetAssetPath(settings);
+            if(!hasRun)
             {
-                if(GUILayout.Button(paused?"Resume":"Pause")) paused=!paused;
-                if(GUILayout.Button("Cancel")) Cancel();
+                if(expanded) EditorGUILayout.HelpBox("Each layer runs one chunk at a time. Unchanged chunks are reused.",MessageType.Info);
+                return;
             }
+            if(!Busy && !expanded){ EditorGUILayout.HelpBox(Message,MessageType.Info); return; }
+            int steps=last-first+1;
+            int done=(layer-first)*TownshipPlan.Total+index;
+            int count=steps*TownshipPlan.Total;
+            float fraction=success?1f:Mathf.Min(.999f,done/(float)count);
+            EditorGUI.ProgressBar(EditorGUILayout.GetControlRect(false,22),fraction,
+                $"{Mathf.FloorToInt(fraction*100)}%   •   Layer {layer-first+1}/{steps}   •   {Names[layer]}");
+            GUILayout.Label($"Current layer   {index} / {TownshipPlan.Total} chunks");
+            GUILayout.Label($"Run total   {rebuilt} rebuilt   •   {reused} reused");
+            EditorGUILayout.HelpBox(Message,MessageType.Info);
+            double seconds=Busy?EditorApplication.timeSinceStartup-began:elapsed;
+            GUILayout.Label($"{seconds:0}s elapsed   •   Unity allocated {UnityEngine.Profiling.Profiler.GetTotalAllocatedMemoryLong()/1048576} MB");
+            if(Busy)
+            {
+                using(new EditorGUILayout.HorizontalScope())
+                {
+                    if(GUILayout.Button(paused?"Resume":"Pause"))
+                    {
+                        paused=!paused;
+                        Log(paused?"Paused":"Resumed");
+                    }
+                    if(GUILayout.Button("Cancel")) Cancel();
+                }
+            }
+            if(expanded) DrawEvents();
+        }
+
+        static void DrawEvents()
+        {
+            GUILayout.Label("Event log  •  newest first",EditorStyles.boldLabel);
+            // Only draw the visible rows, even for a full 1,280-step run.
+            const float line=20;
+            var rect=EditorGUILayout.GetControlRect(false,300);
+            var content=new Rect(0,0,Mathf.Max(1,rect.width-18),Mathf.Max(rect.height,events.Count*line));
+            logScroll=GUI.BeginScrollView(rect,logScroll,content);
+            int start=Mathf.Max(0,(int)(logScroll.y/line));
+            int end=Mathf.Min(events.Count,start+2+(int)(rect.height/line));
+            for(int i=start;i<end;i++)
+            {
+                string entry=events[events.Count-1-i];
+                GUI.Label(new Rect(0,i*line,content.width,line),new GUIContent(entry,entry),EditorStyles.miniLabel);
+            }
+            GUI.EndScrollView();
         }
 
         static void Tick()
@@ -197,6 +264,12 @@ namespace Aftermath.Prototype.Editor
             if(paused || cleanup!=null && !cleanup.isDone) return;
             try
             {
+                if(prepare)
+                {
+                    PreparePass();
+                    UnityEditorInternal.InternalEditorUtility.RepaintAllViews();
+                    return;
+                }
                 while(index<TownshipPlan.Total)
                 {
                     int slot=layer*TownshipPlan.Total+index;
@@ -220,7 +293,9 @@ namespace Aftermath.Prototype.Editor
                     }
                     else { total+=entry.items; bytes+=entry.bytes; }
                     index++;
-                    Message=$"{changed.Count} rebuilt • {index-changed.Count} reused • {bytes/1048576f:0.0} MB";
+                    if(reuse) reused++; else rebuilt++;
+                    Log($"Chunk {index} • {(reuse?"reused":"built")} • {records[slot].items:N0} {Units[layer]}");
+                    Message=$"{Names[layer]} • {changed.Count} rebuilt • {index-changed.Count} reused • {bytes/1048576f:0.0} MB";
                     if(reuse && index%32!=0) continue;
                     if(!reuse) cleanup=Resources.UnloadUnusedAssets();
                     UnityEditorInternal.InternalEditorUtility.RepaintAllViews();
@@ -237,9 +312,28 @@ namespace Aftermath.Prototype.Editor
                     EditorUtility.SetDirty(town);
                     AssetDatabase.SaveAssetIfDirty(town);
                 }
-                Finish(Names[layer]+" complete • "+Message);
+                Log("Saved "+Message);
+                if(layer<last)
+                {
+                    ReleasePass();
+                    layer++;
+                    index=0;
+                    prepare=true;
+                    Message="Preparing "+Names[layer];
+                    cleanup=Resources.UnloadUnusedAssets();
+                    UnityEditorInternal.InternalEditorUtility.RepaintAllViews();
+                    return;
+                }
+                success=true;
+                Finish(first==last?"Complete • "+Message:
+                    $"All layers complete for {TownshipPlan.Total} chunks. Open Town review to select the colony start.");
             }
-            catch(Exception e){ Finish("Bake stopped at chunk "+(index+1)+". "+e.Message); Debug.LogException(e); }
+            catch(Exception e)
+            {
+                string step=prepare?"preparation":index>=TownshipPlan.Total?"publishing":"chunk "+(index+1);
+                Finish(Names[layer]+" stopped during "+step+". "+e.Message);
+                Debug.LogException(e);
+            }
         }
 
         // The old prefabs remain live throughout the queue. Swap only the
@@ -327,15 +421,26 @@ namespace Aftermath.Prototype.Editor
             }
         }
 
-        static void Cancel()=>Finish("Cancelled. Previous output preserved.");
+        static void Cancel()=>Finish("Cancelled. Previously published layers are retained.");
+
+        static void ReleasePass()
+        {
+            records=null; rows=null; routes=null; references.Clear();
+            if(data) Object.DestroyImmediate(data);
+            data=null;
+            if(!string.IsNullOrEmpty(pending) && AssetDatabase.IsValidFolder(pending)) AssetDatabase.DeleteAsset(pending);
+            pending=null;
+        }
+
         static void Finish(string message)
         {
             EditorApplication.update-=Tick;
             AssemblyReloadEvents.beforeAssemblyReload-=Cancel;
             EditorApplication.quitting-=Cancel;
-            town=null; records=null; rows=null; routes=null; references.Clear();
-            if(data) Object.DestroyImmediate(data);
-            if(!string.IsNullOrEmpty(pending) && AssetDatabase.IsValidFolder(pending)) AssetDatabase.DeleteAsset(pending);
+            town=null;
+            elapsed=EditorApplication.timeSinceStartup-began;
+            ReleasePass();
+            Log(message);
             Message=message;
             UnityEditorInternal.InternalEditorUtility.RepaintAllViews();
         }

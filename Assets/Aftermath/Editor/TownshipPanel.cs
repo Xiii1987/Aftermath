@@ -74,12 +74,12 @@ namespace Aftermath.Prototype.Editor
 
 
         static readonly string[] Sections={"World","Roads","Estates","Buildings","Surfaces","Decals",
-            "Vegetation","Lighting","Town review","Diagnostics"};
+            "Vegetation","Lighting","Generation","Town review","Diagnostics"};
 
         void Switch(int page)
         {
             tab=page; scroll=Vector2.zero;
-            if (page==8) zoom=1;
+            if (page==9) zoom=1;
         }
 
         void DrawSection()
@@ -129,8 +129,9 @@ namespace Aftermath.Prototype.Editor
                 case 5: Decals(); break;
                 case 6: Vegetation(); break;
                 case 7: Lighting(); break;
-                case 8: Review(); break;
-                case 9:
+                case 8: Generation(); break;
+                case 9: Review(); break;
+                case 10:
                     GUILayout.Label($"Workshop catalogue   {setup.catalogue.Length} templates");
                     if (baked)
                     {
@@ -145,6 +146,29 @@ namespace Aftermath.Prototype.Editor
                     if (GUILayout.Button("Run layout checks")) EditorApplication.ExecuteMenuItem("Aftermath/Checks/Township layouts");
                     if (!string.IsNullOrEmpty(TownshipOutput.Status)) EditorGUILayout.HelpBox(TownshipOutput.Status,MessageType.Info);
                     break;
+            }
+        }
+
+        void Generation()
+        {
+            if(!settings.terrain)
+            {
+                EditorGUILayout.HelpBox("Create or open a town in World first.",MessageType.Info);
+                return;
+            }
+            if(UnsavedTerrain){ SavePrompt(); return; }
+            if(!baked || baked.plan!=plan || settings.stage!=3)
+            {
+                EditorGUILayout.HelpBox("Update the mockup in Buildings first.",MessageType.Info);
+                return;
+            }
+            GUILayout.Label($"{settings.name}   •   {Total} chunks",EditorStyles.boldLabel);
+            if(GUILayout.Button("Start Chunk Generation",GUILayout.Height(34)))
+            {
+                KeepBuildingPreview();
+                Flush();
+                TownshipQueue.Begin(settings,0,allLayers:true);
+                GUIUtility.ExitGUI();
             }
         }
 
@@ -191,9 +215,9 @@ namespace Aftermath.Prototype.Editor
                     }
                     Actions();
                 }
-                TownshipQueue.Draw();
-                if (!string.IsNullOrEmpty(notice)) EditorGUILayout.HelpBox(notice,MessageType.None);
-                if (plan) Inspector();
+                TownshipQueue.Draw(settings,tab==8);
+                if (tab!=8 && !string.IsNullOrEmpty(notice)) EditorGUILayout.HelpBox(notice,MessageType.None);
+                if (plan && tab!=8) Inspector();
             }
             Splitter();
             if (plan)
@@ -204,7 +228,7 @@ namespace Aftermath.Prototype.Editor
                 if (size>1 && preview) Map(new Rect(area.center.x-size*.5f,area.y,size,size));
             }
             else EditorGUILayout.HelpBox("Create or load a town in World, then update the road mockup.",MessageType.Info);
-            if (EditorGUI.EndChangeCheck() && tab!=0) Remember();
+            if (EditorGUI.EndChangeCheck() && tab!=0 && tab!=8) Remember();
         }
 
         void Inspector()
@@ -346,7 +370,7 @@ namespace Aftermath.Prototype.Editor
             focus=new Vector2(Mathf.Clamp(focus.x,half,1-half),Mathf.Clamp(focus.y,half,1-half));
             GUI.DrawTextureWithTexCoords(bounds,preview,new Rect(focus.x-half,focus.y-half,2*half,2*half));
             Vector2 ScreenPoint(float x,float y) => new Vector2((x-focus.x+half)*size*zoom,(focus.y+half-y)*size*zoom);
-            if (grid || tab==8)
+            if (grid || tab==9)
             {
                 float step=size*zoom/Across;
                 var origin=ScreenPoint((selected%Across)/(float)Across,(selected/Across+1)/(float)Across);
@@ -370,7 +394,7 @@ namespace Aftermath.Prototype.Editor
                     GUI.Label(box,name,EditorStyles.whiteMiniLabel);
                 }
             }
-            if(tab==8)
+            if(tab==9)
             {
                 var region=TownshipPlan.Window(selected,radius);
                 var tl=ScreenPoint(region.xMin/(float)Across,region.yMax/(float)Across);
