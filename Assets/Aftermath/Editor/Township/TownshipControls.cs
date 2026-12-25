@@ -71,7 +71,7 @@ namespace Aftermath.Prototype.Editor
             {
                 source=AssetDatabase.LoadAssetAtPath<UrbanWorldProfile>("Assets/Aftermath/UrbanData/UrbanWorldProfile.asset");
                 if(source) Import();
-                if(setup.catalogue==null || setup.catalogue.Length==0) Discover();
+
                 settings=CreateInstance<TownshipSettings>();
                 AssetDatabase.CreateAsset(settings,AssetDatabase.GenerateUniqueAssetPath(path));
                 setup.surfaces=TownshipSettings.CopyLibrary(setup.surfaces,settings);
@@ -104,6 +104,7 @@ namespace Aftermath.Prototype.Editor
 
         void Flush()
         {
+            EditorApplication.delayCall-=Flush;
             if (settings) AssetDatabase.SaveAssetIfDirty(settings);
         }
 
@@ -190,7 +191,7 @@ namespace Aftermath.Prototype.Editor
                 if(detail.ApplyModifiedProperties())
                 {
                     var edited=list[surfaceIndex];
-                    Invalidate(4);
+                    Invalidate(4); settings.completed&=~8;
                     if(edited==lib.asphalt || edited==lib.kerb || edited==lib.pavement) settings.completed&=~1;
                 }
             }
@@ -198,13 +199,13 @@ namespace Aftermath.Prototype.Editor
             GUILayout.Label("Dirt and grass edges",EditorStyles.boldLabel);
             foreach(var key in new[]{"enableTransitions","edgeWidth","edgeRoughness","edgeOpacity","edgeTint","dirtRepeat","dirtPatches"})
                 EditorGUILayout.PropertyField(edges.FindProperty(key),true);
-            edges.ApplyModifiedProperties();
+            if(edges.ApplyModifiedProperties()) Invalidate(4);
             var so=new SerializedObject(lib);
             foreach(var key in new[]{"kerbTop","kerbFace","kerbRepeatLength","kerbFaceWidth","kerbWidth"})
                 EditorGUILayout.PropertyField(so.FindProperty(key),true);
             if(so.ApplyModifiedProperties()){ settings.completed&=~5; Remember(); }
             EditorGUILayout.PropertyField(so.FindProperty("plotMappings"),true);
-            so.ApplyModifiedProperties();
+            if(so.ApplyModifiedProperties()){ settings.completed&=~8; Invalidate(4); }
         }
 
         void Vegetation()
@@ -229,7 +230,11 @@ namespace Aftermath.Prototype.Editor
                 if (category!=(tree?7:Mathf.Max(0,index))) continue;
                 EditorGUILayout.PropertyField(field,true);
             }
-            so.ApplyModifiedProperties();
+            if(so.ApplyModifiedProperties())
+            {
+                if(category==0) settings.completed&=~2;
+                Invalidate(6);
+            }
         }
 
         void Decals()

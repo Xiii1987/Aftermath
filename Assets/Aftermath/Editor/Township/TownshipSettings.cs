@@ -17,6 +17,13 @@ namespace Aftermath.Prototype.Editor
         public string[] paths=new string[5];
         public long[] sizes=new long[5];
         public int[] totals=new int[5];
+        [System.Serializable] public struct ChunkRecord
+        {
+            public string inputs;
+            public int items;
+            public long bytes;
+        }
+        [HideInInspector] public ChunkRecord[] records;
 
         // Only artwork and Workshop assets are shared. Editable library records
         // belong to the settings file or to an individual immutable bake.

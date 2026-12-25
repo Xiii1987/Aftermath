@@ -167,9 +167,19 @@ namespace Aftermath.Prototype.Editor
                 using (new EditorGUI.DisabledScope(TownshipOutput.Busy || TownshipQueue.Busy))
                 {
                     string before=Inputs();
+                    string roadRules=tab==1 && before.Length>0?JsonUtility.ToJson(draft):null;
                     EditorGUI.BeginChangeCheck();
                     DrawSection();
-                    if(EditorGUI.EndChangeCheck() && before!=Inputs()) Invalidate(tab);
+                    if(EditorGUI.EndChangeCheck() && before!=Inputs())
+                    {
+                        if(tab==1 && roadRules==JsonUtility.ToJson(draft))
+                        {
+                            // Marking artwork and line widths don't change the layout.
+                            settings.completed&=~1;
+                            Remember();
+                        }
+                        else Invalidate(tab);
+                    }
                     Actions();
                 }
                 TownshipQueue.Draw();
