@@ -395,23 +395,68 @@ namespace Aftermath.Prototype.Editor
             return sources;
         }
 
-        static void BakeSurfaces(TerrainData data, UrbanSurfaceLibrary lib, List<TerrainLayer> created)
+        static void BakeSurfaces(TerrainData data, UrbanSurfaceLibrary lib, List<TerrainLayer> created, List<string> newLayerPaths)
         {
             var sources = CollectSurfaces(lib);
             if (sources.Count == 0 || sources[0].surface != lib.grass)
                 throw new InvalidOperationException("World Builder grass surface needs assigned artwork.");
 
+            // Create native TerrainLayer assets before assigning the array.
+            if (!AssetDatabase.IsValidFolder(Output))
+                AssetDatabase.CreateFolder("Assets/Aftermath", "TerrainTest");
+            string layerFolder = Output + "/SurfaceLayers";
+            if (!AssetDatabase.IsValidFolder(layerFolder))
+                AssetDatabase.CreateFolder(Output, "SurfaceLayers");
+
+            var available = new List<TerrainLayer>();
+            foreach (var guid in AssetDatabase.FindAssets("t:TerrainLayer", new[] { layerFolder }))
+            {
+                var path = AssetDatabase.GUIDToAssetPath(guid);
+                var existing = AssetDatabase.LoadAssetAtPath<TerrainLayer>(path);
+                if (existing && path.EndsWith(".terrainlayer", StringComparison.OrdinalIgnoreCase))
+                    available.Add(existing);
+            }
+
             foreach (var source in sources)
             {
-                var layer = new TerrainLayer
+                if (!EditorUtility.IsPersistent(source.texture))
+                    throw new InvalidOperationException("Surface texture is not a saved project asset: " + source.name);
+
+                string layerName = "Aftermath " + source.name;
+                Vector2 tileSize = Vector2.one * Mathf.Max(.05f, source.surface.repeatWorldUnits);
+                // Reuse only an unchanged layer. Changed settings get a new asset
+                // so that previously baked terrain copies stay intact.
+                var layer = available.Find(x => x && !created.Contains(x) && x.name == layerName
+                    && x.diffuseTexture == source.texture && x.tileSize == tileSize);
+                if (!layer)
                 {
-                    name = "Aftermath " + source.name,
-                    diffuseTexture = source.texture,
-                    tileSize = Vector2.one * Mathf.Max(.05f, source.surface.repeatWorldUnits)
-                };
-                created.Add(layer);
+                    layer = new TerrainLayer { name = layerName, diffuseTexture = source.texture, tileSize = tileSize };
+                    var safe = layerName.ToCharArray();
+                    for (int i = 0; i < safe.Length; i++)
+                        if (!char.IsLetterOrDigit(safe[i]) && safe[i] != ' ' && safe[i] != '-' && safe[i] != '_')
+                            safe[i] = '_';
+                    string path = AssetDatabase.GenerateUniqueAssetPath(layerFolder + "/" + new string(safe) + ".terrainlayer");
+                    newLayerPaths.Add(path);
+                    // Include the transient object in cleanup if asset creation throws.
+                    created.Add(layer);
+                    AssetDatabase.CreateAsset(layer, path);
+                    var saved = AssetDatabase.LoadAssetAtPath<TerrainLayer>(path);
+                    if (!saved || !EditorUtility.IsPersistent(saved) || saved.diffuseTexture != source.texture)
+                        throw new InvalidOperationException("Could not save Terrain Layer: " + source.name);
+                    created[created.Count - 1] = saved;
+                    available.Add(saved);
+                }
+                else created.Add(layer);
             }
+
+            AssetDatabase.SaveAssets();
             data.terrainLayers = created.ToArray();
+            var assigned = data.terrainLayers;
+            if (assigned.Length != sources.Count)
+                throw new InvalidOperationException("Terrain Layer count did not match the World Builder surfaces.");
+            for (int i = 0; i < assigned.Length; i++)
+                if (!assigned[i] || !EditorUtility.IsPersistent(assigned[i]) || assigned[i].diffuseTexture != sources[i].texture)
+                    throw new InvalidOperationException("Terrain Layer assignment failed: " + sources[i].name);
 
             // Terrain alphamaps are [z, x, layer]. All non-grass weights stay exactly zero.
             // Bound the temporary strip to roughly 16 MiB even with many custom surfaces.
@@ -446,6 +491,7 @@ namespace Aftermath.Prototype.Editor
 
             TerrainData work = null;
             var surfaceLayers = new List<TerrainLayer>();
+            var newLayerPaths = new List<string>();
             string assetPath = null;
             bool attached = false;
             try
@@ -464,7 +510,7 @@ namespace Aftermath.Prototype.Editor
                 var sources = CollectSurfaces(lib);
                 bool canPaintGrass = sources.Count > 0 && sources[0].surface == lib.grass;
                 if (surfacesOnly || (canPaintGrass && (work.terrainLayers == null || work.terrainLayers.Length == 0)))
-                    BakeSurfaces(work, lib, surfaceLayers);
+                    BakeSurfaces(work, lib, surfaceLayers, newLayerPaths);
 
                 Groups groups = null;
                 long count = 0;
@@ -481,10 +527,18 @@ namespace Aftermath.Prototype.Editor
                     AssetDatabase.CreateFolder("Assets/Aftermath", "TerrainTest");
                 assetPath = AssetDatabase.GenerateUniqueAssetPath(Output + (surfacesOnly ? "/TerrainSurfaces.asset" : "/TerrainVegetation.asset"));
                 AssetDatabase.CreateAsset(work, assetPath);
-                foreach (var layer in surfaceLayers)
-                    AssetDatabase.AddObjectToAsset(layer, work);
                 EditorUtility.SetDirty(work);
                 AssetDatabase.SaveAssets();
+                if (surfaceLayers.Count > 0)
+                {
+                    var savedLayers = work.terrainLayers;
+                    if (savedLayers.Length != surfaceLayers.Count)
+                        throw new InvalidOperationException("Saved TerrainData lost surface layers.");
+                    for (int i = 0; i < savedLayers.Length; i++)
+                        if (!savedLayers[i] || savedLayers[i] != surfaceLayers[i] || !savedLayers[i].diffuseTexture
+                            || !AssetDatabase.GetAssetPath(savedLayers[i]).EndsWith(".terrainlayer", StringComparison.OrdinalIgnoreCase))
+                            throw new InvalidOperationException("Saved TerrainData contains a missing or invalid surface layer.");
+                }
 
                 Undo.IncrementCurrentGroup();
                 int undoGroup = Undo.GetCurrentGroup();
@@ -543,6 +597,9 @@ namespace Aftermath.Prototype.Editor
                     if (!string.IsNullOrEmpty(assetPath) && AssetDatabase.LoadAssetAtPath<TerrainData>(assetPath))
                         AssetDatabase.DeleteAsset(assetPath);
                     if (work && !AssetDatabase.Contains(work)) DestroyImmediate(work);
+                    foreach (var path in newLayerPaths)
+                        if (AssetDatabase.LoadAssetAtPath<TerrainLayer>(path))
+                            AssetDatabase.DeleteAsset(path);
                     foreach (var layer in surfaceLayers)
                         if (layer && !AssetDatabase.Contains(layer)) DestroyImmediate(layer);
                 }
