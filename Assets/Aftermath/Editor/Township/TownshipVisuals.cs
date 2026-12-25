@@ -11,7 +11,7 @@ namespace Aftermath.Prototype.Editor
         readonly Dictionary<BuildingTemplate,int> counts=new Dictionary<BuildingTemplate,int>();
         static int Group(BuildingTemplate t)=>t.category==BuildingCategory.Shop?1:t.category==BuildingCategory.Industrial?2:0;
         static string Title(BuildingTemplate t)=>string.IsNullOrEmpty(t.displayName)?t.name:t.displayName;
-        // Published templates can share an asset name. Use the shop's position
+        // Published templates can share an asset name. Use each template's position
         // in the catalogue, independent of its weight and whether it spawned.
         static readonly Color32[] ShopPalette={
             new Color32(55,190,251,255), new Color32(131,78,226,255),
@@ -19,17 +19,32 @@ namespace Aftermath.Prototype.Editor
             new Color32(37,139,184,255), new Color32(174,84,203,255),
             new Color32(144,202,255,255), new Color32(98,98,179,255)
         };
-        readonly Dictionary<BuildingTemplate,Color32> shopColours=new Dictionary<BuildingTemplate,Color32>();
+        static readonly Color32[] IndustryPalette={
+            new Color32(255,75,46,255), new Color32(255,185,114,255),
+            new Color32(185,38,70,255), new Color32(255,150,15,255),
+            new Color32(255,126,137,255), new Color32(182,78,16,255),
+            new Color32(255,198,185,255), new Color32(228,48,94,255)
+        };
+        readonly Dictionary<BuildingTemplate,Color32> templateColours=new Dictionary<BuildingTemplate,Color32>();
 
-        void SyncShopColours()
+        void SyncTemplateColours()
         {
-            shopColours.Clear();
-            void Include(BuildingTemplate shop)
+            templateColours.Clear();
+            int shops=0, industry=0;
+            void Include(BuildingTemplate template)
             {
-                if(!shop || Group(shop)!=1 || shopColours.ContainsKey(shop)) return;
-                int i=shopColours.Count;
-                if(i<ShopPalette.Length) shopColours.Add(shop,ShopPalette[i]);
-                else shopColours.Add(shop,Color.HSVToRGB(.55f+.23f*Mathf.Repeat(i*.618034f,1),.68f,.94f));
+                if(!template || templateColours.ContainsKey(template)) return;
+                int group=Group(template);
+                if(group==0) return;
+                int i=group==1?shops++:industry++;
+                var palette=group==1?ShopPalette:IndustryPalette;
+                if(i<palette.Length) templateColours.Add(template,palette[i]);
+                else
+                {
+                    float fraction=Mathf.Repeat(i*.618034f,1);
+                    float hue=group==1 ? .55f+.23f*fraction:Mathf.Repeat(.97f+.14f*fraction,1);
+                    templateColours.Add(template,Color.HSVToRGB(hue,.68f,.94f));
+                }
             }
             // Keep a displayed bake's legend stable while editing the next one.
             if(baked && baked.settings?.catalogue!=null)
@@ -41,10 +56,11 @@ namespace Aftermath.Prototype.Editor
 
         Color32 Shade(BuildingTemplate t)
         {
-            if(Group(t)==1) return shopColours.TryGetValue(t,out var colour)?colour:ShopPalette[0];
+            if(templateColours.TryGetValue(t,out var colour)) return colour;
+            if(Group(t)==1) return ShopPalette[0];
+            if(Group(t)==2) return IndustryPalette[0];
             float v=0;
             foreach(char c in t.name) v=Mathf.Repeat(v*.69f+c*.137f,1);
-            if(Group(t)==2) return Color.Lerp(new Color(1,.3f,.19f),new Color(1,.69f,.18f),v);
             float l=t.TerracedPlacement?.37f:t.category==BuildingCategory.Detached?.81f:.56f;
             return Color.HSVToRGB(.395f,.66f-v*.26f,l+v*.15f);
         }
@@ -84,7 +100,7 @@ namespace Aftermath.Prototype.Editor
 
         List<Color32> PlotColours()
         {
-            SyncShopColours();
+            SyncTemplateColours();
             plotTemplates.Clear();
             var result=new List<Color32>();
             if(baked && baked.plan==plan && baked.rows!=null)
@@ -118,7 +134,7 @@ namespace Aftermath.Prototype.Editor
 
         void Distribution(int group)
         {
-            SyncShopColours();
+            SyncTemplateColours();
             var values=new List<(float,Color)>();
             int sum=0;
             foreach(var entry in counts)
@@ -141,7 +157,7 @@ namespace Aftermath.Prototype.Editor
 
         void TemplateControls()
         {
-            SyncShopColours();
+            SyncTemplateColours();
             GUILayout.Label("Town limit • 0 means unlimited",EditorStyles.miniLabel);
             var values=new List<(float,Color)>();
             foreach(var t in setup.catalogue)
