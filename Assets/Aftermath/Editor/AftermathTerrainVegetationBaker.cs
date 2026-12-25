@@ -23,7 +23,7 @@ namespace Aftermath.Prototype.Editor
         [SerializeField] int resolution = DefaultResolution;
         [SerializeField] float densityMultiplier = 1f;
         [SerializeField] bool includeTrees = true;
-        [SerializeField] float detailDistance = 100f;
+        [SerializeField] float detailDistance = 192f;
         [SerializeField] float treeDistance = 350f;
         [SerializeField] string status = "";
         Vector2 scroll;
@@ -121,6 +121,15 @@ namespace Aftermath.Prototype.Editor
             if (!usable) EditorGUILayout.HelpBox("Select the World Builder profile with enabled vegetation and assigned artwork.", MessageType.Warning);
 
             EditorGUILayout.Space();
+            EditorGUILayout.LabelField("Terrain test camera", EditorStyles.boldLabel);
+            EditorGUILayout.HelpBox("Set up the Game view at normal orthographic zoom and enable native density scaling on existing vegetation prototypes. The gameplay camera automatically adjusts detail distance and density in Play Mode. Scene view uses its own camera.", MessageType.Info);
+            using (new EditorGUI.DisabledScope(EditorApplication.isPlayingOrWillChangePlaymode || !terrain || !targetValid))
+            {
+                if (GUILayout.Button("Set up adaptive test camera", GUILayout.Height(30)))
+                    SetupTestCamera();
+            }
+
+            EditorGUILayout.Space();
             EditorGUILayout.LabelField("Aftermath lighting", EditorStyles.boldLabel);
             EditorGUILayout.HelpBox("Use the shared Aftermath lighting shader for the terrain surface and Unity's native camera-facing details. The billboard shader setting is URP-wide; no vegetation or terrain data is regenerated.", MessageType.Info);
             using (new EditorGUI.DisabledScope(EditorApplication.isPlayingOrWillChangePlaymode || !terrain || !targetValid))
@@ -133,6 +142,60 @@ namespace Aftermath.Prototype.Editor
             }
             if (!string.IsNullOrEmpty(status)) EditorGUILayout.HelpBox(status, MessageType.None);
             EditorGUILayout.EndScrollView();
+        }
+
+        void SetupTestCamera()
+        {
+            if (!terrain || !terrain.terrainData) return;
+            if (!EditorUtility.DisplayDialog("Set up terrain test camera?",
+                "Centre the Game view on this terrain at normal gameplay zoom. Enable density scaling on its existing native detail prototypes without changing density maps. The selected TerrainData asset is updated in place; the original vegetation bake is not repeated.",
+                "Set up", "Cancel")) return;
+            try
+            {
+                // Reduce a previously excessive manual distance BEFORE enabling or
+                // refreshing any detail prototypes to protect the editor's memory.
+                Undo.RecordObject(terrain, "Set terrain test view budget");
+                terrain.detailObjectDistance = Mathf.Min(terrain.detailObjectDistance, 192f);
+                var data = terrain.terrainData;
+                var prototypes = data.detailPrototypes;
+                bool changed = false;
+                foreach (var prototype in prototypes)
+                    if (prototype != null && !prototype.useDensityScaling)
+                    {
+                        prototype.useDensityScaling = true;
+                        changed = true;
+                    }
+                if (changed)
+                {
+                    // The Unity terrain inspector also updates this array to edit
+                    // detail settings. Preserve order/count, never reset detail maps.
+                    // Do not snapshot the entire large TerrainData into Undo.
+                    data.detailPrototypes = prototypes;
+                    EditorUtility.SetDirty(data);
+                }
+                var rig = AftermathCamera.Resolve(terrain.gameObject, null, out _);
+                Undo.RecordObject(rig, "Configure adaptive terrain camera");
+                Undo.RecordObject(rig.ViewCamera, "Configure terrain camera projection");
+                Undo.RecordObject(rig.transform, "Position terrain camera");
+                rig.adaptiveDistance = true;
+                rig.adaptiveTerrainDetails = true;
+                Vector3 center = terrain.transform.position + new Vector3(data.size.x * .5f, 0, data.size.z * .5f);
+                rig.ConfigurePreview(WorldPlane.ToLogical(center), rig.startZoom, true);
+                var budget = rig.ApplyTerrainDetailBudget(terrain);
+                EditorUtility.SetDirty(terrain);
+                EditorUtility.SetDirty(rig);
+                EditorUtility.SetDirty(rig.ViewCamera);
+                EditorSceneManager.MarkSceneDirty(terrain.gameObject.scene);
+                AssetDatabase.SaveAssets();
+                SceneView.RepaintAll();
+                status = $"Test Game view configured. Detail distance {budget.x:0} m, density {budget.y:P0}. Existing detail maps and trees preserved.";
+                Debug.Log("Aftermath: " + status);
+            }
+            catch (Exception ex)
+            {
+                status = "Terrain test camera setup failed: " + ex.Message;
+                Debug.LogException(ex);
+            }
         }
 
         sealed class DetailGroup
@@ -178,6 +241,7 @@ namespace Aftermath.Prototype.Editor
                     group.prototypes.Add(new DetailPrototype {
                         prototypeTexture = tex,
                         usePrototypeMesh = false,
+                        useDensityScaling = true,
                         renderMode = DetailRenderMode.GrassBillboard,
                         minWidth = w * lo, maxWidth = w * hi,
                         minHeight = h * lo, maxHeight = h * hi,

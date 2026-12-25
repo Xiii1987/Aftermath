@@ -9,8 +9,15 @@ namespace Aftermath.Prototype
         [Header("Fixed orthographic view")]
         [Range(10f, 85f)] public float pitch = DefaultPitch;
         [Range(-180f, 180f)] public float yaw = DefaultYaw;
-        public const float MinimumViewDistance = 400f;
-        [Min(MinimumViewDistance)] public float distance = MinimumViewDistance;
+        // Preserve the old serialized distance as an opt-out / comparison mode.
+        public const float MinimumViewDistance = 35f;
+        public const float LegacyViewDistance = 400f;
+        public const float BuildingClearance = 32f;
+        [Tooltip("Move geometrically along the view axis as zoom changes. Orthographic framing does not change.")]
+        public bool adaptiveDistance = true;
+        [Min(MinimumViewDistance)] public float minimumAdaptiveDistance = MinimumViewDistance;
+        [Min(MinimumViewDistance), Tooltip("Fixed distance used only when adaptive distance is disabled.")]
+        public float distance = LegacyViewDistance;
         public Color background = new Color(.10f, .12f, .13f);
         [Header("Edit-mode preview (no Play required)")]
         public Vector2 previewTarget = new Vector2(125f, 125f);
@@ -25,10 +32,22 @@ namespace Aftermath.Prototype
         public bool edgeScroll = false;
         [Min(1f)] public float edgePixels = 12f;
 
+        [Header("Native terrain detail budget")]
+        [Tooltip("In Play Mode, cap native detail distance and reduce density as the view grows. Does not change tree distance or baked maps.")]
+        public bool adaptiveTerrainDetails = true;
+        [Range(50f, 350f)] public float maxTerrainDetailDistance = 250f;
+        [Range(0f, 1f)] public float closeTerrainDetailDensity = 1f;
+        [Min(1f)] public float fullDetailZoom = 23f;
+        [Min(1f)] public float fadeDetailZoom = 70f;
+
         Camera cachedCamera;
         Vector2 target, panVelocity, limits;
         float zoom, zoomTarget, zoomVelocity;
         bool previewDirty = true;
+        float nextTerrainBudgetUpdate;
+        const float DetailUpdateInterval = .25f;
+        const float DetailDistanceStep = 16f;
+        const float DetailDistancePadding = 15f;
         public Camera ViewCamera => cachedCamera != null ? cachedCamera : (cachedCamera = GetComponent<Camera>());
         public Vector2 Target => target;
         public float CurrentSize => zoom;
@@ -85,11 +104,16 @@ namespace Aftermath.Prototype
             return rig;
         }
 
-        void OnEnable() { previewDirty = true; }
+        void OnEnable() { previewDirty = true; nextTerrainBudgetUpdate = 0f; }
         void OnValidate()
         {
             pitch = Mathf.Clamp(pitch, 10f, 85f);
             distance = Mathf.Max(MinimumViewDistance, distance);
+            minimumAdaptiveDistance = Mathf.Max(MinimumViewDistance, minimumAdaptiveDistance);
+            maxTerrainDetailDistance = Mathf.Clamp(maxTerrainDetailDistance, 50f, 350f);
+            fullDetailZoom = Mathf.Max(1f, fullDetailZoom);
+            fadeDetailZoom = Mathf.Max(fullDetailZoom + 1f, fadeDetailZoom);
+            nextTerrainBudgetUpdate = 0f;
             previewSize = Mathf.Max(1f, previewSize);
             minZoom = Mathf.Max(.1f, minZoom);
             maxZoom = Mathf.Max(minZoom, maxZoom);
@@ -119,18 +143,95 @@ namespace Aftermath.Prototype
             cam.orthographicSize = Mathf.Max(.1f, size);
             cam.clearFlags = CameraClearFlags.SolidColor;
             cam.backgroundColor = background;
-            // Old serialized scenes can have a much shorter distance. Keep the
-            // entire orthographic ground footprint and elevated actors in front
-            // of the near plane, independently of the current zoom.
+            // In orthographic projection, translation on the viewing axis changes
+            // depth only. Reserve clearance for the CURRENT footprint and roofs,
+            // rather than paying for maximum zoom while looking at a single house.
+            float clearanceSize = adaptiveDistance ? cam.orthographicSize : Mathf.Max(previewSize, maxZoom, size);
             float angle = Mathf.Clamp(pitch, 10f, 85f) * Mathf.Deg2Rad;
-            float footprintDepth = Mathf.Max(previewSize, maxZoom, size) / Mathf.Tan(angle);
-            const float verticalClearance = 32f;
-            float safeDistance = Mathf.Max(MinimumViewDistance, distance, footprintDepth + verticalClearance / Mathf.Sin(angle) + 10f);
+            float footprintDepth = clearanceSize / Mathf.Tan(angle);
+            float safeDistance = CalculateViewDistance(clearanceSize, pitch,
+                adaptiveDistance ? minimumAdaptiveDistance : distance);
             cam.nearClipPlane = .01f;
-            cam.farClipPlane = Mathf.Max(1000f, safeDistance + Mathf.Max(500f, footprintDepth + verticalClearance));
+            cam.farClipPlane = Mathf.Max(1000f, safeDistance + Mathf.Max(500f, footprintDepth + BuildingClearance));
             var rotation = Quaternion.Euler(pitch, yaw, 0f);
             transform.SetPositionAndRotation(WorldPlane.ToWorld(center) - rotation * Vector3.forward * safeDistance, rotation);
         }
+        // Closest ray depth at the bottom of the viewport and top of a
+        // BuildingClearance-metre building remains at least 10 m.
+        public static float CalculateViewDistance(float size, float pitchDegrees, float minimum)
+        {
+            float angle = Mathf.Clamp(pitchDegrees, 10f, 85f) * Mathf.Deg2Rad;
+            float footprint = Mathf.Max(.1f, size) / Mathf.Tan(angle);
+            return Mathf.Max(MinimumViewDistance, minimum, footprint + BuildingClearance / Mathf.Sin(angle) + 10f);
+        }
+
+        // Distance is measured from the real camera, not the focus point. Return
+        // a bounded budget (x = metres, y = density). Wide views fade toward the
+        // terrain's already-painted texture rather than requesting huge batches.
+        public static Vector2 CalculateTerrainDetailBudget(float farthestGroundDistance, float size,
+            float maximumDistance, float fullZoom, float fadeZoom, float closeDensity)
+        {
+            float cap = Mathf.Clamp(maximumDistance, 50f, 350f);
+            float required = Mathf.Max(0f, farthestGroundDistance) + DetailDistancePadding;
+            float zoomRatio = Mathf.Clamp01(Mathf.Max(1f, fullZoom) / Mathf.Max(1f, size));
+            float zoomFade = 1f - Mathf.SmoothStep(0f, 1f,
+                Mathf.InverseLerp(Mathf.Max(1f, fullZoom), Mathf.Max(fullZoom + 1f, fadeZoom), size));
+            // Fade out before our maximum distance cuts through the frame.
+            float coverageFade = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(cap * .8f, cap, required));
+            float scale = zoomRatio * zoomRatio * zoomFade * coverageFade;
+            // Quantise both controls so smooth zoom does not trigger a detail
+            // batch rebuild for every pixel of movement.
+            scale = Mathf.Floor(Mathf.Clamp01(scale) * 8f + .0001f) / 8f;
+            float density = Mathf.Clamp01(closeDensity) * scale;
+            float drawDistance = density > 0f
+                ? Mathf.Min(cap, Mathf.Ceil(required / DetailDistanceStep) * DetailDistanceStep)
+                : 0f;
+            return new Vector2(drawDistance, density);
+        }
+
+        public Vector2 ApplyTerrainDetailBudget(Terrain terrain)
+        {
+            if (!terrain || !terrain.terrainData) return Vector2.zero;
+            var cam = ViewCamera;
+            if (!cam.orthographic) return new Vector2(terrain.detailObjectDistance, terrain.detailObjectDensity);
+            // Intersect the four viewport corners with the flat terrain datum.
+            // Unity's distance includes vertical separation as well as XY coverage.
+            var plane = new Plane(Vector3.up, terrain.transform.position);
+            float farthest = 0f;
+            for (int y = 0; y <= 1; y++)
+                for (int x = 0; x <= 1; x++)
+                {
+                    var ray = cam.ViewportPointToRay(new Vector3(x, y, 0f));
+                    if (plane.Raycast(ray, out float hit))
+                        farthest = Mathf.Max(farthest, Vector3.Distance(cam.transform.position, ray.GetPoint(hit)));
+                    else farthest = Mathf.Max(farthest, maxTerrainDetailDistance);
+                }
+            var budget = CalculateTerrainDetailBudget(farthest, cam.orthographicSize, maxTerrainDetailDistance,
+                fullDetailZoom, fadeDetailZoom, closeTerrainDetailDensity);
+            // Lower settings first to avoid a temporary expensive combination.
+            if (terrain.detailObjectDistance > budget.x) terrain.detailObjectDistance = budget.x;
+            if (terrain.detailObjectDensity > budget.y) terrain.detailObjectDensity = budget.y;
+            if (terrain.detailObjectDensity < budget.y) terrain.detailObjectDensity = budget.y;
+            if (terrain.detailObjectDistance < budget.x) terrain.detailObjectDistance = budget.x;
+            return budget;
+        }
+
+        void LateUpdate()
+        {
+            // Only the gameplay rig owns the runtime native detail budget.
+            // The baker has an explicit edit-mode test-camera setup instead.
+            if (!Application.IsPlaying(gameObject) || !adaptiveTerrainDetails || !ViewCamera.enabled
+                || Time.unscaledTime < nextTerrainBudgetUpdate) return;
+            nextTerrainBudgetUpdate = Time.unscaledTime + DetailUpdateInterval;
+            var main = Camera.main;
+            if (main && main != ViewCamera) return;
+            foreach (var terrain in Terrain.activeTerrains)
+            {
+                if (!terrain || (ViewCamera.cullingMask & (1 << terrain.gameObject.layer)) == 0) continue;
+                ApplyTerrainDetailBudget(terrain);
+            }
+        }
+
         public void Begin(Vector2 center, Vector2 worldLimits)
         {
             limits = worldLimits;
