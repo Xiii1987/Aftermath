@@ -309,6 +309,45 @@ namespace Aftermath.Prototype.Editor
             GUIUtility.ExitGUI();
         }
 
+        void AssignTerrainSurfaces()
+        {
+            var data=settings.terrain;
+            var lib=setup.surfaces;
+            if(!data || !lib || !EditorUtility.IsPersistent(data)) return;
+            var layers=new List<TerrainLayer>(data.terrainLayers);
+            var definitions=new List<UrbanSurfaceDefinition>();
+            void Add(UrbanSurfaceDefinition d)
+            {
+                if(d && !definitions.Contains(d)) definitions.Add(d);
+            }
+            Add(lib.grass); Add(lib.asphalt); Add(lib.pavement);
+            Add(lib.kerb); Add(lib.concrete); Add(lib.soil);
+            if(lib.additionalSurfaces!=null) foreach(var d in lib.additionalSurfaces) Add(d);
+            if(lib.plotMappings!=null) foreach(var m in lib.plotMappings) if(m!=null) Add(m.surface);
+            int added=0;
+            foreach(var d in definitions)
+            {
+                var texture=d.texture;
+                if(!texture && d.tileVariants!=null) texture=Array.Find(d.tileVariants,t=>t!=null);
+                if(!texture) continue;
+                var size=Vector2.one*Mathf.Max(.01f,d.repeatWorldUnits);
+                if(layers.Exists(l=>l && l.diffuseTexture==texture && l.tileSize==size)) continue;
+                var layer=new TerrainLayer { diffuseTexture=texture,tileSize=size };
+                string safe=System.Text.RegularExpressions.Regex.Replace(d.name,@"[^a-zA-Z0-9 _-]","_");
+                AssetDatabase.CreateAsset(layer,AssetDatabase.GenerateUniqueAssetPath(Folder+"/"+safe+".terrainlayer"));
+                layers.Add(layer);
+                added++;
+            }
+            if(added>0)
+            {
+                Undo.RecordObject(data,"Assign Township terrain surfaces");
+                data.terrainLayers=layers.ToArray();
+                EditorUtility.SetDirty(data);
+                AssetDatabase.SaveAssetIfDirty(data);
+            }
+            notice=$"Terrain surfaces assigned: {added} added, {layers.Count} total. Chunk bakes unchanged.";
+        }
+
         void Actions()
         {
             if(tab<1 || tab>7) return;
@@ -327,6 +366,9 @@ namespace Aftermath.Prototype.Editor
                     }
             }
             if(tab<3) return;
+            if(tab==4)
+                using(new EditorGUI.DisabledScope(!EditorUtility.IsPersistent(settings.terrain) || TownshipQueue.Busy))
+                    if(GUILayout.Button("Assign Surfaces to Terrain")) AssignTerrainSurfaces();
             int pass=tab-3;
             bool available=baked && settings.stage==3 && (pass==0 || (settings.completed&1)!=0);
             if(!available) EditorGUILayout.HelpBox(pass==0?"Update building preview first.":"Bake roads and buildings first.",MessageType.Info);
