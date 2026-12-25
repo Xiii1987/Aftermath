@@ -6,7 +6,7 @@ using Use = Aftermath.Prototype.TownshipPlan.Use;
 
 namespace Aftermath.Prototype.Editor
 {
-    internal sealed class TownshipPanel : ScriptableObject
+    internal sealed partial class TownshipPanel : ScriptableObject
     {
         [SerializeField] Rules draft = new Rules();
         [SerializeField] TownshipPlan plan;
@@ -22,7 +22,7 @@ namespace Aftermath.Prototype.Editor
             new Color32(20,36,35,255), new Color32(255,132,47,255),
             new Color32(255,212,89,255), new Color32(163,181,187,255),
             new Color32(133,202,165,255), new Color32(77,176,221,255),
-            new Color32(177,137,207,255)
+            new Color32(177,137,207,255), new Color32(90,161,217,255)
         };
 
         void OnDestroy() => Release();
@@ -61,11 +61,12 @@ namespace Aftermath.Prototype.Editor
                 draft.density = EditorGUILayout.Slider("Density", draft.density,0,1);
                 draft.falloff = EditorGUILayout.Slider("Centre falloff", draft.falloff,0,1.5f);
 
-                tab=GUILayout.Toolbar(tab,new[]{"Roads","Estates"},GUILayout.Height(26));
+                tab=GUILayout.Toolbar(tab,new[]{"Roads","Estates","Build","Chunks"},GUILayout.Height(26));
                 if (tab==0)
                 {
                     draft.mains=EditorGUILayout.IntSlider("Main roads",draft.mains,1,5);
                     draft.feeders=EditorGUILayout.IntSlider("Secondary target",draft.feeders,0,24);
+                    draft.links=EditorGUILayout.IntSlider("B-road target",draft.links,0,28);
                     draft.streets=EditorGUILayout.IntSlider("Side street target",draft.streets,0,360);
                     draft.bend=EditorGUILayout.Slider("Curvature",draft.bend,.1f,1);
                     draft.spacing=EditorGUILayout.Slider("Spacing (m)",draft.spacing,45,115);
@@ -73,7 +74,7 @@ namespace Aftermath.Prototype.Editor
                     draft.closes=EditorGUILayout.Slider("Cul-de-sac bias",draft.closes,0,1);
                     EditorGUILayout.HelpBox("Targets depend on available space and density.",MessageType.None);
                 }
-                else
+                else if (tab==1)
                 {
                     GUILayout.Label("Housing estates",EditorStyles.boldLabel);
                     draft.layout=(Layout)EditorGUILayout.EnumPopup("Street layout",draft.layout);
@@ -91,18 +92,21 @@ namespace Aftermath.Prototype.Editor
                     draft.industrialRadius=EditorGUILayout.Slider("Reach (m)",draft.industrialRadius,75,360);
                     EditorGUILayout.HelpBox("Weights adjust district reach relative to housing. Zero disables a use.",MessageType.None);
                 }
+                else if (tab==2) ConstructionSettings();
+                else OutputControls();
                 if (GUILayout.Button("Generate mockup",GUILayout.Height(32)))
                 {
                     var next = CreateInstance<TownshipPlan>();
                     next.hideFlags = HideFlags.HideAndDontSave;
                     next.rules = draft;
                     new TownshipPlanner(draft).Build(next);
+                    baked=null; notice="";
                     Show(next);
                     GUIUtility.ExitGUI();
                 }
                 var saved = (TownshipPlan)EditorGUILayout.ObjectField("Load plan",
                     plan && EditorUtility.IsPersistent(plan) ? plan : null,typeof(TownshipPlan),false);
-                if (saved && saved != plan) { Show(saved); GUIUtility.ExitGUI(); }
+                if (saved && saved != plan) { baked=null; Show(saved); GUIUtility.ExitGUI(); }
                 if (!plan) return;
                 if (JsonUtility.ToJson(draft)!=JsonUtility.ToJson(plan.rules))
                     EditorGUILayout.HelpBox("Settings changed. Generate to apply. Save uses the displayed plan.",MessageType.Info);
@@ -124,11 +128,12 @@ namespace Aftermath.Prototype.Editor
 
                 if (plan.routes!=null && plan.routes.Length>0)
                 {
-                    int main=0,secondary=0;
+                    int main=0,secondary=0,links=0;
                     foreach (var road in plan.routes)
                         if (road.use==Use.Arterial) main++;
                         else if (road.use==Use.Secondary) secondary++;
-                    GUILayout.Label($"{main} main   /   {secondary} secondary   /   {plan.routes.Length-main-secondary} local");
+                        else if (road.use==Use.Link) links++;
+                    GUILayout.Label($"{main} main   /   {secondary} secondary   /   {links} B   /   {plan.routes.Length-main-secondary-links} local");
                     GUILayout.Label($"{plan.plots.Length:N0} plots   /   {plan.districts.Length} districts");
                     labels=GUILayout.Toggle(labels,"District labels");
                     EditorGUI.BeginChangeCheck();
@@ -203,7 +208,7 @@ namespace Aftermath.Prototype.Editor
                 for (int k=plan.routes.Length-1;k>=0;k--)
                 {
                     var road=plan.routes[k];
-                    float radius=TownshipPlanner.HalfWidth(road.use)+pass*1.6f;
+                    float radius=TownshipPlan.Asphalt(plan.rules,road.use)*.5f+pass*plan.rules.pavement;
                     int span=Mathf.CeilToInt(radius);
                     var colour=pass==1 ? new Color32(8,18,21,255) : Palette[(int)road.use];
                     for (int i=1;i<road.points.Length;i++)

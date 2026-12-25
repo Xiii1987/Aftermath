@@ -7,7 +7,7 @@ namespace Aftermath.Prototype
     public sealed class TownshipPlan : ScriptableObject
     {
         public const int Across = 8, Cells = 50, Metres = 5, Width = Across * Cells;
-        public enum Use : byte { Green, Arterial, Secondary, Local, Housing, Shops, Industry }
+        public enum Use : byte { Green, Arterial, Secondary, Local, Housing, Shops, Industry, Link }
 
         [Serializable]
         public class Rules
@@ -15,6 +15,9 @@ namespace Aftermath.Prototype
             public int seed = 11388;
             public float density = .85f, falloff = .96f;
             public int housing = 70, shops = 20, industry = 10;
+            public int links = 4;
+            public float arterialWidth=7.5f, secondaryWidth=6.5f, linkWidth=5.5f, localWidth=4.5f;
+            public float pavement=1.5f, rounding=1;
             public int mains = 2, feeders = 10, streets = 180;
             public float bend = .68f, spacing = 60, length = 220, closes = .32f;
             public int centres = 3, estates = 2;
@@ -22,6 +25,10 @@ namespace Aftermath.Prototype
             public Layout layout;
             public float frontage = 9, gardenDepth = 19;
         }
+
+        public static int Priority(Use use) => use==Use.Arterial ? 4 : use==Use.Secondary ? 3 : use==Use.Link ? 2 : 1;
+        public static float Asphalt(Rules rules,Use use) => use==Use.Arterial ? rules.arterialWidth :
+            use==Use.Secondary ? rules.secondaryWidth : use==Use.Link ? rules.linkWidth : rules.localWidth;
 
         public enum Layout { Mixed, Crescents, ShortCloses }
 

@@ -6,7 +6,7 @@ using static Aftermath.Prototype.TownshipPlan;
 namespace Aftermath.Prototype.Editor
 {
     // Grow routes in metres. The 250m storage boundaries never enter the layout rules.
-    internal sealed class TownshipPlanner
+    internal sealed partial class TownshipPlanner
     {
         const int Size = Width * Metres;
         const int Bin = 50, Columns = Size / Bin;
@@ -114,7 +114,7 @@ namespace Aftermath.Prototype.Editor
                 var dir = Turn(Normal(tangent),Range(-.38f,.38f)) * (Range(0,1)<.5f ? -1 : 1);
                 float curve = Range(-1,1);
                 bool close = local && Range(0,1)<r.closes;
-                float length = local ? r.length*Range(.6f,1.6f) : Range(440,960);
+                float length = local ? r.length*Range(.6f,1.6f) : use==Use.Link ? Range(230,490) : Range(440,960);
                 if (local && r.layout==Layout.ShortCloses) close=true;
                 if (close) length = Mathf.Min(length,Range(68,142));
                 if (local && r.layout==Layout.Crescents && !close)
@@ -195,7 +195,9 @@ namespace Aftermath.Prototype.Editor
         {
             occupied[y*Size+x]=true;
             int index=y/Metres*Width+x/Metres;
-            if (map[index]==Use.Green || (int)use<(int)map[index]) map[index]=use;
+            var old=map[index];
+            if (old==Use.Green || (old==Use.Link && (use==Use.Arterial || use==Use.Secondary)) ||
+                (old!=Use.Link && (use==Use.Link ? (int)old>=3 : (int)use<(int)old))) map[index]=use;
         }
 
         // Reject an entire oriented lot on contact with a road or an earlier garden.
@@ -215,7 +217,7 @@ namespace Aftermath.Prototype.Editor
             return true;
         }
 
-        public static float HalfWidth(Use use) => use==Use.Arterial ? 6 : use==Use.Secondary ? 5 : 3.5f;
+        float ReserveWidth(Use use) => Asphalt(r,use)*.5f+r.pavement+r.rounding*.25f;
 
         void Frontages(int index, int side)
         {
@@ -235,7 +237,7 @@ namespace Aftermath.Prototype.Editor
                 next+=width+1.2f;
                 float chance=Density(p)*(zone==Use.Housing ? 2.2f : 4);
                 if (zone==Use.Green || Range(0,1)>=chance) continue;
-                var centre=p+Normal(along)*(side*(HalfWidth(road.use)+depth*.5f+1.5f));
+                var centre=p+Normal(along)*(side*(ReserveWidth(road.use)+depth*.5f+1.2f));
                 var lot=new Plot { centre=centre, frontage=width, depth=depth, along=along, use=zone, route=index };
                 if (!Stamp(lot,false)) continue;
                 Stamp(lot,true);
@@ -293,23 +295,35 @@ namespace Aftermath.Prototype.Editor
         {
             ThroughRoads();
             Grow(r.feeders,Use.Secondary);
+            Grow(r.links,Use.Link);
             Grow(r.streets,Use.Local);
             if (r.shops>0) PlaceDistricts(Use.Shops,r.centres,r.retailRadius);
             if (r.industry>0) PlaceDistricts(Use.Industry,r.estates,r.industrialRadius);
+            ReserveRoads();
+            for (int i=0;i<roads.Count;i++) { Frontages(i,1); Frontages(i,-1); }
+            Export(output);
+        }
+
+        void ReserveRoads()
+        {
             foreach (var road in roads)
             {
-                int radius=Mathf.CeilToInt(HalfWidth(road.use));
+                int radius=Mathf.CeilToInt(ReserveWidth(road.use));
                 for (int i=1;i<road.points.Length;i++)
                 for (int j=0;j<=4;j++)
                 {
                     var p=Vector2.Lerp(road.points[i-1],road.points[i],j*.25f);
+                    if (road.use==Use.Local && i==road.points.Length-1 && j==4) radius+=3;
                     for (int y=(int)p.y-radius;y<=(int)p.y+radius;y++)
                     for (int x=(int)p.x-radius;x<=(int)p.x+radius;x++)
                         if ((uint)x<Size && (uint)y<Size && (new Vector2(x+.5f,y+.5f)-p).sqrMagnitude<=radius*radius)
                             Paint(x,y,road.use);
                 }
             }
-            for (int i=0;i<roads.Count;i++) { Frontages(i,1); Frontages(i,-1); }
+        }
+
+        void Export(TownshipPlan output)
+        {
             output.routes=roads.ToArray();
             output.plots=plots.ToArray();
             output.districts=districts.ToArray();
