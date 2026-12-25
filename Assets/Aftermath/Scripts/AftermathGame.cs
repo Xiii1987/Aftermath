@@ -296,7 +296,7 @@ namespace Aftermath.Prototype
             x+=72;foreach(float v in Speeds){if(ToggleButton(new Rect(x,y,39,22),v+"x",speed==v))speed=v;x+=43;}
         }
         void DrawMenu(){
-            Rect r=MenuRect;Panel(r,"AFTERMATH");
+            Rect r=MenuRect;Panel(r,"GRIMWICK");
             if(GUI.Button(new Rect(r.xMax-27,r.y+3,24,20),showMenu?"−":"+",button))DeferHud(()=>showMenu=!showMenu);
             if(!showMenu)return;
             float x=r.x+7,y=r.y+30,w=r.width-14;

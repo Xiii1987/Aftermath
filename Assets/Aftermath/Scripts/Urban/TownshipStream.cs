@@ -128,6 +128,8 @@ namespace Aftermath.Prototype
             if(owner==this && reveal) BindFields();
         }
 
+        [Tooltip("Optional loading screen logo; defaults to Assets/Logo.png.")]
+        public Texture2D loadingLogo;
         internal bool Loading {get;private set;}
         float opacity=1;
         int loaded,total;
@@ -158,7 +160,15 @@ namespace Aftermath.Prototype
             Bar(new Rect(x,y+12,w,5),Color.gray);
             Bar(new Rect(x,y+12,w*loaded/Mathf.Max(1,total),5),new Color(.75f,.78f,.65f));
             GUI.color=new Color(1,1,1,opacity);
-            GUI.Label(new Rect(x,y-66,w,38),"A F T E R M A T H",new GUIStyle(GUI.skin.label){fontSize=24});
+            if(loadingLogo)
+            {
+                float aspect=(float)loadingLogo.width/Mathf.Max(1,loadingLogo.height);
+                float logoWidth=Mathf.Min(w,Mathf.Max(1,y-46)*aspect);
+                float logoHeight=logoWidth/aspect;
+                GUI.DrawTexture(new Rect((Screen.width-logoWidth)*.5f,y-34-logoHeight,logoWidth,logoHeight),
+                    loadingLogo,ScaleMode.ScaleToFit,true);
+            }
+            else GUI.Label(new Rect(x,y-66,w,38),"GRIMWICK",new GUIStyle(GUI.skin.label){fontSize=24,alignment=TextAnchor.MiddleCenter});
             GUI.Label(new Rect(x,y-24,w,28),townName+"    "+loaded+" / "+total+" layers");
             GUI.Label(new Rect(x,y+26,w,88),stage,new GUIStyle(GUI.skin.label){wordWrap=true});
             GUI.color=color;
@@ -234,6 +244,9 @@ namespace Aftermath.Prototype
         IEnumerator Start()
         {
             if(Configured()!=this) yield break;
+#if UNITY_EDITOR
+            if(!loadingLogo) loadingLogo=UnityEditor.AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Logo.png");
+#endif
             Loading=true;
             stage="Preparing colony";
             InitFields();
