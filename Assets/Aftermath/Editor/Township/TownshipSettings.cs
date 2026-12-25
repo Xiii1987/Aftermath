@@ -29,9 +29,10 @@ namespace Aftermath.Prototype.Editor
         // belong to the settings file or to an individual immutable bake.
         internal static UrbanSurfaceLibrary CopyLibrary(UrbanSurfaceLibrary original,ScriptableObject owner)
         {
+            bool persist=EditorUtility.IsPersistent(owner);
             var lib=original?Instantiate(original):CreateInstance<UrbanSurfaceLibrary>();
             lib.name="Township surfaces";
-            AssetDatabase.AddObjectToAsset(lib,owner);
+            if(persist) AssetDatabase.AddObjectToAsset(lib,owner);
             var copies=new Dictionary<UrbanSurfaceDefinition,UrbanSurfaceDefinition>();
             UrbanSurfaceDefinition Copy(UrbanSurfaceDefinition item,string name=null)
             {
@@ -40,7 +41,7 @@ namespace Aftermath.Prototype.Editor
                 var copy=item?Instantiate(item):CreateInstance<UrbanSurfaceDefinition>();
                 copy.name=item?item.name:name;
                 if (item) copies.Add(item,copy);
-                AssetDatabase.AddObjectToAsset(copy,owner);
+                if(persist) AssetDatabase.AddObjectToAsset(copy,owner);
                 return copy;
             }
             lib.grass=Copy(lib.grass,"Grass");
@@ -55,7 +56,7 @@ namespace Aftermath.Prototype.Editor
                 foreach(var link in lib.plotMappings) if (link!=null) link.surface=Copy(link.surface);
             lib.decorations=lib.decorations?Instantiate(lib.decorations):CreateInstance<UrbanDecorationLibrary>();
             lib.decorations.name="Township vegetation";
-            AssetDatabase.AddObjectToAsset(lib.decorations,owner);
+            if(persist) AssetDatabase.AddObjectToAsset(lib.decorations,owner);
             lib.EnsureRoadDecals();
             EditorUtility.SetDirty(lib);
             return lib;

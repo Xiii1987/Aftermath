@@ -80,10 +80,15 @@ namespace Aftermath.Prototype.Editor
 
         void DrawSection()
         {
+            // Defer editable copies until a tool actually needs them. Never edit
+            // the previous town's surface library from a temporary session.
+            if(tab>=1 && tab<=7 && UnsavedTerrain && EditorUtility.IsPersistent(setup.surfaces))
+                setup.surfaces=TownshipSettings.CopyLibrary(setup.surfaces,settings);
             switch(tab)
             {
                 case 0: World(); break;
                 case 1:
+                    draft.seed=EditorGUILayout.IntField("Layout seed",draft.seed);
                     draft.layout=(Layout)EditorGUILayout.EnumPopup("Street layout",draft.layout);
                     draft.mains=EditorGUILayout.IntSlider("Main roads",draft.mains,1,5);
                     draft.feeders=EditorGUILayout.IntSlider("Secondary target",draft.feeders,0,24);
@@ -195,7 +200,7 @@ namespace Aftermath.Prototype.Editor
                 if (size>1 && preview) Map(new Rect(area.center.x-size*.5f,area.y,size,size));
             }
             else EditorGUILayout.HelpBox("Create or load a town in World, then update the road mockup.",MessageType.Info);
-            if (EditorGUI.EndChangeCheck()) Remember();
+            if (EditorGUI.EndChangeCheck() && tab!=0) Remember();
         }
 
         void Inspector()

@@ -63,7 +63,6 @@ namespace Aftermath.Prototype.Editor
                 if(baked && counts.Count==0 && baked.rows!=null && baked.rows.Length>0) Recount();
                 return;
             }
-            if (!AssetDatabase.IsValidFolder(Output)) AssetDatabase.CreateFolder("Assets/Aftermath","TownshipData");
             string path=EditorPrefs.GetString(PrefKey,Output+"/TownshipSettings.asset");
             if(!AssetDatabase.LoadAssetAtPath<TownshipSettings>(path)) path=Output+"/TownshipSettings.asset";
             settings=AssetDatabase.LoadAssetAtPath<TownshipSettings>(path);
@@ -73,7 +72,7 @@ namespace Aftermath.Prototype.Editor
                 if(source) Import();
 
                 settings=CreateInstance<TownshipSettings>();
-                AssetDatabase.CreateAsset(settings,AssetDatabase.GenerateUniqueAssetPath(path));
+                settings.name="Unsaved town";
                 setup.surfaces=TownshipSettings.CopyLibrary(setup.surfaces,settings);
                 Remember();
                 Flush();
@@ -97,6 +96,7 @@ namespace Aftermath.Prototype.Editor
             settings.selected=selected; settings.radius=radius; settings.shade=shade;
             settings.bake=baked;
             if (plan && EditorUtility.IsPersistent(plan)) settings.mockup=plan;
+            if(!EditorUtility.IsPersistent(settings)) return;
             EditorUtility.SetDirty(settings);
             EditorApplication.delayCall-=Flush;
             EditorApplication.delayCall+=Flush;
@@ -105,7 +105,7 @@ namespace Aftermath.Prototype.Editor
         void Flush()
         {
             EditorApplication.delayCall-=Flush;
-            if (settings) AssetDatabase.SaveAssetIfDirty(settings);
+            if (settings && EditorUtility.IsPersistent(settings)) AssetDatabase.SaveAssetIfDirty(settings);
         }
 
         void World()
@@ -113,7 +113,7 @@ namespace Aftermath.Prototype.Editor
             GUILayout.Label("2 km × 2 km   /   256 chunks   /   125 m",EditorStyles.boldLabel);
             TownControls();
             setup.palette=(UrbanTilePalette)EditorGUILayout.ObjectField("Tile palette",setup.palette,typeof(UrbanTilePalette),false);
-            if (GUILayout.Button("Locate Township settings")) EditorGUIUtility.PingObject(settings);
+            if (EditorUtility.IsPersistent(settings) && GUILayout.Button("Locate Township settings")) EditorGUIUtility.PingObject(settings);
         }
 
         void RoadSettings()

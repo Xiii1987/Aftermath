@@ -18,6 +18,8 @@ namespace Aftermath.Prototype.Editor
         [SerializeField] Texture2D newGrass;
         [SerializeField] float newRepeat;
         [SerializeField] TownshipSettings grassSource;
+        [SerializeField] int newSeed;
+        [SerializeField] TownshipSettings seedSource;
         void GrassDefaults()
         {
             if(grassSource==settings) return;
@@ -59,12 +61,11 @@ namespace Aftermath.Prototype.Editor
 
         void TownControls()
         {
-            var next=(TownshipSettings)EditorGUILayout.ObjectField("Town data",settings,typeof(TownshipSettings),false);
+            var next=(TownshipSettings)EditorGUILayout.ObjectField("Town data",EditorUtility.IsPersistent(settings)?settings:null,typeof(TownshipSettings),false);
             if(next && next!=settings && next.options!=null && next.options.surfaces) OpenTown(next);
             townName=EditorGUILayout.TextField("New town name",townName);
-            EditorGUI.BeginChangeCheck();
-            draft.seed=EditorGUILayout.IntField("Seed",draft.seed);
-            if(EditorGUI.EndChangeCheck()) Invalidate(1);
+            if(seedSource!=settings){ seedSource=settings; newSeed=draft.seed; }
+            newSeed=EditorGUILayout.IntField("New town seed",newSeed);
             GUILayout.Label("New terrain • 2,000 × 2,000 m",EditorStyles.boldLabel);
             height=EditorGUILayout.Slider("Height range",height,1,512);
             splat=EditorGUILayout.IntPopup("Splat resolution",splat,new[]{"512","1024","2048","4096"},new[]{512,1024,2048,4096});
@@ -75,13 +76,14 @@ namespace Aftermath.Prototype.Editor
             windStrength=EditorGUILayout.Slider("Wind strength",windStrength,0,1);
             terrainMaterial=(Material)EditorGUILayout.ObjectField("Terrain material",terrainMaterial,typeof(Material),false);
             GrassDefaults();
-            newGrass=(Texture2D)EditorGUILayout.ObjectField("Grass texture",newGrass,typeof(Texture2D),false);
+            newGrass=(Texture2D)EditorGUILayout.ObjectField("Grass on save",newGrass,typeof(Texture2D),false);
             newRepeat=EditorGUILayout.Slider("Grass repeat (m)",newRepeat,.1f,32);
             using(new EditorGUI.DisabledScope(string.IsNullOrWhiteSpace(townName)))
-                if(GUILayout.Button("Create New Town",GUILayout.Height(32))) CreateTown(false);
+                if(GUILayout.Button("Create New Town",GUILayout.Height(32))) SpawnTerrain();
+            if(UnsavedTerrain) SavePrompt();
             if(!newGrass) EditorGUILayout.HelpBox("No grass texture selected. Terrain will start blank.",MessageType.Info);
             var terrain=ActiveTerrain();
-            if(settings.terrain && !terrain && GUILayout.Button("Place saved terrain")) Place(settings.terrain);
+            if(settings.terrain && !terrain && GUILayout.Button(UnsavedTerrain?"Place temporary terrain":"Place saved terrain")) Place(settings.terrain);
             using(new EditorGUI.DisabledScope(!terrain))
                 if(GUILayout.Button("Set Aftermath Shader"))
                     notice=Aftermath.Stylise.EditorTools.TerrainLightingSetup.Apply(terrain,false);
@@ -103,34 +105,84 @@ namespace Aftermath.Prototype.Editor
             GUIUtility.ExitGUI();
         }
 
+        bool UnsavedTerrain=>settings.terrain && !EditorUtility.IsPersistent(settings);
+
+        void SavePrompt()
+        {
+            EditorGUILayout.HelpBox("Temporary terrain. Grass and files are created only on save. Save before closing the scene or baking buildings.",MessageType.Info);
+            using(new EditorGUI.DisabledScope(string.IsNullOrWhiteSpace(townName)))
+                if(GUILayout.Button("Save terrain and town data")) SaveTown(false);
+        }
+
+        TerrainData FlatTerrain()
+        {
+            var data=new TerrainData
+            {
+                name=townName.Trim()+" Terrain",
+                heightmapResolution=513, alphamapResolution=splat,
+                size=new Vector3(Size,height,Size),
+                wavingGrassSpeed=windSpeed, wavingGrassAmount=windAmount, wavingGrassStrength=windStrength
+            };
+            data.SetDetailResolution(resolution,patch);
+            return data;
+        }
+
+        // No database calls, texture layers, painting or streaming on this button.
+        void SpawnTerrain()
+        {
+            var data=FlatTerrain();
+            Place(data);
+            var session=CreateInstance<TownshipSettings>();
+            session.name=townName.Trim();
+            session.terrain=data;
+            session.radius=1;
+            session.rules=JsonUtility.FromJson<Rules>(JsonUtility.ToJson(draft));
+            session.rules.seed=newSeed;
+            session.options=JsonUtility.FromJson<TownshipBake.Options>(JsonUtility.ToJson(setup));
+            settings=session;
+            setup=session.options;
+            draft=session.rules;
+            grassSource=session;
+            radius=session.radius;
+            baked=null;
+            Show(null);
+            Recount();
+            notice="Temporary terrain created. No assets written.";
+            GUIUtility.ExitGUI();
+        }
+
         void Place(TerrainData data)
         {
+            var previous=settings.terrain?ActiveTerrain():null;
             foreach(var current in Terrain.activeTerrains)
-                if(current.TryGetComponent<TownshipStream>(out var old))
+                if(current==previous || current.GetComponent<TownshipStream>())
                 {
-                    Undo.RecordObject(old.gameObject,"Switch Township terrain");
-                    old.gameObject.SetActive(false);
+                    Undo.RecordObject(current.gameObject,"Switch Township terrain");
+                    current.gameObject.SetActive(false);
                 }
             var go=Terrain.CreateTerrainGameObject(data);
             go.name=data.name;
             go.transform.position=Vector3.down*(WorldPlane.TerrainLocalZ+.003f);
-            go.AddComponent<TownshipStream>();
+            if(EditorUtility.IsPersistent(data)) go.AddComponent<TownshipStream>();
             if(terrainMaterial) go.GetComponent<Terrain>().materialTemplate=terrainMaterial;
             Undo.RegisterCreatedObjectUndo(go,"Place town");
             Selection.activeGameObject=go;
         }
 
-        void CreateTown(bool copy)
+        void SaveTown(bool copy)
         {
             string safe=System.Text.RegularExpressions.Regex.Replace(townName.Trim(),@"[^a-zA-Z0-9 _-]","_");
             if(string.IsNullOrEmpty(safe)) return;
             GrassDefaults();
             Flush();
+            if(!AssetDatabase.IsValidFolder(Output)) AssetDatabase.CreateFolder("Assets/Aftermath","TownshipData");
             string folder=AssetDatabase.GUIDToAssetPath(AssetDatabase.CreateFolder(Output,safe));
             if(string.IsNullOrEmpty(folder)) throw new IOException("Could not create town folder.");
             var elapsed=System.Diagnostics.Stopwatch.StartNew();
             var next=CreateInstance<TownshipSettings>();
-            var data=new TerrainData();
+            var temporary=copy?null:ActiveTerrain();
+            var data=copy?FlatTerrain():Instantiate(settings.terrain);
+            data.name=safe+" Terrain";
             try
             {
                 // Keep editable definitions in the settings file. No catalogue scan,
@@ -144,20 +196,13 @@ namespace Aftermath.Prototype.Editor
                 grass.repeatWorldUnits=newRepeat;
                 EditorUtility.SetDirty(grass);
                 next.radius=1;
-                if(copy && plan)
+                if(plan)
                 {
                     next.mockup=Instantiate(plan);
                     next.mockup.hideFlags=HideFlags.None;
                     AssetDatabase.CreateAsset(next.mockup,AssetDatabase.GenerateUniqueAssetPath(folder+"/Layout.asset"));
                     next.stage=Math.Min(2,settings.stage);
                 }
-                data.heightmapResolution=513;
-                data.alphamapResolution=splat;
-                data.size=new Vector3(Size,height,Size);
-                data.wavingGrassSpeed=windSpeed;
-                data.wavingGrassAmount=windAmount;
-                data.wavingGrassStrength=windStrength;
-                data.SetDetailResolution(resolution,patch);
                 AssetDatabase.CreateAsset(data,folder+"/"+safe+" Terrain.asset");
                 if(newGrass)
                 {
@@ -188,7 +233,19 @@ namespace Aftermath.Prototype.Editor
                 AssetDatabase.DeleteAsset(folder);
                 notice=e.Message; Debug.LogException(e); return;
             }
-            Place(data);
+            if(temporary)
+            {
+                Undo.RecordObject(temporary,"Save Township terrain");
+                temporary.terrainData=data;
+                if(temporary.TryGetComponent<TerrainCollider>(out var collider))
+                {
+                    Undo.RecordObject(collider,"Save Township collider");
+                    collider.terrainData=data;
+                }
+                if(!temporary.GetComponent<TownshipStream>()) Undo.AddComponent<TownshipStream>(temporary.gameObject);
+                EditorSceneManager.MarkSceneDirty(temporary.gameObject.scene);
+            }
+            else Place(data);
             Debug.Log($"Township created {safe} in {elapsed.ElapsedMilliseconds} ms with {data.terrainLayers.Length} terrain layers.",data);
             OpenTown(next);
         }
@@ -230,12 +287,12 @@ namespace Aftermath.Prototype.Editor
             var next=CreateInstance<TownshipPlan>();
             next.rules=JsonUtility.FromJson<Rules>(JsonUtility.ToJson(draft));
             new TownshipPlanner(next.rules).Build(next,tab==2?plan.routes:null,tab==1);
-            AssetDatabase.CreateAsset(next,AssetDatabase.GenerateUniqueAssetPath(Folder+"/Layout.asset"));
+            if(!UnsavedTerrain) AssetDatabase.CreateAsset(next,AssetDatabase.GenerateUniqueAssetPath(Folder+"/Layout.asset"));
             baked=null;
             Show(next);
             Recount();
             settings.stage=tab; settings.completed=0; settings.start=-1;
-            notice=tab==1?"Roads saved. Continue to Estates.":"Estates saved. Road coordinates preserved.";
+            notice=UnsavedTerrain?"Temporary mockup updated.":tab==1?"Roads saved. Continue to Estates.":"Estates saved. Road coordinates preserved.";
             Remember();
             GUIUtility.ExitGUI();
         }
@@ -244,6 +301,7 @@ namespace Aftermath.Prototype.Editor
         {
             if(tab<1 || tab>7) return;
             if(!settings.terrain){ EditorGUILayout.HelpBox("Create a town in World first.",MessageType.Info); return; }
+            if(UnsavedTerrain && tab>=3){ SavePrompt(); return; }
             if(tab<=3)
             {
                 Illustration();
@@ -294,9 +352,11 @@ namespace Aftermath.Prototype.Editor
         void Review()
         {
             GUILayout.Label(settings.name,EditorStyles.boldLabel);
+            if(UnsavedTerrain){ SavePrompt(); return; }
+            if(!EditorUtility.IsPersistent(settings)) return;
             if(GUILayout.Button("Save town data")){ Remember(); Flush(); notice="Town data saved."; }
             townName=EditorGUILayout.TextField("Copy name",townName);
-            if(GUILayout.Button("Save As • new terrain and layout")) CreateTown(true);
+            if(GUILayout.Button("Save As • new terrain and layout")) SaveTown(true);
             EditorGUILayout.HelpBox("Open towns in World. Copies require a fresh bake.",MessageType.None);
             if(!plan || plan.routes==null) return;
             double metres=0;
