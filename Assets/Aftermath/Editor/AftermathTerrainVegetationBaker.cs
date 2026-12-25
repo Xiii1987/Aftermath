@@ -57,7 +57,7 @@ namespace Aftermath.Prototype.Editor
         void OnGUI()
         {
             scroll = EditorGUILayout.BeginScrollView(scroll);
-            EditorGUILayout.LabelField("Terrain vegetation test", EditorStyles.boldLabel);
+            EditorGUILayout.LabelField("Terrain surface & vegetation test", EditorStyles.boldLabel);
             terrain = (Terrain)EditorGUILayout.ObjectField("Target terrain", terrain, typeof(Terrain), true);
             profile = (UrbanWorldProfile)EditorGUILayout.ObjectField("World Builder profile", profile, typeof(UrbanWorldProfile), false);
             var lib = profile ? profile.surfaceLibrary : null;
@@ -70,6 +70,26 @@ namespace Aftermath.Prototype.Editor
                     : "Select one of the existing terrains before baking.", MessageType.Info);
             else if (terrain.terrainData)
                 EditorGUILayout.LabelField("Size", $"{terrain.terrainData.size.x:0} × {terrain.terrainData.size.z:0} m");
+            bool targetValid = terrain ? terrain.terrainData != null && !EditorUtility.IsPersistent(terrain) : Terrain.activeTerrains.Length == 0;
+            var surfaceSources = CollectSurfaces(lib);
+            bool hasGrass = surfaceSources.Count > 0 && surfaceSources[0].surface == lib.grass;
+            EditorGUILayout.Space();
+            EditorGUILayout.LabelField("Surface textures", EditorStyles.boldLabel);
+            using (new EditorGUI.DisabledScope(true))
+                EditorGUILayout.ObjectField("Surface source", lib, typeof(UrbanSurfaceLibrary), false);
+            EditorGUILayout.LabelField("Available Terrain Layers", surfaceSources.Count.ToString());
+            if (hasGrass)
+                EditorGUILayout.HelpBox("Register textured World Builder surfaces as Terrain Layers. Fill the entire splatmap with grass; other layers are available but unpainted. Existing details and trees are preserved.", MessageType.Info);
+            else
+                EditorGUILayout.HelpBox("Assign a grass texture in the World Builder surface library first.", MessageType.Warning);
+            using (new EditorGUI.DisabledScope(EditorApplication.isPlayingOrWillChangePlaymode || !hasGrass || !targetValid))
+            {
+                if (GUILayout.Button("Bake surface textures (grass only)", GUILayout.Height(34)))
+                    Bake(lib, cfg, true);
+            }
+
+            EditorGUILayout.Space();
+            EditorGUILayout.LabelField("Vegetation", EditorStyles.boldLabel);
             seed = EditorGUILayout.IntField("Seed", seed);
             int[] choices = { 512, 1024, 2048, 4096 };
             resolution = EditorGUILayout.IntPopup("Detail resolution", resolution,
@@ -92,11 +112,10 @@ namespace Aftermath.Prototype.Editor
             if (resolution >= 4096)
                 EditorGUILayout.HelpBox("4096 detail resolution is much more expensive. Start at 2048 or 1024 for this memory test.", MessageType.Warning);
             bool usable = cfg && cfg.enableDecorations && (variants > 0 || (includeTrees && cfg.enableTrees && ValidTrees(cfg).Count > 0));
-            bool targetValid = terrain ? terrain.terrainData != null && !EditorUtility.IsPersistent(terrain) : Terrain.activeTerrains.Length == 0;
             using (new EditorGUI.DisabledScope(EditorApplication.isPlayingOrWillChangePlaymode || !usable || !targetValid))
             {
                 if (GUILayout.Button("Bake vegetation onto terrain", GUILayout.Height(34)))
-                    Bake(lib, cfg);
+                    Bake(lib, cfg, false);
             }
 
             if (!usable) EditorGUILayout.HelpBox("Select the World Builder profile with enabled vegetation and assigned artwork.", MessageType.Warning);
@@ -323,61 +342,135 @@ namespace Aftermath.Prototype.Editor
             return trees.Count;
         }
 
-        void Bake(UrbanSurfaceLibrary lib, UrbanDecorationLibrary cfg)
+        sealed class SurfaceSource
         {
-            if (!EditorUtility.DisplayDialog("Bake terrain vegetation?",
-                terrain ? "Create a new TerrainData asset with the baked vegetation and assign it to this terrain. The old TerrainData and World Builder settings are preserved."
-                        : "Create one flat 2 km terrain and its baked vegetation in the current scene.",
-                "Bake", "Cancel")) return;
+            public string name;
+            public UrbanSurfaceDefinition surface;
+            public Texture2D texture;
+        }
+
+        static List<SurfaceSource> CollectSurfaces(UrbanSurfaceLibrary lib)
+        {
+            var sources = new List<SurfaceSource>();
+            if (!lib) return sources;
+            var seen = new HashSet<UrbanSurfaceDefinition>();
+            void Add(string name, UrbanSurfaceDefinition surface)
+            {
+                if (!surface || seen.Contains(surface)) return;
+                var texture = surface.texture;
+                // Fall back to the first assigned tile variant only if the base artwork is missing.
+                if (!texture && surface.tileVariants != null)
+                    foreach (var variant in surface.tileVariants)
+                        if (variant) { texture = variant; break; }
+                if (!texture) return;
+                seen.Add(surface);
+                sources.Add(new SurfaceSource { name = name, surface = surface, texture = texture });
+            }
+
+            // Stable order: grass at index zero, then the core World Builder surfaces.
+            Add("Grass", lib.grass);
+            Add("Asphalt", lib.asphalt);
+            Add("Pavement", lib.pavement);
+            Add("Kerb", lib.kerb);
+            Add("Concrete", lib.concrete);
+            Add("Soil", lib.soil);
+            if (lib.additionalSurfaces != null)
+                foreach (var surface in lib.additionalSurfaces)
+                    if (surface) Add(surface.name, surface);
+            if (lib.plotMappings != null)
+                foreach (var mapping in lib.plotMappings)
+                    if (mapping != null && mapping.surface) Add(mapping.surface.name, mapping.surface);
+            return sources;
+        }
+
+        static void BakeSurfaces(TerrainData data, UrbanSurfaceLibrary lib, List<TerrainLayer> created)
+        {
+            var sources = CollectSurfaces(lib);
+            if (sources.Count == 0 || sources[0].surface != lib.grass)
+                throw new InvalidOperationException("World Builder grass surface needs assigned artwork.");
+
+            foreach (var source in sources)
+            {
+                var layer = new TerrainLayer
+                {
+                    name = "Aftermath " + source.name,
+                    diffuseTexture = source.texture,
+                    tileSize = Vector2.one * Mathf.Max(.05f, source.surface.repeatWorldUnits)
+                };
+                created.Add(layer);
+            }
+            data.terrainLayers = created.ToArray();
+
+            // Terrain alphamaps are [z, x, layer]. All non-grass weights stay exactly zero.
+            // Bound the temporary strip to roughly 16 MiB even with many custom surfaces.
+            int aw = data.alphamapWidth, ah = data.alphamapHeight, count = created.Count;
+            int rows = Mathf.Clamp((4 * 1024 * 1024) / (aw * count), 1, 128);
+            float[,,] MakeStrip(int height)
+            {
+                var strip = new float[height, aw, count];
+                for (int y = 0; y < height; y++)
+                    for (int x = 0; x < aw; x++) strip[y, x, 0] = 1f;
+                return strip;
+            }
+
+            var fullStrip = MakeStrip(rows);
+            for (int z = 0; z < ah; z += rows)
+            {
+                Progress("Painting grass splatmap", .08f * z / ah);
+                int height = Mathf.Min(rows, ah - z);
+                data.SetAlphamaps(0, z, height == rows ? fullStrip : MakeStrip(height));
+            }
+        }
+
+        void Bake(UrbanSurfaceLibrary lib, UrbanDecorationLibrary cfg, bool surfacesOnly)
+        {
+            string message = surfacesOnly
+                ? (terrain ? "Replace the surface layers and paint grass across a new copy of this TerrainData. Existing vegetation, heightmap and original asset are preserved."
+                           : "Create a flat 2 km terrain, register World Builder textures and paint grass. No vegetation will be generated.")
+                : (terrain ? "Create a new TerrainData asset with the baked vegetation and assign it to this terrain. Existing surface paint, original TerrainData and World Builder settings are preserved."
+                           : "Create one flat 2 km terrain with grass surface and baked vegetation in the current scene.");
+            if (!EditorUtility.DisplayDialog(surfacesOnly ? "Bake terrain surface textures?" : "Bake terrain vegetation?",
+                message, "Bake", "Cancel")) return;
 
             TerrainData work = null;
-            TerrainLayer grassLayer = null;
+            var surfaceLayers = new List<TerrainLayer>();
             string assetPath = null;
             bool attached = false;
             try
             {
                 bool creating = !terrain;
                 work = creating ? new TerrainData() : Instantiate(terrain.terrainData);
-                work.name = "Aftermath Terrain Vegetation";
+                work.name = surfacesOnly ? "Aftermath Terrain Surfaces" : "Aftermath Terrain Vegetation";
                 if (creating)
                 {
                     work.heightmapResolution = 33;
                     work.size = new Vector3(WorldSize, 10f, WorldSize);
                     work.alphamapResolution = 4096;
                 }
-                // Preserve existing painted ground; initialise only an empty terrain.
-                if ((work.terrainLayers == null || work.terrainLayers.Length == 0) && lib.grass && lib.grass.texture)
-                {
-                    grassLayer = new TerrainLayer {
-                        name = "Aftermath Grass",
-                        diffuseTexture = lib.grass.texture,
-                        tileSize = Vector2.one * Mathf.Max(.05f, lib.grass.repeatWorldUnits)
-                    };
-                    work.terrainLayers = new[] { grassLayer };
-                    int aw = work.alphamapWidth, ah = work.alphamapHeight;
-                    // Explicitly paint one grass layer, using small strips instead of a 64 MB array.
-                    const int rows = 128;
-                    for (int z = 0; z < ah; z += rows)
-                    {
-                        Progress("Painting base grass surface", .02f * z / ah);
-                        int height = Mathf.Min(rows, ah - z);
-                        var strip = new float[height, aw, 1];
-                        for (int y = 0; y < height; y++)
-                            for (int x = 0; x < aw; x++) strip[y, x, 0] = 1f;
-                        work.SetAlphamaps(0, z, strip);
-                    }
-                }
+                // The explicit surface-only action repaints the copy. A normal vegetation
+                // rebuild preserves existing paint; a new/blank terrain gets the imported layers.
+                var sources = CollectSurfaces(lib);
+                bool canPaintGrass = sources.Count > 0 && sources[0].surface == lib.grass;
+                if (surfacesOnly || (canPaintGrass && (work.terrainLayers == null || work.terrainLayers.Length == 0)))
+                    BakeSurfaces(work, lib, surfaceLayers);
 
-                var groups = CollectDetails(cfg, seed);
-                long count = BakeDetails(work, cfg, groups, seed, resolution, densityMultiplier);
-                int trees = includeTrees ? BakeTrees(work, cfg, seed) : work.treeInstanceCount;
+                Groups groups = null;
+                long count = 0;
+                int trees = work.treeInstanceCount;
+                if (!surfacesOnly)
+                {
+                    groups = CollectDetails(cfg, seed);
+                    count = BakeDetails(work, cfg, groups, seed, resolution, densityMultiplier);
+                    if (includeTrees) trees = BakeTrees(work, cfg, seed);
+                }
 
                 Progress("Saving terrain data", .98f);
                 if (!AssetDatabase.IsValidFolder(Output))
                     AssetDatabase.CreateFolder("Assets/Aftermath", "TerrainTest");
-                assetPath = AssetDatabase.GenerateUniqueAssetPath(Output + "/TerrainVegetation.asset");
+                assetPath = AssetDatabase.GenerateUniqueAssetPath(Output + (surfacesOnly ? "/TerrainSurfaces.asset" : "/TerrainVegetation.asset"));
                 AssetDatabase.CreateAsset(work, assetPath);
-                if (grassLayer) AssetDatabase.AddObjectToAsset(grassLayer, work);
+                foreach (var layer in surfaceLayers)
+                    AssetDatabase.AddObjectToAsset(layer, work);
                 EditorUtility.SetDirty(work);
                 AssetDatabase.SaveAssets();
 
@@ -405,13 +498,16 @@ namespace Aftermath.Prototype.Editor
                     terrain.terrainData = work;
                 }
                 attached = true;
-                terrain.drawTreesAndFoliage = true;
-                terrain.detailObjectDensity = 1f;
-                terrain.detailObjectDistance = detailDistance;
-                if (includeTrees)
+                if (!surfacesOnly)
                 {
-                    terrain.treeDistance = treeDistance;
-                    terrain.treeBillboardDistance = Mathf.Min(150f, treeDistance);
+                    terrain.drawTreesAndFoliage = true;
+                    terrain.detailObjectDensity = 1f;
+                    terrain.detailObjectDistance = detailDistance;
+                    if (includeTrees)
+                    {
+                        terrain.treeDistance = treeDistance;
+                        terrain.treeBillboardDistance = Mathf.Min(150f, treeDistance);
+                    }
                 }
                 terrain.Flush();
                 PrefabUtility.RecordPrefabInstancePropertyModifications(terrain);
@@ -420,8 +516,10 @@ namespace Aftermath.Prototype.Editor
                 Undo.CollapseUndoOperations(undoGroup);
                 Selection.activeGameObject = terrain.gameObject;
                 SceneView.RepaintAll();
-                status = $"Baked {count:N0} detail instances across {groups.SumCount()} layers; {trees:N0} trees. " +
-                    $"Actual detail resolution: {work.detailWidth} × {work.detailHeight}. Save the scene to keep the assignment.\n{assetPath}";
+                status = surfacesOnly
+                    ? $"Imported {surfaceLayers.Count} terrain layers; grass covers the entire {work.alphamapWidth} × {work.alphamapHeight} splatmap. Existing vegetation preserved. Save the scene to keep the assignment.\n{assetPath}"
+                    : $"Baked {count:N0} detail instances across {groups.SumCount()} layers; {trees:N0} trees. " +
+                      $"Actual detail resolution: {work.detailWidth} × {work.detailHeight}. Save the scene to keep the assignment.\n{assetPath}";
                 Debug.Log("Aftermath: " + status);
             }
             catch (OperationCanceledException) { status = "Bake cancelled; no terrain assigned."; }
@@ -433,7 +531,8 @@ namespace Aftermath.Prototype.Editor
                     if (!string.IsNullOrEmpty(assetPath) && AssetDatabase.LoadAssetAtPath<TerrainData>(assetPath))
                         AssetDatabase.DeleteAsset(assetPath);
                     if (work && !AssetDatabase.Contains(work)) DestroyImmediate(work);
-                    if (grassLayer && !AssetDatabase.Contains(grassLayer)) DestroyImmediate(grassLayer);
+                    foreach (var layer in surfaceLayers)
+                        if (layer && !AssetDatabase.Contains(layer)) DestroyImmediate(layer);
                 }
                 EditorUtility.ClearProgressBar();
                 Repaint();
