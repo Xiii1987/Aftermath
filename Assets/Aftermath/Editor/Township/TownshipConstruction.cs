@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using Aftermath.Buildings;
 using Object=UnityEngine.Object;
 using static Aftermath.Prototype.Editor.TownshipBake;
 using SurfaceBatch=Aftermath.Prototype.TownshipRoadVisuals.Geometry;
@@ -76,15 +77,107 @@ namespace Aftermath.Prototype.Editor
 
         static UrbanPlot Member(Row row,int j)
         {
-            return new UrbanPlot {id=j,width=row.width,depth=row.depth,template=row.template,
-                front=new Vector2Int(row.gap+j*row.width,0),right=Vector2Int.right,away=Vector2Int.up,
+            int x=row.gap;
+            for(int i=0;i<j;i++) x+=Row.WidthOf(row.At(i));
+            var t=row.At(j);
+            return new UrbanPlot {id=j,width=Row.WidthOf(t),depth=Row.DepthOf(t),template=t,
+                front=new Vector2Int(x,0),right=Vector2Int.right,away=Vector2Int.up,
                 mirrored=row.pair && ((j%2==1)^row.firstMirrored)};
         }
 
-        void Buildings(int id,Row row)
+        UrbanSurfaceDefinition Mapped(Aftermath.Buildings.BuildingPiece piece)
         {
-            if (!spawned.Add(id)) return;
-            if (!UrbanBuildingVisuals.ValidPrefab(row.template))
+            var mapped=lib.ForPiece(piece);
+            if (mapped) return mapped;
+            switch(piece.Label)
+            {
+                case "Grass": return lib.grass;
+                case "Concrete": return lib.concrete;
+                case "Paving": return lib.pavement;
+                case "Soil": return lib.soil;
+                default: return null;
+            }
+        }
+
+        // Resolve authored ground in the same frame as the prefab and its boundary edges.
+        void PlotGround(Row row,int id,Transform basis,TownshipDetails details)
+        {
+            var batches=new Dictionary<UrbanSurfaceDefinition,SurfaceBatch>();
+            SurfaceBatch Batch(UrbanSurfaceDefinition surface)
+            {
+                if (!batches.TryGetValue(surface,out var batch)) batches[surface]=batch=new SurfaceBatch();
+                return batch;
+            }
+
+            for(int j=0;j<row.count;j++)
+            {
+                var plot=Member(row,j);
+                var t=plot.template;
+                int w=plot.width,h=plot.depth,x0=plot.front.x;
+                bool yard=t.category==BuildingCategory.Shop || t.category==BuildingCategory.Industrial;
+                var cells=new UrbanSurfaceDefinition[w*h];
+                var custom=new bool[w*h];
+                var blocked=new bool[w*h];
+                for(int k=0;k<cells.Length;k++) cells[k]=yard?lib.concrete:lib.grass;
+                foreach(var item in t.placements)
+                {
+                    if (item==null || !item.piece) continue;
+                    var q=UrbanSurfaceConnections.WorldCell(plot,t,item.x,item.y);
+                    int k=q.y*w+q.x-x0;
+                    if (item.piece.layer==BuildingLayer.Ground)
+                    {
+                        cells[k]=Mapped(item.piece);
+                        custom[k]=item.groundMaterial!=null;
+                        blocked[k]|=item.piece.blocksMovement;
+                    }
+                    else blocked[k]=true;
+                }
+
+                var access=UrbanSurfaceConnections.WorldCell(plot,t,t.accessCell.x,t.accessCell.y);
+                var mask=new Dictionary<int,UrbanSurfaceDefinition>();
+                if(t.surfaceMask!=null)
+                foreach(var cell in t.surfaceMask)
+                {
+                    if (cell==null || !cell.surface) continue;
+                    var q=UrbanSurfaceConnections.WorldCell(plot,t,cell.x,cell.y);
+                    if (q.y<0 && q.y>=-2 && q.x>=x0 && q.x<x0+w && (q.y==-1 || !mask.ContainsKey(q.x)))
+                        mask[q.x]=cell.surface;
+                }
+                var eligible=new bool[w*h];
+                for(int y=0;y<h;y++)
+                for(int u=0;u<w;u++)
+                {
+                    int k=y*w+u,x=x0+u;
+                    var surface=cells[k];
+                    bool grass=surface && (surface==lib.grass || (surface!=lib.pavement && surface!=lib.concrete &&
+                        surface!=lib.soil && lib.AllowsVegetation(surface)));
+                    eligible[k]=grass && !blocked[k];
+                    if (!grass || blocked[k]) details.Hard(row,x,y);
+                    // The Workshop prefab already supplies material overrides.
+                    if (basis && surface && !custom[k] && surface!=lib.grass)
+                        Batch(surface).Quad(new Vector2(x,y),new Vector2(x+1,y),new Vector2(x+1,y+1),
+                            new Vector2(x,y+1),Mathf.Max(.05f,surface.repeatWorldUnits));
+                    if (y!=0) continue;
+                    if (!mask.TryGetValue(x,out var apron))
+                    {
+                        if (surface && (surface==lib.concrete || surface==lib.pavement)) apron=surface;
+                        else if (x==access.x || t.category==BuildingCategory.Shop) apron=lib.pavement;
+                    }
+                    if (!apron || apron==lib.grass) continue;
+                    if (basis) Batch(apron).Quad(new Vector2(x,-row.apron[x]),new Vector2(x+1,-row.apron[x+1]),
+                        new Vector2(x+1,0),new Vector2(x,0),Mathf.Max(.05f,apron.repeatWorldUnits));
+                    details.Hard(row,x,-Mathf.Min(row.apron[x],row.apron[x+1]),Mathf.Min(row.apron[x],row.apron[x+1]));
+                }
+                details.Garden(row,plot,eligible,unchecked(id*397+j));
+            }
+            foreach(var pair in batches) Surface("Workshop surface • "+pair.Key.name,pair.Value,basis,-7,pair.Key);
+        }
+
+        void Buildings(int id,Row row,TownshipDetails details)
+        {
+            if (!spawned.Add(id)) { PlotGround(row,id,null,details); return; }
+            for(int i=0;i<row.count;i++)
+            if (!UrbanBuildingVisuals.ValidPrefab(row.At(i)))
                 throw new InvalidOperationException($"Row {id} has a missing or changed Workshop prefab. Re-bake.");
             var basis=Child($"Row {id} • owner {row.owner+1}",world,row.origin);
             basis.localRotation=Quaternion.AngleAxis(Mathf.Atan2(row.right.y,row.right.x)*Mathf.Rad2Deg,Vector3.forward);
@@ -99,40 +192,7 @@ namespace Aftermath.Prototype.Editor
             var shifted=Child("Workshop",basis,Vector3.down*phase);
             var visuals=new UrbanBuildingVisuals(scratch,shifted,resources);
             visuals.SetRoofs(true);
-            Aprons(row,basis);
-        }
-
-        void Aprons(Row row,Transform basis)
-        {
-            var batches=new Dictionary<UrbanSurfaceDefinition,SurfaceBatch>();
-            var t=row.template;
-            for(int j=0;j<row.count;j++)
-            {
-                var plot=Member(row,j);
-                var access=UrbanSurfaceConnections.WorldCell(plot,t,t.accessCell.x,t.accessCell.y);
-                var mask=new Dictionary<int,UrbanSurfaceDefinition>();
-                if (t.surfaceMask!=null)
-                foreach(var cell in t.surfaceMask)
-                {
-                    if (cell==null || !cell.surface) continue;
-                    var q=UrbanSurfaceConnections.WorldCell(plot,t,cell.x,cell.y);
-                    if (q.y<0 && q.y>=-2 && q.x>=plot.front.x && q.x<plot.front.x+row.width)
-                        mask[q.x]=cell.surface;
-                }
-                for(int x=plot.front.x;x<plot.front.x+row.width;x++)
-                {
-                    if (!mask.TryGetValue(x,out var surface))
-                    {
-                        if (x!=access.x && t.category!=Aftermath.Buildings.BuildingCategory.Shop) continue;
-                        surface=lib.pavement;
-                    }
-                    if (!surface) continue;
-                    if (!batches.TryGetValue(surface,out var batch)) batches[surface]=batch=new SurfaceBatch();
-                    batch.Quad(new Vector2(x,-row.apron[x]),new Vector2(x+1,-row.apron[x+1]),
-                        new Vector2(x+1,0),new Vector2(x,0),Mathf.Max(.05f,surface.repeatWorldUnits));
-                }
-            }
-            foreach(var pair in batches) Surface("Frontage mask",pair.Value,basis,-7,pair.Key);
+            PlotGround(row,id,basis,details);
         }
 
         void Surface(string name,SurfaceBatch batch,Transform grid,int order,UrbanSurfaceDefinition surface)
@@ -170,14 +230,14 @@ namespace Aftermath.Prototype.Editor
             grid.GetChild(0).localPosition+=Vector3.forward*.003f;
             var geo=new TownshipRoadGeometry(bake.plan,slice.routes.ToArray(),origin);
             geo.Rasterize(c);
+            var details=new TownshipDetails(c,geo,lib,bake.settings.vegetation);
             foreach(int id in slice.rows)
             {
                 var row=bake.rows[id];
                 Exclude(c,row,origin,id);
-                Buildings(id,row);
+                Buildings(id,row,details);
             }
             if (slice.routes.Count>0) TownshipRoadVisuals.Build(c,geo,lib,grid,ground,resources);
-            geo.ReleaseVisualSamples();
             foreach(var lamp in slice.lamps) Streetlight(lamp,grid,origin);
             if (bake.settings.trees)
             {
@@ -185,7 +245,8 @@ namespace Aftermath.Prototype.Editor
                 foreach(var tree in slice.trees) c.navigation[UrbanChunk.I(tree.cell)]=Tile.Divider;
                 UrbanTrees.Build(c,grid);
             }
-            if (bake.settings.vegetation) UrbanGroundDecorations.Build(c,lib,grid,resources);
+            details.Render(grid,ground,resources);
+            geo.ReleaseVisualSamples();
         }
     }
 }

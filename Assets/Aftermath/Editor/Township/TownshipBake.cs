@@ -29,6 +29,11 @@ namespace Aftermath.Prototype.Editor
             public float span;
             public float[] apron;
             public BuildingTemplate template;
+            // Old bakes have a single template and uniform widths.
+            public BuildingTemplate[] members;
+            public BuildingTemplate At(int index) => members!=null && members.Length>0 ? members[index] : template;
+            public static int WidthOf(BuildingTemplate t) => t.frontage==Frontage.East || t.frontage==Frontage.West ? t.height : t.width;
+            public static int DepthOf(BuildingTemplate t) => t.frontage==Frontage.East || t.frontage==Frontage.West ? t.width : t.height;
         }
 
         [Serializable] public struct Lamp { public Vector2 point, inward; }

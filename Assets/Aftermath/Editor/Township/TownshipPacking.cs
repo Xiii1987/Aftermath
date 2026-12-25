@@ -13,6 +13,7 @@ namespace Aftermath.Prototype.Editor
         sealed class Design
         {
             public BuildingTemplate asset;
+            public string edge;
             public int w,h,gap,min=1;
             public Use zone;
             public bool pair,mirror;
@@ -48,7 +49,7 @@ namespace Aftermath.Prototype.Editor
                 if(signature.Length==0&&left.Count==0)return null;
                 signature.Append('|').Append(string.Join(",",left));
             }
-            return d.h+":"+meta.storeyHeight+signature.ToString();
+            return meta.storeyHeight+signature.ToString();
         }
 
         static Design Read(BuildingTemplate t)
@@ -59,7 +60,8 @@ namespace Aftermath.Prototype.Editor
                 zone=t.category==BuildingCategory.Shop?Use.Shops:t.category==BuildingCategory.Industrial?Use.Industry:Use.Housing };
             if (t.TerracedPlacement)
             {
-                if (TerraceEdge(d)==null || t.uniquePerChunk) return null;
+                d.edge=TerraceEdge(d);
+                if (d.edge==null || t.uniquePerChunk) return null;
                 d.min=Mathf.Max(3,t.minimumTerraceLength);
                 d.pair=t.allowMirroredPlots;
                 if (d.pair && d.min%2==1) d.min++;
@@ -129,7 +131,44 @@ namespace Aftermath.Prototype.Editor
 
         bool Fit(Street street,int id,float start,int side,Design d,int count,out float span)
         {
-            span=d.w*count+2*d.gap;
+            Design[] mix=null;
+            if (d.zone==Use.Housing && d.edge!=null)
+            {
+                // Keep a separate stream so cosmetic choices do not consume the layout RNG.
+                var rng=new System.Random(unchecked(r.seed*397+id*731+side*19+Mathf.RoundToInt(start*100)));
+                mix=new Design[count];
+                mix[0]=d;
+                int step=d.pair?2:1;
+                if (d.pair) mix[1]=d;
+                for(int j=step;j<count;j+=step)
+                {
+                    double total=0;
+                    foreach(var candidate in library)
+                    {
+                        if (candidate.zone!=d.zone || candidate.edge!=d.edge || candidate.pair!=d.pair || candidate.min>count) continue;
+                        if (j==step && candidate.asset==d.asset) continue;
+                        double weight=Math.Max(1,candidate.asset.placementWeight);
+                        total+=weight;
+                        if (rng.NextDouble()*total<weight) mix[j]=candidate;
+                    }
+                    if (mix[j]==null) mix[j]=d;
+                    if (d.pair) mix[j+1]=mix[j];
+                }
+                if (TryRow(street,id,start,side,d,count,mix,out span)) return true;
+            }
+            return TryRow(street,id,start,side,d,count,null,out span);
+        }
+
+        bool TryRow(Street street,int id,float start,int side,Design d,int count,Design[] mix,out float span)
+        {
+            span=2*d.gap;
+            int depth=d.h;
+            for(int j=0;j<count;j++)
+            {
+                var item=mix==null?d:mix[j];
+                span+=item.w;
+                depth=Mathf.Max(depth,item.h);
+            }
             if (span>220 || start+span>street.Length) return false;
             var a=street.At(start); var b=street.At(start+span);
             var right=(b-a).normalized*side;
@@ -146,12 +185,12 @@ namespace Aftermath.Prototype.Editor
             float apron=hi+Mathf.Max(opt.setback,Mathf.Ceil(reserve)-reserve+.25f)+r.rounding*.25f;
             float offset=Asphalt(r,roads[id].use)*.5f+r.pavement+apron;
             var front=(a+b)*.5f+away*offset;
-            var lot=new Plot{centre=front+away*(d.h*.5f),along=right,frontage=span,depth=d.h,route=id,use=d.zone};
+            var lot=new Plot{centre=front+away*(depth*.5f),along=right,frontage=span,depth=depth,route=id,use=d.zone};
             int owner=Owner(lot.centre);
             if (d.asset.uniquePerChunk && exclusive.Contains((owner,d.asset))) return false;
             if (!Stamp(lot,false) || Overlap(lot,false)) return false;
             Overlap(lot,true); Stamp(lot,true);
-            var row=new Row{owner=owner,route=id,count=count,width=d.w,depth=d.h,span=span,gap=d.gap,
+            var row=new Row{owner=owner,route=id,count=count,width=d.w,depth=depth,span=span,gap=d.gap,
                 origin=front-right*(span*.5f),right=right,pair=d.pair,firstMirrored=d.mirror,template=d.asset,
                 apron=new float[(int)span+1]};
             // Sample the curved pavement along the common straight frontage.
@@ -161,12 +200,17 @@ namespace Aftermath.Prototype.Editor
                 float delta=Vector2.Dot(street.At(start+along)-a,away);
                 row.apron[x]=Mathf.Max(.2f,apron-delta+.4f);
             }
+            if (mix!=null) row.members=Array.ConvertAll(mix,item=>item.asset);
             placed.Add(row);
             if (d.asset.uniquePerChunk) exclusive.Add((owner,d.asset));
+            int cursor=d.gap;
             for(int j=0;j<count;j++)
             {
-                lot.frontage=d.w;
-                lot.centre=row.origin+right*(d.gap+(j+.5f)*d.w)+away*(d.h*.5f);
+                var item=mix==null?d:mix[j];
+                lot.frontage=item.w;
+                lot.depth=item.h;
+                lot.centre=row.origin+right*(cursor+.5f*item.w)+away*(item.h*.5f);
+                cursor+=item.w;
                 plots.Add(lot);
             }
             return true;

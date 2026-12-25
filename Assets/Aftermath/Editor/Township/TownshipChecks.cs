@@ -38,13 +38,22 @@ namespace Aftermath.Prototype.Editor
             Require(lamps==data.lampCount && counted.Count==data.rows.Length,"Missing lamp or row owner.");
             foreach(var row in data.rows)
             {
-                var t=row.template;
-                Require(t && t.visualPrefab,"Missing Workshop reference. Refresh catalogue and re-bake.");
-                bool sideways=t.frontage==Frontage.East || t.frontage==Frontage.West;
-                Require(row.width==(sideways?t.height:t.width) && row.depth==(sideways?t.width:t.height),"Changed plot dimensions. Re-bake.");
+                bool mixed=row.members!=null && row.members.Length>0;
+                Require(!mixed || row.members.Length==row.count,"Incomplete terrace manifest.");
                 Require(!row.pair || row.count%2==0,"Incomplete mirrored pair.");
-                Require(!t.TerracedPlacement || row.count>=Mathf.Max(3,t.minimumTerraceLength),"Incomplete terrace.");
-                Require(!t.uniquePerChunk || (row.count==1 && exclusive.Add((row.owner,t))),"Repeated unique template.");
+                int width=2*row.gap,depth=0;
+                for(int j=0;j<row.count;j++)
+                {
+                    var t=row.At(j);
+                    Require(t && t.visualPrefab,"Missing Workshop reference. Refresh catalogue and re-bake.");
+                    Require(!row.pair || j%2==0 || t==row.At(j-1),"Mirrored pair must share a template.");
+                    Require(!mixed || t.TerracedPlacement,"Invalid terrace member.");
+                    Require(!t.TerracedPlacement || row.count>=Mathf.Max(3,t.minimumTerraceLength),"Incomplete terrace.");
+                    Require(!t.uniquePerChunk || (row.count==1 && exclusive.Add((row.owner,t))),"Repeated unique template.");
+                    width+=TownshipBake.Row.WidthOf(t);
+                    depth=Mathf.Max(depth,TownshipBake.Row.DepthOf(t));
+                }
+                Require(width==row.span && depth==row.depth,"Changed plot dimensions. Re-bake.");
                 Require(row.apron.Length==(int)row.span+1 && Mathf.Abs(row.right.sqrMagnitude-1)<.001f,"Invalid frontage frame.");
                 total+=row.count;
             }
@@ -57,6 +66,10 @@ namespace Aftermath.Prototype.Editor
             var bake=Selection.activeObject as TownshipBake;
             Require(bake,"Select a Township bake asset first.");
             Validate(bake);
+            var garden=new[]{true,true,false,true,true,false};
+            Require(TownshipDetails.Fits(garden,3,new Vector2(1,1),Vector2.one*.4f),"Grass rejected.");
+            Require(!TownshipDetails.Fits(garden,3,new Vector2(1.9f,1),Vector2.one*.2f),"Driveway overlap.");
+            Require(!TownshipDetails.Fits(garden,3,new Vector2(.1f,1),Vector2.one*.2f),"Plant outside plot.");
             // Check the same seam in both local coordinate systems, including junctions.
             var fields=new TownshipRoadGeometry[64];
             for(int i=0;i<64;i++)
