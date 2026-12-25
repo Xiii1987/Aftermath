@@ -9,8 +9,9 @@ namespace Aftermath.BuildingWorkshop.Editor
     // Keep the existing Workshop window identity so Unity restores saved layouts and drafts.
     public sealed partial class WorkshopWindow
     {
-        internal enum Page { Sandbox, World, Workshop, Materials, Lighting, Props, Characters }
-        static readonly string[] Pages={"Sandbox Manager","World Builder","Building Workshop","Materials Lab","Stylise / Lighting","Prop Workshop","Character Lab"};
+        internal enum Page { Sandbox, World, Workshop, Materials, Lighting, Props, Characters, Township }
+        static readonly string[] Pages={"Sandbox Manager","World Builder","Building Workshop","Materials Lab","Stylise / Lighting","Prop Workshop","Character Lab","Township"};
+        [SerializeField] TownshipPanel township;
         [SerializeField] Page page=Page.Workshop;
         [SerializeField] PrototypeTools sandbox;
         [SerializeField] UrbanWorldBuilder world;
@@ -94,6 +95,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 GUIUtility.ExitGUI();
             }
             switch(page){
+                case Page.Township: Panel(ref township).Draw();break;
                 case Page.Sandbox: Panel(ref sandbox).Draw(this);break;
                 case Page.World: WorldPanel.Draw();break;
                 case Page.Workshop: DrawV2();break;
