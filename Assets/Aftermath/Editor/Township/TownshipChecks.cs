@@ -1,4 +1,5 @@
 using System;
+using static Aftermath.Prototype.TownshipPlan;
 using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
@@ -16,11 +17,11 @@ namespace Aftermath.Prototype.Editor
         public static void Validate(TownshipBake data)
         {
             Require(data && data.plan && data.settings!=null && data.settings.surfaces,"Missing bake inputs.");
-            Require(data.slices.Length==64 && data.plan.chunks.Length==64,"Expected 64 chunks.");
+            Require(data.slices.Length==Total && data.plan.chunks.Length==Total,"This bake needs re-slicing. Open it under Mockups and bake again.");
             var counted=new HashSet<int>();
             var exclusive=new HashSet<(int,BuildingTemplate)>();
             int total=0,lamps=0;
-            for(int i=0;i<64;i++)
+            for(int i=0;i<Total;i++)
             {
                 var slice=data.slices[i];
                 foreach(int id in slice.rows)
@@ -66,16 +67,23 @@ namespace Aftermath.Prototype.Editor
             var bake=Selection.activeObject as TownshipBake;
             Require(bake,"Select a Township bake asset first.");
             Validate(bake);
-            var garden=new[]{true,true,false,true,true,false};
-            Require(TownshipDetails.Fits(garden,3,new Vector2(1,1),Vector2.one*.4f),"Grass rejected.");
-            Require(!TownshipDetails.Fits(garden,3,new Vector2(1.9f,1),Vector2.one*.2f),"Driveway overlap.");
-            Require(!TownshipDetails.Fits(garden,3,new Vector2(.1f,1),Vector2.one*.2f),"Plant outside plot.");
+            for(int centre=0;centre<Total;centre++)
+            for(int radius=0;radius<=4;radius++)
+            {
+                var window=TownshipPlan.Window(centre,radius);
+                for(int j=0;j<Total;j++)
+                {
+                    var q=new Vector2Int(j%Across,j/Across);
+                    bool inside=Mathf.Max(Mathf.Abs(q.x-centre%Across),Mathf.Abs(q.y-centre/Across))<=radius;
+                    Require(window.Contains(q)==inside,"Start area bounds mismatch.");
+                }
+            }
             // Check the same seam in both local coordinate systems, including junctions.
-            var fields=new TownshipRoadGeometry[64];
-            for(int i=0;i<64;i++)
+            var fields=new TownshipRoadGeometry[Total];
+            for(int i=0;i<Total;i++)
                 fields[i]=new TownshipRoadGeometry(bake.plan,bake.slices[i].routes.ToArray(),TownshipBake.Origin(i));
-            for(int i=0;i<64;i++)
-            for(int m=0;m<=250;m++)
+            for(int i=0;i<Total;i++)
+            for(int m=0;m<=ChunkSize;m++)
             {
                 void Match(int other,Vector2 a,Vector2 b)
                 {
@@ -83,8 +91,8 @@ namespace Aftermath.Prototype.Editor
                     if (Mathf.Min(x,y)<bake.plan.rules.pavement+1)
                         Require(Mathf.Abs(x-y)<.015f,$"Seam mismatch between {i+1} and {other+1} at {m} m.");
                 }
-                if (i%8<7) Match(i+1,new Vector2(250,m),new Vector2(0,m));
-                if (i<56) Match(i+8,new Vector2(m,250),new Vector2(m,0));
+                if (i%Across<Across-1) Match(i+1,new Vector2(ChunkSize,m),new Vector2(0,m));
+                if (i<Total-Across) Match(i+Across,new Vector2(m,ChunkSize),new Vector2(m,0));
             }
             Debug.Log("Township ownership, frontage, template and road seam checks passed.");
         }

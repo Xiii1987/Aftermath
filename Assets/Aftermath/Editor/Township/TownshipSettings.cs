@@ -1,0 +1,52 @@
+using System.Collections.Generic;
+using UnityEditor;
+using UnityEngine;
+
+namespace Aftermath.Prototype.Editor
+{
+    public sealed class TownshipSettings : ScriptableObject
+    {
+        public TownshipPlan.Rules rules;
+        public TownshipBake.Options options;
+        public TownshipPlan mockup;
+        public TownshipBake bake;
+        public int selected=119, radius=4;
+        public float shade=.72f;
+
+        // Only artwork and Workshop assets are shared. Editable library records
+        // belong to the settings file or to an individual immutable bake.
+        internal static UrbanSurfaceLibrary CopyLibrary(UrbanSurfaceLibrary original,ScriptableObject owner)
+        {
+            var lib=original?Instantiate(original):CreateInstance<UrbanSurfaceLibrary>();
+            lib.name="Township surfaces";
+            AssetDatabase.AddObjectToAsset(lib,owner);
+            var copies=new Dictionary<UrbanSurfaceDefinition,UrbanSurfaceDefinition>();
+            UrbanSurfaceDefinition Copy(UrbanSurfaceDefinition item,string name=null)
+            {
+                if (item && copies.TryGetValue(item,out var cached)) return cached;
+                if (!item && name==null) return null;
+                var copy=item?Instantiate(item):CreateInstance<UrbanSurfaceDefinition>();
+                copy.name=item?item.name:name;
+                if (item) copies.Add(item,copy);
+                AssetDatabase.AddObjectToAsset(copy,owner);
+                return copy;
+            }
+            lib.grass=Copy(lib.grass,"Grass");
+            lib.pavement=Copy(lib.pavement,"Paving");
+            lib.concrete=Copy(lib.concrete,"Concrete");
+            lib.asphalt=Copy(lib.asphalt,"Asphalt");
+            lib.soil=Copy(lib.soil,"Soil");
+            lib.kerb=Copy(lib.kerb,"Kerb");
+            if (lib.additionalSurfaces!=null)
+                for(int i=0;i<lib.additionalSurfaces.Length;i++) lib.additionalSurfaces[i]=Copy(lib.additionalSurfaces[i]);
+            if (lib.plotMappings!=null)
+                foreach(var link in lib.plotMappings) if (link!=null) link.surface=Copy(link.surface);
+            lib.decorations=lib.decorations?Instantiate(lib.decorations):CreateInstance<UrbanDecorationLibrary>();
+            lib.decorations.name="Township vegetation";
+            AssetDatabase.AddObjectToAsset(lib.decorations,owner);
+            lib.EnsureRoadDecals();
+            EditorUtility.SetDirty(lib);
+            return lib;
+        }
+    }
+}

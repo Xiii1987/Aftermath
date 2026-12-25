@@ -1,5 +1,6 @@
 using System;
 using UnityEditor;
+using Aftermath.BuildingWorkshop.Editor;
 using UnityEngine;
 using static Aftermath.Prototype.TownshipPlan;
 using Use = Aftermath.Prototype.TownshipPlan.Use;
@@ -10,8 +11,8 @@ namespace Aftermath.Prototype.Editor
     {
         [SerializeField] Rules draft = new Rules();
         [SerializeField] TownshipPlan plan;
-        [SerializeField] int selected = 27;
-        [SerializeField] int tab;
+        [SerializeField] int selected = 119;
+        [SerializeField] int tab=8;
         bool grid, boundaries=true, labels=true, roadsOnly;
         float zoom=1;
         Vector2 focus=new Vector2(.5f,.5f);
@@ -35,6 +36,25 @@ namespace Aftermath.Prototype.Editor
 
         void Show(TownshipPlan next)
         {
+            // Split legacy cells without mutating saved assets or re-running the seed.
+            if (next && next.chunks!=null && next.chunks.Length==64 &&
+                Array.TrueForAll(next.chunks,c=>c!=null && c.cells!=null && c.cells.Length==2500))
+            {
+                var old=next.chunks;
+                next=Instantiate(next);
+                next.hideFlags=HideFlags.HideAndDontSave;
+                next.chunks=new Chunk[Total];
+                for(int i=0;i<Total;i++)
+                {
+                    var part=next.chunks[i]=new Chunk();
+                    for(int j=0;j<part.cells.Length;j++)
+                    {
+                        int x=i%Across*Cells+j%Cells, y=i/Across*Cells+j/Cells;
+                        part.cells[j]=old[y/50*8+x/50].cells[y%50*50+x%50];
+                    }
+                }
+                notice="Legacy layout converted in memory. Save a new mockup or bake to keep it.";
+            }
             if (next && (next.rules == null || next.chunks == null ||
                 next.chunks.Length != Across*Across || Array.Exists(next.chunks, c =>
                     c == null || c.cells == null || c.cells.Length != Cells*Cells ||
@@ -48,22 +68,22 @@ namespace Aftermath.Prototype.Editor
             if (plan) draft = JsonUtility.FromJson<Rules>(JsonUtility.ToJson(plan.rules));
         }
 
-        public void Draw()
-        {
-            using var row = new EditorGUILayout.HorizontalScope();
-            using (var controls = new EditorGUILayout.ScrollViewScope(scroll,GUILayout.Width(300)))
-            {
-                scroll = controls.scrollPosition;
-                GUILayout.Label("Township   /   2 km × 2 km", EditorStyles.boldLabel);
-                GUILayout.Label("8 × 8 chunks   •   250 m each   •   5 m cells");
-                if (draft.mains<1) draft=new Rules { seed=draft.seed, density=draft.density, falloff=draft.falloff, housing=draft.housing, shops=draft.shops, industry=draft.industry };
-                draft.seed = EditorGUILayout.IntField("Seed", draft.seed);
-                draft.density = EditorGUILayout.Slider("Density", draft.density,0,1);
-                draft.falloff = EditorGUILayout.Slider("Centre falloff", draft.falloff,0,1.5f);
 
-                tab=GUILayout.Toolbar(tab,new[]{"Roads","Estates","Build","Chunks"},GUILayout.Height(26));
-                if (tab==0)
-                {
+        static readonly string[] Sections={"World","Roads","Estates","Buildings","Surfaces","Decals",
+            "Vegetation","Lighting","Mockups","Start Area","Diagnostics"};
+
+        void Switch(int page)
+        {
+            tab=page; scroll=Vector2.zero;
+            if (page==9) zoom=1;
+        }
+
+        void DrawSection()
+        {
+            switch(tab)
+            {
+                case 0: World(); break;
+                case 1:
                     draft.mains=EditorGUILayout.IntSlider("Main roads",draft.mains,1,5);
                     draft.feeders=EditorGUILayout.IntSlider("Secondary target",draft.feeders,0,24);
                     draft.links=EditorGUILayout.IntSlider("B-road target",draft.links,0,28);
@@ -73,9 +93,9 @@ namespace Aftermath.Prototype.Editor
                     draft.length=EditorGUILayout.Slider("Street length (m)",draft.length,100,360);
                     draft.closes=EditorGUILayout.Slider("Cul-de-sac bias",draft.closes,0,1);
                     EditorGUILayout.HelpBox("Targets depend on available space and density.",MessageType.None);
-                }
-                else if (tab==1)
-                {
+
+                    RoadSettings(); break;
+                case 2:
                     GUILayout.Label("Housing estates",EditorStyles.boldLabel);
                     draft.layout=(Layout)EditorGUILayout.EnumPopup("Street layout",draft.layout);
                     draft.housing=EditorGUILayout.IntSlider("Housing weight",draft.housing,0,100);
@@ -91,38 +111,78 @@ namespace Aftermath.Prototype.Editor
                     draft.estates=EditorGUILayout.IntSlider("Trading estates",draft.estates,0,8);
                     draft.industrialRadius=EditorGUILayout.Slider("Reach (m)",draft.industrialRadius,75,360);
                     EditorGUILayout.HelpBox("Weights adjust district reach relative to housing. Zero disables a use.",MessageType.None);
-                }
-                else if (tab==2) ConstructionSettings();
-                else OutputControls();
-                if (GUILayout.Button("Generate mockup",GUILayout.Height(32)))
-                {
-                    var next = CreateInstance<TownshipPlan>();
-                    next.hideFlags = HideFlags.HideAndDontSave;
-                    next.rules = draft;
-                    new TownshipPlanner(draft).Build(next);
-                    baked=null; notice="";
-                    Show(next);
-                    GUIUtility.ExitGUI();
-                }
-                var saved = (TownshipPlan)EditorGUILayout.ObjectField("Load plan",
-                    plan && EditorUtility.IsPersistent(plan) ? plan : null,typeof(TownshipPlan),false);
-                if (saved && saved != plan) { baked=null; Show(saved); GUIUtility.ExitGUI(); }
-                if (!plan) return;
-                if (JsonUtility.ToJson(draft)!=JsonUtility.ToJson(plan.rules))
-                    EditorGUILayout.HelpBox("Settings changed. Generate to apply. Save uses the displayed plan.",MessageType.Info);
-                if (GUILayout.Button("Save displayed plan as new asset"))
-                {
-                    string path = EditorUtility.SaveFilePanelInProject("Save township","Township_"+plan.rules.seed,"asset","Choose a location");
-                    if (!string.IsNullOrEmpty(path))
+
+                    break;
+                case 3: Buildings(); break;
+                case 4: Surfaces(); break;
+                case 5: Decals(); break;
+                case 6: Vegetation(); break;
+                case 7: Lighting(); break;
+                case 8: Mockups(); break;
+                case 9: StartArea(); break;
+                case 10:
+                    GUILayout.Label($"Workshop catalogue   {setup.catalogue.Length} templates");
+                    if (baked)
                     {
-                        var copy = Instantiate(plan);
-                        copy.hideFlags = HideFlags.None;
-                        AssetDatabase.CreateAsset(copy,AssetDatabase.GenerateUniqueAssetPath(path));
-                        AssetDatabase.SaveAssets();
-                        Show(copy);
-                        GUIUtility.ExitGUI();
+                        GUILayout.Label($"Skipped templates   {baked.rejectedTemplates}");
+                        GUILayout.Label($"Unfilled attempts   {baked.unfilled}");
+                        if (GUILayout.Button("Check bake and chunk seams"))
+                        {
+                            Selection.activeObject=baked;
+                            EditorApplication.ExecuteMenuItem("Aftermath/Checks/Selected Township bake");
+                        }
                     }
+                    if (GUILayout.Button("Run layout checks")) EditorApplication.ExecuteMenuItem("Aftermath/Checks/Township layouts");
+                    if (!string.IsNullOrEmpty(TownshipOutput.Status)) EditorGUILayout.HelpBox(TownshipOutput.Status,MessageType.Info);
+                    break;
+            }
+        }
+
+        public void Draw()
+        {
+            if (EditorApplication.isPlayingOrWillChangePlaymode)
+            {
+                EditorGUILayout.HelpBox("Exit Play mode to edit the Township.",MessageType.Info);
+                return;
+            }
+            Initialise();
+            using var row=new EditorGUILayout.HorizontalScope();
+            using (new EditorGUILayout.VerticalScope(GUILayout.Width(110)))
+            {
+                GUILayout.Label("TOWNSHIP",EditorStyles.boldLabel);
+                GUILayout.Label("16 × 16  •  125 m",EditorStyles.miniLabel);
+                for(int i=0;i<Sections.Length;i++)
+                {
+                    if (i==8) GUILayout.Space(12);
+                    if (SuiteNavigation.Button(Sections[i],tab==i,GUILayout.Height(28))) Switch(i);
                 }
+            }
+            EditorGUI.BeginChangeCheck();
+            using (var controls=new EditorGUILayout.ScrollViewScope(scroll,GUILayout.Width(345)))
+            {
+                scroll=controls.scrollPosition;
+                GUILayout.Label(Sections[tab],EditorStyles.boldLabel);
+                using (new EditorGUI.DisabledScope(TownshipOutput.Busy)) DrawSection();
+                if (TownshipOutput.Busy && GUILayout.Button("Cancel construction")) TownshipOutput.Cancel();
+                if (!string.IsNullOrEmpty(notice) && (tab==8 || tab==9 || tab==10 || tab==3))
+                    EditorGUILayout.HelpBox(notice,MessageType.None);
+                if (plan && (tab==8 || tab==9 || tab==10)) Inspector();
+                if (tab!=8 && tab!=9 && GUILayout.Button("Generate mockup",GUILayout.Height(28)) && !TownshipOutput.Busy)
+                { Switch(8); Generate(); }
+            }
+            if (plan)
+            {
+                if (!preview && Event.current.type==EventType.Repaint) Bake();
+                var area=GUILayoutUtility.GetRect(1,10000,1,10000,GUILayout.ExpandWidth(true),GUILayout.ExpandHeight(true));
+                float size=Mathf.Min(area.width,area.height);
+                if (size>1 && preview) Map(new Rect(area.center.x-size*.5f,area.y,size,size));
+            }
+            else EditorGUILayout.HelpBox("Generate or load a plan in Mockups to preview the town.",MessageType.Info);
+            if (EditorGUI.EndChangeCheck()) Remember();
+        }
+
+        void Inspector()
+        {
                 GUILayout.Space(10);
                 GUILayout.Label($"Seed {plan.rules.seed}   /   Chunk {selected+1}   ({selected%Across}, {selected/Across})", EditorStyles.boldLabel);
 
@@ -142,7 +202,7 @@ namespace Aftermath.Prototype.Editor
                     if (EditorGUI.EndChangeCheck() && preview) DestroyImmediate(preview);
                 }
                 else EditorGUILayout.HelpBox("Legacy cell plan. Generate to try the new layouts.",MessageType.Info);
-                grid=GUILayout.Toggle(grid,"250 m chunk boundaries");
+                grid=GUILayout.Toggle(grid,"125 m chunk boundaries");
                 using (new EditorGUILayout.HorizontalScope())
                 {
                     if (GUILayout.Button("−")) zoom=Mathf.Max(1,zoom/1.5f);
@@ -162,16 +222,10 @@ namespace Aftermath.Prototype.Editor
                     var line = EditorGUILayout.GetControlRect();
                     EditorGUI.DrawRect(new Rect(line.x,line.y+2,14,14),Palette[i]);
                     line.xMin += 22;
-                    EditorGUI.LabelField(line, ((Use)i).ToString(), (counts[i]/25f).ToString("0.0")+"%");
+                    EditorGUI.LabelField(line, ((Use)i).ToString(), (100f*counts[i]/(Cells*Cells)).ToString("0.0")+"%");
                 }
 
             }
-            if (!preview && Event.current.type==EventType.Repaint) Bake();
-            var area=GUILayoutUtility.GetRect(1,10000,1,10000,GUILayout.ExpandWidth(true),GUILayout.ExpandHeight(true));
-            float size=Mathf.Min(area.width,area.height);
-            if (size>1 && preview) Map(new Rect(area.center.x-size*.5f,area.y,size,size));
-        }
-
         void Bake()
         {
             bool legacy=plan.routes==null || plan.routes.Length==0;
@@ -253,7 +307,8 @@ namespace Aftermath.Prototype.Editor
                 else if (e.type==EventType.MouseDown && e.button==0)
                 {
                     var p=(focus+offset/zoom)*Across;
-                    selected=Mathf.Clamp((int)p.x,0,7)+Across*Mathf.Clamp((int)p.y,0,7);
+                    selected=Mathf.Clamp((int)p.x,0,Across-1)+Across*Mathf.Clamp((int)p.y,0,Across-1);
+                    GUI.changed=true;
                     e.Use();
                 }
                 if (e.type==EventType.Used && EditorWindow.focusedWindow) EditorWindow.focusedWindow.Repaint();
@@ -262,7 +317,7 @@ namespace Aftermath.Prototype.Editor
             focus=new Vector2(Mathf.Clamp(focus.x,half,1-half),Mathf.Clamp(focus.y,half,1-half));
             GUI.DrawTextureWithTexCoords(bounds,preview,new Rect(focus.x-half,focus.y-half,2*half,2*half));
             Vector2 ScreenPoint(float x,float y) => new Vector2((x-focus.x+half)*size*zoom,(focus.y+half-y)*size*zoom);
-            if (grid)
+            if (grid || tab==9)
             {
                 float step=size*zoom/Across;
                 var origin=ScreenPoint((selected%Across)/(float)Across,(selected/Across+1)/(float)Across);
@@ -285,6 +340,22 @@ namespace Aftermath.Prototype.Editor
                     EditorGUI.DrawRect(box,new Color(.03f,.08f,.09f,.9f));
                     GUI.Label(box,name,EditorStyles.whiteMiniLabel);
                 }
+            }
+            if(tab==9)
+            {
+                var region=TownshipPlan.Window(selected,radius);
+                var tl=ScreenPoint(region.xMin/(float)Across,region.yMax/(float)Across);
+                var br=ScreenPoint(region.xMax/(float)Across,region.yMin/(float)Across);
+                var dark=new Color(.015f,.03f,.04f,shade);
+                EditorGUI.DrawRect(new Rect(0,0,size,Mathf.Max(0,tl.y)),dark);
+                EditorGUI.DrawRect(new Rect(0,br.y,size,Mathf.Max(0,size-br.y)),dark);
+                EditorGUI.DrawRect(new Rect(0,tl.y,Mathf.Max(0,tl.x),br.y-tl.y),dark);
+                EditorGUI.DrawRect(new Rect(br.x,tl.y,Mathf.Max(0,size-br.x),br.y-tl.y),dark);
+                var edge=new Color(1,.75f,.35f);
+                foreach(float y in new[]{tl.y,br.y}) EditorGUI.DrawRect(new Rect(tl.x,y,br.x-tl.x,2),edge);
+                foreach(float x in new[]{tl.x,br.x}) EditorGUI.DrawRect(new Rect(x,tl.y,2,br.y-tl.y),edge);
+                var middle=ScreenPoint((selected%Across+.5f)/Across,(selected/Across+.5f)/Across);
+                EditorGUI.DrawRect(new Rect(middle.x-4,middle.y-4,8,8),edge);
             }
             float metres=zoom>5 ? 25 : 100;
             EditorGUI.DrawRect(new Rect(12,size-13,size*zoom*metres/Size,2),Color.white);

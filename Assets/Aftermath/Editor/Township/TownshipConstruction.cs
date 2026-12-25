@@ -16,12 +16,15 @@ namespace Aftermath.Prototype.Editor
         readonly HashSet<int> spawned=new HashSet<int>();
         readonly UrbanChunk scratch=new UrbanChunk(0,Vector2Int.zero);
         readonly Material ground, metal, bulb;
+        readonly UrbanSurfaceTiles tiles;
         readonly UrbanSurfaceLibrary lib;
 
         public TownshipConstruction(TownshipBake data,Transform root,List<Object> owned)
         {
             bake=data; world=root; resources=owned;
             lib=data.settings.surfaces;
+            var palette=data.settings.palette;
+            tiles=new UrbanSurfaceTiles(palette?palette.solid:null,owned);
             var shader=Shader.Find("Aftermath/Urban Surface Unlit");
             if (!shader) throw new InvalidOperationException("Aftermath surface shader is missing.");
             ground=new Material(shader){name="Township ground"};
@@ -35,6 +38,31 @@ namespace Aftermath.Prototype.Editor
                 bulb.SetColor("_EmissionColor",new Color(1,.44f,.08f)*2);
                 resources.Add(metal); resources.Add(bulb);
             }
+        }
+
+        // One low-resolution background for the unbuilt area, underneath all tilemaps.
+        public void Surroundings(float shade)
+        {
+            const int n=TownshipPlan.Width;
+            const int metres=n*TownshipPlan.Metres;
+            var pixels=new Color32[n*n];
+            for(int i=0;i<pixels.Length;i++)
+            {
+                var use=bake.plan.At(i%n,i/n);
+                Color colour=use==TownshipPlan.Use.Green ? new Color(.25f,.33f,.21f) :
+                    use==TownshipPlan.Use.Housing ? new Color(.46f,.39f,.33f) :
+                    use==TownshipPlan.Use.Industry || use==TownshipPlan.Use.Shops ? new Color(.38f,.42f,.44f) :
+                    new Color(.31f,.33f,.34f);
+                pixels[i]=Color.Lerp(colour,new Color(.025f,.035f,.045f),shade);
+            }
+            var texture=new Texture2D(n,n,TextureFormat.RGBA32,true){name="Distant township",wrapMode=TextureWrapMode.Clamp};
+            texture.SetPixels32(pixels);
+            texture.Apply();
+            resources.Add(texture);
+            var mesh=new SurfaceBatch();
+            mesh.Quad(Vector2.zero,new Vector2(metres,0),Vector2.one*metres,new Vector2(0,metres),metres);
+            var distant=Child("Unloaded area",world,Vector3.forward*.05f);
+            TownshipRoadVisuals.Render("Township overview",mesh,distant,-30,ground,texture,Color.white,resources);
         }
 
         static Transform Child(string name,Transform parent,Vector3 position)
@@ -143,7 +171,7 @@ namespace Aftermath.Prototype.Editor
                     if (q.y<0 && q.y>=-2 && q.x>=x0 && q.x<x0+w && (q.y==-1 || !mask.ContainsKey(q.x)))
                         mask[q.x]=cell.surface;
                 }
-                var eligible=new bool[w*h];
+
                 for(int y=0;y<h;y++)
                 for(int u=0;u<w;u++)
                 {
@@ -151,7 +179,7 @@ namespace Aftermath.Prototype.Editor
                     var surface=cells[k];
                     bool grass=surface && (surface==lib.grass || (surface!=lib.pavement && surface!=lib.concrete &&
                         surface!=lib.soil && lib.AllowsVegetation(surface)));
-                    eligible[k]=grass && !blocked[k];
+
                     if (!grass || blocked[k]) details.Hard(row,x,y);
                     // The Workshop prefab already supplies material overrides.
                     if (basis && surface && !custom[k] && surface!=lib.grass)
@@ -168,7 +196,7 @@ namespace Aftermath.Prototype.Editor
                         new Vector2(x+1,0),new Vector2(x,0),Mathf.Max(.05f,apron.repeatWorldUnits));
                     details.Hard(row,x,-Mathf.Min(row.apron[x],row.apron[x+1]),Mathf.Min(row.apron[x],row.apron[x+1]));
                 }
-                details.Garden(row,plot,eligible,unchecked(id*397+j));
+
             }
             foreach(var pair in batches) Surface("Workshop surface • "+pair.Key.name,pair.Value,basis,-7,pair.Key);
         }
@@ -201,19 +229,17 @@ namespace Aftermath.Prototype.Editor
                 TownshipRoadVisuals.Tint(surface,new Color(.29f,.38f,.21f)),resources);
         }
 
-        static void Exclude(UrbanChunk c,Row row,Vector2 origin,int id)
+        static void Exclude(TownshipChunk c,Row row,Vector2 origin)
         {
             Vector2 centre=row.origin-origin+(row.right*row.span+row.Away*row.depth)*.5f;
             int radius=Mathf.CeilToInt((row.span+row.depth)*.5f)+6;
-            for(int y=Mathf.Max(0,(int)centre.y-radius);y<=Mathf.Min(249,(int)centre.y+radius);y++)
-            for(int x=Mathf.Max(0,(int)centre.x-radius);x<=Mathf.Min(249,(int)centre.x+radius);x++)
+            for(int y=Mathf.Max(0,(int)centre.y-radius);y<=Mathf.Min(TownshipChunk.Size-1,(int)centre.y+radius);y++)
+            for(int x=Mathf.Max(0,(int)centre.x-radius);x<=Mathf.Min(TownshipChunk.Size-1,(int)centre.x+radius);x++)
             {
                 var v=new Vector2(x+.5f,y+.5f)+origin-row.origin;
                 float a=Vector2.Dot(v,row.right), b=Vector2.Dot(v,row.Away);
                 if (a<-.7f || a>row.span+.7f || b< -row.apron[Mathf.Clamp(Mathf.RoundToInt(a),0,row.apron.Length-1)]-1 || b>row.depth+.7f) continue;
-                int k=y*250+x;
-                c.plotIds[k]=id;
-                c.authoredGround[k]=true;
+                c.reserved[y*TownshipChunk.Size+x]=true;
             }
         }
 
@@ -222,28 +248,47 @@ namespace Aftermath.Prototype.Editor
             var slice=bake.slices[index];
             Vector2 origin=Origin(index);
             var grid=Child("Chunk "+(index+1),world,origin);
-            var c=new UrbanChunk(bake.plan.rules.seed,new Vector2Int(index%8,index/8));
-            var grass=new SurfaceBatch();
-            grass.Quad(Vector2.zero,new Vector2(250,0),new Vector2(250,250),new Vector2(0,250),
-                lib.grass?Mathf.Max(.1f,lib.grass.repeatWorldUnits):1);
-            Surface("Grass",grass,grid,-21,lib.grass);
-            grid.GetChild(0).localPosition+=Vector3.forward*.003f;
+            var c=new TownshipChunk(bake.plan.rules.seed,index);
+            const int size=TownshipChunk.Size;
+            var palette=bake.settings.palette;
+            if (tiles.HasArtwork(lib.grass) || (palette && palette.solid))
+            {
+                grid.gameObject.AddComponent<Grid>();
+                var layer=Child("Ground",grid,Vector3.forward*(WorldPlane.TerrainLocalZ+.003f));
+                var map=layer.gameObject.AddComponent<UnityEngine.Tilemaps.Tilemap>();
+                var renderer=layer.gameObject.AddComponent<UnityEngine.Tilemaps.TilemapRenderer>();
+                renderer.sortingOrder=-20;
+                renderer.sharedMaterial=palette && palette.material ? palette.material : ground;
+                var cells=new UnityEngine.Tilemaps.TileBase[TownshipChunk.Count];
+                for(int i=0;i<cells.Length;i++)
+                    cells[i]=tiles.TileAt(lib.grass,c.seed,(int)origin.x+i%size,(int)origin.y+i/size);
+                map.SetTilesBlock(new BoundsInt(0,0,0,size,size,1),cells);
+                if (lib.grass) map.color=tiles.HasArtwork(lib.grass)?lib.grass.tint:lib.grass.placeholder;
+            }
+            else
+            {
+                var grass=new SurfaceBatch();
+                grass.Quad(Vector2.zero,new Vector2(size,0),new Vector2(size,size),new Vector2(0,size),1);
+                Surface("Grass",grass,grid,-21,lib.grass);
+                grid.GetChild(0).localPosition+=Vector3.forward*.003f;
+            }
             var geo=new TownshipRoadGeometry(bake.plan,slice.routes.ToArray(),origin);
             geo.Rasterize(c);
             var details=new TownshipDetails(c,geo,lib,bake.settings.vegetation);
             foreach(int id in slice.rows)
             {
                 var row=bake.rows[id];
-                Exclude(c,row,origin,id);
+                Exclude(c,row,origin);
                 Buildings(id,row,details);
             }
             if (slice.routes.Count>0) TownshipRoadVisuals.Build(c,geo,lib,grid,ground,resources);
             foreach(var lamp in slice.lamps) Streetlight(lamp,grid,origin);
             if (bake.settings.trees)
             {
-                c.trees.AddRange(slice.trees);
-                foreach(var tree in slice.trees) c.navigation[UrbanChunk.I(tree.cell)]=Tile.Divider;
-                UrbanTrees.Build(c,grid);
+                scratch.trees.Clear();
+                scratch.trees.AddRange(slice.trees);
+                foreach(var tree in slice.trees) c.navigation[tree.cell.y*size+tree.cell.x]=Tile.Divider;
+                UrbanTrees.Build(scratch,grid);
             }
             details.Render(grid,ground,resources);
             geo.ReleaseVisualSamples();

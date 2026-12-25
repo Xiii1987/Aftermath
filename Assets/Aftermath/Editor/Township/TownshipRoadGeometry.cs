@@ -93,7 +93,7 @@ namespace Aftermath.Prototype
         }
         public readonly List<Route> routes=new List<Route>();
         public readonly float pavementWidth,rounding;
-        const int N=UrbanChunk.Size;
+        const int N=TownshipChunk.Size;
         
         public TownshipRoadGeometry(TownshipPlan plan,int[] indices,Vector2 origin)
         {
@@ -131,12 +131,12 @@ namespace Aftermath.Prototype
             float h=Mathf.Max(rounding-(second-d),0)/rounding;return d-h*h*rounding*.25f;
         }
         // Continuous road pavement only. Tile-based frontage connections are
-        // stored on UrbanChunk and never modify the road distance field.
+        // stored on TownshipChunk and never modify the road distance field.
         public float CellPavementDistance(int x,int y)=>CellDistance(x,y)-pavementWidth;
         public float PavementDistance(Vector2 p)=>Distance(p)-pavementWidth;
         // Conservative whole-cell overlap for plot solids and decorative exclusions.
         public bool TouchesPavement(Vector2Int cell){var p=(Vector2)cell+Vector2.one*.5f;float d=CellDistance(cell.x,cell.y)-pavementWidth;if(d<.49f)return true;if(d>.71f)return false;for(int x=-1;x<=1;x++)for(int y=-1;y<=1;y++)if(Distance(p+new Vector2(x*.499f,y*.499f))<pavementWidth-.001f)return true;return false;}
-        public void Rasterize(UrbanChunk c){for(int y=0;y<N;y++)for(int x=0;x<N;x++){int i=y*N+x;var p=new Vector2(x+.5f,y+.5f);float d=CellDistance(x,y);if(d<=.0001f){c.navigation[i]=Tile.Road;continue;} // A reserved pavement cell may extend slightly beyond the visual pavement, but never into buildings.
+        public void Rasterize(TownshipChunk c){for(int y=0;y<N;y++)for(int x=0;x<N;x++){int i=y*N+x;var p=new Vector2(x+.5f,y+.5f);float d=CellDistance(x,y);if(d<=.0001f){c.navigation[i]=Tile.Road;continue;} // A reserved pavement cell may extend slightly beyond the visual pavement, but never into buildings.
                 // Reserve every cell touched by asphalt/pavement; small epsilon avoids reserving the next straight row on exact boundaries.
                 bool reserved=d<pavementWidth+.49f; if(!reserved&&d<pavementWidth+.73f){for(int a=-1;a<=1&&!reserved;a+=2)for(int b=-1;b<=1;b+=2)if(Distance(p+new Vector2(a*.499f,b*.499f))<pavementWidth-.001f){reserved=true;break;}}
                 if(reserved){c.surface[i]=UrbanSurface.Pavement;c.navigation[i]=Tile.Pavement;}}

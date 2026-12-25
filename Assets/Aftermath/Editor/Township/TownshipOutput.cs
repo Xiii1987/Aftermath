@@ -1,4 +1,5 @@
 using System;
+using static Aftermath.Prototype.TownshipPlan;
 using System.Collections.Generic;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -36,31 +37,33 @@ namespace Aftermath.Prototype.Editor
             else if (CanSave && scene.rootCount==1) Clear();
         }
 
-        public static void Begin(TownshipBake bake,int centre,int radius)
+        public static void Begin(TownshipBake bake,int centre,int radius,float shade)
         {
-            if (Busy || !Clear()) return;
-            var previous=SceneManager.GetActiveScene();
+            if (Busy) return;
+            TownshipChecks.Validate(bake);
+            if (!Clear()) return;
+            if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
             try
             {
-                TownshipChecks.Validate(bake);
                 queue.Clear();
                 selected=centre;
-                for(int i=0;i<64;i++)
-                    if (Mathf.Abs(i%8-centre%8)<=radius && Mathf.Abs(i/8-centre/8)<=radius) queue.Add(i);
-                scene=EditorSceneManager.NewScene(NewSceneSetup.EmptyScene,NewSceneMode.Additive);
+                var area=TownshipPlan.Window(centre,radius);
+                foreach(var cell in area.allPositionsWithin) queue.Add(cell.y*Across+cell.x);
+                int Distance(int i)=>Mathf.Max(Mathf.Abs(i%Across-centre%Across),Mathf.Abs(i/Across-centre/Across));
+                queue.Sort((a,b)=>Distance(a)==Distance(b)?a.CompareTo(b):Distance(a).CompareTo(b));
+                scene=EditorSceneManager.NewScene(NewSceneSetup.EmptyScene,NewSceneMode.Single);
                 SceneManager.SetActiveScene(scene);
                 root=new GameObject("Township inspection • "+bake.plan.rules.seed);
                 root.transform.rotation=WorldPlane.GridRotation;
-                // Keep the fallback preview at the origin visible and completely untouched.
-                root.transform.position=new Vector3(3000,0,0);
                 job=new TownshipConstruction(bake,root.transform,owned);
+                job.Surroundings(shade);
                 cursor=0;
                 started=EditorApplication.timeSinceStartup;
                 Status="Preparing Township…";
                 EditorApplication.update+=Advance;
             }
             catch(Exception e) { Fail(e); }
-            finally { if (previous.IsValid() && previous.isLoaded) SceneManager.SetActiveScene(previous); }
+
         }
 
         static void Advance()
@@ -78,11 +81,11 @@ namespace Aftermath.Prototype.Editor
                 if (cursor==queue.Count)
                 {
                     Finish();
-                    Status+=$" in {EditorApplication.timeSinceStartup-started:F1} s. Temporary additive preview at X +3000 m. Save a snapshot to keep it across reloads.";
+                    Status+=$" in {EditorApplication.timeSinceStartup-started:F1} s. Standalone inspection scene. Save a snapshot to keep it across reloads.";
                     var view=SceneView.lastActiveSceneView;
                     if (view)
                     {
-                        Vector2 p=TownshipBake.Origin(selected)+new Vector2(125,125);
+                        Vector2 p=TownshipBake.Origin(selected)+Vector2.one*(ChunkSize*.5f);
                         view.LookAt(root.transform.TransformPoint(p),Quaternion.Euler(30,30,0),140,true);
                     }
                     Debug.Log(Status);
@@ -123,7 +126,12 @@ namespace Aftermath.Prototype.Editor
                 }
                 if (!string.IsNullOrEmpty(scene.path) && scene.isDirty &&
                     !EditorSceneManager.SaveModifiedScenesIfUserWantsTo(new[]{scene})) return false;
-                if (!EditorSceneManager.CloseScene(scene,true)) return false;
+                if (SceneManager.sceneCount==1)
+                {
+                    // Never delete the saved snapshot or leave Unity without a scene.
+                    EditorSceneManager.NewScene(NewSceneSetup.EmptyScene,NewSceneMode.Single);
+                }
+                else if (!EditorSceneManager.CloseScene(scene,true)) return false;
             }
             foreach(var obj in owned)
                 if (obj && !EditorUtility.IsPersistent(obj)) Object.DestroyImmediate(obj);

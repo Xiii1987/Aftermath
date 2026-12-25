@@ -8,26 +8,25 @@ using Row=Aftermath.Prototype.Editor.TownshipBake.Row;
 
 namespace Aftermath.Prototype.Editor
 {
-    // Preserve the existing scatter for open land. Gardens are sampled before
-    // rotation, while the dirt field is sampled in continuous chunk coordinates.
+    // Share a continuous distance field between garden scatter and dirt transitions.
     internal sealed class TownshipDetails
     {
-        const int N=UrbanChunk.Size, Sub=4, Stride=N*Sub+1;
-        readonly UrbanChunk chunk;
+        const int N=TownshipChunk.Size, Sub=4, Stride=N*Sub+1;
+        readonly TownshipChunk chunk;
         readonly TownshipRoadGeometry roads;
         readonly UrbanSurfaceLibrary lib;
         readonly UrbanDecorationLibrary cfg;
         readonly Vector2 origin;
         readonly float[] distance;
-        readonly List<Placement> garden=new List<Placement>();
 
-        public TownshipDetails(UrbanChunk c,TownshipRoadGeometry geometry,UrbanSurfaceLibrary library,bool enabled)
+
+        public TownshipDetails(TownshipChunk c,TownshipRoadGeometry geometry,UrbanSurfaceLibrary library,bool enabled)
         {
             chunk=c; roads=geometry; lib=library;
             origin=(Vector2)c.coordinate*N;
             if (!enabled || !lib.decorations || !lib.decorations.enableDecorations) return;
             cfg=lib.decorations;
-            if (!cfg.enableTransitions || cfg.edgeOpacity<=0) return;
+
             distance=new float[Stride*Stride];
             for(int i=0;i<distance.Length;i++) distance[i]=100;
         }
@@ -53,78 +52,59 @@ namespace Aftermath.Prototype.Editor
             }
         }
 
-        public void Garden(Row row,UrbanPlot plot,bool[] allowed,int salt)
+        // A single world-space pass covers open grass, gardens and slivers between plots.
+        // Parcel reservations restrict trees, dirt patches and large bushes only.
+        void Scatter(Action<Placement> emit)
         {
-            if (!cfg) return;
-            var rng=new System.Random(unchecked(chunk.seed*486187739+salt));
-            float Next()=>(float)rng.NextDouble();
-            var categories=new[]{cfg.smallBushes,cfg.longGrass,cfg.shortGrass,cfg.weeds};
+            var c=chunk;
             var plants=new PlantIndex();
-            for(int category=0;category<categories.Length;category++)
-            {
-                var cat=categories[category];
-                if (cat==null || !cat.enabled || cat.density<=0 || cat.textures==null) continue;
-                var textures=new List<Texture2D>();
-                foreach(var t in cat.textures) if (t && !textures.Contains(t)) textures.Add(t);
-                if (textures.Count==0) continue;
-                float total=0;
-                var weights=new float[textures.Count];
-                var scales=new float[textures.Count];
-                for(int i=0;i<textures.Count;i++)
-                {
-                    var variant=cat.variants==null?null:Array.Find(cat.variants,v=>v!=null && v.texture==textures[i]);
-                    total+=variant==null?1:Mathf.Max(0,variant.weight);
-                    weights[i]=total; scales[i]=variant==null?1:Mathf.Max(.05f,variant.sizeMultiplier);
-                }
-                if (total<=0) continue;
-                bool dense=category>0 && cfg.denseGrass;
-                int attempts=dense?Mathf.Clamp(cfg.grassAttempts,1,12):1;
-                for(int cell=0;cell<allowed.Length;cell++)
-                {
-                    if (!allowed[cell]) continue;
-                    for(int n=0;n<attempts;n++)
-                    {
-                        float chance=dense && category==2 ? Mathf.Max(cat.density,cfg.grassCoverageFloor) : cat.density;
-                        if (Next()>=chance) continue;
-                        float pick=Next()*total;
-                        int i=0;
-                        while(i<weights.Length-1 && weights[i]<=pick) i++;
-                        var texture=textures[i];
-                        float width=cat.width*scales[i]*Mathf.Lerp(cat.minScale,cat.maxScale,Next());
-                        var size=new Vector2(width,width*texture.height/(float)texture.width);
-                        float angle=cat.randomRotation?Next()*360:0;
-                        float spread=category==0?1:cfg.grassScatterSpread;
-                        var p=new Vector2(cell%plot.width+.5f+(Next()-.5f)*spread,
-                            cell/plot.width+.5f+(Next()-.5f)*spread);
-                        // Billboards need base clearance; their height extends upward.
-                        var ext=category==0 || category==3 ? Vector2.one*width*.5f : Extents(size,angle);
-                        if (!Fits(allowed,plot.width,p,ext)) continue;
-                        if ((!dense || Next()>=cfg.grassOverlap) && plants.Overlap(p,ext,cfg.plantClearance)) continue;
-                        var item=new Placement{category=category+2,center=p,size=size,texture=texture,angle=angle,tint=cat.tint,garden=true};
-                        if (!dense || cfg.grassOverlap<1) plants.Add(item);
-                        item.center=row.origin+row.right*(plot.front.x+p.x)+row.Away*p.y-origin;
-                        item.angle+=Mathf.Atan2(row.right.y,row.right.x)*Mathf.Rad2Deg;
-                        if (item.center.x>=0 && item.center.y>=0 && item.center.x<N && item.center.y<N) garden.Add(item);
+            var categories=new[]{cfg.dirtPatches,cfg.largeBushes,cfg.smallBushes,cfg.longGrass,cfg.shortGrass,cfg.weeds};
+            for(int k=0;k<categories.Length;k++){
+                var cat=categories[k];if(cat==null||!cat.enabled||cat.density<=0||cat.textures==null)continue;
+                var textures=new List<Texture2D>();foreach(var t in cat.textures)if(t!=null&&!textures.Contains(t))textures.Add(t);if(textures.Count==0)continue;
+                var weights=new float[textures.Count];var sizes=new float[textures.Count];float totalWeight=0;bool uniform=true;
+                for(int i=0;i<textures.Count;i++){var variant=cat.variants==null?null:Array.Find(cat.variants,v=>v!=null&&v.texture==textures[i]);weights[i]=variant==null?1:Mathf.Max(0,variant.weight);sizes[i]=variant==null?1:Mathf.Max(.05f,variant.sizeMultiplier);totalWeight+=weights[i];if(weights[i]!=1)uniform=false;}if(totalWeight<=0)continue;
+                bool grass=k>=3; bool dense=grass&&cfg.denseGrass; int attempts=dense?Mathf.Clamp(cfg.grassAttempts,1,12):1;
+                for(int y=0;y<N;y++)for(int x=0;x<N;x++){
+                    int index=y*N+x;
+                    if (c.navigation[index]==Tile.Divider || (k<2 && c.reserved[index])) continue;
+                    int wx=unchecked(x+c.coordinate.x*N),wy=unchecked(y+c.coordinate.y*N);
+                    for(int attempt=0;attempt<attempts;attempt++){
+                    int salt=1000+k*31+attempt*1009;
+                    float spread=grass?Mathf.Clamp(cfg.grassScatterSpread,0f,1.8f):1f;
+                    var p=new Vector2(x+.5f+(Rand(c.seed,wx,wy,salt+1)-.5f)*spread,y+.5f+(Rand(c.seed,wx,wy,salt+2)-.5f)*spread);
+                    float noise=Noise(c,p,Mathf.Max(.05f,cfg.clusterSize),44);float cluster=Mathf.Lerp(1,Mathf.SmoothStep(.08f,1.8f,Mathf.InverseLerp(.22f,.78f,noise)),Mathf.Clamp01(cfg.clustering));
+                    if(dense)cluster=Mathf.Lerp(1,Mathf.SmoothStep(.45f,2.4f,Mathf.InverseLerp(.2f,.8f,noise)),cfg.grassClusterStrength);
+
+                    if (p.x<0 || p.y<0 || p.x>=N || p.y>=N) continue;
+                    int px=Mathf.RoundToInt(p.x*Sub), py=Mathf.RoundToInt(p.y*Sub);
+                    float clearance=Mathf.Min(distance[py*Stride+px],roads.QuarterPavementDistance(px,py));
+                    if (clearance<=0) continue;
+                    float edge=1-Mathf.Clamp01(clearance/3);float chance=Mathf.Clamp01(cat.density*cluster*Mathf.Lerp(1, .65f+edge*2.2f,Mathf.Clamp01(cat.edgeBias)));
+                    if(dense&&k==4)chance=Mathf.Max(chance,cfg.grassCoverageFloor);
+                    if(Rand(c.seed,wx,wy,salt)>=chance)continue;
+                    int chosen=(int)(Hash(c.seed,wx,wy,salt+3)%(uint)textures.Count);if(!uniform){float pick=Rand(c.seed,wx,wy,salt+3)*totalWeight;chosen=0;for(int i=0;i<weights.Length;i++){if(weights[i]<=0)continue;chosen=i;pick-=weights[i];if(pick<0)break;}}var tex=textures[chosen];float lo=Mathf.Max(.1f,Mathf.Min(cat.minScale,cat.maxScale)),hi=Mathf.Max(lo,Mathf.Max(cat.minScale,cat.maxScale));float width=Mathf.Max(.05f,cat.width)*Mathf.Lerp(lo,hi,Rand(c.seed,wx,wy,salt+4))*sizes[chosen];var size=new Vector2(width,width*tex.height/(float)tex.width);float angle=cat.randomRotation?Rand(c.seed,wx,wy,salt+5)*360:0;var ext=Extents(size,angle);
+
+                    bool billboard=k==1 || k==2 || k==5;
+                    float radius=billboard ? width*.5f : ext.magnitude;
+                    if (clearance<radius+.17f) continue;
+                    if (k<2 && c.reserved[(int)p.y*N+(int)p.x]) continue;
+                    if(k!=0 && (!dense || Rand(c.seed,wx,wy,salt+6)>=cfg.grassOverlap) &&
+                        plants.Overlap(p,ext,Mathf.Clamp(cfg.plantClearance,0,.5f))) continue;
+                    var item=new Placement{texture=tex,center=p,size=size,angle=angle,tint=cat.tint,
+                        garden=c.reserved[index],dirt=k==0,category=k};
+                    emit(item);
+                    if(!dense || cfg.grassOverlap<1) plants.Add(item);
                     }
                 }
             }
-        }
-
-        internal static bool Fits(bool[] mask,int width,Vector2 point,Vector2 half)
-        {
-            var lo=Vector2Int.FloorToInt(point-half);
-            var hi=Vector2Int.FloorToInt(point+half);
-            if (lo.x<0 || lo.y<0 || hi.x>=width || hi.y>=mask.Length/width) return false;
-            for(int y=lo.y;y<=hi.y;y++)
-            for(int x=lo.x;x<=hi.x;x++) if (!mask[y*width+x]) return false;
-            return true;
         }
 
         // Same mesh conventions as UrbanGroundDecorations, isolated from the fallback.
         static int DrawOrder(Placement p)=>p.dirt?(p.garden?-13:-18):p.category==1?1:-11;
         static uint Hash(int seed,int x,int y,int salt){unchecked{uint h=(uint)seed;h=(h^(uint)x)*16777619u;h=(h^(uint)y)*16777619u;h=(h^(uint)salt)*16777619u;h^=h>>16;h*=0x7feb352du;h^=h>>15;h*=0x846ca68bu;return h^(h>>16);}}
         static float Rand(int seed,int x,int y,int salt)=>(Hash(seed,x,y,salt)&0xffffffu)/16777216f;
-        static float Noise(UrbanChunk c,Vector2 p,float size,int salt){float ox=Rand(c.seed,0,0,salt)*512,oy=Rand(c.seed,0,0,salt+1)*512;return Mathf.Clamp01(Mathf.PerlinNoise((p.x+c.coordinate.x*N)/size+ox,(p.y+c.coordinate.y*N)/size+oy));}
+        static float Noise(TownshipChunk c,Vector2 p,float size,int salt){float ox=Rand(c.seed,0,0,salt)*512,oy=Rand(c.seed,0,0,salt+1)*512;return Mathf.Clamp01(Mathf.PerlinNoise((p.x+c.coordinate.x*N)/size+ox,(p.y+c.coordinate.y*N)/size+oy));}
         static Vector2 Extents(Vector2 size,float angle){float a=angle*Mathf.Deg2Rad,s=Mathf.Abs(Mathf.Sin(a)),c=Mathf.Abs(Mathf.Cos(a));return new Vector2(c*size.x+s*size.y,s*size.x+c*size.y)*.5f;}
         sealed class PlantIndex {
             const float Bucket=2f;
@@ -143,14 +123,6 @@ namespace Aftermath.Prototype.Editor
                     // basis into the existing XY mesh space (local -Z is world height).
                     Vector3 basePoint=new Vector3(p.center.x,p.center.y,p.category==5?.01f-WorldPlane.GroundOverlayLocalZ(DrawOrder(p)):-.015f);
                     Vector3 half=billboardRight*(p.size.x*.5f),rise=billboardUp*p.size.y;
-                    // Keep generated vertices inside the chunk without moving the plant.
-                    float scale=1;
-                    void Limit(Vector3 delta){
-                        if(delta.x>0)scale=Mathf.Min(scale,(N-basePoint.x)/delta.x);else if(delta.x<0)scale=Mathf.Min(scale,-basePoint.x/delta.x);
-                        if(delta.y>0)scale=Mathf.Min(scale,(N-basePoint.y)/delta.y);else if(delta.y<0)scale=Mathf.Min(scale,-basePoint.y/delta.y);
-                    }
-                    if (!p.garden) { Limit(-half);Limit(half);Limit(half+rise);Limit(-half+rise); }
-                    half*=Mathf.Clamp01(scale);rise*=Mathf.Clamp01(scale);
                     Quad(basePoint-half,basePoint+half,basePoint+half+rise,basePoint-half+rise,Vector2.zero,Vector2.right,Vector2.one,Vector2.up,p.tint,p.tint,p.tint,p.tint);return;
                 }
                 var q=Quaternion.Euler(0,0,p.angle);var h=p.size*.5f;Vector2 a=p.center+(Vector2)(q*new Vector3(-h.x,-h.y)),b=p.center+(Vector2)(q*new Vector3(h.x,-h.y)),c=p.center+(Vector2)(q*new Vector3(h.x,h.y)),d=p.center+(Vector2)(q*new Vector3(-h.x,h.y));Quad(a,b,c,d,Vector2.zero,Vector2.right,Vector2.one,Vector2.up,p.tint,p.tint,p.tint,p.tint);}
@@ -178,7 +150,7 @@ namespace Aftermath.Prototype.Editor
                 if (roads.routes.Count>0 && roads.CellPavementDistance(Mathf.Min(x/Sub,N-1),Mathf.Min(y/Sub,N-1))<reach+1)
                     d=Mathf.Min(d,roads.QuarterPavementDistance(x,y));
                 distance[i]=0;
-                if (d<-.05f || d>=reach) continue;
+                if (d<=0 || d>=reach) continue;
                 float noise=Noise(chunk,new Vector2(x,y)/Sub,.72f,84);
                 float w=width*Mathf.Lerp(1,Mathf.Lerp(.32f,1.65f,noise),Mathf.Clamp01(cfg.edgeRoughness));
                 distance[i]=Mathf.Clamp01(cfg.edgeOpacity)*(1-Mathf.SmoothStep(0,1,Mathf.Clamp01(d/w)));
@@ -199,7 +171,7 @@ namespace Aftermath.Prototype.Editor
         public void Render(Transform grid,Material material,List<Object> owned)
         {
             if (!cfg) return;
-            Dirt(grid,material,owned);
+
             var batches=new Dictionary<(Texture2D,int),Batch>();
             var camera=Quaternion.Inverse(WorldPlane.GridRotation)*Quaternion.Euler(AftermathCamera.DefaultPitch,AftermathCamera.DefaultYaw,0);
             var right=camera*Vector3.right;
@@ -210,8 +182,8 @@ namespace Aftermath.Prototype.Editor
                 if (!batches.TryGetValue(key,out var batch)) batches.Add(key,batch=new Batch());
                 batch.Add(item,right,up);
             }
-            foreach(var item in UrbanGroundDecorations.Plan(chunk,lib)) Add(item);
-            foreach(var item in garden) Add(item);
+            Scatter(Add);
+            if (cfg.enableTransitions && cfg.edgeOpacity>0) Dirt(grid,material,owned);
             foreach(var pair in batches)
                 pair.Value.Render("Township vegetation / "+pair.Key.Item1.name,grid,pair.Key.Item2,material,pair.Key.Item1,owned);
         }

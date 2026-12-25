@@ -14,6 +14,7 @@ namespace Aftermath.Prototype.Editor
         {
             public BuildingTemplate asset;
             public string edge;
+            public int weight;
             public int w,h,gap,min=1;
             public Use zone;
             public bool pair,mirror;
@@ -147,7 +148,7 @@ namespace Aftermath.Prototype.Editor
                     {
                         if (candidate.zone!=d.zone || candidate.edge!=d.edge || candidate.pair!=d.pair || candidate.min>count) continue;
                         if (j==step && candidate.asset==d.asset) continue;
-                        double weight=Math.Max(1,candidate.asset.placementWeight);
+                        double weight=Math.Max(1,candidate.weight);
                         total+=weight;
                         if (rng.NextDouble()*total<weight) mix[j]=candidate;
                     }
@@ -230,7 +231,7 @@ namespace Aftermath.Prototype.Editor
                 bool terrace=Range(0,100)<opt.terraceChance;
                 foreach(var d in library)
                     if (d.zone==zone && d.w*d.min+2*d.gap<=street.Length-s) choices.Add(d);
-                float Weight(Design d) => Mathf.Max(1,d.asset.placementWeight)*(terrace==d.asset.TerracedPlacement?4f:1f);
+                float Weight(Design d) => Mathf.Max(1,d.weight)*(terrace==d.asset.TerracedPlacement?4f:1f);
                 float advance=0;
                 while(choices.Count>0 && advance==0)
                 {
@@ -285,14 +286,40 @@ namespace Aftermath.Prototype.Editor
         void Trees(int i)
         {
             if (!manifest.settings.trees || !manifest.settings.surfaces.decorations) return;
-            var chunk=new UrbanChunk(r.seed,new Vector2Int(i%8,i/8));
-            chunk.blockIds=new int[UrbanChunk.Count];
-            chunk.blocks.Add(new UrbanBlock {zone=UrbanZone.Green});
-            for (int y=0;y<250;y++)
-            for (int x=0;x<250;x++)
-                if (occupied[(i/8*250+y)*Size+i%8*250+x]) chunk.plotIds[y*250+x]=0;
-            UrbanTrees.Plan(chunk,manifest.settings.surfaces);
-            manifest.slices[i].trees.AddRange(chunk.trees);
+            var cfg=manifest.settings.surfaces.decorations;
+            if (!cfg.enableDecorations || !cfg.enableTrees || cfg.trees==null) return;
+            int ox=i%Across*ChunkSize,oy=i/Across*ChunkSize;
+            var trees=manifest.slices[i].trees;
+            bool Eligible(Vector2Int cell)
+            {
+                int x=ox+cell.x,y=oy+cell.y;
+                return (uint)x<Size && (uint)y<Size && !occupied[y*Size+x];
+            }
+            double total=0;
+            foreach(var v in cfg.trees)if(v!=null&&v.prefab&&v.weight>0)total+=v.weight;
+            if(total<=0)return;
+            var random=new System.Random(unchecked(r.seed*16777619^(i%Across)*73856093^(i/Across)*19349663^19319));
+            int n=ChunkSize,clear=Mathf.Clamp(cfg.treeClearance,0,20);
+            float spacing=Mathf.Max(1,cfg.treeSpacing);
+            for(int y=0;y<n;y++)for(int x=0;x<n;x++){
+                var cell=new Vector2Int(x,y);
+                if(!Eligible(cell)||random.NextDouble()>=cfg.treeDensity)continue;
+                bool fit=true;
+                for(int dy=-clear;dy<=clear&&fit;dy++)for(int dx=-clear;dx<=clear;dx++)
+                    if(!Eligible(cell+new Vector2Int(dx,dy))){fit=false;break;}
+                if(!fit)continue;
+                foreach(var tree in trees)if((tree.cell-cell).sqrMagnitude<spacing*spacing){fit=false;break;}
+                if(!fit)continue;
+                double roll=random.NextDouble()*total;
+                UrbanDecorationLibrary.TreeVariant selected=null;
+                foreach(var v in cfg.trees){
+                    if(v==null||!v.prefab||v.weight<=0)continue;
+                    selected=v;roll-=v.weight;if(roll<0)break;
+                }
+                if(selected==null)continue;
+                float scale=Mathf.Lerp(Mathf.Max(.1f,cfg.treeMinScale),Mathf.Max(.1f,cfg.treeMaxScale),(float)random.NextDouble());
+                trees.Add(new UrbanTreePlacement{cell=cell,prefab=selected.prefab,scale=scale,height=selected.height*scale,yaw=(float)random.NextDouble()*360});
+            }
         }
 
         public void Resolve(TownshipBake bake)
@@ -304,15 +331,15 @@ namespace Aftermath.Prototype.Editor
             {
                 var d=Read(t);
                 if (d==null || d.h>bake.settings.depth) bake.rejectedTemplates++;
-                else library.Add(d);
+                else if ((d.weight=bake.settings.WeightOf(t))>0) library.Add(d);
             }
             if (library.Count==0) throw new InvalidOperationException("No eligible Workshop templates. Import the profile or refresh published templates and check maximum depth.");
             ReserveRoads();
-            for(int i=0;i<64;i++)
+            for(int i=0;i<Total;i++)
             {
                 var slice=bake.slices[i]=new Slice();
                 var origin=Origin(i);
-                var area=new Rect(origin.x-40,origin.y-40,330,330);
+                var area=new Rect(origin.x-40,origin.y-40,ChunkSize+80,ChunkSize+80);
                 for(int j=0;j<roads.Count;j++)
                     if (Array.Exists(roads[j].points,p=>area.Contains(p))) slice.routes.Add(j);
             }
@@ -329,10 +356,10 @@ namespace Aftermath.Prototype.Editor
                 Vector2 extent=new Vector2(Mathf.Abs(row.right.x)*row.span+Mathf.Abs(row.right.y)*row.depth,
                     Mathf.Abs(row.right.y)*row.span+Mathf.Abs(row.right.x)*row.depth)*.5f+Vector2.one*5;
                 int min=Owner(centre-extent),max=Owner(centre+extent);
-                for(int y=min/8;y<=max/8;y++)
-                for(int x=min%8;x<=max%8;x++) bake.slices[y*8+x].rows.Add(i);
+                for(int y=min/Across;y<=max/Across;y++)
+                for(int x=min%Across;x<=max%Across;x++) bake.slices[y*Across+x].rows.Add(i);
             }
-            for(int i=0;i<64;i++) Trees(i);
+            for(int i=0;i<Total;i++) Trees(i);
             Export(bake.plan);
         }
     }

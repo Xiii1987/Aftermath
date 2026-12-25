@@ -6,7 +6,14 @@ namespace Aftermath.Prototype
     // Local +Y maps to world +Z. Cell indices run west to east, then south to north.
     public sealed class TownshipPlan : ScriptableObject
     {
-        public const int Across = 8, Cells = 50, Metres = 5, Width = Across * Cells;
+        public const int Across = 16, Cells = 25, Metres = 5, Width = Across * Cells;
+        public const int ChunkSize=Cells*Metres, Total=Across*Across;
+        public static RectInt Window(int centre,int radius)
+        {
+            int x=centre%Across,y=centre/Across;
+            int left=Mathf.Max(0,x-radius),bottom=Mathf.Max(0,y-radius);
+            return new RectInt(left,bottom,Mathf.Min(Across,x+radius+1)-left,Mathf.Min(Across,y+radius+1)-bottom);
+        }
         public enum Use : byte { Green, Arterial, Secondary, Local, Housing, Shops, Industry, Link }
 
         [Serializable]

@@ -1,4 +1,5 @@
 using System;
+using static Aftermath.Prototype.TownshipPlan;
 using System.Collections.Generic;
 using UnityEngine;
 using Aftermath.Buildings;
@@ -11,7 +12,19 @@ namespace Aftermath.Prototype.Editor
         [Serializable] public sealed class Options
         {
             public UrbanSurfaceLibrary surfaces;
+            public UrbanTilePalette palette;
             public BuildingTemplate[] catalogue=Array.Empty<BuildingTemplate>();
+            [Serializable] public class Weight
+            {
+                public BuildingTemplate template;
+                public int amount;
+            }
+            public List<Weight> weights=new List<Weight>();
+            public int WeightOf(BuildingTemplate t)
+            {
+                var local=weights?.Find(w=>w.template==t);
+                return local==null?t.placementWeight:local.amount;
+            }
             public int depth=40, fill=100, terraceChance=80;
             public float tolerance=1.8f, setback=.6f;
             public bool vegetation=true, trees=true, lights=true, decals=true;
@@ -48,9 +61,9 @@ namespace Aftermath.Prototype.Editor
         public TownshipPlan plan;
         public Options settings;
         public Row[] rows;
-        public Slice[] slices=new Slice[64];
+        public Slice[] slices=new Slice[Total];
         public int rejectedTemplates, unfilled, lampCount;
-        public static Vector2 Origin(int i) => new Vector2(i%8*250,i/8*250);
-        public static int Owner(Vector2 p) => Mathf.Clamp((int)(p.y/250),0,7)*8+Mathf.Clamp((int)(p.x/250),0,7);
+        public static Vector2 Origin(int i) => new Vector2(i%Across*ChunkSize,i/Across*ChunkSize);
+        public static int Owner(Vector2 p) => Mathf.Clamp((int)(p.y/ChunkSize),0,Across-1)*Across+Mathf.Clamp((int)(p.x/ChunkSize),0,Across-1);
     }
 }
