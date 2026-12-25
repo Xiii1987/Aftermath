@@ -17,7 +17,8 @@ namespace Aftermath.Prototype.Editor
         public static void Validate(TownshipBake data)
         {
             Require(data && data.plan && data.settings!=null && data.settings.surfaces,"Missing bake inputs.");
-            Require(data.slices.Length==Total && data.plan.chunks.Length==Total,"This bake needs re-slicing. Update the building mockup again.");
+            int Total=data.plan.rules.Total;
+            Require(data.slices!=null && data.slices.Length==Total && data.plan.chunks.Length==Total,"This bake needs re-slicing. Update the building mockup again.");
             var counted=new HashSet<int>();
             var exclusive=new HashSet<(int,BuildingTemplate)>();
             var amounts=new Dictionary<BuildingTemplate,int>();
@@ -33,7 +34,7 @@ namespace Aftermath.Prototype.Editor
                 foreach(int route in slice.routes) Require((uint)route<data.plan.routes.Length,"Invalid road reference.");
                 foreach(var light in slice.lamps)
                 {
-                    Require(TownshipBake.Owner(light.point)==i,"Streetlight in wrong chunk.");
+                    Require(data.Owner(light.point)==i,"Streetlight in wrong chunk.");
                     lamps++;
                 }
             }
@@ -68,16 +69,41 @@ namespace Aftermath.Prototype.Editor
             Require(total==data.plan.plots.Length,"2D and 3D building counts disagree.");
         }
 
+        [MenuItem("Aftermath/Checks/Township road compression")]
+        static void CheckRoadCompression()
+        {
+            Color32 white=Color.white, red=Color.red;
+            var surface=new TownshipPayload.Surface {
+                vertices=new[]{Vector3.zero,Vector3.right,Vector3.up,Vector3.zero,Vector3.zero,Vector3.zero},
+                uv=new[]{Vector2.zero,Vector2.right,Vector2.up,Vector2.zero,Vector2.one,Vector2.zero},
+                colours=new[]{white,white,white,white,white,red},
+                triangles=new[]{0,1,2,3,1,2,4,1,2,5,1,2}
+            };
+            surface.UnpackRoad(); // Legacy arrays must pass through unchanged.
+            Require(surface.VertexCount==6,"Legacy surface changed.");
+            surface.PackRoad();
+            Require(surface.VertexCount==5 && surface.IndexCount==12,"Incorrect weld count.");
+            var loaded=surface;
+            loaded.UnpackRoad();
+            Require(surface.vertices==null && loaded.uv[3].Equals(Vector2.one) &&
+                loaded.colours[4].Equals(red),"Lost UV seam, tint or compressed copy.");
+            int[] expected={0,1,2,0,1,2,3,1,2,4,1,2};
+            for(int i=0;i<expected.Length;i++)
+                Require(loaded.triangles[i]==expected[i],"Triangle remap mismatch.");
+            Debug.Log("Township road compression checks passed.");
+        }
+
         [MenuItem("Aftermath/Checks/Selected Township bake")]
         static void Test()
         {
             var bake=Selection.activeObject as TownshipBake;
             Require(bake,"Select a Township bake asset first.");
             Validate(bake);
+            int Across=bake.plan.rules.Across,Total=bake.plan.rules.Total;
             for(int centre=0;centre<Total;centre++)
             for(int radius=0;radius<=4;radius++)
             {
-                var window=TownshipPlan.Window(centre,radius);
+                var window=TownshipPlan.Window(centre,radius,Across);
                 for(int j=0;j<Total;j++)
                 {
                     var q=new Vector2Int(j%Across,j/Across);
@@ -88,7 +114,7 @@ namespace Aftermath.Prototype.Editor
             // Check the same seam in both local coordinate systems, including junctions.
             var fields=new TownshipRoadGeometry[Total];
             for(int i=0;i<Total;i++)
-                fields[i]=new TownshipRoadGeometry(bake.plan,bake.slices[i].routes.ToArray(),TownshipBake.Origin(i));
+                fields[i]=new TownshipRoadGeometry(bake.plan,bake.slices[i].routes.ToArray(),bake.Origin(i));
             for(int i=0;i<Total;i++)
             for(int m=0;m<=ChunkSize;m++)
             {

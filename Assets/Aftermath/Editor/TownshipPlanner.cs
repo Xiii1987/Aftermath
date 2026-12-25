@@ -8,24 +8,34 @@ namespace Aftermath.Prototype.Editor
     // Grow routes in metres. The 125m storage boundaries never enter the layout rules.
     internal sealed partial class TownshipPlanner
     {
-        const int Size = Width * Metres;
-        const int Bin = 50, Columns = Size / Bin;
-        readonly List<Vector2>[] nearby = new List<Vector2>[Columns*Columns];
+        readonly int Size,Width,Across,Total,Columns;
+        readonly float scale;
+        const int Bin = 50;
+        readonly List<Vector2>[] nearby;
         readonly List<Route> roads = new List<Route>();
         readonly List<Plot> plots = new List<Plot>();
         readonly List<District> districts = new List<District>();
         readonly Rules r;
         readonly Vector2 core;
-        readonly Use[] map = new Use[Width*Width];
-        readonly bool[] occupied = new bool[Size*Size];
+        readonly Use[] map;
+        readonly bool[] occupied;
         uint state;
 
         public TownshipPlanner(Rules rules)
         {
             r = rules;
+            Across=r.Across;
+            Total=r.Total;
+            Size=r.Size;
+            scale=Size/2000f;
+            Width=Across*Cells;
+            Columns=Size/Bin;
+            nearby=new List<Vector2>[Columns*Columns];
+            map=new Use[Width*Width];
+            occupied=new bool[Size*Size];
             if (r.mains<1) throw new ArgumentException("Township needs a main road.");
             state = unchecked((uint)r.seed * 2654435761u + 12345u);
-            core = new Vector2(Range(850,1150), Range(850,1150));
+            core = new Vector2(Range(850,1150), Range(850,1150))*scale;
         }
 
         float Range(float lo, float hi)
@@ -34,10 +44,10 @@ namespace Aftermath.Prototype.Editor
             return lo + (hi-lo) * ((state >> 8) / 16777216f);
         }
 
-        float Density(Vector2 p) => r.density * Mathf.Clamp01(1 - (p-core).magnitude*r.falloff/1190);
+        float Density(Vector2 p) => r.density * Mathf.Clamp01(1 - (p-core).magnitude*r.falloff/(1190*scale));
         static Vector2 Normal(Vector2 v) => new Vector2(-v.y,v.x);
         static Vector2 Turn(Vector2 v, float a) => v*Mathf.Cos(a) + Normal(v)*Mathf.Sin(a);
-        static bool Inside(Vector2 p) => p.x>=0 && p.y>=0 && p.x<Size && p.y<Size;
+        bool Inside(Vector2 p) => p.x>=0 && p.y>=0 && p.x<Size && p.y<Size;
 
         Vector2 Nearest(Vector2 p, float radius)
         {
@@ -81,7 +91,7 @@ namespace Aftermath.Prototype.Editor
                 for (int t=-1800;t<=1800;t+=6)
                 {
                     float wave = 105*Mathf.Sin(t/290f+phase)+32*Mathf.Sin(t/116f-phase);
-                    var p = core+axis*t+lateral*(offset+r.bend*wave);
+                    var p = core+axis*t+lateral*((offset+r.bend*wave)*scale);
                     if (Inside(p)) path.Add(p);
                     else if (path.Count>0)
                     {
@@ -104,7 +114,7 @@ namespace Aftermath.Prototype.Editor
                 var parent = roads[(int)Range(0,roads.Count)].points;
                 int k = (int)Range(2,parent.Length-2);
                 var start = parent[k];
-                if (!local && (start-core).magnitude>730) continue;
+                if (!local && (start-core).magnitude>730*scale) continue;
                 if (local && Range(0,1)>Density(start)) continue;
                 bool crowded = false;
                 foreach (var j in starts)
@@ -167,7 +177,7 @@ namespace Aftermath.Prototype.Editor
                     {
                         var p = road.points[k];
                         if (p.x<radius || p.y<radius || p.x>Size-radius || p.y>Size-radius) continue;
-                        float score = Mathf.Abs((p-core).magnitude-(shops ? (i==0 ? 0 : 405) : 645))+Range(0,150);
+                        float score = Mathf.Abs((p-core).magnitude-(shops ? (i==0 ? 0 : 405) : 645)*scale)+Range(0,150);
                         foreach (var d in districts)
                             if ((d.centre-p).magnitude<radius+d.radius) score+=10000;
                         if (score<best) { chosen=p; best=score; }
@@ -201,8 +211,20 @@ namespace Aftermath.Prototype.Editor
         }
 
         // Reject an entire oriented lot on contact with a road or an earlier garden.
+        bool FitsBoundary(Plot lot)
+        {
+            // Project the whole oriented plot onto both map axes, including
+            // the garden and the full frontage of a joined row.
+            var a=lot.along;
+            float x=(Mathf.Abs(a.x)*lot.frontage+Mathf.Abs(a.y)*lot.depth)*.5f+r.plotBuffer;
+            float y=(Mathf.Abs(a.y)*lot.frontage+Mathf.Abs(a.x)*lot.depth)*.5f+r.plotBuffer;
+            return lot.centre.x>=x && lot.centre.x<=Size-x &&
+                   lot.centre.y>=y && lot.centre.y<=Size-y;
+        }
+
         bool Stamp(Plot lot, bool write)
         {
+            if(!FitsBoundary(lot)) return false;
             float w=lot.frontage*.5f, h=lot.depth*.5f;
             var normal=Normal(lot.along);
             int span=Mathf.CeilToInt(Mathf.Sqrt(w*w+h*h))+1;
@@ -253,17 +275,19 @@ namespace Aftermath.Prototype.Editor
             try
             {
                 foreach (var settings in new[] {
+                    new Rules { chunksAcross=4 }, new Rules { chunksAcross=8 },
                     new Rules(), new Rules { seed=11588, layout=Layout.Crescents },
                     new Rules { mains=1, feeders=0, streets=0, density=0 },
                     new Rules { seed=-1, mains=4, layout=Layout.ShortCloses, industry=0, shops=0 }
                 })
                 {
                     a.rules=b.rules=settings;
-                    new TownshipPlanner(settings).Build(a);
+                    var planner=new TownshipPlanner(settings);
+                    planner.Build(a);
                     new TownshipPlanner(settings).Build(b);
                     if (JsonUtility.ToJson(a)!=JsonUtility.ToJson(b) ||
                         Array.FindAll(a.routes,x=>x.use==Use.Arterial).Length!=settings.mains ||
-                        a.chunks.Length!=Across*Across || (settings.density==0 && a.plots.Length!=0))
+                        a.chunks.Length!=settings.Total || (settings.density==0 && a.plots.Length!=0))
                         throw new InvalidOperationException("Township regression at seed "+settings.seed);
                     new TownshipPlanner(settings).Build(b,null,true);
                     if(b.plots.Length!=0 || b.routes.Length!=a.routes.Length)
@@ -284,12 +308,12 @@ namespace Aftermath.Prototype.Editor
                             throw new InvalidOperationException("Missing parent junction");
                         foreach (var p in route.points)
                         {
-                            if (!Inside(p)) throw new InvalidOperationException("Route outside town");
+                            if (!planner.Inside(p)) throw new InvalidOperationException("Route outside town");
                             points.Add(p);
                         }
                     }
                     foreach (var plot in a.plots)
-                        if (!Inside(plot.centre) || plot.route>=a.routes.Length ||
+                        if (!planner.FitsBoundary(plot) || plot.route>=a.routes.Length ||
                             (settings.industry==0 && plot.use==Use.Industry) ||
                             (settings.shops==0 && plot.use==Use.Shops))
                             throw new InvalidOperationException("Invalid plot");

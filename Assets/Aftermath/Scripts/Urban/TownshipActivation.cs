@@ -50,6 +50,7 @@ namespace Aftermath.Prototype
 
         void DrawSurface(TownshipPayload.Surface s,Transform root,Shader shader,TownshipPool.Lease lease)
         {
+            s.UnpackRoad();
             var t=Node("Town surface",root,s.position);
             t.localRotation=s.rotation;
             var mesh=new Mesh{indexFormat=s.vertices.Length>65535?IndexFormat.UInt32:IndexFormat.UInt16};

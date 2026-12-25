@@ -19,6 +19,7 @@ namespace Aftermath.Prototype.Editor
         [SerializeField] float newRepeat;
         [SerializeField] TownshipSettings grassSource;
         [SerializeField] int newSeed;
+        [SerializeField] int newAcross=4;
         [SerializeField] TownshipSettings seedSource;
         void GrassDefaults()
         {
@@ -66,7 +67,9 @@ namespace Aftermath.Prototype.Editor
             townName=EditorGUILayout.TextField("New town name",townName);
             if(seedSource!=settings){ seedSource=settings; newSeed=draft.seed; }
             newSeed=EditorGUILayout.IntField("New town seed",newSeed);
-            GUILayout.Label("New terrain • 2,000 × 2,000 m",EditorStyles.boldLabel);
+            newAcross=EditorGUILayout.IntPopup("New town size",newAcross,
+                new[]{"500 × 500 m","1 × 1 km","2 × 2 km"},new[]{4,8,16});
+            GUILayout.Label($"New terrain • {newAcross*newAcross} chunks",EditorStyles.boldLabel);
             height=EditorGUILayout.Slider("Height range",height,1,512);
             splat=EditorGUILayout.IntPopup("Splat resolution",splat,new[]{"512","1024","2048","4096"},new[]{512,1024,2048,4096});
             resolution=EditorGUILayout.IntPopup("Detail resolution",resolution,new[]{"512","1024","2048","4096"},new[]{512,1024,2048,4096});
@@ -95,7 +98,7 @@ namespace Aftermath.Prototype.Editor
             EditorPrefs.SetString(PrefKey,AssetDatabase.GetAssetPath(next));
             settings=next;
             setup=next.options;
-            selected=Mathf.Clamp(next.selected,0,Total-1);
+            selected=Mathf.Clamp(next.selected,0,(next.rules?.Total??256)-1);
             radius=next.radius; shade=next.shade;
             Show(next.mockup);
             baked=next.bake;
@@ -114,13 +117,13 @@ namespace Aftermath.Prototype.Editor
                 if(GUILayout.Button("Save terrain and town data")) SaveTown(false);
         }
 
-        TerrainData FlatTerrain()
+        TerrainData FlatTerrain(int side)
         {
             var data=new TerrainData
             {
                 name=townName.Trim()+" Terrain",
                 heightmapResolution=513, alphamapResolution=splat,
-                size=new Vector3(Size,height,Size),
+                size=new Vector3(side,height,side),
                 wavingGrassSpeed=windSpeed, wavingGrassAmount=windAmount, wavingGrassStrength=windStrength
             };
             data.SetDetailResolution(resolution,patch);
@@ -130,7 +133,7 @@ namespace Aftermath.Prototype.Editor
         // No database calls, texture layers, painting or streaming on this button.
         void SpawnTerrain()
         {
-            var data=FlatTerrain();
+            var data=FlatTerrain(newAcross*ChunkSize);
             Place(data);
             var session=CreateInstance<TownshipSettings>();
             session.name=townName.Trim();
@@ -138,6 +141,10 @@ namespace Aftermath.Prototype.Editor
             session.radius=1;
             session.rules=JsonUtility.FromJson<Rules>(JsonUtility.ToJson(draft));
             session.rules.seed=newSeed;
+            session.rules.chunksAcross=newAcross;
+            selected=session.selected=(newAcross/2-1)*(newAcross+1);
+            focus=Vector2.one*.5f;
+            zoom=1;
             session.options=JsonUtility.FromJson<TownshipBake.Options>(JsonUtility.ToJson(setup));
             settings=session;
             setup=session.options;
@@ -180,7 +187,7 @@ namespace Aftermath.Prototype.Editor
             var elapsed=System.Diagnostics.Stopwatch.StartNew();
             var next=CreateInstance<TownshipSettings>();
             var temporary=copy?null:ActiveTerrain();
-            var data=copy?FlatTerrain():Instantiate(settings.terrain);
+            var data=copy?FlatTerrain(Size):Instantiate(settings.terrain);
             data.name=safe+" Terrain";
             try
             {
@@ -195,6 +202,7 @@ namespace Aftermath.Prototype.Editor
                 grass.repeatWorldUnits=newRepeat;
                 EditorUtility.SetDirty(grass);
                 next.radius=1;
+                next.selected=selected;
                 if(plan && baked && settings.stage==3)
                 {
                     next.bake=SavePacked(baked,folder);
@@ -346,7 +354,7 @@ namespace Aftermath.Prototype.Editor
                     if(!t) continue;
                     int w=TownshipBake.Row.WidthOf(t);
                     var point=row.origin+row.right*(x+w*.5f)+row.Away*(TownshipBake.Row.DepthOf(t)*.5f);
-                    if(Group(t)==0 && TownshipBake.Owner(point)==chunk) homes.Add(WorldPlane.ToWorld(point));
+                    if(Group(t)==0 && baked.Owner(point)==chunk) homes.Add(WorldPlane.ToWorld(point));
                     x+=w;
                 }
             }
@@ -393,6 +401,7 @@ namespace Aftermath.Prototype.Editor
                 if(!stream) stream=Undo.AddComponent<TownshipStream>(terrain.gameObject);
                 Undo.RecordObject(stream,"Configure town streaming");
                 stream.layers=(string[])settings.paths.Clone();
+                stream.chunksAcross=baked.plan.rules.Across;
                 stream.start=settings.start;
                 stream.home=homes[new System.Random(draft.seed^settings.start).Next(homes.Count)];
                 stream.radius=radius;

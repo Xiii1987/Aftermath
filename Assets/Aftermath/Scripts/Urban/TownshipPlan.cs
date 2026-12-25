@@ -6,9 +6,9 @@ namespace Aftermath.Prototype
     // Local +Y maps to world +Z. Cell indices run west to east, then south to north.
     public sealed class TownshipPlan : ScriptableObject
     {
-        public const int Across = 16, Cells = 25, Metres = 5, Width = Across * Cells;
-        public const int ChunkSize=Cells*Metres, Total=Across*Across;
-        public static RectInt Window(int centre,int radius)
+        public const int DefaultAcross=16, Cells=25, Metres=5;
+        public const int ChunkSize=Cells*Metres;
+        public static RectInt Window(int centre,int radius,int Across)
         {
             int x=centre%Across,y=centre/Across;
             int left=Mathf.Max(0,x-radius),bottom=Mathf.Max(0,y-radius);
@@ -19,6 +19,12 @@ namespace Aftermath.Prototype
         [Serializable]
         public class Rules
         {
+            // Zero is the original 2 km layout for assets saved before size selection.
+            public int chunksAcross;
+            public int Across=>chunksAcross==4 || chunksAcross==8 ? chunksAcross : DefaultAcross;
+            public int Total=>Across*Across;
+            public int Size=>Across*ChunkSize;
+            public float plotBuffer=5;
             public int seed = 11388;
             public float density = .85f, falloff = .96f;
             public int housing = 70, shops = 20, industry = 10;
@@ -78,6 +84,7 @@ namespace Aftermath.Prototype
         public Chunk[] chunks;
         public Chunk GetChunk(int x, int y)
         {
+            int Across=rules.Across;
             if ((uint)x >= Across || (uint)y >= Across) throw new ArgumentOutOfRangeException();
             return chunks[y * Across + x];
         }

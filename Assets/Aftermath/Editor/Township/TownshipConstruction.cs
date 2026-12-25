@@ -44,8 +44,8 @@ namespace Aftermath.Prototype.Editor
         // One low-resolution background for the unbuilt area, underneath all tilemaps.
         public void Surroundings(float shade)
         {
-            const int n=TownshipPlan.Width;
-            const int metres=n*TownshipPlan.Metres;
+            int n=bake.plan.rules.Across*TownshipPlan.Cells;
+            int metres=n*TownshipPlan.Metres;
             var pixels=new Color32[n*n];
             for(int i=0;i<pixels.Length;i++)
             {
@@ -264,7 +264,7 @@ namespace Aftermath.Prototype.Editor
         public int Layer(int index,int pass,TownshipPayload output)
         {
             var slice=bake.slices[index];
-            var origin=Origin(index);
+            var origin=bake.Origin(index);
             var grid=Child("Chunk "+(index+1),world,origin);
             output.origin=origin;
             if(pass==4)
@@ -276,7 +276,7 @@ namespace Aftermath.Prototype.Editor
                     output.lamps.Add(new TownshipPayload.Lamp{point=lamp.point,inward=lamp.inward,prefab=Fixture(lamp)});
                 return slice.lamps.Count;
             }
-            var c=new TownshipChunk(bake.plan.rules.seed,index);
+            var c=new TownshipChunk(bake.plan.rules.seed,index,bake.plan.rules.Across);
             var geo=new TownshipRoadGeometry(bake.plan,slice.routes.ToArray(),origin);
             geo.Rasterize(c);
             try
@@ -336,9 +336,9 @@ namespace Aftermath.Prototype.Editor
         public void Construct(int index)
         {
             var slice=bake.slices[index];
-            Vector2 origin=Origin(index);
+            Vector2 origin=bake.Origin(index);
             var grid=Child("Chunk "+(index+1),world,origin);
-            var c=new TownshipChunk(bake.plan.rules.seed,index);
+            var c=new TownshipChunk(bake.plan.rules.seed,index,bake.plan.rules.Across);
             const int size=TownshipChunk.Size;
             var palette=bake.settings.palette;
             if (tiles.HasArtwork(lib.grass) || (palette && palette.solid))

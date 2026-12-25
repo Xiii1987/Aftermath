@@ -67,9 +67,10 @@ namespace Aftermath.Prototype.Editor
         public TownshipPlan plan;
         public Options settings;
         public Row[] rows;
-        public Slice[] slices=new Slice[Total];
+        public Slice[] slices;
+        int Across=>plan.rules.Across;
         public int rejectedTemplates, unfilled, lampCount;
-        public static Vector2 Origin(int i) => new Vector2(i%Across*ChunkSize,i/Across*ChunkSize);
-        public static int Owner(Vector2 p) => Mathf.Clamp((int)(p.y/ChunkSize),0,Across-1)*Across+Mathf.Clamp((int)(p.x/ChunkSize),0,Across-1);
+        public Vector2 Origin(int i) => new Vector2(i%Across*ChunkSize,i/Across*ChunkSize);
+        public int Owner(Vector2 p) => Mathf.Clamp((int)(p.y/ChunkSize),0,Across-1)*Across+Mathf.Clamp((int)(p.x/ChunkSize),0,Across-1);
     }
 }

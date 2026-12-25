@@ -9,6 +9,7 @@ namespace Aftermath.Prototype
     {
         public string[] layers;
         public int start=-1;
+        public int chunksAcross=TownshipPlan.DefaultAcross;
         public Vector3 home;
         [Range(0,4)] public int radius=1;
         readonly Dictionary<int,GameObject> live=new Dictionary<int,GameObject>();
@@ -47,12 +48,12 @@ namespace Aftermath.Prototype
             {
                 cam=Camera.main;
                 Vector3 centre=cam?Focus(cam):home;
-                int x=Mathf.Clamp(Mathf.FloorToInt(centre.x/TownshipPlan.ChunkSize),0,TownshipPlan.Across-1);
-                int y=Mathf.Clamp(Mathf.FloorToInt(centre.z/TownshipPlan.ChunkSize),0,TownshipPlan.Across-1);
+                int x=Mathf.Clamp(Mathf.FloorToInt(centre.x/TownshipPlan.ChunkSize),0,chunksAcross-1);
+                int y=Mathf.Clamp(Mathf.FloorToInt(centre.z/TownshipPlan.ChunkSize),0,chunksAcross-1);
                 wanted.Clear();
                 wanted.Add(start);
-                foreach(var cell in TownshipPlan.Window(y*TownshipPlan.Across+x,radius).allPositionsWithin)
-                    wanted.Add(cell.y*TownshipPlan.Across+cell.x);
+                foreach(var cell in TownshipPlan.Window(y*chunksAcross+x,radius,chunksAcross).allPositionsWithin)
+                    wanted.Add(cell.y*chunksAcross+cell.x);
                 expired.Clear();
                 foreach(var entry in live)
                     if(!wanted.Contains(entry.Key))
@@ -70,7 +71,7 @@ namespace Aftermath.Prototype
                 foreach(int index in wanted)
                 {
                     if(live.ContainsKey(index)) continue;
-                    float distance=index==start?-1:Mathf.Abs(index%TownshipPlan.Across-x)+Mathf.Abs(index/TownshipPlan.Across-y);
+                    float distance=index==start?-1:Mathf.Abs(index%chunksAcross-x)+Mathf.Abs(index/chunksAcross-y);
                     if(distance<best){ next=index; best=distance; }
                 }
                 if(next<0)

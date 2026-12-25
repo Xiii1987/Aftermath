@@ -16,7 +16,10 @@ namespace Aftermath.Prototype.Editor
         bool grid, boundaries=true, labels=true, roadsOnly;
         float zoom=1;
         Vector2 focus=new Vector2(.5f,.5f);
-        const int Size=Width*Metres;
+        int Across=>draft.Across;
+        int Total=>draft.Total;
+        int Width=>Across*Cells;
+        int Size=>draft.Size;
         Texture2D preview;
         Vector2 scroll;
         static readonly Color32[] Palette = {
@@ -44,23 +47,24 @@ namespace Aftermath.Prototype.Editor
             if (next && next.chunks!=null && next.chunks.Length==64 &&
                 Array.TrueForAll(next.chunks,c=>c!=null && c.cells!=null && c.cells.Length==2500))
             {
+                const int legacyAcross=DefaultAcross;
                 var old=next.chunks;
                 next=Instantiate(next);
                 next.hideFlags=HideFlags.HideAndDontSave;
-                next.chunks=new Chunk[Total];
-                for(int i=0;i<Total;i++)
+                next.chunks=new Chunk[legacyAcross*legacyAcross];
+                for(int i=0;i<next.chunks.Length;i++)
                 {
                     var part=next.chunks[i]=new Chunk();
                     for(int j=0;j<part.cells.Length;j++)
                     {
-                        int x=i%Across*Cells+j%Cells, y=i/Across*Cells+j/Cells;
+                        int x=i%legacyAcross*Cells+j%Cells, y=i/legacyAcross*Cells+j/Cells;
                         part.cells[j]=old[y/50*8+x/50].cells[y%50*50+x%50];
                     }
                 }
                 notice="Legacy layout converted in memory. Save a new mockup or bake to keep it.";
             }
             if (next && (next.rules == null || next.chunks == null ||
-                next.chunks.Length != Across*Across || Array.Exists(next.chunks, c =>
+                next.chunks.Length != next.rules.Total || Array.Exists(next.chunks, c =>
                     c == null || c.cells == null || c.cells.Length != Cells*Cells ||
                     Array.Exists(c.cells, v => v >= Palette.Length))))
             {
@@ -109,6 +113,7 @@ namespace Aftermath.Prototype.Editor
                     GUILayout.Label("Housing estates",EditorStyles.boldLabel);
                     draft.density=EditorGUILayout.Slider("Density",draft.density,0,1);
                     draft.falloff=EditorGUILayout.Slider("Edge falloff",draft.falloff,0,1.5f);
+                    draft.plotBuffer=EditorGUILayout.Slider("Map edge buffer (m)",draft.plotBuffer,0,50);
                     draft.housing=EditorGUILayout.IntSlider("Housing weight",draft.housing,0,100);
                     draft.frontage=EditorGUILayout.Slider("Frontage (m)",draft.frontage,7,16);
                     draft.gardenDepth=EditorGUILayout.Slider("Plot depth (m)",draft.gardenDepth,12,30);
@@ -190,7 +195,7 @@ namespace Aftermath.Prototype.Editor
             using (new EditorGUILayout.VerticalScope(GUILayout.Width(110)))
             {
                 GUILayout.Label("TOWNSHIP",EditorStyles.boldLabel);
-                GUILayout.Label("16 × 16  •  125 m",EditorStyles.miniLabel);
+                GUILayout.Label($"{Across} × {Across}  •  125 m",EditorStyles.miniLabel);
                 for(int i=0;i<Sections.Length;i++)
                 {
                     if (i==8) GUILayout.Space(12);
@@ -401,7 +406,7 @@ namespace Aftermath.Prototype.Editor
             }
             if(tab==9)
             {
-                var region=TownshipPlan.Window(selected,radius);
+                var region=TownshipPlan.Window(selected,radius,Across);
                 var tl=ScreenPoint(region.xMin/(float)Across,region.yMax/(float)Across);
                 var br=ScreenPoint(region.xMax/(float)Across,region.yMin/(float)Across);
                 var dark=new Color(.015f,.03f,.04f,shade);

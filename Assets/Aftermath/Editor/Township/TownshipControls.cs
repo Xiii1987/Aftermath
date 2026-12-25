@@ -80,7 +80,7 @@ namespace Aftermath.Prototype.Editor
             else
             {
                 setup=settings.options;
-                selected=Mathf.Clamp(settings.selected,0,TownshipPlan.Total-1);
+                selected=Mathf.Clamp(settings.selected,0,settings.rules.Total-1);
                 radius=settings.radius; shade=settings.shade;
                 if (settings.mockup) Show(settings.mockup);
                 baked=settings.bake;
@@ -110,7 +110,7 @@ namespace Aftermath.Prototype.Editor
 
         void World()
         {
-            GUILayout.Label("2 km × 2 km   /   256 chunks   /   125 m",EditorStyles.boldLabel);
+            GUILayout.Label($"{Size} × {Size} m   /   {Total} chunks   /   125 m",EditorStyles.boldLabel);
             TownControls();
             setup.palette=(UrbanTilePalette)EditorGUILayout.ObjectField("Tile palette",setup.palette,typeof(UrbanTilePalette),false);
             if (EditorUtility.IsPersistent(settings) && GUILayout.Button("Locate Township settings")) EditorGUIUtility.PingObject(settings);

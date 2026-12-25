@@ -14,6 +14,7 @@ namespace Aftermath.Prototype.Editor
     internal static class TownshipQueue
     {
         static TownshipSettings town;
+        static int across,chunkCount;
         static TownshipBake data;
         static int layer,index,total;
         static long bytes;
@@ -65,12 +66,14 @@ namespace Aftermath.Prototype.Editor
             // Version the construction format separately from the seed and actual
             // local geometry. Global plot weights are already resolved into rows.
             var keyBuilder=new StringBuilder("Township-records-v2|").Append(layer).Append('|').Append(r.seed);
+            if(across!=TownshipPlan.DefaultAcross) keyBuilder.Append("|across=").Append(across);
             if(layer!=4) keyBuilder.Append(Stable(new Vector4(r.arterialWidth,r.secondaryWidth,r.linkWidth,r.localWidth)))
                 .Append(Stable(new Vector2(r.pavement,r.rounding)));
             // Filter by the fields consumed by each pass. Changing decal artwork
             // must not change the road geometry or vegetation keys.
             if(layer==0)
             {
+                keyBuilder.Append("|road-strips-v1|");
                 var roads=Object.Instantiate(lib);
                 try
                 {
@@ -167,6 +170,8 @@ namespace Aftermath.Prototype.Editor
         {
             if(Busy || !settings.bake || !settings.terrain) return;
             town=settings;
+            across=settings.bake.plan.rules.Across;
+            chunkCount=across*across;
             logTown=AssetDatabase.GetAssetPath(settings);
             events.Clear();
             lastStats=null; breakdown.Clear();
@@ -196,7 +201,7 @@ namespace Aftermath.Prototype.Editor
             destination=folder+"/Resources/"+key;
             pending=null;
             changed.Clear();
-            int length=Names.Length*TownshipPlan.Total;
+            int length=Names.Length*chunkCount;
             records=town.records?.Length==length?(TownshipSettings.ChunkRecord[])town.records.Clone():new TownshipSettings.ChunkRecord[length];
             total=0; bytes=0;
             TownshipChecks.Validate(town.bake);
@@ -219,12 +224,12 @@ namespace Aftermath.Prototype.Editor
             }
             if(!Busy && !expanded){ EditorGUILayout.HelpBox(Message,MessageType.Info); return; }
             int steps=last-first+1;
-            int done=(layer-first)*TownshipPlan.Total+index;
-            int count=steps*TownshipPlan.Total;
+            int done=(layer-first)*chunkCount+index;
+            int count=steps*chunkCount;
             float fraction=success?1f:Mathf.Min(.999f,done/(float)count);
             EditorGUI.ProgressBar(EditorGUILayout.GetControlRect(false,22),fraction,
                 $"{Mathf.FloorToInt(fraction*100)}%   •   Layer {layer-first+1}/{steps}   •   {Names[layer]}");
-            GUILayout.Label($"Current layer   {index} / {TownshipPlan.Total} chunks");
+            GUILayout.Label($"Current layer   {index} / {chunkCount} chunks");
             GUILayout.Label($"Run total   {rebuilt} rebuilt   •   {reused} reused");
             EditorGUILayout.HelpBox(Message,MessageType.Info);
             double seconds=Busy?EditorApplication.timeSinceStartup-began:elapsed;
@@ -284,10 +289,10 @@ namespace Aftermath.Prototype.Editor
                     UnityEditorInternal.InternalEditorUtility.RepaintAllViews();
                     return;
                 }
-                while(index<TownshipPlan.Total)
+                while(index<chunkCount)
                 {
                     var timer=System.Diagnostics.Stopwatch.StartNew();
-                    int slot=layer*TownshipPlan.Total+index;
+                    int slot=layer*chunkCount+index;
                     var entry=records[slot];
                     string hash=Fingerprint(index);
                     string path=destination+"/"+index;
@@ -341,11 +346,11 @@ namespace Aftermath.Prototype.Editor
                 }
                 success=true;
                 Finish(first==last?"Complete • "+Message:
-                    $"All layers complete for {TownshipPlan.Total} chunks. Open Town review to select the colony start.");
+                    $"All layers complete for {chunkCount} chunks. Open Town review to select the colony start.");
             }
             catch(Exception e)
             {
-                string step=prepare?"preparation":index>=TownshipPlan.Total?"publishing":"chunk "+(index+1);
+                string step=prepare?"preparation":index>=chunkCount?"publishing":"chunk "+(index+1);
                 Finish(Names[layer]+" stopped during "+step+". "+e.Message);
                 Debug.LogException(e);
             }
@@ -432,8 +437,9 @@ namespace Aftermath.Prototype.Editor
                         order=renderer.sortingOrder,vertices=mesh.vertices,uv=mesh.uv,
                         colours=mesh.colors32,triangles=mesh.triangles};
                     if(piece.texture==Texture2D.whiteTexture) piece.texture=null;
-                    vertices+=piece.vertices.Length;
-                    triangles+=piece.triangles.Length/3;
+                    if(layer==0) piece.PackRoad();
+                    vertices+=piece.VertexCount;
+                    triangles+=piece.IndexCount/3;
                     output.surfaces.Add(piece);
                 }
                 foreach(var g in output.marks) marks+=g.records.Count;
@@ -460,7 +466,7 @@ namespace Aftermath.Prototype.Editor
                         houses++;
                     }
                 }
-                lastHeading=$"Last bake • #{index+1} ({index%TownshipPlan.Across}, {index/TownshipPlan.Across}) • {Names[layer]}";
+                lastHeading=$"Last bake • #{index+1} ({index%across}, {index/across}) • {Names[layer]}";
                 lastStats=$"{SizeText(size)} layer file • {written:0} ms ({built:0} build, {written-built:0} write)\n"+
                     $"{vertices:N0} vertices • {triangles:N0} triangles • {output.surfaces.Count} fitted surfaces\n"+
                     $"{output.rows.Count} building rows • {marks:N0} decals • {plants:N0} plants\n"+
@@ -512,7 +518,7 @@ namespace Aftermath.Prototype.Editor
             {
                 string name=Path.GetFileName(file);
                 var match=Regex.Match(name,@"^(?:old_)?([0-9]{1,3})(?:_data\.asset|\.prefab|\.asset)$");
-                if(!match.Success || int.Parse(match.Groups[1].Value)>=TownshipPlan.Total) continue;
+                if(!match.Success || int.Parse(match.Groups[1].Value)>=settings.rules.Total) continue;
                 string path=file.Replace('\\','/');
                 if(name.EndsWith(".asset"))
                 {

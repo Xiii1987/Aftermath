@@ -1,4 +1,7 @@
 using System;
+using System.IO;
+using System.IO.Compression;
+using System.Runtime.InteropServices;
 using System.Collections.Generic;
 using Aftermath.Buildings;
 using UnityEngine;
@@ -31,6 +34,76 @@ namespace Aftermath.Prototype
             public Vector2[] uv;
             public Color32[] colours;
             public int[] triangles;
+            [SerializeField] byte[] deflatedV1;
+            [SerializeField] int vertexCount,indexCount;
+            bool Packed=>deflatedV1!=null && deflatedV1.Length>0;
+            public int VertexCount=>Packed?vertexCount:vertices.Length;
+            public int IndexCount=>Packed?indexCount:triangles.Length;
+
+#if UNITY_EDITOR
+            public void PackRoad()
+            {
+                if(Packed || vertices.Length==0 || uv.Length!=vertices.Length ||
+                    colours.Length!=vertices.Length) return;
+                var ids=new Dictionary<(Vector3,Vector2,Color32),int>();
+                var remap=new int[vertices.Length];
+                int n=0;
+                for(int i=0;i<vertices.Length;i++)
+                {
+                    var key=(vertices[i],uv[i],colours[i]);
+                    if(!ids.TryGetValue(key,out int id))
+                    {
+                        id=n++;
+                        ids.Add(key,id);
+                        vertices[id]=vertices[i];
+                        uv[id]=uv[i];
+                        colours[id]=colours[i];
+                    }
+                    remap[i]=id;
+                }
+                for(int i=0;i<triangles.Length;i++) triangles[i]=remap[triangles[i]];
+                vertexCount=n;
+                indexCount=triangles.Length;
+                using var buffer=new MemoryStream();
+                using(var zip=new DeflateStream(buffer,CompressionLevel.Fastest,true))
+                {
+                    zip.Write(MemoryMarshal.AsBytes(vertices.AsSpan(0,n)));
+                    zip.Write(MemoryMarshal.AsBytes(uv.AsSpan(0,n)));
+                    zip.Write(MemoryMarshal.AsBytes(colours.AsSpan(0,n)));
+                    zip.Write(MemoryMarshal.AsBytes(triangles.AsSpan()));
+                }
+                deflatedV1=buffer.ToArray();
+                vertices=null;
+                uv=null;
+                colours=null;
+                triangles=null;
+            }
+#endif
+            // Called on a local copy so the resident asset stays compressed.
+            public void UnpackRoad()
+            {
+                if(!Packed) return;
+                using var buffer=new MemoryStream(deflatedV1,false);
+                using var zip=new DeflateStream(buffer,CompressionMode.Decompress);
+                vertices=Read<Vector3>(zip,vertexCount);
+                uv=Read<Vector2>(zip,vertexCount);
+                colours=Read<Color32>(zip,vertexCount);
+                triangles=Read<int>(zip,indexCount);
+                deflatedV1=null;
+            }
+
+            static T[] Read<T>(Stream stream,int count) where T:unmanaged
+            {
+                var result=new T[count];
+                var bytes=MemoryMarshal.AsBytes(result.AsSpan());
+                while(!bytes.IsEmpty)
+                {
+                    int read=stream.Read(bytes);
+                    if(read==0) throw new InvalidDataException("Truncated Township road mesh");
+                    bytes=bytes.Slice(read);
+                }
+                return result;
+            }
         }
         [Serializable] public struct Decal
         {

@@ -37,7 +37,47 @@ namespace Aftermath.Prototype
                 for(int y=0;y<=cells;y++)for(int x=0;x<=cells;x++){float px=x*step,py=y*step;float d=coarse[Mathf.Min(N-1,Mathf.FloorToInt(py))*N+Mathf.Min(N-1,Mathf.FloorToInt(px))];values[y*(cells+1)+x]=d>road.pavementWidth+2?d:(step==.25f?road.QuarterDistance(x,y):road.Distance(new Vector2(px,py)));}}
             public float At(Vector2 p){float x=Mathf.Clamp(p.x/step,0,cells),y=Mathf.Clamp(p.y/step,0,cells);int i=Mathf.Min(cells-1,Mathf.FloorToInt(x)),j=Mathf.Min(cells-1,Mathf.FloorToInt(y));int k=j*(cells+1)+i;return Mathf.Lerp(Mathf.Lerp(values[k],values[k+1],x-i),Mathf.Lerp(values[k+cells+1],values[k+cells+2],x-i),y-j);}
             public Vector2 Normal(Vector2 p){float h=.04f;return new Vector2(At(p+Vector2.right*h)-At(p-Vector2.right*h),At(p+Vector2.up*h)-At(p-Vector2.up*h)).normalized;}
-            public void Mesh(Geometry g,float level,float repeat,List<Edge> edges){var p=new Vector2[4];var d=new float[4];var poly=new List<Vector2>(5);for(int y=0;y<cells;y++)for(int x=0;x<cells;x++){int k=y*(cells+1)+x;d[0]=values[k]-level;d[1]=values[k+1]-level;d[2]=values[k+cells+2]-level;d[3]=values[k+cells+1]-level;int inside=0;for(int a=0;a<4;a++)if(d[a]<=0)inside++;if(inside==0)continue;p[0]=new Vector2(x*step,y*step);p[1]=p[0]+Vector2.right*step;p[2]=p[1]+Vector2.up*step;p[3]=p[0]+Vector2.up*step;if(inside==4){g.Quad(p[0],p[1],p[2],p[3],repeat);continue;}Clip(0,1,2,p,d,g,repeat,edges,poly);Clip(0,2,3,p,d,g,repeat,edges,poly);}}
+            public void Mesh(Geometry g,float level,float repeat,List<Edge> edges)
+            {
+                var p=new Vector2[4];
+                var d=new float[4];
+                var poly=new List<Vector2>(5);
+                int stride=cells+1;
+                for(int y=0;y<cells;y++)
+                for(int x=0;x<cells;x++)
+                {
+                    int k=y*stride+x;
+                    d[0]=values[k]-level;
+                    d[1]=values[k+1]-level;
+                    d[2]=values[k+stride+1]-level;
+                    d[3]=values[k+stride]-level;
+                    int inside=0;
+                    for(int a=0;a<4;a++) if(d[a]<=0) inside++;
+                    if(inside==0) continue;
+                    // Fully covered cells have affine UVs. Extend only while both
+                    // corners of the next column remain inside the same contour.
+                    float left=x*step;
+                    if(inside==4)
+                    {
+                        while(x+1<cells && values[k+2]<=level && values[k+stride+2]<=level)
+                        {
+                            x++;
+                            k++;
+                        }
+                    }
+                    float right=(x+1)*step, bottom=y*step, top=(y+1)*step;
+                    p[0]=new Vector2(left,bottom);
+                    p[1]=new Vector2(right,bottom);
+                    p[2]=new Vector2(right,top);
+                    p[3]=new Vector2(left,top);
+                    if(inside==4) g.Quad(p[0],p[1],p[2],p[3],repeat);
+                    else
+                    {
+                        Clip(0,1,2,p,d,g,repeat,edges,poly);
+                        Clip(0,2,3,p,d,g,repeat,edges,poly);
+                    }
+                }
+            }
             static void Cut(List<MarkVertex> input,List<MarkVertex> output,Func<Vector2,float> signed){output.Clear();if(input.Count==0)return;var prev=input[input.Count-1];float pd=signed(prev.p);foreach(var cur in input){float cd=signed(cur.p);bool a=pd>=0,b=cd>=0;if(a!=b){float t=pd/(pd-cd);output.Add(new MarkVertex(Vector2.Lerp(prev.p,cur.p,t),Vector2.Lerp(prev.uv,cur.uv,t)));}if(b)output.Add(cur);prev=cur;pd=cd;}}
             // Exact intersection with the triangulated zero contour used for the asphalt itself.
             public Geometry ClipMarkings(Geometry source){var result=new Geometry();var one=new List<MarkVertex>(10);var two=new List<MarkVertex>(10);var p=new Vector2[4];var d=new float[4];

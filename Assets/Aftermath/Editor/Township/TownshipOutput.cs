@@ -17,7 +17,7 @@ namespace Aftermath.Prototype.Editor
         static TownshipConstruction job;
         static readonly List<Object> owned=new List<Object>();
         static readonly List<int> queue=new List<int>();
-        static int cursor, selected;
+        static int cursor, selected, Across;
         static double started;
         public static bool Busy=>job!=null;
         public static bool CanSave=>!Busy && root && scene.IsValid() && scene.isLoaded && string.IsNullOrEmpty(scene.path);
@@ -47,7 +47,8 @@ namespace Aftermath.Prototype.Editor
             {
                 queue.Clear();
                 selected=centre;
-                var area=TownshipPlan.Window(centre,radius);
+                Across=bake.plan.rules.Across;
+                var area=TownshipPlan.Window(centre,radius,Across);
                 foreach(var cell in area.allPositionsWithin) queue.Add(cell.y*Across+cell.x);
                 int Distance(int i)=>Mathf.Max(Mathf.Abs(i%Across-centre%Across),Mathf.Abs(i/Across-centre/Across));
                 queue.Sort((a,b)=>Distance(a)==Distance(b)?a.CompareTo(b):Distance(a).CompareTo(b));
@@ -85,7 +86,7 @@ namespace Aftermath.Prototype.Editor
                     var view=SceneView.lastActiveSceneView;
                     if (view)
                     {
-                        Vector2 p=TownshipBake.Origin(selected)+Vector2.one*(ChunkSize*.5f);
+                        Vector2 p=new Vector2(selected%Across,selected/Across)*ChunkSize+Vector2.one*(ChunkSize*.5f);
                         view.LookAt(root.transform.TransformPoint(p),Quaternion.Euler(30,30,0),140,true);
                     }
                     Debug.Log(Status);

@@ -195,7 +195,7 @@ namespace Aftermath.Prototype.Editor
             float offset=Asphalt(r,roads[id].use)*.5f+r.pavement+apron;
             var front=(a+b)*.5f+away*offset;
             var lot=new Plot{centre=front+away*(depth*.5f),along=right,frontage=span,depth=depth,route=id,use=d.zone};
-            int owner=Owner(lot.centre);
+            int owner=manifest.Owner(lot.centre);
             if (d.asset.uniquePerChunk && exclusive.Contains((owner,d.asset))) return false;
             if (!Stamp(lot,false) || Overlap(lot,false)) return false;
             Overlap(lot,true); Stamp(lot,true);
@@ -297,7 +297,7 @@ namespace Aftermath.Prototype.Editor
                 var (at,direction)=candidates[pick];
                 candidates.RemoveAt(pick);
                 if (!Inside(at)) continue;
-                int owner=Owner(at);
+                int owner=manifest.Owner(at);
                 bool clear=true;
                 foreach(int other in manifest.slices[owner].routes)
                 {
@@ -380,6 +380,7 @@ namespace Aftermath.Prototype.Editor
         public void Resolve(TownshipBake bake,bool buildDetails=true)
         {
             manifest=bake;
+            bake.slices=new Slice[Total];
             roads.AddRange(bake.plan.routes);
             districts.AddRange(bake.plan.districts);
             foreach(var t in bake.settings.catalogue)
@@ -393,7 +394,7 @@ namespace Aftermath.Prototype.Editor
             for(int i=0;i<Total;i++)
             {
                 var slice=bake.slices[i]=new Slice();
-                var origin=Origin(i);
+                var origin=bake.Origin(i);
                 var area=new Rect(origin.x-40,origin.y-40,ChunkSize+80,ChunkSize+80);
                 for(int j=0;j<roads.Count;j++)
                     if (Array.Exists(roads[j].points,p=>area.Contains(p))) slice.routes.Add(j);
@@ -410,7 +411,7 @@ namespace Aftermath.Prototype.Editor
                 Vector2 centre=row.origin+(row.right*row.span+row.Away*row.depth)*.5f;
                 Vector2 extent=new Vector2(Mathf.Abs(row.right.x)*row.span+Mathf.Abs(row.right.y)*row.depth,
                     Mathf.Abs(row.right.y)*row.span+Mathf.Abs(row.right.x)*row.depth)*.5f+Vector2.one*5;
-                int min=Owner(centre-extent),max=Owner(centre+extent);
+                int min=manifest.Owner(centre-extent),max=manifest.Owner(centre+extent);
                 for(int y=min/Across;y<=max/Across;y++)
                 for(int x=min%Across;x<=max%Across;x++) bake.slices[y*Across+x].rows.Add(i);
             }

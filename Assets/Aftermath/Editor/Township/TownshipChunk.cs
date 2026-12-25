@@ -11,10 +11,10 @@ namespace Aftermath.Prototype
         public readonly bool[] reserved=new bool[Count];
         public readonly int seed;
         public readonly Vector2Int coordinate;
-        public TownshipChunk(int worldSeed,int index)
+        public TownshipChunk(int worldSeed,int index,int across)
         {
             seed=worldSeed;
-            coordinate=new Vector2Int(index%TownshipPlan.Across,index/TownshipPlan.Across);
+            coordinate=new Vector2Int(index%across,index/across);
         }
     }
 }
