@@ -10,6 +10,9 @@ namespace Aftermath.Prototype
     public sealed class UrbanBuildingVisuals
     {
         readonly bool[] spawned;
+        readonly System.Func<GameObject,Transform,GameObject> rent;
+        GameObject SpawnModel(GameObject prefab,Transform parent)=>
+            rent==null?Object.Instantiate(prefab,parent,false):rent(prefab,parent);
         readonly List<GameObject> roofs=new List<GameObject>();
         readonly Dictionary<BuildingTemplate,Mesh> roofMeshes=new Dictionary<BuildingTemplate,Mesh>();
         readonly Dictionary<BuildingTemplate,Mesh> propMeshes=new Dictionary<BuildingTemplate,Mesh>();
@@ -172,7 +175,7 @@ namespace Aftermath.Prototype
                 if(item.kind==BoundaryKind.Fence&&item.flipDirection)rotation*=Quaternion.AngleAxis(180,Vector3.up);
                 if(item.kind==BoundaryKind.Gate&&item.open)rotation*=Quaternion.AngleAxis(item.reverseSwing?90:-90,Vector3.up);
                 void Spawn(GameObject model,Vector2 at,Quaternion rot,Vector3 scale,string name){
-                    var go=Object.Instantiate(model,parent,false);go.name=name;
+                    var go=SpawnModel(model,parent);go.name=name;
                     go.transform.localPosition=new Vector3(at.x,at.y,WorldPlane.TerrainLocalZ);
                     go.transform.localRotation=rot*Quaternion.Euler(item.style.modelRotationX,0,0);
                     go.transform.localScale=scale;
@@ -236,8 +239,10 @@ namespace Aftermath.Prototype
             localRotation=Quaternion.Euler(0,0,-90*(normalTurn+plotTurn));
         }
 
-        public UrbanBuildingVisuals(UrbanChunk chunk,Transform grid,List<Object> owned)
+        public UrbanBuildingVisuals(UrbanChunk chunk,Transform grid,List<Object> owned,
+            System.Func<GameObject,Transform,GameObject> rent=null)
         {
+            this.rent=rent;
             this.owned=owned;
             spawned=new bool[chunk.plots.Count];
             root=new GameObject("3D buildings");root.transform.SetParent(grid,false);
@@ -247,7 +252,7 @@ namespace Aftermath.Prototype
             foreach(var p in chunk.plots){
                 var t=p.template;if(!ValidPrefab(t))continue;
                 // Generated previews are independent scene snapshots; mesh and material assets stay shared.
-                var go=Object.Instantiate(t.visualPrefab,root.transform,false);
+                var go=SpawnModel(t.visualPrefab,root.transform);
                 Pose(p,t,out var position,out var rotation,out var scale);
                 go.name=p.id+" "+t.displayName;
                 go.transform.localPosition=position;go.transform.localRotation=rotation;go.transform.localScale=scale;

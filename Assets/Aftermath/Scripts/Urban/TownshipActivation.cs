@@ -1,0 +1,179 @@
+using System.Collections;
+using System.Collections.Generic;
+using Aftermath.Buildings;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace Aftermath.Prototype
+{
+    public sealed partial class TownshipStream
+    {
+        UrbanChunk scratch;
+        readonly Mesh[] cards=new Mesh[2];
+        readonly Dictionary<(Shader,Texture,Color,float),Material> materials=new Dictionary<(Shader,Texture,Color,float),Material>();
+
+        Material Art(Shader shader,Texture texture,Color tint,float wind=0)
+        {
+            var key=(shader,texture,tint,wind);
+            if(materials.TryGetValue(key,out var value)) return value;
+            value=new Material(shader);
+            if(value.HasProperty("_MainTex")) value.SetTexture("_MainTex",texture?texture:Texture2D.whiteTexture);
+            if(value.HasProperty("_Color")) value.SetColor("_Color",tint);
+            if(value.HasProperty("_BaseColor")) value.SetColor("_BaseColor",tint);
+            if(value.HasProperty("_Wind")){value.SetFloat("_Wind",wind); value.enableInstancing=true;}
+            materials.Add(key,value);
+            shared.Add(value);
+            return value;
+        }
+
+        Mesh Card(bool upright)
+        {
+            int i=upright?1:0;
+            if(cards[i]) return cards[i];
+            var m=cards[i]=new Mesh{name="Shared township plant"};
+            float y=upright?0:-.5f;
+            m.vertices=new[]{new Vector3(-.5f,y),new Vector3(.5f,y),new Vector3(.5f,y+1),new Vector3(-.5f,y+1)};
+            m.colors=new[]{Color.white,Color.white,Color.white,Color.white};
+            m.uv=new[]{Vector2.zero,Vector2.right,Vector2.one,Vector2.up};
+            m.triangles=new[]{0,2,1,0,3,2};
+            shared.Add(m);
+            return m;
+        }
+
+        static Transform Node(string name,Transform parent,Vector3 point)
+        {
+            var t=new GameObject(name).transform;
+            t.SetParent(parent,false);
+            t.localPosition=point;
+            return t;
+        }
+
+        void DrawSurface(TownshipPayload.Surface s,Transform root,Shader shader,TownshipPool.Lease lease)
+        {
+            var t=Node("Town surface",root,s.position);
+            t.localRotation=s.rotation;
+            var mesh=new Mesh{indexFormat=s.vertices.Length>65535?IndexFormat.UInt32:IndexFormat.UInt16};
+            lease.owned.Add(mesh);
+            mesh.vertices=s.vertices;
+            mesh.colors32=s.colours;
+            mesh.uv=s.uv;
+            mesh.triangles=s.triangles;
+            mesh.UploadMeshData(true);
+            t.gameObject.AddComponent<MeshFilter>().sharedMesh=mesh;
+            var renderer=t.gameObject.AddComponent<MeshRenderer>();
+            renderer.sharedMaterial=Art(shader,s.texture,Color.white);
+            renderer.sortingOrder=s.order;
+            renderer.shadowCastingMode=ShadowCastingMode.Off;
+            renderer.receiveShadows=false;
+        }
+
+        static TownshipPayload.Surface Batch(TownshipPayload.Marks group)
+        {
+            int n=group.records.Count;
+            var s=new TownshipPayload.Surface{position=Vector3.forward*WorldPlane.GroundOverlayLocalZ(group.order),
+                rotation=Quaternion.identity,texture=group.texture,order=group.order,vertices=new Vector3[n*4],
+                uv=new Vector2[n*4],colours=new Color32[n*4],triangles=new int[n*6]};
+            for(int j=0;j<n;j++)
+            {
+                var d=group.records[j];
+                int i=j*4,k=j*6;
+                var a=new Vector2(d.forward.y,-d.forward.x)*(d.size.x*.5f);
+                var b=d.forward*(d.size.y*.5f);
+                s.vertices[i]=d.point-a-b; s.vertices[i+1]=d.point+a-b;
+                s.vertices[i+2]=d.point+a+b; s.vertices[i+3]=d.point-a+b;
+                s.uv[i]=Vector2.zero; s.uv[i+1]=Vector2.right; s.uv[i+2]=Vector2.one; s.uv[i+3]=Vector2.up;
+                Color c=group.tint; c.a*=d.opacity;
+                for(int m=0;m<4;m++) s.colours[i+m]=c;
+                s.triangles[k]=i; s.triangles[k+1]=i+2; s.triangles[k+2]=i+1;
+                s.triangles[k+3]=i; s.triangles[k+4]=i+3; s.triangles[k+5]=i+2;
+            }
+            return s;
+        }
+
+        IEnumerator Activate(TownshipPayload payload,Transform parent,TownshipPool.Lease lease)
+        {
+            var world=Node("Township layer",parent,Vector3.zero);
+            world.localRotation=WorldPlane.GridRotation;
+            var grid=Node("Local",world,payload.origin);
+            foreach(var s in payload.surfaces) DrawSurface(s,world,payload.groundShader,lease);
+            foreach(var marks in payload.marks) DrawSurface(Batch(marks),grid,payload.groundShader,lease);
+            if(payload.rows.Count>0 && scratch==null) scratch=new UrbanChunk(0,Vector2Int.zero);
+            var chunk=scratch;
+            int budget=0;
+            foreach(var row in payload.rows)
+            {
+                var basis=Node("Frontage",world,row.origin);
+                basis.localRotation=Quaternion.AngleAxis(Mathf.Atan2(row.right.y,row.right.x)*Mathf.Rad2Deg,Vector3.forward);
+                chunk.plots.Clear();
+                int x=row.gap;
+                for(int j=0;j<row.members.Length;j++)
+                {
+                    var t=row.members[j];
+                    bool sideways=t.frontage==Frontage.East || t.frontage==Frontage.West;
+                    int w=sideways?t.height:t.width;
+                    chunk.plots.Add(new UrbanPlot{id=j,width=w,depth=sideways?t.width:t.height,template=t,
+                        front=new Vector2Int(x,row.phase),right=Vector2Int.right,away=Vector2Int.up,
+                        mirrored=row.pair && ((j%2==1)^row.firstMirrored)});
+                    x+=w;
+                }
+                var visuals=new UrbanBuildingVisuals(chunk,Node("Workshop",basis,Vector3.down*row.phase),lease.owned,lease.Workshop);
+                visuals.SetRoofs(true);
+                chunk.plots.Clear();
+                budget+=row.members.Length;
+                if(budget>=8){budget=0;yield return null;}
+            }
+            foreach(var p in payload.plants)
+            {
+                var group=Node("Plants",grid,Vector3.forward*p.z).gameObject.AddComponent<TownshipPlants>();
+                group.plants=p.records; group.upright=p.upright; group.zoom=p.zoom; group.range=p.range;
+                group.quad=Card(p.upright); group.material=Art(payload.plantShader,p.texture,p.tint,payload.wind);
+            }
+            if(payload.trees.Count>0)
+            {
+                var forest=Node("Trees",grid,Vector3.zero);
+                foreach(var tree in payload.trees)
+                {
+                    if(!tree.prefab) continue;
+                    var go=lease.Rent(tree.prefab,forest);
+                    if(!go.GetComponent<LODGroup>()) UrbanTrees.ConfigureLods(go);
+                    go.transform.localPosition=new Vector3(tree.cell.x+.5f,tree.cell.y+.5f,WorldPlane.TerrainLocalZ);
+                    go.transform.localRotation=Quaternion.Inverse(WorldPlane.GridRotation)*Quaternion.Euler(0,tree.yaw,0);
+                    go.transform.localScale=tree.prefab.transform.localScale*tree.scale;
+                    foreach(var r in go.GetComponentsInChildren<Renderer>(true)) r.forceRenderingOff=false;
+                    foreach(var c in go.GetComponentsInChildren<Collider>(true)) c.enabled=false;
+                    foreach(var body in go.GetComponentsInChildren<Rigidbody>(true)){body.isKinematic=true;body.useGravity=false;}
+                    if(++budget>=32){budget=0;yield return null;}
+                }
+                var range=forest.gameObject.AddComponent<TownshipTreeRange>();
+                range.range=payload.treeRange; range.zoom=payload.treeZoom;
+            }
+            foreach(var lamp in payload.lamps)
+            {
+                var pole=Node("Streetlight",world,lamp.point);
+                pole.localRotation=Quaternion.Inverse(WorldPlane.GridRotation)*Quaternion.LookRotation(WorldPlane.ToWorld(lamp.inward),Vector3.up);
+                float h=payload.lampHeight;
+                if(lamp.prefab) lease.Rent(lamp.prefab,pole);
+                else
+                {
+                    void Part(Vector3 position,Vector3 scale,Color tint)
+                    {
+                        var part=GameObject.CreatePrimitive(PrimitiveType.Cube);
+                        part.transform.SetParent(pole,false); part.transform.localPosition=position; part.transform.localScale=scale;
+                        part.GetComponent<Collider>().enabled=false;
+                        if(payload.litShader) part.GetComponent<Renderer>().sharedMaterial=Art(payload.litShader,null,tint);
+                    }
+                    var metal=new Color(.18f,.2f,.19f);
+                    Part(Vector3.up*h*.5f,new Vector3(.12f,h,.12f),metal);
+                    Part(new Vector3(0,h,.54f),new Vector3(.12f,.1f,1.2f),metal);
+                    Part(new Vector3(0,h-.09f,1.12f),new Vector3(.36f,.17f,.7f),new Color(1,.64f,.23f));
+                }
+                if(payload.intensity<=0 || pole.GetComponentInChildren<Light>(true)) continue;
+                var head=Node("Sodium",pole,new Vector3(0,h-.22f,1.12f));
+                head.localRotation=Quaternion.Euler(90,0,0);
+                var light=head.gameObject.AddComponent<Light>();
+                light.type=LightType.Spot;light.range=h*2.1f;light.spotAngle=110;
+                light.color=new Color(1,.57f,.2f);light.intensity=payload.intensity;light.shadows=LightShadows.None;
+            }
+        }
+    }
+}

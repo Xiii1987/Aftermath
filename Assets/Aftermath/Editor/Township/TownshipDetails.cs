@@ -168,7 +168,7 @@ namespace Aftermath.Prototype.Editor
             batch.Render("Township dirt edges",grid,-19,material,texture,owned);
         }
 
-        public int Plants(Transform grid,List<Object> owned,TownshipBake.Options opt)
+        public int Plants(TownshipPayload output,TownshipBake.Options opt)
         {
             if(!cfg || !opt.vegetation) return 0;
             var shader=Shader.Find("Aftermath/Township Plants");
@@ -186,29 +186,17 @@ namespace Aftermath.Prototype.Editor
             foreach(var group in groups)
             {
                 var (tex,k)=group.Key;
-                var go=new GameObject(tex.name);
-                go.transform.SetParent(grid,false);
-                go.transform.localPosition=Vector3.forward*(k==5?-.01f:k<=2?-.015f:WorldPlane.GroundOverlayLocalZ(-11));
-                var plants=go.AddComponent<TownshipPlants>();
-                plants.range=opt.ranges[k]; plants.zoom=opt.zoomLimits[k];
-                plants.plants=group.Value.ToArray();
-                plants.upright=k<=2 || k==5;
-                float y=plants.upright?0:-.5f;
-                var quad=plants.quad=new Mesh{name="Plant card"};
-                quad.vertices=new[]{new Vector3(-.5f,y),new Vector3(.5f,y),new Vector3(.5f,y+1),new Vector3(-.5f,y+1)};
-                quad.colors=new[]{Color.white,Color.white,Color.white,Color.white};
-                quad.uv=new[]{Vector2.zero,Vector2.right,Vector2.one,Vector2.up};
-                quad.triangles=new[]{0,2,1,0,3,2};
-                owned.Add(quad);
-                var mat=plants.material=new Material(shader){name=tex.name,enableInstancing=true};
-                mat.SetTexture("_MainTex",tex); mat.SetColor("_Color",cats[k].tint);
-                mat.SetFloat("_Wind",opt.wind);
-                owned.Add(mat);
+                output.plants.Add(new TownshipPayload.Plants{
+                    texture=tex,tint=cats[k].tint,range=opt.ranges[k],zoom=opt.zoomLimits[k],
+                    upright=k<=2 || k==5,z=k==5?-.01f:k<=2?-.015f:WorldPlane.GroundOverlayLocalZ(-11),
+                    records=group.Value.ToArray()});
             }
+            output.wind=opt.wind;
+            output.plantShader=shader;
             return count;
         }
 
-        public void Render(Transform grid,Material material,List<Object> owned,bool dirtOnly=false)
+        public void Render(Transform grid,Material material,List<Object> owned,bool dirtOnly=false,TownshipPayload output=null)
         {
             if (!cfg) return;
 
@@ -218,6 +206,12 @@ namespace Aftermath.Prototype.Editor
             var up=camera*Vector3.up;
             void Add(Placement item)
             {
+                if(output)
+                {
+                    Vector2 forward=Quaternion.Euler(0,0,item.angle)*Vector3.up;
+                    output.AddMark(item.texture,DrawOrder(item),item.center,forward,item.size,1,item.tint);
+                    return;
+                }
                 var key=(item.texture,DrawOrder(item));
                 if (!batches.TryGetValue(key,out var batch)) batches.Add(key,batch=new Batch());
                 batch.Add(item,right,up);

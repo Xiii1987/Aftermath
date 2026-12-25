@@ -45,8 +45,8 @@ namespace Aftermath.Prototype.Editor
                 if(!AssetDatabase.TryGetGUIDAndLocalFileIdentifier(obj,out string guid,out long local))
                     return match.Value;
                 string identity=guid+":"+local;
-                // Prefab contents and Workshop geometry are baked into the output.
-                if(obj is GameObject || obj is Aftermath.Buildings.BuildingTemplate)
+                // Template dimensions and ground masks affect generated surfaces.
+                if(obj is Aftermath.Buildings.BuildingTemplate)
                     identity+=":"+AssetDatabase.GetAssetDependencyHash(AssetDatabase.GetAssetPath(obj));
                 return references[id]=identity;
             });
@@ -64,7 +64,7 @@ namespace Aftermath.Prototype.Editor
             var r=data.plan.rules;
             // Version the construction format separately from the seed and actual
             // local geometry. Global plot weights are already resolved into rows.
-            var keyBuilder=new StringBuilder("Township-v1|").Append(layer).Append('|').Append(r.seed);
+            var keyBuilder=new StringBuilder("Township-records-v2|").Append(layer).Append('|').Append(r.seed);
             if(layer!=4) keyBuilder.Append(Stable(new Vector4(r.arterialWidth,r.secondaryWidth,r.linkWidth,r.localWidth)))
                 .Append(Stable(new Vector2(r.pavement,r.rounding)));
             // Filter by the fields consumed by each pass. Changing decal artwork
@@ -125,7 +125,7 @@ namespace Aftermath.Prototype.Editor
             var slice=data.slices[i];
             if(layer==4 && slice.lamps.Count==0 || layer==2 && slice.routes.Count==0 ||
                 layer==0 && slice.routes.Count==0 && slice.rows.Count==0)
-                return "empty-v1";
+                return "empty-records-v2";
             var keyBuilder=new StringBuilder(global).Append('|').Append(i);
             if(layer==4) keyBuilder.Append(ListKey(slice.lamps));
             else
@@ -154,6 +154,9 @@ namespace Aftermath.Prototype.Editor
         static int first,last,rebuilt,reused;
         static bool prepare,success;
         static double elapsed;
+        static string lastStats, lastHeading;
+        static readonly SortedDictionary<string,int> breakdown=new SortedDictionary<string,int>();
+        static string SizeText(long n)=>EditorUtility.FormatBytes(n);
 
         static void Log(string line)
         {
@@ -166,6 +169,7 @@ namespace Aftermath.Prototype.Editor
             town=settings;
             logTown=AssetDatabase.GetAssetPath(settings);
             events.Clear();
+            lastStats=null; breakdown.Clear();
             logScroll=Vector2.zero;
             first=layer=pass;
             last=allLayers?Names.Length-1:pass;
@@ -237,7 +241,17 @@ namespace Aftermath.Prototype.Editor
                     if(GUILayout.Button("Cancel")) Cancel();
                 }
             }
-            if(expanded) DrawEvents();
+            if(expanded)
+            {
+                DrawEvents();
+                if(lastStats!=null)
+                {
+                    GUILayout.Label(lastHeading,EditorStyles.boldLabel);
+                    EditorGUILayout.HelpBox(lastStats,MessageType.None);
+                    if(breakdown.Count>0) GUILayout.Label("Buildings owned by this chunk",EditorStyles.boldLabel);
+                    foreach(var item in breakdown) EditorGUILayout.LabelField(item.Key,item.Value.ToString());
+                }
+            }
         }
 
         static void DrawEvents()
@@ -245,7 +259,7 @@ namespace Aftermath.Prototype.Editor
             GUILayout.Label("Event log  •  newest first",EditorStyles.boldLabel);
             // Only draw the visible rows, even for a full 1,280-step run.
             const float line=20;
-            var rect=EditorGUILayout.GetControlRect(false,300);
+            var rect=EditorGUILayout.GetControlRect(false,210);
             var content=new Rect(0,0,Mathf.Max(1,rect.width-18),Mathf.Max(rect.height,events.Count*line));
             logScroll=GUI.BeginScrollView(rect,logScroll,content);
             int start=Mathf.Max(0,(int)(logScroll.y/line));
@@ -272,11 +286,12 @@ namespace Aftermath.Prototype.Editor
                 }
                 while(index<TownshipPlan.Total)
                 {
+                    var timer=System.Diagnostics.Stopwatch.StartNew();
                     int slot=layer*TownshipPlan.Total+index;
                     var entry=records[slot];
                     string hash=Fingerprint(index);
                     string path=destination+"/"+index;
-                    bool reuse=entry.inputs==hash && File.Exists(path+".prefab") && File.Exists(path+"_data.asset");
+                    bool reuse=entry.inputs==hash && File.Exists(path+".asset") && new FileInfo(path+".asset").Length==entry.bytes;
                     if(!reuse)
                     {
                         if(pending==null)
@@ -287,14 +302,14 @@ namespace Aftermath.Prototype.Editor
                         }
                         int previous=total;
                         long priorBytes=bytes;
-                        Write();
+                        Write(timer);
                         records[slot]=new TownshipSettings.ChunkRecord{inputs=hash,items=total-previous,bytes=bytes-priorBytes};
                         changed.Add(index);
                     }
                     else { total+=entry.items; bytes+=entry.bytes; }
                     index++;
                     if(reuse) reused++; else rebuilt++;
-                    Log($"Chunk {index} • {(reuse?"reused":"built")} • {records[slot].items:N0} {Units[layer]}");
+                    Log($"#{index} • {(reuse?"reused":"staged")} • {records[slot].items:N0} {Units[layer]} • {SizeText(records[slot].bytes)} • {timer.Elapsed.TotalMilliseconds:0} ms");
                     Message=$"{Names[layer]} • {changed.Count} rebuilt • {index-changed.Count} reused • {bytes/1048576f:0.0} MB";
                     if(reuse && index%32!=0) continue;
                     if(!reuse) cleanup=Resources.UnloadUnusedAssets();
@@ -355,12 +370,12 @@ namespace Aftermath.Prototype.Editor
             try
             {
                 foreach(int i in changed)
-                foreach(string suffix in new[]{"_data.asset",".prefab"})
+                foreach(string suffix in new[]{"_data.asset",".prefab",".asset"})
                 {
                     string file=i+suffix;
                     string target=destination+"/"+file;
                     if(File.Exists(target)) Transfer(target,pending+"/old_"+file);
-                    Transfer(pending+"/"+file,target);
+                    if(suffix==".asset") Transfer(pending+"/"+file,target);
                 }
             }
             catch
@@ -389,39 +404,159 @@ namespace Aftermath.Prototype.Editor
             if(!string.IsNullOrEmpty(error)) throw new IOException(error);
         }
 
-        static void Write()
+        static void Write(System.Diagnostics.Stopwatch timer)
         {
             var owned=new List<Object>();
             var scene=EditorSceneManager.NewPreviewScene();
+            var output=ScriptableObject.CreateInstance<TownshipPayload>();
+            int vertices=0, triangles=0, marks=0, plants=0;
             try
             {
                 var root=new GameObject("Layer "+layer);
                 UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(root,scene);
                 root.transform.rotation=WorldPlane.GridRotation;
-                total+=new TownshipConstruction(data,root.transform,owned).Layer(index,layer);
-                string path=pending+"/"+index;
-                var store=ScriptableObject.CreateInstance<TownshipResources>();
-                AssetDatabase.CreateAsset(store,path+"_data.asset");
-                foreach(var obj in owned)
-                    if(obj && !EditorUtility.IsPersistent(obj))
+                total+=new TownshipConstruction(data,root.transform,owned).Layer(index,layer,output);
+                // Only procedurally fitted geometry is emitted by Layer. Never
+                // traverse or copy a published prefab's meshes or materials.
+                foreach(var filter in root.GetComponentsInChildren<MeshFilter>(true))
+                {
+                    var mesh=filter.sharedMesh;
+                    if(!mesh || EditorUtility.IsPersistent(mesh) || !owned.Contains(mesh))
+                        throw new InvalidOperationException("Unexpected external mesh in Township geometry.");
+                    var renderer=filter.GetComponent<MeshRenderer>();
+                    var material=renderer.sharedMaterial;
+                    var piece=new TownshipPayload.Surface{
+                        position=root.transform.InverseTransformPoint(filter.transform.position),
+                        rotation=Quaternion.Inverse(root.transform.rotation)*filter.transform.rotation,
+                        texture=material.HasProperty("_MainTex")?material.GetTexture("_MainTex"):null,
+                        order=renderer.sortingOrder,vertices=mesh.vertices,uv=mesh.uv,
+                        colours=mesh.colors32,triangles=mesh.triangles};
+                    if(piece.texture==Texture2D.whiteTexture) piece.texture=null;
+                    vertices+=piece.vertices.Length;
+                    triangles+=piece.triangles.Length/3;
+                    output.surfaces.Add(piece);
+                }
+                foreach(var g in output.marks) marks+=g.records.Count;
+                foreach(var g in output.plants) plants+=g.records.Length;
+                string path=pending+"/"+index+".asset";
+                double built=timer.Elapsed.TotalMilliseconds;
+                AssetDatabase.CreateAsset(output,path);
+                if(!EditorUtility.IsPersistent(output) || !File.Exists(path)) throw new IOException("Failed to write "+path);
+                long size=new FileInfo(path).Length;
+                bytes+=size;
+                double written=timer.Elapsed.TotalMilliseconds;
+                breakdown.Clear();
+                int houses=0;
+                foreach(int id in data.slices[index].rows)
+                {
+                    var row=data.rows[id];
+                    if(row.owner!=index) continue;
+                    for(int j=0;j<row.count;j++)
                     {
-                        obj.hideFlags=HideFlags.None;
-                        AssetDatabase.AddObjectToAsset(obj,store);
+                        var t=row.At(j);
+                        string title=string.IsNullOrWhiteSpace(t.displayName)?t.name:t.displayName;
+                        breakdown.TryGetValue(title,out int count);
+                        breakdown[title]=count+1;
+                        houses++;
                     }
-                EditorUtility.SetDirty(store);
-                AssetDatabase.SaveAssetIfDirty(store);
-                PrefabUtility.SaveAsPrefabAsset(root,path+".prefab",out bool ok);
-                if(!ok) throw new IOException("Could not save "+path);
-                bytes+=new FileInfo(path+"_data.asset").Length+new FileInfo(path+".prefab").Length;
+                }
+                lastHeading=$"Last bake • #{index+1} ({index%TownshipPlan.Across}, {index/TownshipPlan.Across}) • {Names[layer]}";
+                lastStats=$"{SizeText(size)} layer file • {written:0} ms ({built:0} build, {written-built:0} write)\n"+
+                    $"{vertices:N0} vertices • {triangles:N0} triangles • {output.surfaces.Count} fitted surfaces\n"+
+                    $"{output.rows.Count} building rows • {marks:N0} decals • {plants:N0} plants\n"+
+                    $"{output.trees.Count} trees • {output.lamps.Count} lights • {houses} buildings in chunk";
             }
             finally
             {
                 EditorSceneManager.ClosePreviewScene(scene);
                 foreach(var item in owned) if(item && !EditorUtility.IsPersistent(item)) Object.DestroyImmediate(item);
+                if(output && !EditorUtility.IsPersistent(output)) Object.DestroyImmediate(output);
             }
         }
 
-        static void Cancel()=>Finish("Cancelled. Previously published layers are retained.");
+        // Only known generated file names, directly under this town's output
+        // folders. Never delete a whole town, a layout, or shared Workshop art.
+        public static void ClearBakedData(TownshipSettings settings)
+        {
+            if(Busy || !settings || !EditorUtility.IsPersistent(settings)) return;
+            string asset=AssetDatabase.GetAssetPath(settings);
+            string folder=Path.GetDirectoryName(asset).Replace('\\','/');
+            string guid=AssetDatabase.AssetPathToGUID(asset);
+            if(string.IsNullOrEmpty(guid) || !folder.StartsWith("Assets/",StringComparison.Ordinal))
+            {
+                EditorUtility.DisplayDialog("Clear baked data","Select a saved town under Assets first.","OK");
+                return;
+            }
+            var dirs=new List<string>();
+            var files=new List<string>();
+            long size=0;
+            for(int i=0;i<Names.Length;i++)
+            {
+                string dir=folder+"/Resources/Town_"+guid+"_"+i;
+                if(AssetDatabase.IsValidFolder(dir)) dirs.Add(dir);
+            }
+            // Older cancelled jobs used a random staging name within the town.
+            // Don't guess ownership when multiple town settings share a folder.
+            bool soleOwner=true;
+            foreach(string path in Directory.GetFiles(folder,"*.asset"))
+            {
+                string candidate=path.Replace('\\','/');
+                if(candidate!=asset && AssetDatabase.GetMainAssetTypeAtPath(candidate)==typeof(TownshipSettings))
+                { soleOwner=false; break; }
+            }
+            if(soleOwner && folder.StartsWith("Assets/Aftermath/TownshipData/",StringComparison.Ordinal))
+                foreach(string dir in AssetDatabase.GetSubFolders(folder))
+                    if(Regex.IsMatch(Path.GetFileName(dir),@"^Pending_[0-9a-f]{32}$")) dirs.Add(dir);
+            foreach(string dir in dirs)
+            foreach(string file in Directory.GetFiles(dir))
+            {
+                string name=Path.GetFileName(file);
+                var match=Regex.Match(name,@"^(?:old_)?([0-9]{1,3})(?:_data\.asset|\.prefab|\.asset)$");
+                if(!match.Success || int.Parse(match.Groups[1].Value)>=TownshipPlan.Total) continue;
+                string path=file.Replace('\\','/');
+                if(name.EndsWith(".asset"))
+                {
+                    var type=AssetDatabase.GetMainAssetTypeAtPath(path);
+                    if(type!=(name.EndsWith("_data.asset")?typeof(TownshipResources):typeof(TownshipPayload))) continue;
+                }
+                size+=new FileInfo(path).Length;
+                files.Add(path);
+            }
+            if(files.Count==0 && settings.completed==0)
+            {
+                EditorUtility.DisplayDialog("Clear baked data","No generated chunks found for "+settings.name+". Cancelled jobs normally remove staged files.","OK");
+                return;
+            }
+            if(!EditorUtility.DisplayDialog("Clear baked data",
+                $"Remove {files.Count:N0} generated files ({SizeText(size)}) for {settings.name}?\n{folder}\n\nKeeps terrain, town settings, packed layout and Workshop assets. Rebuild before streaming. This cannot be undone.",
+                "Clear baked data","Cancel")) return;
+            int failed=0;
+            AssetDatabase.StartAssetEditing();
+            try
+            {
+                foreach(string file in files) if(!AssetDatabase.DeleteAsset(file)) failed++;
+            }
+            finally { AssetDatabase.StopAssetEditing(); }
+            foreach(string dir in dirs)
+                if(Directory.Exists(dir) && Directory.GetFileSystemEntries(dir).Length==0) AssetDatabase.DeleteAsset(dir);
+            settings.completed=0;
+            settings.records=null;
+            settings.paths=new string[Names.Length];
+            settings.totals=new int[Names.Length];
+            settings.sizes=new long[Names.Length];
+            EditorUtility.SetDirty(settings);
+            AssetDatabase.SaveAssetIfDirty(settings);
+            foreach(var terrain in Terrain.activeTerrains)
+                if(terrain.terrainData==settings.terrain && terrain.TryGetComponent<TownshipStream>(out var stream))
+                {
+                    stream.start=-1; stream.layers=null;
+                    EditorSceneManager.MarkSceneDirty(terrain.gameObject.scene);
+                }
+            logTown=null;
+            EditorUtility.DisplayDialog("Clear baked data",$"Removed {files.Count-failed:N0} files. {failed} failed. Save the scene to keep streaming disabled.","OK");
+        }
+
+        static void Cancel()=>Finish("Cancelled. Staged files discarded. Published layers retained.");
 
         static void ReleasePass()
         {

@@ -5,7 +5,7 @@ using UnityEngine;
 namespace Aftermath.Prototype
 {
     // Keep only resource keys in the scene. Each chunk can be released independently.
-    public sealed class TownshipStream : MonoBehaviour
+    public sealed partial class TownshipStream : MonoBehaviour
     {
         public string[] layers;
         public int start=-1;
@@ -15,6 +15,17 @@ namespace Aftermath.Prototype
         readonly HashSet<int> wanted=new HashSet<int>();
         readonly List<int> expired=new List<int>();
         Transform container;
+        TownshipPool pool;
+        readonly Dictionary<int,TownshipPool.Lease> leases=new Dictionary<int,TownshipPool.Lease>();
+        readonly List<Object> shared=new List<Object>();
+
+        void OnDestroy()
+        {
+            foreach(var lease in leases.Values) lease.DisposeResources();
+            leases.Clear();
+            foreach(var asset in shared) if(asset) Destroy(asset);
+            if(container) Destroy(container.gameObject);
+        }
 
         public static Vector3 Focus(Camera camera)
         {
@@ -27,6 +38,7 @@ namespace Aftermath.Prototype
             if(start<0 || layers==null || layers.Length!=5) yield break;
             container=new GameObject("Township chunks").transform;
             container.SetParent(transform,false);
+            pool=new TownshipPool(container);
             var cam=Camera.main;
             if(cam) cam.transform.position+=home-Focus(cam);
             bool release=false;
@@ -43,7 +55,14 @@ namespace Aftermath.Prototype
                     wanted.Add(cell.y*TownshipPlan.Across+cell.x);
                 expired.Clear();
                 foreach(var entry in live)
-                    if(!wanted.Contains(entry.Key)){ Destroy(entry.Value); expired.Add(entry.Key); }
+                    if(!wanted.Contains(entry.Key))
+                    {
+                        entry.Value.SetActive(false);
+                        leases[entry.Key].Release();
+                        leases.Remove(entry.Key);
+                        Destroy(entry.Value);
+                        expired.Add(entry.Key);
+                    }
                 foreach(int index in expired) live.Remove(index);
                 release|=expired.Count>0;
                 int next=-1;
@@ -68,12 +87,20 @@ namespace Aftermath.Prototype
                 var root=new GameObject("Chunk "+(next+1));
                 root.transform.SetParent(container,false);
                 live.Add(next,root);
+                var lease=leases[next]=new TownshipPool.Lease(pool);
                 foreach(string path in layers)
                 {
-                    var request=Resources.LoadAsync<GameObject>(path+"/"+next);
+                    var request=Resources.LoadAsync<TownshipPayload>(path+"/"+next);
                     yield return request;
-                    if(request.asset) Instantiate((GameObject)request.asset,root.transform,false);
-                    else Debug.LogError("Missing Township layer "+path+"/"+next,this);
+                    if(request.asset) yield return Activate((TownshipPayload)request.asset,root.transform,lease);
+                    else
+                    {
+                        // Older towns remain playable until rebuilt or explicitly cleared.
+                        var legacy=Resources.LoadAsync<GameObject>(path+"/"+next);
+                        yield return legacy;
+                        if(legacy.asset) Instantiate((GameObject)legacy.asset,root.transform,false);
+                        else Debug.LogError("Missing Township layer "+path+"/"+next,this);
+                    }
                     yield return null;
                 }
             }

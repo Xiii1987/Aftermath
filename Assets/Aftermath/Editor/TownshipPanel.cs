@@ -151,6 +151,11 @@ namespace Aftermath.Prototype.Editor
 
         void Generation()
         {
+            if(EditorUtility.IsPersistent(settings) && GUILayout.Button("Clear baked data"))
+            {
+                TownshipQueue.ClearBakedData(settings);
+                GUIUtility.ExitGUI();
+            }
             if(!settings.terrain)
             {
                 EditorGUILayout.HelpBox("Create or open a town in World first.",MessageType.Info);

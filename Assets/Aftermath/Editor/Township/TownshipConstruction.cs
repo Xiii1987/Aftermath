@@ -14,7 +14,8 @@ namespace Aftermath.Prototype.Editor
         readonly Transform world;
         readonly List<Object> resources;
         readonly HashSet<int> spawned=new HashSet<int>();
-        readonly UrbanChunk scratch=new UrbanChunk(0,Vector2Int.zero);
+        UrbanChunk legacyChunk;
+        UrbanChunk scratch=>legacyChunk??=new UrbanChunk(0,Vector2Int.zero);
         readonly Material ground, metal, bulb;
         readonly UrbanSurfaceTiles tiles;
         readonly UrbanSurfaceLibrary lib;
@@ -72,6 +73,22 @@ namespace Aftermath.Prototype.Editor
             return t;
         }
 
+        GameObject Fixture(Lamp lamp)
+        {
+            var opt=bake.settings;
+            var prefab=opt.lamp;
+            float total=0;
+            foreach(var item in opt.fixtures) if(item.prefab) total+=item.weight;
+            if(total>0)
+            {
+                var random=new System.Random(unchecked(bake.plan.rules.seed^(int)(lamp.point.x*7919)^(int)(lamp.point.y*101)));
+                double pick=random.NextDouble()*total;
+                foreach(var item in opt.fixtures)
+                    if(item.prefab && item.weight>0 && (pick-=item.weight)<0){ prefab=item.prefab; break; }
+            }
+            return prefab;
+        }
+
         void Streetlight(Lamp lamp,Transform grid,Vector2 origin)
         {
             var opt=bake.settings;
@@ -87,16 +104,7 @@ namespace Aftermath.Prototype.Editor
                 Object.DestroyImmediate(go.GetComponent<Collider>());
                 if (mat) go.GetComponent<Renderer>().sharedMaterial=mat;
             }
-            var prefab=opt.lamp;
-            float total=0;
-            foreach(var item in opt.fixtures) if(item.prefab) total+=item.weight;
-            if(total>0)
-            {
-                var random=new System.Random(unchecked(bake.plan.rules.seed^(int)(lamp.point.x*7919)^(int)(lamp.point.y*101)));
-                double pick=random.NextDouble()*total;
-                foreach(var item in opt.fixtures)
-                    if(item.prefab && item.weight>0 && (pick-=item.weight)<0){ prefab=item.prefab; break; }
-            }
+            var prefab=Fixture(lamp);
             if (prefab) Object.Instantiate(prefab,pole,false);
             else
             {
@@ -253,14 +261,19 @@ namespace Aftermath.Prototype.Editor
             }
         }
 
-        public int Layer(int index,int pass)
+        public int Layer(int index,int pass,TownshipPayload output)
         {
             var slice=bake.slices[index];
             var origin=Origin(index);
             var grid=Child("Chunk "+(index+1),world,origin);
+            output.origin=origin;
             if(pass==4)
             {
-                foreach(var lamp in slice.lamps) Streetlight(lamp,grid,origin);
+                output.lampHeight=bake.settings.lampHeight;
+                output.intensity=bake.settings.intensity;
+                output.litShader=metal?metal.shader:null;
+                foreach(var lamp in slice.lamps)
+                    output.lamps.Add(new TownshipPayload.Lamp{point=lamp.point,inward=lamp.inward,prefab=Fixture(lamp)});
                 return slice.lamps.Count;
             }
             var c=new TownshipChunk(bake.plan.rules.seed,index);
@@ -268,7 +281,13 @@ namespace Aftermath.Prototype.Editor
             geo.Rasterize(c);
             try
             {
-                if(pass==2) return TownshipRoadDecals.Build(c,geo,lib,grid,ground,resources);
+                if(pass!=3) output.groundShader=ground.shader;
+                if(pass==2)
+                {
+                    var marks=TownshipRoadDecals.Plan(c,geo,lib);
+                    foreach(var mark in marks) output.AddMark(mark.texture,-3,mark.center,mark.direction,mark.size,mark.opacity);
+                    return marks.Count;
+                }
                 var details=new TownshipDetails(c,geo,lib,pass!=0);
                 int count=0;
                 foreach(int id in slice.rows)
@@ -277,7 +296,11 @@ namespace Aftermath.Prototype.Editor
                     if(pass==0)
                     {
                         if(row.owner!=index) continue;
-                        Buildings(id,row,details,false);
+                        var members=new BuildingTemplate[row.count];
+                        for(int j=0;j<row.count;j++) members[j]=row.At(j);
+                        output.rows.Add(new TownshipPayload.Row{origin=row.origin,right=row.right,gap=row.gap,
+                            phase=unchecked(id*7919+bake.plan.rules.seed)&127,pair=row.pair,
+                            firstMirrored=row.firstMirrored,members=members});
                         count+=row.count;
                         continue;
                     }
@@ -292,20 +315,18 @@ namespace Aftermath.Prototype.Editor
                     PlotGround(row,id,basis,details);
                 }
                 if(pass==0 && slice.routes.Count>0) TownshipRoadVisuals.Build(c,geo,lib,grid,ground,resources,decals:false);
-                if(pass==1) details.Render(grid,ground,resources,true);
+                if(pass==1) details.Render(grid,ground,resources,true,output);
                 if(pass==3)
                 {
                     if(bake.settings.trees && slice.trees.Count>0)
                     {
-                        scratch.trees.AddRange(slice.trees);
+                        output.trees.AddRange(slice.trees);
+                        output.treeRange=bake.settings.ranges[6];
+                        output.treeZoom=bake.settings.zoomLimits[6];
                         foreach(var tree in slice.trees) c.navigation[tree.cell.y*TownshipChunk.Size+tree.cell.x]=Tile.Divider;
-                        var forest=Child("Trees",grid,Vector3.zero);
-                        UrbanTrees.Build(scratch,forest);
-                        var lod=forest.gameObject.AddComponent<TownshipTreeRange>();
-                        lod.range=bake.settings.ranges[6]; lod.zoom=bake.settings.zoomLimits[6];
                         count+=slice.trees.Count;
                     }
-                    count+=details.Plants(grid,resources,bake.settings);
+                    count+=details.Plants(output,bake.settings);
                 }
                 return count;
             }
