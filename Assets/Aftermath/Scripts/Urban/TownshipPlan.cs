@@ -14,7 +14,40 @@ namespace Aftermath.Prototype
         {
             public int seed = 11388;
             public float density = .85f, falloff = .96f;
-            public int housing = 75, shops = 15, industry = 10;
+            public int housing = 70, shops = 20, industry = 10;
+            public int mains = 2, feeders = 10, streets = 180;
+            public float bend = .68f, spacing = 60, length = 220, closes = .32f;
+            public int centres = 3, estates = 2;
+            public float retailRadius = 135, industrialRadius = 185, mixed = .04f;
+            public Layout layout;
+            public float frontage = 9, gardenDepth = 19;
+        }
+
+        public enum Layout { Mixed, Crescents, ShortCloses }
+
+        // Continuous geometry in metres. Keep the original cell format for V1 assets.
+        [Serializable]
+        public class Route
+        {
+            public Use use;
+            public Vector2[] points;
+        }
+
+        [Serializable]
+        public struct Plot
+        {
+            public Use use;
+            public Vector2 centre, along;
+            public float frontage, depth;
+            public int route;
+        }
+
+        [Serializable]
+        public struct District
+        {
+            public Use use;
+            public Vector2 centre;
+            public float radius;
         }
 
         [Serializable]
@@ -24,6 +57,9 @@ namespace Aftermath.Prototype
             public Use At(int x, int y) => (Use)cells[y * Cells + x];
         }
 
+        public Route[] routes;
+        public Plot[] plots;
+        public District[] districts;
         public Rules rules;
         public Chunk[] chunks;
         public Chunk GetChunk(int x, int y)
