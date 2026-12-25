@@ -65,7 +65,7 @@ namespace Aftermath.Prototype
                 vertexCount=n;
                 indexCount=triangles.Length;
                 using var buffer=new MemoryStream();
-                using(var zip=new DeflateStream(buffer,CompressionLevel.Fastest,true))
+                using(var zip=new DeflateStream(buffer,System.IO.Compression.CompressionLevel.Fastest,true))
                 {
                     zip.Write(MemoryMarshal.AsBytes(vertices.AsSpan(0,n)));
                     zip.Write(MemoryMarshal.AsBytes(uv.AsSpan(0,n)));
