@@ -25,7 +25,7 @@ SAMPLER(sampler_AM_VisibilityMask);
 #else
 sampler2D _AM_VisibilityMask;
 #endif
-float3 AMVisibility(float3 c,float3 worldPos)
+float3 AMObserver(float3 c,float3 worldPos)
 {
     if(_AM_VisibilitySettings.x<.5) return c;
     float2 uv=worldPos.xz*_AM_VisibilityGrid.xy;
@@ -66,6 +66,37 @@ TEXTURE2D(_AM_Lights);
 sampler2D _AM_Surfaces, _AM_Lights;
 #define AM_READ(tex,uv) tex2Dlod(tex,float4(uv,0,0))
 #endif
+
+// Stream coverage is independent of both survivor sight and the weather clock.
+float _AM_TownScale;
+#ifdef AM_URP_TEXTURES
+TEXTURE2D(_AM_Reveal);
+TEXTURE2D(_AM_Sodium);
+SAMPLER(sampler_AM_Reveal);
+#define AM_STREAM(tex,uv) SAMPLE_TEXTURE2D_LOD(tex,sampler_AM_Reveal,uv,0).r
+#else
+sampler2D _AM_Reveal, _AM_Sodium;
+#define AM_STREAM(tex,uv) tex2Dlod(tex,float4(uv,0,0)).r
+#endif
+
+float3 AMVisibility(float3 c,float3 worldPos)
+{
+    c=AMObserver(c,worldPos);
+    if(_AM_TownScale<=0) return c;
+    float2 uv=worldPos.xz*_AM_TownScale;
+    if(any(uv<0)||any(uv>1)) return c;
+    float cover=1-AM_STREAM(_AM_Reveal,uv);
+    if(cover<.001) return c;
+    // Feather straight patch borders and let fog drift without moving the coverage map.
+    float2 drift=worldPos.xz*.022+float2(.011,.006)*_AM_VisualTime;
+    float banks=AMNoise(drift)*.72+AMNoise(drift*2.8)*.28;
+    float daylight=saturate(_AM_Exposure);
+    float3 fogColour=lerp(float3(.024,.032,.043),float3(.32,.37,.39),daylight);
+    fogColour*=.74+.48*banks;
+    float mist=saturate(_AM_Mist.x);
+    fogColour=lerp(fogColour,_AM_MistColour.rgb*max(.12,daylight),mist*.55);
+    return lerp(lerp(c,AMLuma(c).xxx,cover),fogColour,cover*(.94+.06*banks));
+}
 
 float4 AMField(float2 p)
 {
@@ -118,6 +149,19 @@ AMEnvironment AMTown(float3 world,float3 normal)
 {
     AMEnvironment e=(AMEnvironment)0;
     e.outside=1;
+    if(_AM_TownScale>0)
+    {
+        // Streamed roads and terrain use the same unlit grading as the baseline.
+        // Sample actual loaded lamp heads rather than the fixed World Builder grid.
+        if(_AM_Lamp.w>.001)
+        {
+            float2 townUV=(world.xz+normal.xz*.38)*_AM_TownScale;
+            float pool=AM_STREAM(_AM_Sodium,townUV);
+            pool*=1-smoothstep(_AM_LampShape.x,_AM_LampShape.x+2,world.y);
+            e.lamp=_AM_Lamp.rgb*_AM_Lamp.w*pow(saturate(pool),max(.1,_AM_LampShape.y));
+        }
+        return e;
+    }
     if(_AM_ShadowReady<.5) return e;
     float3 local=mul(_AM_ShadowWorldToGrid,float4(world,1)).xyz;
     float2 p=local.xy;
@@ -239,6 +283,12 @@ float3 AMAtmosphere(float3 graded,float3 albedo,float3 world,float3 normal,float
     }
     graded*=sunlight*(1-e.shadow);
     graded*=_AM_GlobalTint.rgb*max(0,_AM_Exposure);
+    if(_AM_TownScale>0)
+    {
+        // Preserve silhouettes in unlit streets after the night exposure curve.
+        float night=1-smoothstep(.04,.35,_AM_Exposure);
+        graded=max(graded,albedo*float3(.048,.058,.081)*night);
+    }
     graded+=e.lamp*(albedo+.075)*(1+snow*.35);
     if(wet>0 && pavement>0 && _AM_Lamp.w>.001)
     {

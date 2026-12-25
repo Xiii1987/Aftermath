@@ -22,7 +22,8 @@ namespace Aftermath.Stylise
         internal void Bind(AftermathGame game, StreetLighting settings, bool cones)
         {
             Shader.SetGlobalFloat("_AM_ShadowReady",0);
-            if(!game || !game.bakedChunk || !game.editorPreview)
+            if(!game || (Application.isPlaying && game.CurrentTown!=null && game.CurrentTown.Geometry==null)
+                || !game.bakedChunk || !game.editorPreview)
             {
                 if(layout!=null) Release();
                 source=null;

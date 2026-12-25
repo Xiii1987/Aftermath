@@ -119,6 +119,17 @@ namespace Aftermath.Prototype
             visibility.Tick(selected!=null&&selected.state.health>0?selected:null,selectedXray);
         }
         void OnDisable(){visibility?.Dispose();visibility=null;}
+        internal void OccupiedChunks(HashSet<int> result,int across)
+        {
+            result.Clear();
+            if(!ready || actors==null) return;
+            int Axis(float metres)=>Mathf.Clamp(Mathf.FloorToInt(metres/TownshipPlan.ChunkSize),0,across-1);
+            foreach(var actor in actors.survivors)
+            {
+                var state=actor.state;
+                if(state.health>0) result.Add(Axis(state.position.y)*across+Axis(state.position.x));
+            }
+        }
         TownshipStream stream;
         bool Loading=>stream && stream.Loading;
         void Start(){Application.targetFrameRate=60;Application.runInBackground=true;white=new Texture2D(1,1);white.SetPixel(0,0,Color.white);white.Apply();avatarFallback=CreateAvatarFallback();cameraRig=AftermathCamera.Resolve(gameObject,gameplayCamera,out _);cam=cameraRig.ViewCamera;gameplayCamera=cam;settings=preset!=null?Instantiate(preset):ScriptableObject.CreateInstance<SandboxSettings>();if(preset==null){var asset=Resources.Load<SandboxSettings>("AftermathDefault");if(asset!=null){Destroy(settings);settings=Instantiate(asset);}}stream=TownshipStream.Configured();

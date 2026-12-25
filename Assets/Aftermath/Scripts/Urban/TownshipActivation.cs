@@ -110,7 +110,7 @@ namespace Aftermath.Prototype
             }
         }
 
-        IEnumerator Activate(TownshipPayload payload,Transform parent,TownshipPool.Lease lease)
+        IEnumerator Activate(TownshipPayload payload,Transform parent,TownshipPool.Lease lease,int owner)
         {
             var world=Node("Township layer",parent,Vector3.zero);
             world.localRotation=WorldPlane.GridRotation;
@@ -192,6 +192,12 @@ namespace Aftermath.Prototype
                     Part(Vector3.up*h*.5f,new Vector3(.12f,h,.12f),metal);
                     Part(new Vector3(0,h,.54f),new Vector3(.12f,.1f,1.2f),metal);
                     Part(new Vector3(0,h-.09f,1.12f),new Vector3(.36f,.17f,.7f),new Color(1,.64f,.23f));
+                }
+                if(payload.intensity>0)
+                {
+                    if(!lampPositions.TryGetValue(owner,out var points))
+                        lampPositions.Add(owner,points=new List<Vector2>());
+                    points.Add(WorldPlane.ToLogical(pole.TransformPoint(new Vector3(0,h-.22f,1.12f))));
                 }
                 if(payload.intensity<=0 || pole.GetComponentInChildren<Light>(true)) continue;
                 var head=Node("Sodium",pole,new Vector3(0,h-.22f,1.12f));

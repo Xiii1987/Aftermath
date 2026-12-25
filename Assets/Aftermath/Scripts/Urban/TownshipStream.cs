@@ -20,6 +20,114 @@ namespace Aftermath.Prototype
         readonly Dictionary<int,TownshipPool.Lease> leases=new Dictionary<int,TownshipPool.Lease>();
         readonly List<Object> shared=new List<Object>();
 
+        readonly HashSet<int> occupied=new HashSet<int>();
+        AftermathGame game;
+        int occupancyFrame=-1;
+        void RefreshOccupancy()
+        {
+            if(occupancyFrame==Time.frameCount || !game) return;
+            occupancyFrame=Time.frameCount;
+            game.OccupiedChunks(occupied,chunksAcross);
+        }
+
+        readonly Dictionary<int,List<Vector2>> lampPositions=new Dictionary<int,List<Vector2>>();
+        Texture2D reveal, lighting;
+        byte[] visibility, lux;
+        const int Feather=16;
+        bool maskDirty, lampsDirty;
+        float lampRadius;
+        static TownshipStream owner;
+
+        static Texture2D Field(int side,string label) => new Texture2D(side,side,TextureFormat.R8,false,true)
+        {
+            name=label, filterMode=FilterMode.Bilinear, wrapMode=TextureWrapMode.Clamp
+        };
+
+        void InitFields()
+        {
+            int side=chunksAcross*TownshipPlan.ChunkSize;
+            reveal=Field(chunksAcross*Feather,"Township streaming visibility");
+            lighting=Field((side+1)/2,"Township sodium light");
+            visibility=new byte[reveal.width*reveal.height];
+            lux=new byte[lighting.width*lighting.height];
+            maskDirty=lampsDirty=true;
+            owner=this;
+            BindFields();
+        }
+
+        void BindFields()
+        {
+            Shader.SetGlobalTexture("_AM_Reveal",reveal);
+            Shader.SetGlobalTexture("_AM_Sodium",lighting);
+            Shader.SetGlobalFloat("_AM_TownScale",1f/(chunksAcross*TownshipPlan.ChunkSize));
+        }
+
+        void Reveal(int id,float amount)
+        {
+            int corner=(id/chunksAcross*reveal.width+id%chunksAcross)*Feather;
+            byte value=(byte)Mathf.RoundToInt(Mathf.Clamp01(amount)*255);
+            if(visibility[corner]==value) return;
+            for(int y=0;y<Feather;y++)
+                for(int x=0;x<Feather;x++) visibility[corner+y*reveal.width+x]=value;
+            maskDirty=true;
+        }
+
+        // Rebuild only on lamp membership/radius changes. Overlapping pools survive
+        // unloading either neighbour, even when the lamp head crosses the boundary.
+        void RefreshLights(float radius)
+        {
+            lampRadius=radius;
+            lampsDirty=false;
+            System.Array.Clear(lux,0,lux.Length);
+            int n=lighting.width;
+            float step=(float)(chunksAcross*TownshipPlan.ChunkSize)/n;
+            foreach(var entry in lampPositions)
+            {
+                if(!live.ContainsKey(entry.Key)) continue;
+                foreach(var pos in entry.Value)
+                {
+                    int x0=Mathf.Max(0,Mathf.FloorToInt((pos.x-radius)/step));
+                    int y0=Mathf.Max(0,Mathf.FloorToInt((pos.y-radius)/step));
+                    int x1=Mathf.Min(n-1,Mathf.FloorToInt((pos.x+radius)/step));
+                    int y1=Mathf.Min(n-1,Mathf.FloorToInt((pos.y+radius)/step));
+                    for(int y=y0;y<=y1;y++)
+                    for(int x=x0;x<=x1;x++)
+                    {
+                        float dx=(x+.5f)*step-pos.x,dy=(y+.5f)*step-pos.y;
+                        float power=1-(dx*dx+dy*dy)/(radius*radius);
+                        int index=y*n+x;
+                        if(power>0) lux[index]=(byte)Mathf.Max(lux[index],Mathf.RoundToInt(power*255));
+                    }
+                }
+            }
+            lighting.LoadRawTextureData(lux);
+            lighting.Apply(false,false);
+        }
+
+        void LateUpdate()
+        {
+            if(owner!=this || !reveal) return;
+            if(maskDirty)
+            {
+                reveal.LoadRawTextureData(visibility);
+                reveal.Apply(false,false);
+                maskDirty=false;
+            }
+            float radius=Shader.GetGlobalVector("_AM_LampShape").z;
+            radius=radius>0?radius:9;
+            if(lampsDirty || !Mathf.Approximately(radius,lampRadius)) RefreshLights(radius);
+        }
+
+        void OnDisable()
+        {
+            if(owner==this) Shader.SetGlobalFloat("_AM_TownScale",0);
+        }
+
+        void OnEnable()
+        {
+            if(owner==this && reveal) BindFields();
+        }
+
         internal bool Loading {get;private set;}
         float opacity=1;
         int loaded,total;
@@ -69,8 +177,10 @@ namespace Aftermath.Prototype
             int property=Shader.PropertyToID("_AMStreamHide");
             while(true)
             {
-                float target=wanted.Contains(id)?0:1;
+                RefreshOccupancy();
+                float target=wanted.Contains(id) || occupied.Contains(id)?0:1;
                 hidden=Mathf.MoveTowards(hidden,target,Time.unscaledDeltaTime);
+                Reveal(id,Mathf.SmoothStep(0,1,1-hidden*1.6f));
                 foreach(var renderer in renderers) if(renderer)
                 {
                     renderer.GetPropertyBlock(block);
@@ -94,6 +204,7 @@ namespace Aftermath.Prototype
             leases[id].Release();
             leases.Remove(id);
             live.Remove(id);
+            if(lampPositions.Remove(id)) lampsDirty=true;
             Destroy(root);
             release=true;
         }
@@ -101,6 +212,13 @@ namespace Aftermath.Prototype
 
         void OnDestroy()
         {
+            if(owner==this)
+            {
+                Shader.SetGlobalFloat("_AM_TownScale",0);
+                owner=null;
+            }
+            if(reveal) Destroy(reveal);
+            if(lighting) Destroy(lighting);
             foreach(var lease in leases.Values) lease.DisposeResources();
             leases.Clear();
             foreach(var asset in shared) if(asset) Destroy(asset);
@@ -118,7 +236,12 @@ namespace Aftermath.Prototype
             if(Configured()!=this) yield break;
             Loading=true;
             stage="Preparing colony";
-            var game=FindFirstObjectByType<AftermathGame>();
+            InitFields();
+            var terrain=GetComponent<Terrain>();
+            if(terrain && (!terrain.materialTemplate || !terrain.materialTemplate.shader ||
+                terrain.materialTemplate.shader.name!="Aftermath/Stylise/Terrain"))
+                Debug.LogWarning("Township fog requires the Aftermath terrain material. Use Township → World → Set Aftermath Shader.",this);
+            game=FindFirstObjectByType<AftermathGame>();
             if(!game) game=new GameObject("Aftermath Game").AddComponent<AftermathGame>();
             game.enabled=true;
             yield return null;
@@ -143,6 +266,11 @@ namespace Aftermath.Prototype
                 if(initial){x=start%chunksAcross;y=start/chunksAcross;}
                 wanted.Clear();
                 wanted.Add(start);
+                if(!initial && game)
+                {
+                    RefreshOccupancy();
+                    foreach(int id in occupied) wanted.Add(id);
+                }
                 foreach(var cell in TownshipPlan.Window(y*chunksAcross+x,initial?1:radius,chunksAcross).allPositionsWithin)
                     wanted.Add(cell.y*chunksAcross+cell.x);
                 expired.Clear();
@@ -155,7 +283,7 @@ namespace Aftermath.Prototype
                 foreach(int index in wanted)
                 {
                     if(live.ContainsKey(index)) continue;
-                    float distance=index==start?-1:Mathf.Abs(index%chunksAcross-x)+Mathf.Abs(index/chunksAcross-y);
+                    float distance=index==start?-2:occupied.Contains(index)?-1:Mathf.Abs(index%chunksAcross-x)+Mathf.Abs(index/chunksAcross-y);
                     if(distance<best){ next=index; best=distance; }
                 }
                 if(next<0)
@@ -197,7 +325,7 @@ namespace Aftermath.Prototype
                 {
                     var request=Resources.LoadAsync<TownshipPayload>(path+"/"+next);
                     yield return request;
-                    if(request.asset) yield return Activate((TownshipPayload)request.asset,root.transform,lease);
+                    if(request.asset) yield return Activate((TownshipPayload)request.asset,root.transform,lease,next);
                     else
                     {
                         // Older towns remain playable until rebuilt or explicitly cleared.
@@ -218,6 +346,8 @@ namespace Aftermath.Prototype
                     yield return null;
                 }
                 live.Add(next,root);
+                if(lampPositions.ContainsKey(next)) lampsDirty=true;
+                if(initial) Reveal(next,1);
                 root.SetActive(true);
                 Shown?.Invoke(root);
                 if(!initial) StartCoroutine(Transition(next,root,1));
