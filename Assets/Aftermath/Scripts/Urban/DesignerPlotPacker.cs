@@ -55,6 +55,20 @@ namespace Aftermath.Prototype
             for(int i=0;i<d.floor.Length;i++)if(d.floor[i]&&!d.blocked[i]&&!reachable[i])return null;
             d.pieces=pieces.ToArray();switch(t.category){case BuildingCategory.Shop:d.kind=BuildingKind.Shop;d.paved=true;break;case BuildingCategory.Industrial:d.kind=BuildingKind.Warehouse;d.paved=true;break;default:d.kind=BuildingKind.House;break;}return d;
         }
+        // Reuse Workshop validation and orientation without retaining any prefab references.
+        public static TownshipStream.Footprint SimulationFootprint(BuildingTemplate template,bool mirror)
+        {
+            var d=Prepare(template,mirror);
+            if(d==null) throw new InvalidOperationException("Invalid Township template "+template.name);
+            var tiles=new Tile[d.w*d.h];
+            for(int i=0;i<tiles.Length;i++)
+                tiles[i]=d.blocked[i]?Tile.Wall:d.floor[i]?Tile.Floor:Tile.Garden;
+            tiles[d.door.y*d.w+d.door.x]=Tile.Door;
+            return new TownshipStream.Footprint{width=d.w,depth=d.h,kind=d.kind,tiles=tiles,
+                edges=d.boundary,door=d.door,inside=d.interior,exit=d.exit,
+                label=template.displayName};
+        }
+
         static int PartySide(Design d){
             var meta=d.asset.visualPrefab?d.asset.visualPrefab.GetComponent<WorkshopBuilding>():null;
             if(meta==null||meta.storeys==null||meta.storeys.Length==0||meta.storeys[0]?.walls==null)return 0;

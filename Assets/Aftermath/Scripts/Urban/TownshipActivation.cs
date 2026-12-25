@@ -18,6 +18,7 @@ namespace Aftermath.Prototype
             if(materials.TryGetValue(key,out var value)) return value;
             value=new Material(shader);
             if(value.HasProperty("_MainTex")) value.SetTexture("_MainTex",texture?texture:Texture2D.whiteTexture);
+            if(value.HasProperty("_BaseMap")) value.SetTexture("_BaseMap",texture?texture:Texture2D.whiteTexture);
             if(value.HasProperty("_Color")) value.SetColor("_Color",tint);
             if(value.HasProperty("_BaseColor")) value.SetColor("_BaseColor",tint);
             if(value.HasProperty("_Wind")){value.SetFloat("_Wind",wind); value.enableInstancing=true;}
@@ -91,6 +92,24 @@ namespace Aftermath.Prototype
             return s;
         }
 
+        readonly Dictionary<Vector2Int,int> siteIds=new Dictionary<Vector2Int,int>();
+        void BindSites(Transform frontage,TownshipPayload.Row row,UrbanChunk chunk)
+        {
+            if(sites==null || sites.Length==0) return;
+            if(siteIds.Count==0)
+                for(int i=0;i<sites.Length;i++) siteIds[Vector2Int.RoundToInt(sites[i].origin*100)]=i;
+            var models=frontage.Find("Workshop/3D buildings");
+            if(!models) return;
+            foreach(Transform model in models)
+            {
+                int space=model.name.IndexOf(' ');
+                if(space<1 || !int.TryParse(model.name.Substring(0,space),out int j)) continue;
+                var origin=row.origin+row.right*chunk.plots[j].front.x;
+                if(siteIds.TryGetValue(Vector2Int.RoundToInt(origin*100),out int id))
+                    model.name=id+model.name.Substring(space);
+            }
+        }
+
         IEnumerator Activate(TownshipPayload payload,Transform parent,TownshipPool.Lease lease)
         {
             var world=Node("Township layer",parent,Vector3.zero);
@@ -119,6 +138,7 @@ namespace Aftermath.Prototype
                 }
                 var visuals=new UrbanBuildingVisuals(chunk,Node("Workshop",basis,Vector3.down*row.phase),lease.owned,lease.Workshop);
                 visuals.SetRoofs(true);
+                BindSites(basis,row,chunk);
                 chunk.plots.Clear();
                 budget+=row.members.Length;
                 if(budget>=8){budget=0;yield return null;}

@@ -17,6 +17,8 @@ namespace Aftermath.Prototype
         public Vector2 range;
         public float zoom;
         public bool upright;
+        internal float hidden;
+        MaterialPropertyBlock fade;
         static readonly Matrix4x4[] buffer=new Matrix4x4[511];
         static readonly Plane[] planes=new Plane[6];
         static int frame=-1;
@@ -39,6 +41,12 @@ namespace Aftermath.Prototype
             var bounds=new Bounds(transform.TransformPoint(new Vector3(62.5f,62.5f,0)),new Vector3(140,20,140));
             if(bounds.SqrDistance(focus)>range.y*range.y || !GeometryUtility.TestPlanesAABB(planes,bounds)) return;
             var rp=new RenderParams(material){camera=view,shadowCastingMode=ShadowCastingMode.Off,receiveShadows=false};
+            if(hidden>0)
+            {
+                fade??=new MaterialPropertyBlock();
+                fade.SetFloat("_AMStreamHide",hidden);
+                rp.matProps=fade;
+            }
             int n=0;
             var matrix=transform.localToWorldMatrix;
             foreach(var p in plants)

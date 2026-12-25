@@ -80,21 +80,32 @@ namespace Aftermath.Prototype
         bool Interior(int id,Vector2 position)
         {
             var cell=Town.Cell(position);
-            if(!Town.In(cell.x,cell.y))return false;
-            int i=Town.Index(cell.x,cell.y);
+            if(!town.Contains(cell.x,cell.y))return false;
+            int i=town.Offset(cell.x,cell.y);
+            if(town.Geometry==null)return town.buildingIds[i]==id;
             return town.Geometry.plotIds[i]==id && (town.Geometry.floor[i]||town.tiles[i]==Tile.Door);
         }
 
-        public BuildingFocus(Town town,Transform preview,Camera camera)
+        public BuildingFocus(Town town,Transform preview,Camera camera,bool streamed=false)
         {
             this.town=town;
             this.camera=camera;
-            root=preview.Find($"Urban Grid ({UrbanChunk.Size} x {UrbanChunk.Size})/3D buildings");
+            root=streamed?preview:preview.Find($"Urban Grid ({UrbanChunk.Size} x {UrbanChunk.Size})/3D buildings");
             if(!root)return;
-            var grid=root.parent;
+            var grid=streamed?root:root.parent;
             foreach(var renderer in grid.GetComponentsInChildren<Renderer>(true))
                 if(Canopy(renderer.transform,grid))Mark(renderer,2);
-            foreach(Transform child in root){
+            if(streamed)
+            {
+                foreach(var group in root.GetComponentsInChildren<Transform>(true))
+                    if(group.name=="3D buildings") Register(group);
+            }
+            else Register(root);
+        }
+
+        void Register(Transform group)
+        {
+            foreach(Transform child in group){
                 int space=child.name.IndexOf(' ');
                 if(space<1||!int.TryParse(child.name.Substring(0,space),out int id)
                     ||id<0||id>=town.buildings.Count)continue;
@@ -123,7 +134,7 @@ namespace Aftermath.Prototype
                     if(t==child||t.parent.GetComponentInParent<PropInstance>()||
                         (roof&&t.IsChildOf(roof.transform)))continue;
                     bool inside=Interior(id,WorldPlane.ToLogical(t.position));
-                    bool batched=TryBatch(prop,h,inside);
+                    bool batched=town.Geometry!=null && TryBatch(prop,h,inside);
                     h.props.Add((prop.gameObject,inside,batched));
                 }
             }

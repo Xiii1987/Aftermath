@@ -25,10 +25,10 @@ namespace Aftermath.Prototype
         {
             this.town=town;cells=new List<Vector2>[town.regions.Count];byRegion=new List<ZombieRecord>[cells.Length];
             for(int i=0;i<cells.Length;i++){cells[i]=new List<Vector2>();byRegion[i]=new List<ZombieRecord>();}
-            for(int y=0;y<Town.Height;y++)for(int x=0;x<Town.Width;x++){
+            for(int y=0;y<town.Side;y++)for(int x=0;x<town.Side;x++){
                 if(!town.Walk(x,y))continue;
                 var pos=Town.Center(new Vector2Int(x,y));
-                if(ZombieSpacing.OutsideColony(pos,town.Colony,Mathf.Max(0,settings.zombieColonySpawnRadius)))cells[Town.RegionAt(pos)].Add(pos);
+                if(ZombieSpacing.OutsideColony(pos,town.Colony,Mathf.Max(0,settings.zombieColonySpawnRadius)))cells[town.Region(pos)].Add(pos);
             }
             records=saved??new List<ZombieRecord>();
             if(saved==null){
@@ -48,13 +48,13 @@ namespace Aftermath.Prototype
                 foreach(var z in records){
                     if(z==null||z.id<0||!ids.Add(z.id)||z.region<0||z.region>=cells.Length||float.IsNaN(z.health)||float.IsInfinity(z.health)||float.IsNaN(z.position.x)||float.IsNaN(z.position.y)||float.IsInfinity(z.position.x)||float.IsInfinity(z.position.y))throw new InvalidOperationException("Invalid zombie record.");
                     var p=Town.Cell(z.position);
-                    if(z.alive&&(!town.Walk(p.x,p.y)||Town.RegionAt(z.position)!=z.region||z.health<=0))throw new InvalidOperationException("Invalid living zombie position or health.");
+                    if(z.alive&&(!town.Walk(p.x,p.y)||town.Region(z.position)!=z.region||z.health<=0))throw new InvalidOperationException("Invalid living zombie position or health.");
                     z.active=false;nextId=Math.Max(nextId,z.id+1);if(z.alive)byRegion[z.region].Add(z);
                 }
             }
             Recount();
         }
-        int NearestEligible(int region){int best=-1,dist=int.MaxValue;for(int i=0;i<cells.Length;i++)if(cells[i].Count>0){int d=Math.Abs(i%Town.RegionCols-region%Town.RegionCols)+Math.Abs(i/Town.RegionCols-region/Town.RegionCols);if(d<dist){dist=d;best=i;}}return best;}
+        int NearestEligible(int region){int best=-1,dist=int.MaxValue;for(int i=0;i<cells.Length;i++)if(cells[i].Count>0){int d=Math.Abs(i%town.Columns-region%town.Columns)+Math.Abs(i/town.Columns-region/town.Columns);if(d<dist){dist=d;best=i;}}return best;}
         void Create(int region,Vector2 position,Func<int,string> appearance){
             int id=nextId++;var z=new ZombieRecord{id=id,region=region,position=position,appearanceId=appearance?.Invoke(id)??""};records.Add(z);byRegion[region].Add(z);
         }

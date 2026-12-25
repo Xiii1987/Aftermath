@@ -12,9 +12,11 @@ Shader "Aftermath/Township Plants"
         float3 centre=mul(unity_ObjectToWorld,float4(0,0,0,1)).xyz;
         v.vertex.x += _Wind*v.uv.y*sin(_Time.y*2+centre.x*.7+centre.z*.4);
         v2f o; o.pos=UnityObjectToClipPos(v.vertex); o.world=mul(unity_ObjectToWorld,v.vertex).xyz; o.uv=v.uv; o.color=v.color*_Color; return o; }
+ float _AMStreamHide;
     fixed4 frag(v2f i) : SV_Target
     {
-        float4 c = tex2D(_MainTex,i.uv)*i.color;
+    if(_AMStreamHide>0) clip(frac(52.9829189*frac(dot(floor(i.pos.xy),float2(.06711056,.00583715))))-_AMStreamHide);
+    float4 c = tex2D(_MainTex,i.uv)*i.color;
         clip(c.a-.035);
         // Generated surfaces have no reliable normals; preserve their authored shading.
         return float4(AMVisibility(AMGrade(c.rgb,float3(0,1,0),0,i.world,i.pos.xy,0,AMCardNormal(i.world),1),i.world),c.a);

@@ -36,7 +36,7 @@ namespace Aftermath.Prototype
             var c=Town.Cell(point);
             for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){
                 int xx=c.x+x,yy=c.y+y;
-                if(Town.In(xx,yy)&&town.tiles[Town.Index(xx,yy)]==Tile.Door)return true;
+                if(town.Contains(xx,yy)&&town.tiles[town.Offset(xx,yy)]==Tile.Door)return true;
             }
             return false;
         }
@@ -103,7 +103,7 @@ namespace Aftermath.Prototype
                     if(!Route(a,activity,s.destination,s.targetBuilding,!s.automatic,false))s.activity=Activity.Idle;
                 }else s.activity=Activity.Idle;
             }return;}var b=town.Colony;b.stock[(int)Resource.Food]=18;b.stock[(int)Resource.Water]=20;b.stock[(int)Resource.Medicine]=5;b.stock[(int)Resource.Materials]=12;
-            var spawn=new List<Vector2Int>();for(int y=b.y;y<b.y+b.h;y++)for(int x=b.x;x<b.x+b.w;x++){var p=new Vector2Int(x,y);if(town.BuildingAt(p)==b&&town.tiles[Town.Index(x,y)]==Tile.Floor)spawn.Add(p);}if(spawn.Count==0)spawn.Add(b.Interior);
+            var spawn=new List<Vector2Int>();for(int y=b.y;y<b.y+b.h;y++)for(int x=b.x;x<b.x+b.w;x++){var p=new Vector2Int(x,y);if(town.BuildingAt(p)==b&&town.tiles[town.Offset(x,y)]==Tile.Floor)spawn.Add(p);}if(spawn.Count==0)spawn.Add(b.Interior);
             for(int i=0;i<Mathf.Clamp(settings.survivors,1,12);i++){var p=spawn[i%spawn.Count];var gender=nameRng.Next(2)==0?SurvivorGender.Male:SurvivorGender.Female;Add(new SurvivorState{id=i,gender=gender,position=Town.Center(p),hunger=16+i*3,thirst=22+i*2,fatigue=10+i*2,rate=.85f+(float)rng.NextDouble()*.3f});Note(survivors[survivors.Count-1].state," joined the colony.","arrival");}}
         string RandomName(int id,SurvivorGender gender){var first=settings.FirstNamesFor(gender);var last=settings.surnames;for(int i=0;i<40;i++){string f=first!=null&&first.Length>0?first[nameRng.Next(first.Length)]:null;if(string.IsNullOrWhiteSpace(f))continue;string l=last!=null&&last.Length>0?last[nameRng.Next(last.Length)]:"";string name=(f+" "+l).Trim();if(!string.IsNullOrEmpty(name)&&usedNames.Add(name))return name;}string fallback=gender==SurvivorGender.Female?"Emily":"George";if(first!=null)foreach(var candidate in first)if(!string.IsNullOrWhiteSpace(candidate)){fallback=candidate;break;}
             string unique;int suffix=id+1;do{unique=fallback+" "+suffix++;}while(!usedNames.Add(unique));return unique;}
@@ -177,7 +177,7 @@ namespace Aftermath.Prototype
         bool WalkSegment(Vector2 a,Vector2 b)=>Visible(a,b);
         bool AtCellCenter(Vector2 p)=>Vector2.Distance(p,Town.Center(Town.Cell(p)))<.20f;
         ZombieActor ClosestThreat(Vector2 position,float radius,out float distance){distance=radius;ZombieActor best=null;foreach(var z in zombies){float d=Vector2.Distance(position,z.position);if(d<distance&&Visible(position,z.position)){best=z;distance=d;}}return best;}
-        int[] ThreatMap(SurvivorActor a){if(!settings.threatAvoidance)return null;if(a.danger==null)a.danger=new int[Town.Width*Town.Height];Array.Clear(a.danger,0,a.danger.Length);float radius=Mathf.Max(.2f,settings.avoidanceRadius);int r=Mathf.CeilToInt(radius);foreach(var z in zombies){if(Vector2.Distance(a.state.position,z.position)>settings.threatDetection||!Visible(a.state.position,z.position))continue;var c=Town.Cell(z.position);for(int y=-r;y<=r;y++)for(int x=-r;x<=r;x++){int xx=c.x+x,yy=c.y+y;if(!Town.In(xx,yy))continue;float d=Vector2.Distance(Town.Center(new Vector2Int(xx,yy)),z.position);if(d<radius)a.danger[Town.Index(xx,yy)]+=Mathf.RoundToInt(settings.threatCost*(1-d/radius));}}return a.danger;}
+        int[] ThreatMap(SurvivorActor a){if(!settings.threatAvoidance)return null;if(a.danger==null)a.danger=new int[town.Side*town.Side];Array.Clear(a.danger,0,a.danger.Length);float radius=Mathf.Max(.2f,settings.avoidanceRadius);int r=Mathf.CeilToInt(radius);foreach(var z in zombies){if(Vector2.Distance(a.state.position,z.position)>settings.threatDetection||!Visible(a.state.position,z.position))continue;var c=Town.Cell(z.position);for(int y=-r;y<=r;y++)for(int x=-r;x<=r;x++){int xx=c.x+x,yy=c.y+y;if(!town.Contains(xx,yy))continue;float d=Vector2.Distance(Town.Center(new Vector2Int(xx,yy)),z.position);if(d<radius)a.danger[town.Offset(xx,yy)]+=Mathf.RoundToInt(settings.threatCost*(1-d/radius));}}return a.danger;}
         bool PathThreatened(SurvivorActor a){if(a.next>=a.path.Count)return false;foreach(var z in zombies){if(Vector2.Distance(a.state.position,z.position)>settings.threatDetection||!Visible(a.state.position,z.position))continue;float distance=0;Vector2 last=a.state.position;for(int i=a.next;i<a.path.Count&&distance<7;i++){distance+=Vector2.Distance(last,a.path[i]);last=a.path[i];if(Vector2.Distance(last,z.position)<settings.avoidanceRadius)return true;}}return false;}
         bool Repath(SurvivorActor a){
             var next=new List<Vector2>();if(!nav.Find(a.state.position,a.state.destination,next,true,ThreatMap(a)))return false;
@@ -334,7 +334,7 @@ namespace Aftermath.Prototype
                 if(fadeOnUnload?.Invoke(z)!=true)ReturnView(z.view);zombies.RemoveAt(i);}
             var ids=new List<int>();for(int i=0;i<actual.Length;i++)ids.Add(i);ids.Sort((a,b)=>DistanceRegion(a,focus).CompareTo(DistanceRegion(b,focus)));
             foreach(int id in ids){if(!ActiveRegion(id,focus))continue;int target=Mathf.Min(town.regions[id].zombies,6);while(actual[id]<target&&zombies.Count<cap){if(!SpawnZombie(id))break;actual[id]++;}if(zombies.Count>=cap)break;}}
-        float DistanceRegion(int id,Vector2 p){int x=id%Town.RegionCols,y=id/Town.RegionCols;return Vector2.Distance(p,new Vector2(Mathf.Min(Town.Width-1,x*Town.RegionSize+10),Mathf.Min(Town.Height-1,y*Town.RegionSize+10)));}
+        float DistanceRegion(int id,Vector2 p){int x=id%town.Columns,y=id/town.Columns;return Vector2.Distance(p,new Vector2(Mathf.Min(town.Side-1,x*Town.RegionSize+10),Mathf.Min(town.Side-1,y*Town.RegionSize+10)));}
         bool SpawnCellAllowed(Vector2Int cell)
         {
             if(!town.Walk(cell.x,cell.y))return false;
@@ -350,8 +350,8 @@ namespace Aftermath.Prototype
         }
         bool ChooseZombieSpawn(int region,out Vector2Int p)
         {
-            int x=region%Town.RegionCols*Town.RegionSize,y=region/Town.RegionCols*Town.RegionSize;
-            int xmax=Mathf.Min(x+Town.RegionSize,Town.Width),ymax=Mathf.Min(y+Town.RegionSize,Town.Height);
+            int x=region%town.Columns*Town.RegionSize,y=region/town.Columns*Town.RegionSize;
+            int xmax=Mathf.Min(x+Town.RegionSize,town.Side),ymax=Mathf.Min(y+Town.RegionSize,town.Side);
             p=default;float best=-1;
             // Fully excluded regions can be rejected by testing the farthest corners.
             float radius=Mathf.Max(0,settings.zombieColonySpawnRadius);
@@ -386,8 +386,8 @@ namespace Aftermath.Prototype
             var center=Town.Center(town.Colony.Interior);
             float radius=Mathf.Max(0,settings.zombieColonySpawnRadius);
             for(int id=0;id<town.regions.Count;id++){
-                int x=id%Town.RegionCols*Town.RegionSize,y=id/Town.RegionCols*Town.RegionSize;
-                int xmax=Mathf.Min(x+Town.RegionSize,Town.Width),ymax=Mathf.Min(y+Town.RegionSize,Town.Height);
+                int x=id%town.Columns*Town.RegionSize,y=id/town.Columns*Town.RegionSize;
+                int xmax=Mathf.Min(x+Town.RegionSize,town.Side),ymax=Mathf.Min(y+Town.RegionSize,town.Side);
                 float best=float.PositiveInfinity;
                 for(int yy=y;yy<ymax;yy++)for(int xx=x;xx<xmax;xx++){
                     if(!town.Walk(xx,yy))continue;
@@ -446,14 +446,14 @@ namespace Aftermath.Prototype
         float ActorSurfaceHeight(Vector2 position)
         {
             var cell=Town.Cell(position);
-            if(!Town.In(cell.x,cell.y))return -WorldPlane.TerrainLocalZ;
-            int i=Town.Index(cell.x,cell.y);
+            if(!town.Contains(cell.x,cell.y))return -WorldPlane.TerrainLocalZ;
+            int i=town.Offset(cell.x,cell.y);
             var tile=town.tiles[i];
             // Visual height only: interior floors use world zero; road and
             // pavement meshes have their own existing elevations.
-            if(town.Geometry.floor[i]||tile==Tile.Door)return 0f;
+            if((town.Geometry!=null?town.Geometry.floor[i]:tile==Tile.Floor)||tile==Tile.Door)return 0f;
             if(tile==Tile.Road)return -WorldPlane.GroundOverlayLocalZ(-4);
-            if(tile==Tile.Pavement)return town.Geometry.surface[i]==UrbanSurface.FrontagePaving?-WorldPlane.TerrainLocalZ:-WorldPlane.GroundOverlayLocalZ(-5);
+            if(tile==Tile.Pavement)return town.Geometry!=null && town.Geometry.surface[i]==UrbanSurface.FrontagePaving?-WorldPlane.TerrainLocalZ:-WorldPlane.GroundOverlayLocalZ(-5);
             return -WorldPlane.TerrainLocalZ;
         }
         void MoveZombie(ZombieActor z,Vector2 desired,float step)
@@ -522,7 +522,7 @@ namespace Aftermath.Prototype
                     }
                     if(remembering&&Vector2.Distance(z.position,z.lastSeen)<.6f){z.memory=0;z.think=0;}
                 }
-                int newRegion=Town.RegionAt(z.position);
+                int newRegion=town.Region(z.position);
                 if(z.record!=null){sim.PopulationRecords.Move(z.record,newRegion,z.position);z.record.health=z.health;z.region=newRegion;}
                 else if(newRegion!=z.region){town.regions[z.region].zombies=Mathf.Max(0,town.regions[z.region].zombies-1);town.regions[newRegion].zombies++;z.region=newRegion;}
                 z.view.transform.position=WorldPlane.ToWorld(z.position,WorldPlane.MarkerHeight);

@@ -43,6 +43,15 @@ namespace Aftermath.Prototype
         readonly LocalActors actors;
         readonly FocusPass pass;
         readonly BuildingFocus buildings;
+        readonly TownshipStream stream;
+        readonly Camera streamCamera;
+        readonly Dictionary<GameObject,BuildingFocus> streamed=new();
+        void ShowChunk(GameObject chunk)=>streamed[chunk]=new BuildingFocus(town,chunk.transform,streamCamera,true);
+        void ReleaseChunk(GameObject chunk)
+        {
+            if(streamed.TryGetValue(chunk,out var focus)) focus.Dispose();
+            streamed.Remove(chunk);
+        }
         Vector4[] eyes=new Vector4[16];
 
         readonly Dictionary<int,Vector4> lastEyes=new();
@@ -53,16 +62,26 @@ namespace Aftermath.Prototype
         VisibilityOptions options;
         int count;
         Texture2D coverageMask;
-        readonly byte[] coveragePixels=new byte[Town.Width*Town.Height];
+        readonly byte[] coveragePixels;
+        readonly Town town;
         Vector4[] maskEyes=System.Array.Empty<Vector4>();
         int maskCount=-1;
         float maskRadius=-1,maskOuter=-1;
 
         public VisibilityDirector(Camera camera,Town town,LocalActors actors,Transform preview)
         {
+            this.town=town;coveragePixels=new byte[town.tiles.Length];
             this.actors=actors;
             controller=Object.FindFirstObjectByType<StyliseController>();
-            buildings=new BuildingFocus(town,preview,camera);
+            stream=preview.GetComponent<TownshipStream>();
+            streamCamera=camera;
+            if(stream)
+            {
+                stream.Shown+=ShowChunk;
+                stream.Releasing+=ReleaseChunk;
+                foreach(var chunk in stream.ActiveChunks) ShowChunk(chunk);
+            }
+            else buildings=new BuildingFocus(town,preview,camera);
             pass=new FocusPass(camera);
             actors.fadeOnUnload=Retire;
         }
@@ -107,11 +126,11 @@ namespace Aftermath.Prototype
                 Mathf.Clamp01(options.desaturation),options.mode==ObservationMode.Debug?1:0,0));
             if(!active)return;
             if(!coverageMask){
-                coverageMask=new Texture2D(Town.Width,Town.Height,TextureFormat.R8,false,true){
+                coverageMask=new Texture2D(town.Side,town.Side,TextureFormat.R8,false,true){
                     name="Aftermath survivor visibility",filterMode=FilterMode.Bilinear,wrapMode=TextureWrapMode.Clamp
                 };
                 Shader.SetGlobalTexture("_AM_VisibilityMask",coverageMask);
-                Shader.SetGlobalVector("_AM_VisibilityGrid",new Vector4(1f/Town.Width,1f/Town.Height,0,0));
+                Shader.SetGlobalVector("_AM_VisibilityGrid",new Vector4(1f/town.Side,1f/town.Side,0,0));
                 maskCount=-1;
             }
             float inner=Mathf.Max(0,options.clearRadius),outer=Mathf.Max(inner+.01f,options.Outer);
@@ -126,14 +145,14 @@ namespace Aftermath.Prototype
             for(int i=0;i<count;i++){
                 Vector4 eye=eyes[i];
                 int minX=Mathf.Max(0,Mathf.FloorToInt(eye.x-outer));
-                int maxX=Mathf.Min(Town.Width-1,Mathf.CeilToInt(eye.x+outer));
+                int maxX=Mathf.Min(town.Side-1,Mathf.CeilToInt(eye.x+outer));
                 int minY=Mathf.Max(0,Mathf.FloorToInt(eye.y-outer));
-                int maxY=Mathf.Min(Town.Height-1,Mathf.CeilToInt(eye.y+outer));
+                int maxY=Mathf.Min(town.Side-1,Mathf.CeilToInt(eye.y+outer));
                 byte peak=(byte)Mathf.RoundToInt(255*Mathf.Clamp01(eye.z));
                 for(int y=minY;y<=maxY;y++){
                     float dy=y+.5f-eye.y;
                     for(int x=minX;x<=maxX;x++){
-                        int index=y*Town.Width+x;
+                        int index=y*town.Side+x;
                         if(coveragePixels[index]>=peak)continue;
                         float dx=x+.5f-eye.x,d2=dx*dx+dy*dy;
                         if(d2>=outer2)continue;
@@ -180,7 +199,8 @@ namespace Aftermath.Prototype
             UpdateCoverageMask();
             pass.Update(options);
             count=livingCount;
-            buildings.Update(options,selected);
+            buildings?.Update(options,selected);
+            foreach(var focus in streamed.Values) focus.Update(options,selected);
             float step=Time.unscaledDeltaTime/Mathf.Max(.05f,options.fadeSeconds);
             foreach(var z in actors.zombies){
                 if(!leases.TryGetValue(z.view,out var lease)){
@@ -211,7 +231,10 @@ namespace Aftermath.Prototype
             if(coverageMask)Object.Destroy(coverageMask);
             pass.Dispose();
 
-            buildings.Dispose();
+            buildings?.Dispose();
+            if(stream){stream.Shown-=ShowChunk;stream.Releasing-=ReleaseChunk;}
+            foreach(var focus in streamed.Values) focus.Dispose();
+            streamed.Clear();
             foreach(var z in retiring)if(z.view)actors.ReturnView(z.view);
             foreach(var pair in leases){
                 if(!pair.Key)continue;

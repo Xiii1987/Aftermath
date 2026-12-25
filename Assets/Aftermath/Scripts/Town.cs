@@ -27,7 +27,7 @@ namespace Aftermath.Prototype
         public int id,zombies,survivors,wildlife,factionStock;
         public float vegetation,power,water,contamination,noise;
     }
-    public sealed class Town
+    public sealed partial class Town
     {
         public const int Width=UrbanChunk.Size,Height=UrbanChunk.Size,RegionSize=20,RegionCols=(Width+RegionSize-1)/RegionSize,RegionRows=(Height+RegionSize-1)/RegionSize;
         public readonly UrbanChunk Geometry;
@@ -36,16 +36,24 @@ namespace Aftermath.Prototype
         public readonly List<BuildingState> buildings=new List<BuildingState>();
         public readonly List<RegionState> regions=new List<RegionState>();
         public int seed,colonyId,initialZombies,zombieKills;
-        public int LayoutHash=>Geometry.LayoutHash();
+        public int LayoutHash=>Geometry==null?townshipHash:Geometry.LayoutHash();
+        public readonly int Side=Width;
+        public int Columns=>(Side+RegionSize-1)/RegionSize;
+        readonly byte[] boundaries;
+        int townshipHash;
+        public bool Contains(int x,int y)=>x>=0 && y>=0 && x<Side && y<Side;
+        public int Offset(int x,int y)=>y*Side+x;
+        public int Region(Vector2 p)=>Mathf.Clamp(Mathf.FloorToInt(p.y/RegionSize),0,Columns-1)*Columns+
+            Mathf.Clamp(Mathf.FloorToInt(p.x/RegionSize),0,Columns-1);
         public BuildingState Colony=>buildings[colonyId];
-        Town(UrbanChunk geometry){Geometry=geometry;tiles=geometry.navigation;buildingIds=geometry.buildingIds;seed=geometry.seed;}
+        Town(UrbanChunk geometry){Geometry=geometry;boundaries=geometry.boundaryEdges;tiles=geometry.navigation;buildingIds=geometry.buildingIds;seed=geometry.seed;}
         public static bool In(int x,int y)=>x>=0&&x<Width&&y>=0&&y<Height;
         public static int Index(int x,int y)=>y*Width+x;
         public static Vector2Int Cell(Vector2 p)=>new Vector2Int(Mathf.FloorToInt(p.x),Mathf.FloorToInt(p.y));
         public static Vector2 Center(Vector2Int p)=>new Vector2(p.x+.5f,p.y+.5f);
         public static int RegionAt(int x,int y)=>Mathf.Clamp(y/RegionSize,0,RegionRows-1)*RegionCols+Mathf.Clamp(x/RegionSize,0,RegionCols-1);
         public static int RegionAt(Vector2 p)=>RegionAt(Mathf.FloorToInt(p.x),Mathf.FloorToInt(p.y));
-        public bool Walk(int x,int y)=>In(x,y)&&tiles[Index(x,y)]!=Tile.Wall&&tiles[Index(x,y)]!=Tile.Divider;
+        public bool Walk(int x,int y)=>Contains(x,y)&&tiles[Offset(x,y)]!=Tile.Wall&&tiles[Offset(x,y)]!=Tile.Divider;
         public bool CanTraverse(Vector2Int a,Vector2Int b){
             if(!Walk(a.x,a.y)||!Walk(b.x,b.y))return false;
             var d=b-a;if(d==Vector2Int.zero)return true;
@@ -54,12 +62,12 @@ namespace Aftermath.Prototype
                 var x=new Vector2Int(b.x,a.y);var y=new Vector2Int(a.x,b.y);
                 return CanTraverse(a,x)&&CanTraverse(a,y)&&CanTraverse(x,b)&&CanTraverse(y,b);
             }
-            return !BoundaryTraversal.Blocked(Geometry.boundaryEdges,Width,Height,a,b);
+            return !BoundaryTraversal.Blocked(boundaries,Side,Side,a,b);
         }
-        public int Cost(int x,int y)=>tiles[Index(x,y)]==Tile.Road?10:tiles[Index(x,y)]==Tile.Pavement?11:tiles[Index(x,y)]==Tile.Garden?15:12;
-        public BuildingState BuildingAt(Vector2Int p){if(!In(p.x,p.y))return null;int id=buildingIds[Index(p.x,p.y)];return id>=0?buildings[id]:null;}
-        public Vector2Int NearestWalk(Vector2Int p){p.x=Mathf.Clamp(p.x,0,Width-1);p.y=Mathf.Clamp(p.y,0,Height-1);if(Walk(p.x,p.y))return p;for(int r=1;r<12;r++)for(int dy=-r;dy<=r;dy++)for(int dx=-r;dx<=r;dx++)if(Mathf.Abs(dx)==r||Mathf.Abs(dy)==r)if(Walk(p.x+dx,p.y+dy))return p+new Vector2Int(dx,dy);return Colony.Interior;}
-        public IEnumerable<int> Neighbors(int id){int x=id%RegionCols,y=id/RegionCols;if(x>0)yield return id-1;if(x<RegionCols-1)yield return id+1;if(y>0)yield return id-RegionCols;if(y<RegionRows-1)yield return id+RegionCols;}
+        public int Cost(int x,int y)=>tiles[Offset(x,y)]==Tile.Road?10:tiles[Offset(x,y)]==Tile.Pavement?11:tiles[Offset(x,y)]==Tile.Garden?15:12;
+        public BuildingState BuildingAt(Vector2Int p){if(!Contains(p.x,p.y))return null;int id=buildingIds[Offset(p.x,p.y)];return id>=0?buildings[id]:null;}
+        public Vector2Int NearestWalk(Vector2Int p){p.x=Mathf.Clamp(p.x,0,Side-1);p.y=Mathf.Clamp(p.y,0,Side-1);if(Walk(p.x,p.y))return p;for(int r=1;r<12;r++)for(int dy=-r;dy<=r;dy++)for(int dx=-r;dx<=r;dx++)if(Mathf.Abs(dx)==r||Mathf.Abs(dy)==r)if(Walk(p.x+dx,p.y+dy))return p+new Vector2Int(dx,dy);return Colony.Interior;}
+        public IEnumerable<int> Neighbors(int id){int x=id%Columns,y=id/Columns;if(x>0)yield return id-1;if(x<Columns-1)yield return id+1;if(y>0)yield return id-Columns;if(y<Columns-1)yield return id+Columns;}
         static readonly string[] StreetStems={"Ashfield","Victoria","Station","Church","Oakfield","Mill","Grove","Park","New","High","Beech","Chapel","Queens","Kings","Manor","Hawthorn","Cedar","Briar","Windsor","Rose","Elm","Brook","Market","Birch","Lime","Westfield","Green","Meadow","Willow","Albert","Bridge","Woodland"};
         static readonly string[] StreetSuffixes={"Road","Street","Lane","Avenue","Close","Drive","Way","Crescent"};
         static int StreetHash(int seed,int stripe,int index,int axis){

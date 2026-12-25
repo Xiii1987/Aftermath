@@ -385,6 +385,7 @@ namespace Aftermath.Prototype.Editor
         List<Vector3> Homes(int chunk)
         {
             var homes=new List<Vector3>();
+            var preferred=new List<Vector3>();
             if(!baked || baked.rows==null) return homes;
             foreach(var row in baked.rows)
             {
@@ -396,11 +397,47 @@ namespace Aftermath.Prototype.Editor
                     if(!t) continue;
                     int w=TownshipBake.Row.WidthOf(t);
                     var point=row.origin+row.right*(x+w*.5f)+row.Away*(TownshipBake.Row.DepthOf(t)*.5f);
-                    if(Group(t)==0 && baked.Owner(point)==chunk) homes.Add(WorldPlane.ToWorld(point));
+                    if(Group(t)==0 && baked.Owner(point)==chunk)
+                    {
+                        homes.Add(WorldPlane.ToWorld(point));
+                        if(t.colonyEligible) preferred.Add(WorldPlane.ToWorld(point));
+                    }
                     x+=w;
                 }
             }
-            return homes;
+            return preferred.Count>0?preferred:homes;
+        }
+
+        void ConfigureSimulation(TownshipStream stream)
+        {
+            var shapes=new List<TownshipStream.Footprint>();
+            var indices=new Dictionary<(Aftermath.Buildings.BuildingTemplate,bool),int>();
+            var sites=new List<TownshipStream.Site>();
+            foreach(var row in baked.rows)
+            {
+                int offset=row.gap;
+                for(int i=0;i<row.count;i++)
+                {
+                    var template=row.At(i);
+                    bool mirror=row.pair && ((i%2==1)^row.firstMirrored);
+                    if(!indices.TryGetValue((template,mirror),out int shape))
+                    {
+                        shape=shapes.Count;
+                        indices.Add((template,mirror),shape);
+                        shapes.Add(DesignerPlotPacker.SimulationFootprint(template,mirror));
+                    }
+                    sites.Add(new TownshipStream.Site{origin=row.origin+row.right*offset,
+                        right=row.right,shape=shape,owner=row.owner});
+                    offset+=shapes[shape].width;
+                }
+            }
+            stream.shapes=shapes.ToArray();
+            stream.sites=sites.ToArray();
+            stream.seed=baked.plan.rules.seed;
+            stream.townName=settings.name;
+            stream.palette=setup.palette;
+            stream.routes=baked.plan.routes;
+            stream.rules=baked.plan.rules;
         }
 
         void Review()
@@ -442,6 +479,8 @@ namespace Aftermath.Prototype.Editor
                 var stream=terrain.GetComponent<TownshipStream>();
                 if(!stream) stream=Undo.AddComponent<TownshipStream>(terrain.gameObject);
                 Undo.RecordObject(stream,"Configure town streaming");
+                ConfigureSimulation(stream);
+                stream.enabled=true;
                 stream.layers=(string[])settings.paths.Clone();
                 stream.chunksAcross=baked.plan.rules.Across;
                 stream.start=settings.start;
@@ -450,7 +489,7 @@ namespace Aftermath.Prototype.Editor
                 EditorUtility.SetDirty(stream);
                 EditorSceneManager.MarkSceneDirty(terrain.gameObject.scene);
                 Remember(); Flush();
-                notice="Stream configured. Save the scene to keep the start point. Colony simulation still uses its baseline.";
+                notice="Stream configured. Save the scene to keep the start point. Township simulation configured.";
             }
         }
     }
