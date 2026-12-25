@@ -63,13 +63,38 @@ namespace Aftermath.Prototype.Editor
                 }
         }
 
+        int inspectedPlot=-1;
+        readonly List<BuildingTemplate> plotTemplates=new List<BuildingTemplate>();
+
+        void InspectBuilding(Vector2 point)
+        {
+            inspectedPlot=-1;
+            if(roadsOnly || !baked) return;
+            for(int i=0;i<plan.plots.Length && i<plotTemplates.Count;i++)
+            {
+                var lot=plan.plots[i];
+                var delta=point-lot.centre;
+                var normal=new Vector2(-lot.along.y,lot.along.x);
+                if(Mathf.Abs(Vector2.Dot(delta,lot.along))>lot.frontage*.5f ||
+                   Mathf.Abs(Vector2.Dot(delta,normal))>lot.depth*.5f) continue;
+                inspectedPlot=i;
+                break;
+            }
+        }
+
         List<Color32> PlotColours()
         {
             SyncShopColours();
+            plotTemplates.Clear();
             var result=new List<Color32>();
             if(baked && baked.plan==plan && baked.rows!=null)
                 foreach(var row in baked.rows)
-                    for(int j=0;j<row.count;j++) result.Add(row.At(j)?Shade(row.At(j)):(Color32)Color.magenta);
+                    for(int j=0;j<row.count;j++)
+                    {
+                        var template=row.At(j);
+                        plotTemplates.Add(template);
+                        result.Add(template?Shade(template):(Color32)Color.magenta);
+                    }
             return result;
         }
 
@@ -141,6 +166,7 @@ namespace Aftermath.Prototype.Editor
             }
             GUILayout.Label("Requested weights");
             Bar(values);
+            BuildingMockupButton();
             if(baked) Distribution(buildingCategory);
         }
 

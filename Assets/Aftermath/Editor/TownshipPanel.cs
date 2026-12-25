@@ -31,6 +31,10 @@ namespace Aftermath.Prototype.Editor
         void Release()
         {
             if (preview) DestroyImmediate(preview);
+            if (baked && !EditorUtility.IsPersistent(baked)) DestroyImmediate(baked);
+            baked=null;
+            inspectedPlot=-1;
+            plotTemplates.Clear();
             if (plan && !EditorUtility.IsPersistent(plan)) DestroyImmediate(plan);
         }
 
@@ -330,6 +334,7 @@ namespace Aftermath.Prototype.Editor
                 }
                 else if (e.type==EventType.MouseDown && e.button==0)
                 {
+                    if(tab==3) InspectBuilding((focus+offset/zoom)*Size);
                     var p=(focus+offset/zoom)*Across;
                     selected=Mathf.Clamp((int)p.x,0,Across-1)+Across*Mathf.Clamp((int)p.y,0,Across-1);
                     GUI.changed=true;
@@ -380,6 +385,25 @@ namespace Aftermath.Prototype.Editor
                 foreach(float x in new[]{tl.x,br.x}) EditorGUI.DrawRect(new Rect(x,tl.y,2,br.y-tl.y),edge);
                 var middle=ScreenPoint((selected%Across+.5f)/Across,(selected/Across+.5f)/Across);
                 EditorGUI.DrawRect(new Rect(middle.x-4,middle.y-4,8,8),edge);
+            }
+            if(tab==3 && !roadsOnly && inspectedPlot>=0 && inspectedPlot<plotTemplates.Count)
+            {
+                var lot=plan.plots[inspectedPlot];
+                var template=plotTemplates[inspectedPlot];
+                if(template)
+                {
+                    var centre=ScreenPoint(lot.centre.x/Size,lot.centre.y/Size);
+                    if(bounds.Contains(centre))
+                    {
+                        string caption=Title(template)+"  •  "+lot.frontage+" × "+lot.depth+" m";
+                        float w=Mathf.Min(size,EditorStyles.boldLabel.CalcSize(new GUIContent(caption)).x+24);
+                        var box=new Rect(Mathf.Clamp(centre.x-w*.5f,0,size-w),Mathf.Max(0,centre.y-36),w,24);
+                        EditorGUI.DrawRect(new Rect(centre.x-3,centre.y-3,6,6),Color.white);
+                        EditorGUI.DrawRect(box,new Color(.05f,.07f,.09f,.96f));
+                        EditorGUI.DrawRect(new Rect(box.x,box.y,5,24),Shade(template));
+                        GUI.Label(new Rect(box.x+10,box.y+3,w-10,18),caption,EditorStyles.whiteLabel);
+                    }
+                }
             }
             float metres=zoom>5 ? 25 : 100;
             EditorGUI.DrawRect(new Rect(12,size-13,size*zoom*metres/Size,2),Color.white);

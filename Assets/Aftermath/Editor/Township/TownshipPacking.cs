@@ -377,7 +377,7 @@ namespace Aftermath.Prototype.Editor
             }
         }
 
-        public void Resolve(TownshipBake bake)
+        public void Resolve(TownshipBake bake,bool buildDetails=true)
         {
             manifest=bake;
             roads.AddRange(bake.plan.routes);
@@ -414,8 +414,11 @@ namespace Aftermath.Prototype.Editor
                 for(int y=min/Across;y<=max/Across;y++)
                 for(int x=min%Across;x<=max%Across;x++) bake.slices[y*Across+x].rows.Add(i);
             }
-            Refresh(bake,3);
-            Refresh(bake,4);
+            if(buildDetails)
+            {
+                Refresh(bake,3);
+                Refresh(bake,4);
+            }
             Export(bake.plan);
         }
     }

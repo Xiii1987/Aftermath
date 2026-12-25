@@ -97,8 +97,8 @@ namespace Aftermath.Prototype.Editor
             setup=next.options;
             selected=Mathf.Clamp(next.selected,0,Total-1);
             radius=next.radius; shade=next.shade;
-            baked=next.bake;
             Show(next.mockup);
+            baked=next.bake;
             draft=next.rules??new Rules();
             Recount();
             notice="Opened "+next.name;
@@ -109,7 +109,7 @@ namespace Aftermath.Prototype.Editor
 
         void SavePrompt()
         {
-            EditorGUILayout.HelpBox("Temporary terrain. Grass and files are created only on save. Save before closing the scene or baking buildings.",MessageType.Info);
+            EditorGUILayout.HelpBox("Temporary terrain. Grass and files are created only on save. Save before closing the scene or building 3D chunks.",MessageType.Info);
             using(new EditorGUI.DisabledScope(string.IsNullOrWhiteSpace(townName)))
                 if(GUILayout.Button("Save terrain and town data")) SaveTown(false);
         }
@@ -144,7 +144,6 @@ namespace Aftermath.Prototype.Editor
             draft=session.rules;
             grassSource=session;
             radius=session.radius;
-            baked=null;
             Show(null);
             Recount();
             notice="Temporary terrain created. No assets written.";
@@ -196,7 +195,13 @@ namespace Aftermath.Prototype.Editor
                 grass.repeatWorldUnits=newRepeat;
                 EditorUtility.SetDirty(grass);
                 next.radius=1;
-                if(plan)
+                if(plan && baked && settings.stage==3)
+                {
+                    next.bake=SavePacked(baked,folder);
+                    next.mockup=next.bake.plan;
+                    next.stage=3;
+                }
+                else if(plan)
                 {
                     next.mockup=Instantiate(plan);
                     next.mockup.hideFlags=HideFlags.None;
@@ -288,7 +293,6 @@ namespace Aftermath.Prototype.Editor
             next.rules=JsonUtility.FromJson<Rules>(JsonUtility.ToJson(draft));
             new TownshipPlanner(next.rules).Build(next,tab==2?plan.routes:null,tab==1);
             if(!UnsavedTerrain) AssetDatabase.CreateAsset(next,AssetDatabase.GenerateUniqueAssetPath(Folder+"/Layout.asset"));
-            baked=null;
             Show(next);
             Recount();
             settings.stage=tab; settings.completed=0; settings.start=-1;
@@ -302,17 +306,16 @@ namespace Aftermath.Prototype.Editor
             if(tab<1 || tab>7) return;
             if(!settings.terrain){ EditorGUILayout.HelpBox("Create a town in World first.",MessageType.Info); return; }
             if(UnsavedTerrain && tab>=3){ SavePrompt(); return; }
-            if(tab<=3)
+            if(tab<=2)
             {
                 Illustration();
                 bool ready=tab==1 || plan && settings.stage>=tab-1;
-                bool current=settings.stage>=tab && plan && (tab!=3 || baked) && !Event.current.shift;
+                bool current=settings.stage>=tab && plan && !Event.current.shift;
                 if(!ready) EditorGUILayout.HelpBox("Update "+Sections[tab-1]+" first.",MessageType.Info);
                 using(new EditorGUI.DisabledScope(!ready || current))
                     if(GUILayout.Button(current?"Up to date • Shift to rebuild":"Update Mockup",GUILayout.Height(30)))
                     {
-                        if(tab<3) LayoutPreview();
-                        else { BakeTown(); GUIUtility.ExitGUI(); }
+                        LayoutPreview();
                     }
             }
             if(tab<3) return;
@@ -322,6 +325,7 @@ namespace Aftermath.Prototype.Editor
             using(new EditorGUI.DisabledScope(!available))
                 if(GUILayout.Button(pass==0?"Bake Roads and Buildings":"Update "+Sections[tab],GUILayout.Height(32)))
                 {
+                    KeepBuildingPreview();
                     Flush();
                     TownshipQueue.Begin(settings,pass);
                     GUIUtility.ExitGUI();
@@ -354,7 +358,7 @@ namespace Aftermath.Prototype.Editor
             GUILayout.Label(settings.name,EditorStyles.boldLabel);
             if(UnsavedTerrain){ SavePrompt(); return; }
             if(!EditorUtility.IsPersistent(settings)) return;
-            if(GUILayout.Button("Save town data")){ Remember(); Flush(); notice="Town data saved."; }
+            if(GUILayout.Button("Save town data")){ KeepBuildingPreview(); Remember(); Flush(); notice="Town data saved."; }
             townName=EditorGUILayout.TextField("Copy name",townName);
             if(GUILayout.Button("Save As • new terrain and layout")) SaveTown(true);
             EditorGUILayout.HelpBox("Open towns in World. Copies require a fresh bake.",MessageType.None);

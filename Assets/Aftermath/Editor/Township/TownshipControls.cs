@@ -82,8 +82,8 @@ namespace Aftermath.Prototype.Editor
                 setup=settings.options;
                 selected=Mathf.Clamp(settings.selected,0,TownshipPlan.Total-1);
                 radius=settings.radius; shade=settings.shade;
-                baked=settings.bake;
                 if (settings.mockup) Show(settings.mockup);
+                baked=settings.bake;
                 draft=settings.rules;
                 Recount();
                 if (setup.weights==null) setup.weights=new List<TownshipBake.Options.Weight>();
@@ -94,7 +94,7 @@ namespace Aftermath.Prototype.Editor
         {
             settings.rules=draft; settings.options=setup;
             settings.selected=selected; settings.radius=radius; settings.shade=shade;
-            settings.bake=baked;
+            settings.bake=baked && EditorUtility.IsPersistent(baked)?baked:null;
             if (plan && EditorUtility.IsPersistent(plan)) settings.mockup=plan;
             if(!EditorUtility.IsPersistent(settings)) return;
             EditorUtility.SetDirty(settings);
@@ -136,6 +136,7 @@ namespace Aftermath.Prototype.Editor
                 setup.terraceChance=EditorGUILayout.IntSlider("Terrace bias %",setup.terraceChance,0,100);
                 setup.setback=EditorGUILayout.Slider("Setback (m)",setup.setback,.25f,4);
                 setup.tolerance=EditorGUILayout.Slider("Bend tolerance (m)",setup.tolerance,.1f,4);
+                Illustration();
                 if (GUILayout.Button("Find published Workshop templates")) { Discover(); Invalidate(3); }
                 buildingCategory=GUILayout.Toolbar(buildingCategory,new[]{"Housing","Shops","Industry"});
                 GUILayout.Label("Township spawn weights",EditorStyles.boldLabel);
@@ -243,7 +244,57 @@ namespace Aftermath.Prototype.Editor
             setup.decals=setup.surfaces.enableRoadDecals;
         }
 
-        void BakeTown()
+        void BuildingMockupButton()
+        {
+            bool ready=plan && settings.stage>=2 && plan.routes!=null && plan.routes.Length>0;
+            if(!ready) EditorGUILayout.HelpBox("Update Roads and Estates first.",MessageType.Info);
+            using(new EditorGUI.DisabledScope(!ready))
+                if(GUILayout.Button("Update Mockup",GUILayout.Height(30)))
+                {
+                    PreviewBuildings();
+                    GUIUtility.ExitGUI();
+                }
+            if(baked && settings.stage<3)
+                EditorGUILayout.HelpBox("Showing the previous building mix. Update Mockup to apply your changes.",MessageType.Info);
+            else if(baked) GUILayout.Label("Click a plot to identify its building.",EditorStyles.miniLabel);
+        }
+
+        // Publish a copy only when the user saves or starts construction.
+        static TownshipBake SavePacked(TownshipBake previewBake,string folder)
+        {
+            var saved=Instantiate(previewBake);
+            saved.hideFlags=HideFlags.None;
+            saved.plan=Instantiate(previewBake.plan);
+            saved.plan.hideFlags=HideFlags.None;
+            saved.plan.name="Resolved township";
+            string path=AssetDatabase.GenerateUniqueAssetPath(folder+"/Packed_"+saved.plan.rules.seed+".asset");
+            AssetDatabase.CreateAsset(saved,path);
+            AssetDatabase.AddObjectToAsset(saved.plan,saved);
+            saved.settings.surfaces=TownshipSettings.CopyLibrary(previewBake.settings.surfaces,saved);
+            EditorUtility.SetDirty(saved);
+            AssetDatabase.SaveAssetIfDirty(saved);
+            return saved;
+        }
+
+        void KeepBuildingPreview()
+        {
+            if(!baked || EditorUtility.IsPersistent(baked) || settings.stage!=3) return;
+            var saved=SavePacked(baked,Folder);
+            Show(saved.plan);
+            baked=saved;
+            Recount();
+            Remember();
+        }
+
+        static bool SameRows(TownshipBake previous,TownshipBake current)
+        {
+            if(previous.rows==null || previous.rows.Length!=current.rows.Length) return false;
+            for(int i=0;i<current.rows.Length;i++)
+                if(JsonUtility.ToJson(previous.rows[i])!=JsonUtility.ToJson(current.rows[i])) return false;
+            return true;
+        }
+
+        void PreviewBuildings()
         {
             if (!setup.surfaces) { notice="Township surface library is missing."; return; }
             if (setup.catalogue.Length==0) Discover();
@@ -252,26 +303,26 @@ namespace Aftermath.Prototype.Editor
             result.plan.hideFlags=HideFlags.None;
             result.plan.name="Resolved township";
             result.settings=JsonUtility.FromJson<TownshipBake.Options>(JsonUtility.ToJson(setup));
-            result.settings.surfaces=Instantiate(setup.surfaces);
-            result.settings.surfaces.enableRoadDecals=setup.decals;
-            result.settings.surfaces.name="Township surfaces";
+            result.settings.surfaces=setup.surfaces;
             try
             {
-                new TownshipPlanner(result.plan.rules).Resolve(result);
+                new TownshipPlanner(result.plan.rules).Resolve(result,buildDetails:false);
                 TownshipChecks.Validate(result);
-                if (!AssetDatabase.IsValidFolder(Output)) AssetDatabase.CreateFolder("Assets/Aftermath","TownshipData");
-                string path=AssetDatabase.GenerateUniqueAssetPath(Folder+"/Packed_"+draft.seed+".asset");
-                AssetDatabase.CreateAsset(result,path);
-                AssetDatabase.AddObjectToAsset(result.plan,result);
-                var transient=result.settings.surfaces;
-                result.settings.surfaces=TownshipSettings.CopyLibrary(transient,result);
-                DestroyImmediate(transient);
-                EditorUtility.SetDirty(result);
-                AssetDatabase.SaveAssetIfDirty(result);
-                baked=result;
+                if(settings.stage==3 && baked && baked.plan==plan &&
+                    SameRows(baked,result))
+                {
+                    DestroyImmediate(result.plan);
+                    DestroyImmediate(result);
+                    if(roadsOnly && preview) DestroyImmediate(preview);
+                    roadsOnly=false;
+                    notice="Building assignments are already up to date.";
+                    return;
+                }
+                roadsOnly=false;
                 Show(result.plan);
-                Remember();
+                baked=result;
                 settings.stage=3; settings.completed=0; settings.start=-1;
+                Remember();
                 Recount();
                 notice="Building preview ready. "+result.rejectedTemplates+" invalid or oversized templates skipped. "+
                     result.unfilled+" frontage attempts had no fit.";
@@ -281,7 +332,7 @@ namespace Aftermath.Prototype.Editor
                 notice=ex.Message;
                 Debug.LogException(ex);
                 if (!EditorUtility.IsPersistent(result.plan)) DestroyImmediate(result.plan);
-                if (!EditorUtility.IsPersistent(result.settings.surfaces)) DestroyImmediate(result.settings.surfaces);
+
                 if (!EditorUtility.IsPersistent(result)) DestroyImmediate(result);
             }
         }
