@@ -418,7 +418,7 @@ namespace Aftermath.Prototype.Editor
         {
             public Row row;
             public int member,offset,w,h,id;
-            public Vector2[] core;
+            public Vector2[] core,approach;
             public readonly List<Growth> runs=new List<Growth>();
             public readonly List<Piece> pieces=new List<Piece>();
             public readonly List<GardenLot> neighbours=new List<GardenLot>();
@@ -451,7 +451,10 @@ namespace Aftermath.Prototype.Editor
         {
             public Vector2 a,b;
             public Growth run;
-            public Border(Vector2 a,Vector2 b,Growth run=null){this.a=a;this.b=b;this.run=run;}
+            public int source;
+            public Border(Vector2 a,Vector2 b,Growth run=null,int source=-1){
+                this.a=a;this.b=b;this.run=run;this.source=source;
+            }
         }
         static float Cross2(Vector2 a,Vector2 b)=>a.x*b.y-a.y*b.x;
         static float Area2(Vector2[] p){
@@ -576,7 +579,7 @@ namespace Aftermath.Prototype.Editor
                 int limit=side==2?(t.allowRearExpansion?t.extraRearTiles:0):
                     (t.allowSideExpansion?t.extraSideTiles:t.allowRearExpansion?t.extraRearTiles:0);
                 // A party boundary between members of one row stays put.
-                if(side==1&&member+1<row.count||side==3&&member>0)limit=0;
+                if(side==0||side==1&&member+1<row.count||side==3&&member>0)limit=0;
                 limit=Mathf.Clamp(limit,0,5);
                 var cell=start+new Vector2Int(Mathf.Min(0,along.x)+Mathf.Min(0,inward.x),
                     Mathf.Min(0,along.y)+Mathf.Min(0,inward.y));
@@ -588,7 +591,7 @@ namespace Aftermath.Prototype.Editor
                     if(!fences.TryGetValue(key,out int source)){active=null;continue;}
                     var panel=t.boundaries[source];
                     if(limit==0||!enclosed.Contains(cell)||panel.kind!=BoundaryKind.Fence||!panel.expandable){
-                        lot.fixedEdges.Add(new Border(a,b));active=null;continue;
+                        lot.fixedEdges.Add(new Border(a,b,null,source));active=null;continue;
                     }
                     var seam=Key(cell-along,cell);
                     if(active==null||walls.Contains(seam)||fences.ContainsKey(seam)||
@@ -646,7 +649,7 @@ namespace Aftermath.Prototype.Editor
             Growth first=run,second=rival;
             float best=.01f;
             foreach(var a in run.lot.runs)foreach(var b in rival.lot.runs){
-                if(Vector2.Dot(a.normal,b.normal)>-.866f)continue;
+                if(a.shape.Length==0||b.shape.Length==0||Vector2.Dot(a.normal,b.normal)>-.866f)continue;
                 var axis=(a.b-a.a).normalized;
                 float length=Mathf.Min((a.b-a.a).magnitude,Vector2.Dot(b.a-a.a,axis))-
                     Mathf.Max(0,Vector2.Dot(b.b-a.a,axis));
@@ -657,7 +660,78 @@ namespace Aftermath.Prototype.Editor
             }
             origin=first.a;n=first.normal-second.normal;s=second.Distance(first.a);
         }
-        static void ResolveClaims(GardenLot lot,bool[] blocked,int size,float margin){
+        // A road is a swept centreline. Use a supporting line on the garden
+        // side of the pavement, including the rounded end of a cul-de-sac.
+        // Keeping a continuous cut avoids reproducing the navigation grid.
+        internal sealed class GardenRoads
+        {
+            sealed class Strip
+            {
+                public Vector2 a,axis;
+                public float length,radius;
+            }
+            readonly Dictionary<Vector2Int,List<Strip>> bins=new Dictionary<Vector2Int,List<Strip>>();
+            public void Add(Vector2 a,Vector2 b,float width){
+                float length=Vector2.Distance(a,b);
+                if(length<.001f)return;
+                var strip=new Strip{a=a,axis=(b-a)/length,length=length,radius=width};
+                var lo=Vector2Int.FloorToInt((Vector2.Min(a,b)-Vector2.one*width)/Bin);
+                var hi=Vector2Int.FloorToInt((Vector2.Max(a,b)+Vector2.one*width)/Bin);
+                for(int y=lo.y;y<=hi.y;y++)for(int x=lo.x;x<=hi.x;x++){
+                    var key=new Vector2Int(x,y);
+                    if(!bins.TryGetValue(key,out var bucket))bins.Add(key,bucket=new List<Strip>());
+                    bucket.Add(strip);
+                }
+            }
+            public Vector2[] Trim(Vector2[] polygon,Vector2 centre){
+                Vector2 lo=polygon[0],hi=lo;
+                foreach(var p in polygon){lo=Vector2.Min(lo,p);hi=Vector2.Max(hi,p);}
+                var first=Vector2Int.FloorToInt(lo/Bin);
+                var last=Vector2Int.FloorToInt(hi/Bin);
+                var visited=new HashSet<Strip>();
+                for(int y=first.y;y<=last.y;y++)for(int x=first.x;x<=last.x;x++){
+                    if(!bins.TryGetValue(new Vector2Int(x,y),out var bucket))continue;
+                    foreach(var road in bucket){
+                        if(!visited.Add(road))continue;
+                        var axis=road.axis;
+                        var n=Normal(axis);
+                        if(Vector2.Dot(centre-road.a,n)<0)n=-n;
+                        float min=float.PositiveInfinity,max=float.NegativeInfinity;
+                        float depth=float.PositiveInfinity;
+                        foreach(var p in polygon){
+                            float along=Vector2.Dot(p-road.a,axis);
+                            min=Mathf.Min(min,along);max=Mathf.Max(max,along);
+                            depth=Mathf.Min(depth,Vector2.Dot(p-road.a,n));
+                        }
+                        if(max< -road.radius||min>road.length+road.radius||depth>=road.radius)continue;
+                        var point=road.a;
+                        if(max<0||min>road.length){
+                            if(min>road.length)point+=axis*road.length;
+                            var cap=(centre-point).normalized;
+                            // Only use a cap tangent on the exposed semicircle.
+                            // Otherwise the side tangent still protects the kerb.
+                            if(Vector2.Dot(cap,axis)*(max<0?1:-1)<=0)n=cap;
+                        }
+                        polygon=Clip(polygon,point,n,road.radius);
+                        if(polygon.Length==0)return polygon;
+                    }
+                }
+                return polygon;
+            }
+        }
+        static Vector2[] Approach(GardenLot lot){
+            var apron=lot.row.apron;
+            if(apron==null||apron.Length<=lot.offset+lot.w)return null;
+            float depth=0;
+            for(int x=lot.offset;x<=lot.offset+lot.w;x++)depth=Mathf.Max(depth,apron[x]);
+            // Reserve the full pavement connection, even for mirrored end
+            // terraces and neighbours facing a different road. Overlap the
+            // pavement margin so a return panel cannot close off the exit.
+            float front=-depth-.65f;
+            return new[]{lot.World(new Vector2(-.35f,front)),lot.World(new Vector2(lot.w+.35f,front)),
+                lot.World(new Vector2(lot.w+.35f,.15f)),lot.World(new Vector2(-.35f,.15f))};
+        }
+        static void ResolveClaims(GardenLot lot,int size,float margin){
             // Keep all intermediate intersections near zero, even on the
             // far side of a large town. Translate back once at the end.
             var origin=lot.core[0];
@@ -670,18 +744,12 @@ namespace Aftermath.Prototype.Editor
                 p=Clip(p,Vector2.zero,Vector2.down,margin-size);
                 if(p.Length==0)continue;
                 var cells=new List<Vector2[]>{Relative(p)};
-                Vector2 low=p[0],high=p[0];
-                foreach(var v in p){low=Vector2.Min(low,v);high=Vector2.Max(high,v);}
-                for(int y=Mathf.Max(0,Mathf.FloorToInt(low.y));y<Mathf.Min(size,Mathf.CeilToInt(high.y));y++)
-                for(int x=Mathf.Max(0,Mathf.FloorToInt(low.x));x<Mathf.Min(size,Mathf.CeilToInt(high.x));x++){
-                    if(!blocked[y*size+x])continue;
-                    var a=new Vector2(x,y)-origin;
-                    Subtract(cells,new[]{a,a+Vector2.right,a+Vector2.one,a+Vector2.up});
-                }
                 foreach(var other in lot.neighbours){
+                    if(other.approach!=null&&!Separate(p,other.approach)&&!Separate(other.approach,p))
+                        Subtract(cells,Relative(other.approach));
                     if(!Separate(p,other.core)&&!Separate(other.core,p))Subtract(cells,Relative(other.core));
                     foreach(var rival in other.runs){
-                        if(Separate(run.shape,rival.shape)||Separate(rival.shape,run.shape))continue;
+                        if(rival.shape.Length==0||Separate(run.shape,rival.shape)||Separate(rival.shape,run.shape))continue;
                         // Equal distance to the two authored lines gives the
                         // angular bisector, restricted to their actual overlap.
                         // Compute in a stable order so reversed or rotated pairs
@@ -785,6 +853,70 @@ namespace Aftermath.Prototype.Editor
             }
             return true;
         }
+        // Clip fragments on the same line should not each restart a panel.
+        // Only merge matching Workshop artwork and never join across a gap.
+        static void AppendLine(List<TownshipPayload.GardenLine> lines,BuildingTemplate template,
+            Vector2 a,Vector2 b,int source){
+            if(lines.Count>0){
+                var last=lines[lines.Count-1];
+                var first=template.boundaries[last.source];var next=template.boundaries[source];
+                var axis=(last.b-last.a).normalized;
+                if(SamePoint(last.b,a)&&first.style==next.style&&first.flipDirection==next.flipDirection&&
+                    Vector2.Dot(axis,(b-a).normalized)>.99999f&&Mathf.Abs(Cross2(axis,b-last.a))<.003f){
+                    last.b=b;lines[lines.Count-1]=last;return;
+                }
+            }
+            lines.Add(new TownshipPayload.GardenLine{a=a,b=b,source=source});
+        }
+
+        // A junction can be shared by different rows, including rows loaded
+        // from different chunks. Decide post ownership once in world space.
+        internal sealed class GardenPosts
+        {
+            const float Spacing=.23f;
+            readonly Dictionary<Vector2Int,List<Vector2>> buckets=new Dictionary<Vector2Int,List<Vector2>>();
+            public bool Claim(Vector2 point){
+                var key=Vector2Int.FloorToInt(point/Spacing);
+                for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++)
+                    if(buckets.TryGetValue(key+new Vector2Int(x,y),out var near))
+                        foreach(var other in near)if((point-other).sqrMagnitude<Spacing*Spacing)return false;
+                if(!buckets.TryGetValue(key,out var list))buckets.Add(key,list=new List<Vector2>());
+                list.Add(point);return true;
+            }
+        }
+        static void PlanPosts(List<GardenLot> lots){
+            var posts=new GardenPosts();
+            // Fixed corners are drawn by the normal Workshop renderer.
+            foreach(var lot in lots)foreach(var e in lot.fixedEdges){
+                if(e.source<0)continue;
+                var style=lot.row.At(lot.member).boundaries[e.source].style;
+                if(!style||!style.usePosts||!style.post)continue;
+                // A two-metre panel is read as two cells. Its midpoint
+                // has no authored post and must stay available to a T join.
+                if(!lot.fixedEdges.Exists(q=>q.source==e.source&&SamePoint(q.b,e.a)))posts.Claim(e.a);
+                if(!lot.fixedEdges.Exists(q=>q.source==e.source&&SamePoint(q.a,e.b)))posts.Claim(e.b);
+            }
+            // Give junctions priority over intermediate panel supports.
+            for(int pass=0;pass<2;pass++)foreach(var lot in lots){
+                if(lot.row.gardens==null)continue;
+                foreach(var plan in lot.row.gardens){
+                    if(plan.member!=lot.member)continue;
+                    for(int i=0;i<plan.lines.Length;i++){
+                        var line=plan.lines[i];
+                        var style=lot.row.At(lot.member).boundaries[line.source].style;
+                        if(!style||!style.usePosts||!style.post)continue;
+                        int count=line.Panels(style.twoMetrePanel?2:1);
+                        for(int k=0;k<=count;k++){
+                            if((pass==0)!=(k==0||k==count))continue;
+                            if(posts.Claim(lot.World(Vector2.Lerp(line.a,line.b,(float)k/count))))continue;
+                            int n=line.omit?.Length??0;
+                            Array.Resize(ref line.omit,n+1);line.omit[n]=k;
+                        }
+                        plan.lines[i]=line;
+                    }
+                }
+            }
+        }
         static void Publish(GardenLot lot){
             if(lot.pieces.Count==0)return;
             var lines=new List<TownshipPayload.GardenLine>();
@@ -818,7 +950,7 @@ namespace Aftermath.Prototype.Editor
                 if(Mathf.Abs(Vector2.Dot((span.b-span.a).normalized,run.normal))>.999f)
                     source=Vector2.Distance(mid,run.a)<Vector2.Distance(mid,run.b)?run.first:run.last;
                 var a=lot.Local(span.a);var b=lot.Local(span.b);
-                lines.Add(new TownshipPayload.GardenLine{a=a,b=b,source=source});
+                AppendLine(lines,lot.row.At(lot.member),a,b,source);
             }
             var outline=new Vector2[lot.perimeter.Count];
             for(int i=0;i<outline.Length;i++)outline[i]=lot.Local(lot.perimeter[i].a);
@@ -827,7 +959,7 @@ namespace Aftermath.Prototype.Editor
                 removed=cuts.ToArray(),lines=lines.ToArray()});
             lot.row.gardens=plans.ToArray();
         }
-        internal static void ResolveGardens(IList<Row> rows,bool[] roadsOnly,int size,float margin=0){
+        internal static void ResolveGardens(IList<Row> rows,GardenRoads streets,int size,float margin=0){
             var lots=new List<GardenLot>();
             var bins=new Dictionary<Vector2Int,List<GardenLot>>();
             foreach(var row in rows){
@@ -842,6 +974,7 @@ namespace Aftermath.Prototype.Editor
                     x+=lot.w;lots.Add(lot);
                     lot.core=new[]{lot.World(Vector2.zero),lot.World(new Vector2(lot.w,0)),
                         lot.World(new Vector2(lot.w,lot.h)),lot.World(new Vector2(0,lot.h))};
+                    lot.approach=Approach(lot);
                     ReadGarden(lot);
                     Vector2 low=lot.core[0],high=low;
                     foreach(var p in lot.core){low=Vector2.Min(low,p);high=Vector2.Max(high,p);}
@@ -865,19 +998,31 @@ namespace Aftermath.Prototype.Editor
                 if(lot.id<other.id)foreach(var rival in other.runs)CloseGap(run,rival.a,rival.b,rival);
                 foreach(var edge in other.fixedEdges)CloseGap(run,edge.a,edge.b,null);
             }
-            foreach(var lot in lots)foreach(var run in lot.runs)run.shape=Envelope(run);
+            foreach(var lot in lots)foreach(var run in lot.runs){
+                run.shape=Envelope(run);
+                if(streets!=null)run.shape=streets.Trim(run.shape,(lot.core[0]+lot.core[2])*.5f);
+            }
             foreach(var lot in lots){
                 if(lot.runs.Count==0)continue;
-                ResolveClaims(lot,roadsOnly,size,margin);
+                ResolveClaims(lot,size,margin);
                 if(!Trace(lot)){
                     lot.pieces.Clear();lot.perimeter.Clear();
-                    foreach(var run in lot.runs)lot.fixedEdges.Add(new Border(run.a,run.b));
+                    foreach(var run in lot.runs)lot.fixedEdges.Add(new Border(run.a,run.b,null,run.source));
                 }
             }
             foreach(var lot in lots)Publish(lot);
+            PlanPosts(lots);
         }
-        void PlanGardens(bool[] roadsOnly){
-            ResolveGardens(placed,roadsOnly,Size,r.plotBuffer);
+        void PlanGardens(){
+            var streets=new GardenRoads();
+            foreach(var road in roads){
+                // Smooth junctions extend by at most rounding/4. Leave a
+                // further 20 cm for the physical width of the fence posts.
+                float width=Asphalt(r,road.use)*.5f+r.pavement+r.rounding*.25f+.2f;
+                for(int i=1;i<road.points.Length;i++)
+                    streets.Add(road.points[i-1],road.points[i],width);
+            }
+            ResolveGardens(placed,streets,Size,r.plotBuffer);
             foreach(var row in placed)ReserveGarden(row);
         }
 
@@ -991,7 +1136,6 @@ namespace Aftermath.Prototype.Editor
             }
             if (library.Count==0) throw new InvalidOperationException("No eligible Workshop templates. Import the profile or refresh published templates and check maximum depth.");
             ReserveRoads();
-            var roadsOnly=(bool[])occupied.Clone();
             for(int i=0;i<Total;i++)
             {
                 var slice=bake.slices[i]=new Slice();
@@ -1006,13 +1150,13 @@ namespace Aftermath.Prototype.Editor
                 Pack(i,1,street); Pack(i,-1,street);
             }
             bake.rows=placed.ToArray();
-            PlanGardens(roadsOnly);
+            PlanGardens();
             for(int i=0;i<placed.Count;i++)
             {
                 var row=placed[i];
                 Vector2 centre=row.origin+(row.right*row.span+row.Away*row.depth)*.5f;
                 Vector2 extent=new Vector2(Mathf.Abs(row.right.x)*row.span+Mathf.Abs(row.right.y)*row.depth,
-                    Mathf.Abs(row.right.y)*row.span+Mathf.Abs(row.right.x)*row.depth)*.5f+Vector2.one*11;
+                    Mathf.Abs(row.right.y)*row.span+Mathf.Abs(row.right.x)*row.depth)*.5f+Vector2.one*14;
                 int min=manifest.Owner(centre-extent),max=manifest.Owner(centre+extent);
                 for(int y=min/Across;y<=max/Across;y++)
                 for(int x=min%Across;x<=max%Across;x++) bake.slices[y*Across+x].rows.Add(i);

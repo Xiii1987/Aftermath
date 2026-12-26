@@ -93,8 +93,10 @@ namespace Aftermath.Prototype
             int x=Mathf.FloorToInt(point.x/Metres),y=Mathf.FloorToInt(point.y/Metres);
             if((uint)x>=rules.Across*Cells||(uint)y>=rules.Across*Cells||rules.industry<=0)return false;
             var use=At(x,y);
-            if(use==Use.Industry)return true;
-            if(use==Use.Housing||use==Use.Shops)return false;
+            // A single metre of an industrial plot can stamp an entire
+            // five-metre map cell. PlotGround supplies the actual yard.
+            // Only fill unbuilt ground inside a real industrial district.
+            if(use!=Use.Green&&use!=Use.Industry)return false;
             if(districts==null)return false;
             foreach(var d in districts){
                 float weight=d.use==Use.Shops?rules.shops:rules.industry;

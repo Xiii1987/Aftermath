@@ -224,7 +224,14 @@ namespace Aftermath.Prototype
                     if(edge.resolved.HasValue){
                         var line=edge.resolved.Value;
                         var offset=Vector2.right*edge.plot.front.x;
-                        Connector(line.a+offset,line.b+offset);
+                        int width=item.style.twoMetrePanel?2:1;
+                        int pieces=line.Panels(width);
+                        float panelLength=Vector2.Distance(line.a,line.b)/pieces;
+                        span=item.span=width==2&&panelLength>1.001f?2:1;
+                        var start=line.a+offset+phase;var end=line.b+offset+phase;
+                        for(int k=0;k<pieces;k++)
+                            Render(Vector2.Lerp(start,end,(float)k/pieces),Vector2.Lerp(start,end,(float)(k+1)/pieces),
+                                line.Post(k),line.Post(k+1));
                         continue;
                     }
                     var j=joined.Value;

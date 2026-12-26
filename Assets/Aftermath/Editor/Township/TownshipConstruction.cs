@@ -247,8 +247,46 @@ namespace Aftermath.Prototype.Editor
             }
         }
 
-        void IndustrialGround(TownshipChunk c,Vector2 origin,Transform grid,bool render){
-            if(!lib.concrete)return;
+        bool[] ResidentialMask(Vector2 origin){
+            if(!lib.concrete||bake.plan.rules.industry<=0||bake.plan.districts==null)return null;
+            foreach(var district in bake.plan.districts){
+                if(district.use!=TownshipPlan.Use.Industry)continue;
+                var p=district.centre-origin;
+                var nearest=new Vector2(Mathf.Clamp(p.x,0,TownshipChunk.Size),Mathf.Clamp(p.y,0,TownshipChunk.Size));
+                if(Vector2.Distance(p,nearest)<=district.radius*1.2f)return new bool[TownshipChunk.Count];
+            }
+            return null;
+        }
+
+        // The district map is coarse. Leave the grass between houses alone,
+        // including garden strips on the other side of a chunk boundary.
+        internal static void ProtectHomes(bool[] mask,int n,Vector2 origin,Row row){
+            if(row.At(0).category==BuildingCategory.Shop||row.At(0).category==BuildingCategory.Industrial)return;
+            var centre=row.origin-origin+(row.right*row.span+row.Away*row.depth)*.5f;
+            int radius=Mathf.CeilToInt((row.span+row.depth)*.5f)+14;
+            for(int y=Mathf.Max(0,(int)centre.y-radius);y<=Mathf.Min(n-1,(int)centre.y+radius);y++)
+            for(int x=Mathf.Max(0,(int)centre.x-radius);x<=Mathf.Min(n-1,(int)centre.x+radius);x++){
+                var d=origin+new Vector2(x+.5f,y+.5f)-row.origin;
+                var p=new Vector2(Vector2.Dot(d,row.right),Vector2.Dot(d,row.Away));
+                if(p.x>=-3&&p.x<=row.span+3&&p.y>=-3&&p.y<=row.depth+row.garden+3){
+                    mask[y*n+x]=true;continue;
+                }
+                if(row.gardens==null)continue;
+                foreach(var g in row.gardens){
+                    var point=p-Vector2.right*g.offset;
+                    var a=g.outline[g.outline.Length-1];
+                    foreach(var b in g.outline){
+                        var edge=b-a;
+                        float t=Mathf.Clamp01(Vector2.Dot(point-a,edge)/Mathf.Max(.000001f,edge.sqrMagnitude));
+                        if((point-a-edge*t).sqrMagnitude<=9){mask[y*n+x]=true;break;}
+                        a=b;
+                    }
+                    if(mask[y*n+x])break;
+                }
+            }
+        }
+        void IndustrialGround(TownshipChunk c,Vector2 origin,Transform grid,bool render,bool[] residential){
+            if(residential==null||!lib.concrete)return;
             var batch=render?new SurfaceBatch():null;
             int n=TownshipChunk.Size;
             float repeat=Mathf.Max(.05f,lib.concrete.repeatWorldUnits);
@@ -256,7 +294,7 @@ namespace Aftermath.Prototype.Editor
             for(int y=0;y<n;y++){
                 int start=-1;
                 for(int x=0;x<=n;x++){
-                    bool hard=x<n&&!c.reserved[y*n+x]&&bake.plan.IndustrialAt(origin+new Vector2(x+.5f,y+.5f));
+                    bool hard=x<n&&!residential[y*n+x]&&!c.reserved[y*n+x]&&c.navigation[y*n+x]==Tile.Grass&&bake.plan.IndustrialAt(origin+new Vector2(x+.5f,y+.5f));
                     if(hard){c.hard[y*n+x]=true;if(start<0)start=x;}
                     else if(start>=0){
                         if(render)batch.Quad(new Vector2(start,y),new Vector2(x,y),new Vector2(x,y+1),new Vector2(start,y+1),repeat);
@@ -285,6 +323,7 @@ namespace Aftermath.Prototype.Editor
             var c=new TownshipChunk(bake.plan.rules.seed,index,bake.plan.rules.Across);
             var geo=new TownshipRoadGeometry(bake.plan,slice.routes.ToArray(),origin);
             geo.Rasterize(c);
+            var residential=pass==1||pass==3?ResidentialMask(origin):null;
             try
             {
                 if(pass!=3) output.groundShader=ground.shader;
@@ -312,6 +351,7 @@ namespace Aftermath.Prototype.Editor
                         continue;
                     }
                     Exclude(c,row,origin);
+                    if(residential!=null)ProtectHomes(residential,TownshipChunk.Size,origin,row);
                     Transform basis=null;
                     if(pass==1 && row.owner==index)
                     {
@@ -322,7 +362,7 @@ namespace Aftermath.Prototype.Editor
                     PlotGround(row,id,basis,details);
                 }
                 if(pass==0 && slice.routes.Count>0) TownshipRoadVisuals.Build(c,geo,lib,grid,ground,resources,decals:false);
-                if(pass==1||pass==3)IndustrialGround(c,origin,grid,pass==1);
+                if(pass==1||pass==3)IndustrialGround(c,origin,grid,pass==1,residential);
                 if(pass==1) details.Render(grid,ground,resources,true,output);
                 if(pass==3)
                 {
@@ -372,14 +412,16 @@ namespace Aftermath.Prototype.Editor
             }
             var geo=new TownshipRoadGeometry(bake.plan,slice.routes.ToArray(),origin);
             geo.Rasterize(c);
+            var residential=ResidentialMask(origin);
             var details=new TownshipDetails(c,geo,lib,bake.settings.vegetation);
             foreach(int id in slice.rows)
             {
                 var row=bake.rows[id];
                 Exclude(c,row,origin);
+                if(residential!=null)ProtectHomes(residential,TownshipChunk.Size,origin,row);
                 Buildings(id,row,details);
             }
-            IndustrialGround(c,origin,grid,true);
+            IndustrialGround(c,origin,grid,true,residential);
             if (slice.routes.Count>0) TownshipRoadVisuals.Build(c,geo,lib,grid,ground,resources);
             foreach(var lamp in slice.lamps) Streetlight(lamp,grid,origin);
             if (bake.settings.trees)

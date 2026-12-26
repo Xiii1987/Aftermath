@@ -61,6 +61,11 @@ namespace Aftermath.Prototype
         {
             public Vector2 a,b;
             public int source;
+            public int[] omit;
+            public bool Post(int index)=>omit==null||Array.IndexOf(omit,index)<0;
+            // Distribute the remainder over the entire run. A few millimetres
+            // of rounding must never create a tiny extra end panel.
+            public int Panels(int width)=>Mathf.Max(1,Mathf.CeilToInt((Vector2.Distance(a,b)-.015f)/width));
         }
         [Serializable] public struct Garden
         {

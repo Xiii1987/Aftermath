@@ -114,9 +114,9 @@ namespace Aftermath.Prototype.Editor
             var panel=new GameObject("Greenbelt check");
             var template=ScriptableObject.CreateInstance<BuildingTemplate>();
             var other=ScriptableObject.CreateInstance<BuildingTemplate>();
-            var roads=new bool[64*64];
+            var roads=new TownshipPlanner.GardenRoads();
             try{
-                style.panel=panel;style.twoMetrePanel=panel;
+                style.panel=panel;style.twoMetrePanel=panel;style.usePosts=true;style.post=panel;
                 void Setup(BuildingTemplate t,bool right){
                     t.category=BuildingCategory.Detached;t.width=4;t.height=6;t.frontage=Frontage.South;
                     t.allowRearExpansion=true;t.extraRearTiles=5;t.allowSideExpansion=true;t.extraSideTiles=5;
@@ -157,6 +157,16 @@ namespace Aftermath.Prototype.Editor
                     "The fixed receiver must close the 2 m gap without duplicate panels.");
                 other.extraSideTiles=5;b.origin=new Vector2(22,10);
                 Solve(a,b);Check(18);
+                var supports=new List<Vector2>();
+                foreach(var row in new[]{a,b})foreach(var line in row.gardens[0].lines){
+                    int count=line.Panels(2);
+                    for(int k=0;k<=count;k++)if(line.Post(k)){
+                        var world=row.origin+Vector2.Lerp(line.a,line.b,(float)k/count);
+                        Require(!supports.Exists(p=>Vector2.Distance(p,world)<.229f),"Duplicate shared post.");
+                        supports.Add(world);
+                    }
+                }
+                Require(supports.Exists(p=>Vector2.Distance(p,new Vector2(18,12))<.001f),"Missing corner post.");
                 b.origin=new Vector2(26,10);Solve(a,b);Check(20);
                 b.origin=new Vector2(26.1f,10);Solve(a,b);
                 Require(Vertical(19,a)==4&&Vertical(21.1f,b)==4,"Greenbelt over 2 m was consumed.");
@@ -170,10 +180,41 @@ namespace Aftermath.Prototype.Editor
                     if(Mathf.Abs(line.a.x-line.b.x)>.03f&&Mathf.Abs(line.a.y-line.b.y)>1)diagonal=true;
                 Require(diagonal,"Angled shared boundary was lost.");
                 b.right=Vector2.right;
-                for(int y=0;y<64;y++)roads[y*64+16]=true;
+                roads.Add(new Vector2(18,0),new Vector2(18,64),2);
                 Solve(a);Require(Vertical(16,a)==4&&!TownshipPayload.InGarden(a.gardens,new Vector2(7.5f,4)),
                     "Garden crossed a road or retained a detached island.");
-                Array.Clear(roads,0,roads.Length);
+                roads=new TownshipPlanner.GardenRoads();
+                for(int k=0;k<16;k++)roads.Add(new Vector2(16+k*.75f,k*4),new Vector2(16+(k+1)*.75f,(k+1)*4),2);
+                Solve(a);
+                Require(a.gardens?.Length==1,"Angled road rejected the entire garden.");
+                var tangent=new Vector2(12,64).normalized;
+                var normal=new Vector2(-tangent.y,tangent.x);
+                int alongRoad=0;
+                foreach(var line in a.gardens[0].lines){
+                    float u=Vector2.Dot(a.origin+line.a-new Vector2(16,0),normal);
+                    float v=Vector2.Dot(a.origin+line.b-new Vector2(16,0),normal);
+                    Require(Mathf.Min(u,v)>=1.997f,"Fence entered the pavement.");
+                    if(Mathf.Abs(u-2)<.003f&&Mathf.Abs(v-2)<.003f)alongRoad++;
+                }
+                Require(alongRoad==1,"A straight kerb should produce a single straight run.");
+                roads=new TownshipPlanner.GardenRoads();
+                // A terrace frontage facing the expanding side. Its apron
+                // must remain accessible even when no road cell blocks it.
+                b.origin=new Vector2(19,16);b.right=Vector2.down;
+                b.apron=new float[]{2,2,2,2,2};
+                other.extraSideTiles=0;
+                Solve(a,b);
+                Require(a.gardens!=null&&!TownshipPayload.InGarden(a.gardens,new Vector2(8,4)),
+                    "A garden claimed the front-door approach.");
+                var homes=new bool[64*64];
+                TownshipConstruction.ProtectHomes(homes,64,Vector2.zero,a);
+                Require(homes[14*64+17]&&!homes[14*64+32],"Incorrect industrial buffer near housing.");
+                var posts=new TownshipPlanner.GardenPosts();
+                Require(posts.Claim(new Vector2(9.99f,10))&&!posts.Claim(new Vector2(10.06f,10))&&
+                    posts.Claim(new Vector2(11,10)),"Post spacing failed across a bucket boundary.");
+                var tinyTail=new TownshipPayload.GardenLine{a=Vector2.zero,b=new Vector2(4.002f,0)};
+                Require(tinyTail.Panels(2)==2,"Rounding created a sliver panel.");
+                other.extraSideTiles=5;b.origin=new Vector2(20,10);b.right=Vector2.right;b.apron=null;
                 template.boundaries[1].expandable=template.boundaries[3].expandable=true;
                 Solve(a);
                 Require(TownshipPayload.InGarden(a.gardens,new Vector2(8,10)),"Missing corner between expanded sides.");
@@ -212,7 +253,7 @@ namespace Aftermath.Prototype.Editor
                 UnityEngine.Object.DestroyImmediate(template);UnityEngine.Object.DestroyImmediate(other);
                 UnityEngine.Object.DestroyImmediate(style);UnityEngine.Object.DestroyImmediate(panel);
             }
-            Debug.Log("Greenbelt ownership, gap, angle, enclosure, clipping and permission checks passed.");
+            Debug.Log("Greenbelt ownership, enclosure, kerb, frontage, industrial buffer and post checks passed.");
         }
 
         [MenuItem("Aftermath/Checks/Township road compression")]
