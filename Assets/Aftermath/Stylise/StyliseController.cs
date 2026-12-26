@@ -124,6 +124,9 @@ namespace Aftermath.Stylise
                 lamp = streets.enabled && preview.lamps == EnvironmentPreview.Switch.On ? 1 : 0;
             Shader.SetGlobalVector("_AM_Lamp",new Vector4(streets.colour.r,streets.colour.g,streets.colour.b,
                 lamp*streets.intensity));
+            var emission=streets.DiffuserEmission(lamp);
+            // Keep the HDR exposure value in linear shader units, matching _AM_Lamp's RGB.
+            Shader.SetGlobalVector("_AM_DiffuserEmission",new Vector4(emission.r,emission.g,emission.b,0));
             Shader.SetGlobalVector("_AM_LampShape",new Vector4(streets.height,streets.falloff,streets.radius,0));
             Shader.SetGlobalColor("_AM_MistColour",mist.colour);
             Shader.SetGlobalFloat("_AM_MistVariation",mist.variation);
@@ -168,6 +171,7 @@ namespace Aftermath.Stylise
         void OnDisable()
         {
             Shader.SetGlobalFloat("_AM_Enabled",0);
+            Shader.SetGlobalVector("_AM_DiffuserEmission",Vector4.zero);
             Shader.SetGlobalFloat("_AM_ShadowReady",0);
             shadowField?.Dispose();
             shadowField = null;

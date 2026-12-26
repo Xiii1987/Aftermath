@@ -73,10 +73,10 @@ namespace Aftermath.Prototype.Editor
             return t;
         }
 
-        GameObject Fixture(Lamp lamp)
+        GameObject Fixture(Lamp lamp,out Material emissive)
         {
             var opt=bake.settings;
-            var prefab=opt.lamp;
+            var prefab=opt.lamp;emissive=opt.lampEmission;
             float total=0;
             foreach(var item in opt.fixtures) if(item.prefab) total+=item.weight;
             if(total>0)
@@ -84,7 +84,7 @@ namespace Aftermath.Prototype.Editor
                 var random=new System.Random(unchecked(bake.plan.rules.seed^(int)(lamp.point.x*7919)^(int)(lamp.point.y*101)));
                 double pick=random.NextDouble()*total;
                 foreach(var item in opt.fixtures)
-                    if(item.prefab && item.weight>0 && (pick-=item.weight)<0){ prefab=item.prefab; break; }
+                    if(item.prefab && item.weight>0 && (pick-=item.weight)<0){ prefab=item.prefab;emissive=item.emissiveMaterial; break; }
             }
             return prefab;
         }
@@ -104,7 +104,7 @@ namespace Aftermath.Prototype.Editor
                 Object.DestroyImmediate(go.GetComponent<Collider>());
                 if (mat) go.GetComponent<Renderer>().sharedMaterial=mat;
             }
-            var prefab=Fixture(lamp);
+            var prefab=Fixture(lamp,out _);
             if (prefab) Object.Instantiate(prefab,pole,false);
             else
             {
@@ -316,8 +316,10 @@ namespace Aftermath.Prototype.Editor
                 output.lampHeight=bake.settings.lampHeight;
                 output.intensity=bake.settings.intensity;
                 output.litShader=metal?metal.shader:null;
-                foreach(var lamp in slice.lamps)
-                    output.lamps.Add(new TownshipPayload.Lamp{point=lamp.point,inward=lamp.inward,prefab=Fixture(lamp)});
+                foreach(var lamp in slice.lamps){
+                    var prefab=Fixture(lamp,out var emission);
+                    output.lamps.Add(new TownshipPayload.Lamp{point=lamp.point,inward=lamp.inward,prefab=prefab,emissiveMaterial=emission});
+                }
                 return slice.lamps.Count;
             }
             var c=new TownshipChunk(bake.plan.rules.seed,index,bake.plan.rules.Across);

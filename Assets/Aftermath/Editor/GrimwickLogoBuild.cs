@@ -19,7 +19,7 @@ namespace Aftermath.Prototype
             if (!logo) return;
             foreach (var root in scene.GetRootGameObjects())
                 foreach (var stream in root.GetComponentsInChildren<TownshipStream>(true))
-                    if (!stream.loadingLogo) stream.loadingLogo = logo;
+                    if (!stream.loadingLogo && string.Equals(stream.townName,"Grimwick",System.StringComparison.OrdinalIgnoreCase)) stream.loadingLogo = logo;
         }
     }
 }

@@ -72,17 +72,33 @@ namespace Aftermath.BuildingWorkshop.Editor
                     GUIUtility.ExitGUI();
                 }
             }
-            lightingTab=SuiteNavigation.Row(lightingTab,new[]{"Stylise and weather","Day and night"},26);
-            lightingScroll=EditorGUILayout.BeginScrollView(lightingScroll);
-            try{
-                if(lightingTab==0&&style){
-                    UnityEditor.Editor.CreateCachedEditor(style,null,ref styleEditor);
-                    styleEditor.OnInspectorGUI();
-                }else if(lightingTab==1&&clock){
-                    UnityEditor.Editor.CreateCachedEditor(clock,null,ref clockEditor);
-                    clockEditor.OnInspectorGUI();
+            using(new EditorGUILayout.HorizontalScope()){
+                using(new EditorGUILayout.VerticalScope(GUILayout.Width(174))){
+                    foreach(var item in StyliseInspector.Sections){
+                        int i=System.Array.IndexOf(StyliseInspector.Sections,item);
+                        if(SuiteNavigation.Button(item,lightingTab==i,GUILayout.Height(29),GUILayout.ExpandWidth(true))){
+                            lightingTab=i;lightingScroll=Vector2.zero;GUI.FocusControl(null);
+                        }
+                    }
+                    GUILayout.FlexibleSpace();
                 }
-            }finally{EditorGUILayout.EndScrollView();}
+                lightingScroll=EditorGUILayout.BeginScrollView(lightingScroll);
+                float previous=EditorGUIUtility.labelWidth;
+                EditorGUIUtility.labelWidth=Mathf.Clamp(position.width*.28f,135,220);
+                try{
+                    using(new EditorGUILayout.VerticalScope(GUILayout.MaxWidth(760))){
+                        GUILayout.Label(StyliseInspector.Sections[Mathf.Clamp(lightingTab,0,StyliseInspector.Sections.Length-1)],EditorStyles.boldLabel);
+                        if(style){
+                            UnityEditor.Editor.CreateCachedEditor(style,typeof(StyliseInspector),ref styleEditor);
+                            ((StyliseInspector)styleEditor).DrawSection(lightingTab);
+                        }
+                        if(lightingTab==2&&clock){
+                            UnityEditor.Editor.CreateCachedEditor(clock,null,ref clockEditor);
+                            clockEditor.OnInspectorGUI();
+                        }
+                    }
+                }finally{EditorGUIUtility.labelWidth=previous;EditorGUILayout.EndScrollView();}
+            }
         }
         void DrawSuite(){
             int next=SuiteNavigation.Row((int)page,Pages,32);

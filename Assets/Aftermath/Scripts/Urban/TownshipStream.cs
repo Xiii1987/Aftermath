@@ -128,9 +128,89 @@ namespace Aftermath.Prototype
             lighting.Apply(false,false);
         }
 
+        public string DisplayName=>string.IsNullOrWhiteSpace(townName)?"Aftermath":townName.Trim();
+        internal bool ShowPlotBoundaries {get;private set;}
+        internal bool HideFences {get;private set;}
+        internal bool HideVegetation {get;private set;}
+        readonly Dictionary<int,List<int>> debugSites=new Dictionary<int,List<int>>();
+        Material outlineMaterial;
+        Terrain debugTerrain;
+        bool terrainFoliage;
+        internal void SetDiagnostics(bool plots,bool fences,bool vegetation){
+            if(plots==ShowPlotBoundaries&&fences==HideFences&&vegetation==HideVegetation)return;
+            ShowPlotBoundaries=plots;HideFences=fences;
+            if(vegetation!=HideVegetation){
+                if(vegetation){
+                    debugTerrain=GetComponent<Terrain>();
+                    if(debugTerrain){terrainFoliage=debugTerrain.drawTreesAndFoliage;debugTerrain.drawTreesAndFoliage=false;}
+                }else RestoreTerrainFoliage();
+            }
+            HideVegetation=vegetation;
+            foreach(var entry in live)
+                ApplyDiagnostics(entry.Key,entry.Value,leases[entry.Key]);
+        }
+        void RestoreTerrainFoliage(){
+            if(debugTerrain)debugTerrain.drawTreesAndFoliage=terrainFoliage;
+            debugTerrain=null;
+        }
+        void ApplyDiagnostics(int id,GameObject root,TownshipPool.Lease lease){
+            lease.SetFencesHidden(HideFences);
+            lease.SetVegetationHidden(HideVegetation);
+            if(ShowPlotBoundaries&&!lease.plotOverlay)BuildPlotOverlay(id,root,lease);
+            if(lease.plotOverlay)lease.plotOverlay.enabled=ShowPlotBoundaries;
+        }
+        void BuildPlotOverlay(int id,GameObject root,TownshipPool.Lease lease){
+            var town=game?game.CurrentTown:null;
+            if(town==null||sites==null)return;
+            if(debugSites.Count==0)for(int i=0;i<sites.Length;i++){
+                int chunk=sites[i].owner;
+                if(!debugSites.TryGetValue(chunk,out var list))debugSites.Add(chunk,list=new List<int>());
+                list.Add(i);
+            }
+            if(!debugSites.TryGetValue(id,out var ids))return;
+            var vertices=new List<Vector3>();var tangents=new List<Vector4>();var indices=new List<int>();
+            // World-space ownership polygons come directly from StampSite, which
+            // consumes the final baked garden outline (including simplification).
+            foreach(int i in ids){
+                var loop=town.buildings[i].plotOutline;
+                if(loop==null||loop.Length<3)continue;
+                for(int j=0;j<loop.Length;j++){
+                    Vector2 a=loop[j],b=loop[(j+1)%loop.Length];
+                    if((b-a).sqrMagnitude<.000001f)continue;
+                    var start=root.transform.InverseTransformPoint(WorldPlane.ToWorld(a)+Vector3.up*.05f);
+                    var end=root.transform.InverseTransformPoint(WorldPlane.ToWorld(b)+Vector3.up*.05f);
+                    var direction=(end-start).normalized;
+                    int v=vertices.Count;
+                    // Expand a constant screen-space width in the debug shader.
+                    // The centre of every segment remains the baked boundary.
+                    vertices.Add(start);vertices.Add(start);vertices.Add(end);vertices.Add(end);
+                    var left=new Vector4(direction.x,direction.y,direction.z,-1);
+                    var right=new Vector4(direction.x,direction.y,direction.z,1);
+                    tangents.Add(left);tangents.Add(right);tangents.Add(right);tangents.Add(left);
+                    indices.Add(v);indices.Add(v+1);indices.Add(v+2);
+                    indices.Add(v);indices.Add(v+2);indices.Add(v+3);
+                }
+            }
+            if(vertices.Count==0)return;
+            if(!outlineMaterial){
+                var shader=Resources.Load<Shader>("AftermathPlotDiagnostics");
+                if(!shader){Debug.LogWarning("Plot diagnostics shader missing.");return;}
+                outlineMaterial=new Material(shader){name="Plot diagnostics"};
+                shared.Add(outlineMaterial);
+            }
+            var mesh=new Mesh{name="Final plot boundaries",indexFormat=UnityEngine.Rendering.IndexFormat.UInt32};
+            mesh.SetVertices(vertices);mesh.SetUVs(0,tangents);mesh.SetTriangles(indices,0);mesh.UploadMeshData(true);lease.owned.Add(mesh);
+            var node=Node("Plot boundary diagnostics",root.transform,Vector3.zero);
+            node.gameObject.AddComponent<MeshFilter>().sharedMesh=mesh;
+            var renderer=node.gameObject.AddComponent<MeshRenderer>();
+            renderer.sharedMaterial=outlineMaterial;renderer.shadowCastingMode=UnityEngine.Rendering.ShadowCastingMode.Off;
+            renderer.receiveShadows=false;lease.plotOverlay=renderer;
+        }
+
         void LateUpdate()
         {
             if(owner!=this || !reveal) return;
+            RefreshDiffusers();
             if(maskDirty)
             {
                 reveal.LoadRawTextureData(visibility);
@@ -144,15 +224,17 @@ namespace Aftermath.Prototype
 
         void OnDisable()
         {
+            RestoreTerrainFoliage();
             if(owner==this) Shader.SetGlobalFloat("_AM_TownScale",0);
         }
 
         void OnEnable()
         {
+            if(HideVegetation){debugTerrain=GetComponent<Terrain>();if(debugTerrain){terrainFoliage=debugTerrain.drawTreesAndFoliage;debugTerrain.drawTreesAndFoliage=false;}}
             if(owner==this && reveal) BindFields();
         }
 
-        [Tooltip("Optional loading screen logo; defaults to Assets/Logo.png.")]
+        [Tooltip("Optional town-specific loading screen logo. Assign a Lichwick logo here, or leave blank for the active town name.")]
         public Texture2D loadingLogo;
         internal bool Loading {get;private set;}
         float opacity=1;
@@ -187,13 +269,17 @@ namespace Aftermath.Prototype
             if(loadingLogo)
             {
                 float aspect=(float)loadingLogo.width/Mathf.Max(1,loadingLogo.height);
-                float logoWidth=Mathf.Min(w,Mathf.Max(1,y-46)*aspect);
+                float logoWidth=Mathf.Min(w,Mathf.Max(1,y-82)*aspect);
                 float logoHeight=logoWidth/aspect;
-                GUI.DrawTexture(new Rect((Screen.width-logoWidth)*.5f,y-34-logoHeight,logoWidth,logoHeight),
+                GUI.DrawTexture(new Rect((Screen.width-logoWidth)*.5f,y-74-logoHeight,logoWidth,logoHeight),
                     loadingLogo,ScaleMode.ScaleToFit,true);
             }
-            else GUI.Label(new Rect(x,y-66,w,38),"GRIMWICK",new GUIStyle(GUI.skin.label){fontSize=24,alignment=TextAnchor.MiddleCenter});
-            GUI.Label(new Rect(x,y-24,w,28),townName+"    "+loaded+" / "+total+" layers");
+            GUI.Label(new Rect(x,y-66,w,34),DisplayName.ToUpperInvariant(),
+                new GUIStyle(GUI.skin.label){fontSize=24,alignment=TextAnchor.MiddleCenter});
+            GUI.Label(new Rect(x,y-36,w,22),"An Aftermath Simulation",
+                new GUIStyle(GUI.skin.label){alignment=TextAnchor.MiddleCenter});
+            GUI.Label(new Rect(x,y-13,w,24),loaded+" / "+total+" layers",
+                new GUIStyle(GUI.skin.label){alignment=TextAnchor.MiddleCenter});
             GUI.Label(new Rect(x,y+26,w,88),stage,new GUIStyle(GUI.skin.label){wordWrap=true});
             GUI.color=color;
             GUI.depth=depth;
@@ -246,6 +332,7 @@ namespace Aftermath.Prototype
 
         void OnDestroy()
         {
+            RestoreTerrainFoliage();
             if(owner==this)
             {
                 Shader.SetGlobalFloat("_AM_TownScale",0);
@@ -269,7 +356,8 @@ namespace Aftermath.Prototype
         {
             if(Configured()!=this) yield break;
 #if UNITY_EDITOR
-            if(!loadingLogo) loadingLogo=UnityEditor.AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Logo.png");
+            if(!loadingLogo&&string.Equals(townName,"Grimwick",System.StringComparison.OrdinalIgnoreCase))
+                loadingLogo=UnityEditor.AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Logo.png");
 #endif
             Loading=true;
             stage="Preparing colony";
@@ -385,6 +473,7 @@ namespace Aftermath.Prototype
                 live.Add(next,root);
                 if(lampPositions.ContainsKey(next)) lampsDirty=true;
                 if(initial) Reveal(next,1);
+                ApplyDiagnostics(next,root,lease);
                 root.SetActive(true);
                 Shown?.Invoke(root);
                 if(!initial) StartCoroutine(Transition(next,root,1));

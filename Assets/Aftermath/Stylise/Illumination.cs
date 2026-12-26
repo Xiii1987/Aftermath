@@ -23,6 +23,13 @@ namespace Aftermath.Stylise
         [Min(.1f)] public float prefabHeight = 5;
 
         [Range(.1f,4f),Tooltip("Hours over which streetlights ramp up or down around twilight.")] public float twilightHours=2;
+        [Range(0,10),Tooltip("Maximum diffuser HDR exposure in stops. 5 means 2^5 (32×), independent of actual light intensity.")]
+        public float diffuserExposure=5;
+        public Color DiffuserEmission(float lamp){
+            // The Unity HDR picker intensity is an exposure in stops.
+            Color c=colour*Mathf.Pow(2,diffuserExposure)*Mathf.Clamp01(lamp);
+            c.a=1;return c;
+        }
         // Retain the authored clock schedule, with a continuous cyclic fade.
         // Both ends of the night share the same curve, including midnight.
         public float IntensityAt(float hour){

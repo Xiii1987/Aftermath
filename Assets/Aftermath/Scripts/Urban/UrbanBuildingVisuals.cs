@@ -11,6 +11,7 @@ namespace Aftermath.Prototype
     {
         readonly bool[] spawned;
         readonly System.Func<GameObject,Transform,GameObject> rent;
+        System.Action<Renderer> boundaryRenderer;
         GameObject SpawnModel(GameObject prefab,Transform parent)=>
             rent==null?Object.Instantiate(prefab,parent,false):rent(prefab,parent);
         readonly List<GameObject> roofs=new List<GameObject>();
@@ -280,6 +281,8 @@ namespace Aftermath.Prototype
                 if(item.kind==BoundaryKind.Gate&&item.open)rotation*=Quaternion.AngleAxis(item.reverseSwing?90:-90,Vector3.up);
                 void Spawn(GameObject model,Vector2 at,Quaternion rot,Vector3 scale,string name){
                     var go=SpawnModel(model,parent);go.name=name;
+                    if(boundaryRenderer!=null&&(item.kind==BoundaryKind.Fence||item.kind==BoundaryKind.Gate))
+                        foreach(var renderer in go.GetComponentsInChildren<Renderer>(true))boundaryRenderer(renderer);
                     go.transform.localPosition=new Vector3(at.x,at.y,WorldPlane.TerrainLocalZ);
                     go.transform.localRotation=rot*Quaternion.Euler(item.style.modelRotationX,0,0);
                     go.transform.localScale=scale;
@@ -349,8 +352,9 @@ namespace Aftermath.Prototype
         }
 
         public UrbanBuildingVisuals(UrbanChunk chunk,Transform grid,List<Object> owned,
-            System.Func<GameObject,Transform,GameObject> rent=null,float garden=0,Vector2[] sharedRear=null,float rearLink=0,Vector2 rearFit=default,Vector2 linkDirection=default,TownshipPayload.SideJoin[] sideJoins=null,UrbanSurfaceLibrary plotSurfaces=null,Dictionary<BuildingTemplate,Texture2D> sharedWetMasks=null,List<Object> sharedWetAssets=null,TownshipPayload.Garden[] gardens=null)
+            System.Func<GameObject,Transform,GameObject> rent=null,float garden=0,Vector2[] sharedRear=null,float rearLink=0,Vector2 rearFit=default,Vector2 linkDirection=default,TownshipPayload.SideJoin[] sideJoins=null,UrbanSurfaceLibrary plotSurfaces=null,Dictionary<BuildingTemplate,Texture2D> sharedWetMasks=null,List<Object> sharedWetAssets=null,TownshipPayload.Garden[] gardens=null,System.Action<Renderer> boundaryRenderer=null)
         {
+            this.boundaryRenderer=boundaryRenderer;
             this.rent=rent;
             this.owned=owned;
             spawned=new bool[chunk.plots.Count];

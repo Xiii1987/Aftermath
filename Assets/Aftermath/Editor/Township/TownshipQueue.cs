@@ -121,7 +121,7 @@ namespace Aftermath.Prototype.Editor
             }
             if(layer==3) keyBuilder.Append(opt.vegetation).Append(opt.trees).Append(Stable(new Vector2(opt.wind,0)))
                 .Append(ListKey(new List<Vector2>(opt.ranges))).Append(ListKey(new List<float>(opt.zoomLimits)));
-            if(layer==4) keyBuilder.Append(Stable(new TownshipBake.Options{lamp=opt.lamp,fixtures=opt.fixtures,
+            if(layer==4) keyBuilder.Append("diffuser-v1").Append(Stable(new TownshipBake.Options{lamp=opt.lamp,lampEmission=opt.lampEmission,fixtures=opt.fixtures,
                 lampHeight=opt.lampHeight,intensity=opt.intensity}));
             global=Hash128.Compute(keyBuilder.ToString()).ToString();
             routes=new string[data.plan.routes.Length];

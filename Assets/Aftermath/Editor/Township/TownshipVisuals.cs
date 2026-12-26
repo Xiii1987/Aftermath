@@ -200,6 +200,10 @@ namespace Aftermath.Prototype.Editor
                     f.prefab=(GameObject)EditorGUILayout.ObjectField(f.prefab,typeof(GameObject),false);
                     if(GUILayout.Button("−",GUILayout.Width(24))) remove=i;
                 }
+                f.emissiveMaterial=(Material)EditorGUILayout.ObjectField("Emissive Material",f.emissiveMaterial,typeof(Material),false);
+                if(f.prefab&&f.emissiveMaterial&&!System.Array.Exists(f.prefab.GetComponentsInChildren<Renderer>(true),
+                    r=>System.Array.IndexOf(r.sharedMaterials,f.emissiveMaterial)>=0))
+                    EditorGUILayout.HelpBox("This material is not used by the selected prefab.",MessageType.Warning);
                 f.weight=EditorGUILayout.IntSlider("Weight",f.weight,0,100);
                 if(f.prefab) values.Add((f.weight,Segment(i)));
             }

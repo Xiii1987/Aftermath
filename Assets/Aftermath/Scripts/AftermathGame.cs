@@ -66,6 +66,7 @@ namespace Aftermath.Prototype
         string status="",seedText="42017";Vector2 sidebarScroll,logScroll,survivorScroll;int lastWidth,lastHeight;
         Texture2D white,avatarFallback;GUIStyle header,small,button,barLabel,avatarName;Rect mapRect;
         bool showMenu=true,showColony=true,showSurvivors=true,showLog=true,showInspector,showSandbox,hideHud,colonyDropdown,allSurvivors=true,manualOrders;
+        Vector2 menuPosition,menuDragOffset;bool menuPositioned,draggingMenu;
         Rect logRect;bool logPositioned,draggingLog,resizingLog;Vector2 logDragOffset;
         string[] hudLogEntries=Array.Empty<string>();
         int historyLimit=100,historyCount,lastHistorySurvivor=-2;bool lastHistoryColony;
@@ -200,10 +201,13 @@ namespace Aftermath.Prototype
                 using(profileResize.Auto()) Resize();
             float real=Mathf.Min(Time.unscaledDeltaTime,.1f);
             Vector2 pointer=new Vector2(Input.mousePosition.x,Screen.height-Input.mousePosition.y)/HudScale;
-            if(!Input.GetMouseButton(0)){draggingLog=false;resizingLog=false;}
+            if(!Input.GetMouseButton(0)){
+                draggingLog=false;resizingLog=false;
+                if(draggingMenu&&!Input.GetMouseButtonUp(0))FinishMenuDrag();
+            }
             for(int i=0;i<3;i++) if(!Input.GetMouseButton(i)) uiMouseCapture&=~(1<<i);
             using(profileCamera.Auto())
-                cameraRig.Tick(real,GUIUtility.keyboardControl==0&&!PointerOverHud(pointer)&&uiMouseCapture==0,mapRect);
+                cameraRig.Tick(real,GUIUtility.keyboardControl==0&&!PointerOverHud(pointer)&&!draggingMenu&&uiMouseCapture==0,mapRect);
             if(speed>0)
             {
                 AtmosphereSeconds+=real*speed;
@@ -242,13 +246,37 @@ namespace Aftermath.Prototype
             lastWidth=Screen.width;lastHeight=Screen.height;
             mapRect=new Rect(0,0,Screen.width,Screen.height);
             cam.rect=new Rect(0,0,1,1);
+            if(!menuPositioned&&PlayerPrefs.HasKey("Aftermath.HudMenuX")){menuPositioned=true;menuPosition=new Vector2(PlayerPrefs.GetFloat("Aftermath.HudMenuX"),PlayerPrefs.GetFloat("Aftermath.HudMenuY"));}
             if(!logPositioned){logRect=new Rect(180,HudHeight-260,400,248);logPositioned=true;}
             ClampLog();
+            if(menuPositioned)menuPosition=ClampMenu(menuPosition);
         }
         Rect ColonyRect=>new Rect(HudMargin,HudMargin,188,58);
         Rect SurvivorRect=>new Rect(212,HudMargin,Mathf.Max(280,HudWidth-510),TopHeight);
         Rect ClockRect=>new Rect(HudWidth-286,HudMargin,274,76);
-        Rect MenuRect=>new Rect(HudMargin,colonyDropdown&&showColony?156:116,156,showMenu?304:30);
+        Rect MenuRect{
+            get{
+                var p=menuPositioned?ClampMenu(menuPosition):ClampMenu(new Vector2(HudMargin,colonyDropdown&&showColony?156:116));
+                return new Rect(p.x,p.y,156,showMenu?304:30);
+            }
+        }
+        Vector2 ClampMenu(Vector2 p)=>new Vector2(Mathf.Clamp(p.x,0,Mathf.Max(0,HudWidth-156)),
+            Mathf.Clamp(p.y,0,Mathf.Max(0,HudHeight-(showMenu?304:30))));
+        void HandleMenuPointer(Event e,Vector2 pointer){
+            var r=MenuRect;var dragHeader=new Rect(r.x,r.y,r.width-30,27);
+            if(e.type==EventType.MouseDown&&e.button==0&&dragHeader.Contains(pointer)){
+                draggingMenu=true;menuPositioned=true;menuDragOffset=pointer-r.position;menuPosition=r.position;e.Use();
+            }else if(e.type==EventType.MouseDrag&&draggingMenu){
+                menuPosition=ClampMenu(pointer-menuDragOffset);e.Use();
+            }else if(e.type==EventType.MouseUp&&e.button==0&&draggingMenu){
+                FinishMenuDrag();e.Use();
+            }
+        }
+        void FinishMenuDrag(){
+            draggingMenu=false;
+            PlayerPrefs.SetFloat("Aftermath.HudMenuX",menuPosition.x);
+            PlayerPrefs.SetFloat("Aftermath.HudMenuY",menuPosition.y);
+        }
         Rect InspectorRect=>new Rect(HudWidth-312,showSurvivors?142:116,300,Mathf.Min(350,HudHeight-(showSurvivors?154:128)));
         Rect SandboxRect=>new Rect(HudWidth-342,showSurvivors?142:116,330,HudHeight-(showSurvivors?154:128));
         Rect DropdownRect=>new Rect(ColonyRect.x,ColonyRect.yMax+2,ColonyRect.width,72);
@@ -309,7 +337,7 @@ namespace Aftermath.Prototype
                     for(int i=0;i<count;i++)hudLogEntries[i]=events[events.Count-count+i].Display;
                 }
             }
-            if(e.type==EventType.KeyDown&&e.keyCode==KeyCode.F10){DeferHud(()=>{hideHud=!hideHud;colonyDropdown=false;placingFire=false;draggingLog=resizingLog=false;uiMouseCapture=0;GUIUtility.keyboardControl=0;});e.Use();}
+            if(e.type==EventType.KeyDown&&e.keyCode==KeyCode.F10){DeferHud(()=>{hideHud=!hideHud;colonyDropdown=false;placingFire=false;draggingLog=resizingLog=draggingMenu=false;uiMouseCapture=0;GUIUtility.keyboardControl=0;});e.Use();}
             if(!hideHud)DrawMapOverlay();
             Vector2 screenPointer=e.mousePosition, pointer=screenPointer/HudScale;
             bool pointerEvent=e.isMouse||e.type==EventType.ScrollWheel;
@@ -322,15 +350,19 @@ namespace Aftermath.Prototype
                 Matrix4x4 old=GUI.matrix;GUI.matrix=old*Matrix4x4.Scale(new Vector3(HudScale,HudScale,1));
                 // The log is the topmost overlay; covered widgets must not receive pointer events.
                 bool enabled=GUI.enabled;
-                bool logOwnsPointer=pointerEvent&&showLog&&(logRect.Contains(pointer)||draggingLog||resizingLog);
+                bool logOwnsPointer=pointerEvent&&!draggingMenu&&showLog&&(logRect.Contains(pointer)||draggingLog||resizingLog);
+                bool menuOwnsPointer=pointerEvent&&!logOwnsPointer&&(MenuRect.Contains(pointer)||draggingMenu);
                 if(logOwnsPointer)HandleLogPointer(e,pointer);
-                GUI.enabled=enabled&&!logOwnsPointer;
-                DrawClock();DrawMenu();
+                else if(menuOwnsPointer)HandleMenuPointer(e,pointer);
+                GUI.enabled=enabled&&!logOwnsPointer&&!menuOwnsPointer;
+                DrawClock();
                 if(showColony)DrawColonySelector();
                 if(showSurvivors)DrawSurvivorBar();
                 if(showSandbox)DrawInspectorWindow(true);
                 else if(showInspector)DrawInspectorWindow(false);
                 if(showColony&&colonyDropdown)DrawColonyDropdown();
+                GUI.enabled=enabled&&!logOwnsPointer;
+                DrawMenu();
                 GUI.enabled=enabled;
                 if(showLog)DrawLogWindow();
                 GUI.matrix=old;
@@ -346,7 +378,7 @@ namespace Aftermath.Prototype
             x+=72;foreach(float v in Speeds){if(ToggleButton(new Rect(x,y,39,22),v+"x",speed==v))speed=v;x+=43;}
         }
         void DrawMenu(){
-            Rect r=MenuRect;Panel(r,"GRIMWICK");
+            Rect r=MenuRect;Panel(r,stream?stream.DisplayName.ToUpperInvariant():"AFTERMATH");
             if(GUI.Button(new Rect(r.xMax-27,r.y+3,24,20),showMenu?"−":"+",button))DeferHud(()=>showMenu=!showMenu);
             if(!showMenu)return;
             float x=r.x+7,y=r.y+30,w=r.width-14;
@@ -475,7 +507,14 @@ namespace Aftermath.Prototype
         void DrawSandbox(){GUILayout.Label("Sandbox Manager",header);GUILayout.Label("Live settings • world modules only",small);foreach(Module m in Enum.GetValues(typeof(Module))){bool old=settings.IsEnabled(m),now=GUILayout.Toggle(old,m.ToString());if(old!=now)settings.SetEnabled(m,now);}
             GUILayout.Space(5);GUILayout.Label("Rates",header);settings.realMinutesPerDay=Slider("Real minutes / game day",settings.realMinutesPerDay,2,90);settings.rainChancePerHour=Slider("Rain chance / hour",settings.rainChancePerHour,0,1);settings.stormChancePerHour=Slider("Storm chance / hour",settings.stormChancePerHour,0,1);settings.lightningChancePerHour=Slider("Lightning chance / storm hour",settings.lightningChancePerHour,0,1);settings.lootLossPerDay=Slider("Loot loss / day",settings.lootLossPerDay,0,.25f);settings.foodSpoilagePerDay=Slider("Food spoilage / day",settings.foodSpoilagePerDay,0,.5f);settings.decayPerDay=Slider("Building decay / day",settings.decayPerDay,0,.08f);settings.growthPerDay=Slider("Vegetation / day",settings.growthPerDay,0,.15f);settings.powerFailurePerDay=Slider("Power failure / day",settings.powerFailurePerDay,0,.2f);settings.contaminationPerDay=Slider("Contamination / day",settings.contaminationPerDay,0,.2f);settings.migrationPerHour=Slider("Zombie migration / hour",settings.migrationPerHour,0,.5f);settings.fireSpreadPerTenMinutes=Slider("Fire spread / 10 min",settings.fireSpreadPerTenMinutes,0,1);settings.fireDamagePerTenMinutes=Slider("Fire damage / 10 min",settings.fireDamagePerTenMinutes,0,.4f);
             GUILayout.Space(5);GUILayout.Label("Local behaviour",header);settings.survivorCombat=GUILayout.Toggle(settings.survivorCombat,"Survivor combat");settings.threatAvoidance=GUILayout.Toggle(settings.threatAvoidance,"Threat avoidance");settings.zombieGrouping=GUILayout.Toggle(settings.zombieGrouping,"Zombie grouping");settings.survivorAttackDamage=Slider("Survivor damage",settings.survivorAttackDamage,0,100);settings.survivorAttackCooldown=Slider("Attack cooldown",settings.survivorAttackCooldown,.1f,4);settings.threatDetection=Slider("Threat detection",settings.threatDetection,1,20);settings.avoidanceRadius=Slider("Avoidance radius",settings.avoidanceRadius,.5f,6);settings.retreatHealth=Slider("Retreat health",settings.retreatHealth,0,100);settings.zombieGatherRadius=Slider("Horde gathering radius",settings.zombieGatherRadius,1,25);settings.zombieSeparationEnabled=GUILayout.Toggle(settings.zombieSeparationEnabled,"Zombie personal space");settings.zombieSeparation=Slider("Minimum spacing (m)",settings.zombieSeparation,.2f,2);settings.zombieSeparationStrength=Slider("Overlap recovery strength",settings.zombieSeparationStrength,0,2);settings.zombieNeighborRadius=Slider("Neighbour radius (m)",settings.zombieNeighborRadius,.2f,3);settings.zombieColonySpawnRadius=Slider("Colony spawn exclusion (m)",settings.zombieColonySpawnRadius,0,100);
-            GUILayout.Space(5);showRegions=GUILayout.Toggle(showRegions,"Region population overlay");showPaths=GUILayout.Toggle(showPaths,"Selected path overlay");GUILayout.Label("Debug controls",header);if(GUILayout.Button("Load autosave"))DeferHud(()=>LoadFrom(AutosavePath));
+            GUILayout.Space(5);showRegions=GUILayout.Toggle(showRegions,"Region population overlay");showPaths=GUILayout.Toggle(showPaths,"Selected path overlay");GUILayout.Label("Debug controls",header);
+            if(stream){
+                bool plots=GUILayout.Toggle(stream.ShowPlotBoundaries,"Show Plot Boundaries");
+                bool fences=GUILayout.Toggle(stream.HideFences,"Hide Fences");
+                bool vegetation=GUILayout.Toggle(stream.HideVegetation,"Hide Vegetation");
+                stream.SetDiagnostics(plots,fences,vegetation);
+            }
+            if(GUILayout.Button("Load autosave"))DeferHud(()=>LoadFrom(AutosavePath));
             bool allowOrders=GUILayout.Toggle(manualOrders,"Enable manual survivor orders (debug)");
             if(manualOrders&&!allowOrders){foreach(var a in actors.survivors)if(!a.state.automatic){actors.Cancel(a);a.state.automatic=true;}}
             manualOrders=allowOrders;

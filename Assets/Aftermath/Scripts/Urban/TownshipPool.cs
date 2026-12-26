@@ -27,6 +27,25 @@ namespace Aftermath.Prototype
             // An interrupted load can discard a root before Unity ever calls OnDisable.
             public readonly List<TownshipPlants> foliage=new List<TownshipPlants>();
             public readonly List<Object> owned=new List<Object>();
+            readonly List<(Renderer renderer,bool original)> fences=new List<(Renderer,bool)>();
+            readonly List<(Renderer renderer,Material[] original)> lampMaterials=new List<(Renderer,Material[])>();
+            public TownshipTreeRange trees;
+            public Renderer plotOverlay;
+            public void Fence(Renderer renderer)=>fences.Add((renderer,renderer.forceRenderingOff));
+            public void SetFencesHidden(bool hidden){
+                foreach(var item in fences)if(item.renderer)item.renderer.forceRenderingOff=hidden||item.original;
+            }
+            public void SetVegetationHidden(bool hidden){
+                foreach(var group in foliage)if(group)group.debugHidden=hidden;
+                if(trees)trees.SetDebugHidden(hidden);
+            }
+            public void LampMaterials(Renderer renderer,Material[] original)=>lampMaterials.Add((renderer,original));
+            void RestoreVisuals(){
+                SetFencesHidden(false);
+                SetVegetationHidden(false);
+                foreach(var item in lampMaterials)if(item.renderer)item.renderer.sharedMaterials=item.original;
+                fences.Clear();lampMaterials.Clear();
+            }
             public Lease(TownshipPool pool){this.pool=pool;}
 
             public GameObject Rent(GameObject prefab,Transform parent)
@@ -68,6 +87,7 @@ namespace Aftermath.Prototype
 
             public void Release()
             {
+                RestoreVisuals();
                 // Nested rentals (fences and posts) must detach first.
                 for(int i=rented.Count-1;i>=0;i--)
                     if(rented[i].instance) rented[i].instance.transform.SetParent(pool.storage,false);

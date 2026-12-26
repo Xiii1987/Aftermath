@@ -18,6 +18,7 @@ namespace Aftermath.Prototype
         public float zoom;
         public bool upright;
         internal float hidden;
+        internal bool debugHidden;
         // Match the two float4s in TownshipPlants.shader. One immutable upload per group.
         struct Instance
         {
@@ -128,6 +129,7 @@ namespace Aftermath.Prototype
 
         void LateUpdate()
         {
+            if(debugHidden) return;
             if(frame!=Time.frameCount)
             {
                 frame=Time.frameCount;

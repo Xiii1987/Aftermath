@@ -31,7 +31,8 @@ namespace Aftermath.Prototype.Editor
             public bool useTreeCatalogue;
             [Range(0,.01f)] public float greenbeltDensity=.0015f;
             public GameObject lamp;
-            [Serializable] public class Fixture { public GameObject prefab; public int weight=1; }
+            public Material lampEmission;
+            [Serializable] public class Fixture { public GameObject prefab; public Material emissiveMaterial; public int weight=1; }
             public List<Fixture> fixtures=new List<Fixture>();
             public Vector2[] ranges={Vector2.zero,new Vector2(400,500),new Vector2(250,350),
                 new Vector2(100,150),new Vector2(60,100),new Vector2(70,100),new Vector2(650,800)};

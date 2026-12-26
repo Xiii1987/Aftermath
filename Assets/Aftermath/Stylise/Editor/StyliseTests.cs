@@ -21,8 +21,17 @@ namespace Aftermath.Stylise
             Check(Mathf.Abs(settings.IntensityAt(18)-.5f)<.001f&&Mathf.Abs(settings.IntensityAt(6)-.5f)<.001f,"Lamp twilight midpoint");
             Check(settings.IntensityAt(17.5f)>0&&settings.IntensityAt(17.5f)<settings.IntensityAt(18.5f),"Sunset must ramp up");
             Check(settings.IntensityAt(5.5f)>settings.IntensityAt(6.5f)&&settings.IntensityAt(6.5f)>0,"Sunrise must ramp down");
+            Check(settings.diffuserExposure==5,"Incorrect default diffuser HDR exposure.");
+            var day=settings.DiffuserEmission(settings.IntensityAt(12));
+            var twilight=settings.DiffuserEmission(settings.IntensityAt(18));
+            var night=settings.DiffuserEmission(settings.IntensityAt(0));
+            Check(day.r==0&&day.g==0&&day.b==0,"Daytime diffuser emits.");
+            Check(Mathf.Abs(night.r-settings.colour.r*32)<.001f&&
+                Mathf.Abs(night.g-settings.colour.g*32)<.001f&&
+                Mathf.Abs(night.b-settings.colour.b*32)<.001f,"HDR sodium colour/exposure mismatch.");
+            Check(Mathf.Abs(twilight.r-night.r*.5f)<.001f,"Diffuser does not share the twilight fade.");
             settings.enabled=false;
-            Check(!settings.Active(23),"Disabled lights came on.");
+            Check(!settings.Active(23)&&settings.DiffuserEmission(settings.IntensityAt(23)).r==0,"Disabled lights came on.");
             settings.enabled=true;
             for(int i=0;i<IlluminationPreview.Labels.Length;i++)
             {
@@ -134,6 +143,8 @@ namespace Aftermath.Stylise
             Check(worldShader!=null,"Missing World shader.");
             var material=new Material(worldShader);
             try{
+                Check(material.HasProperty("_AMStreetDiffuser")&&material.GetFloat("_AMStreetDiffuser")==0,
+                    "Unassigned World materials must not emit as streetlights.");
                 WorldShaderGUI.SetMode(material,WorldSurfaceMode.Transparent);
                 Check(WorldShaderGUI.Mode(material)==WorldSurfaceMode.Transparent && material.GetFloat("_ZWrite")==0 && material.renderQueue==3050 &&
                     material.GetFloat("_SrcBlend")==(float)UnityEngine.Rendering.BlendMode.SrcAlpha && material.GetFloat("_DstBlend")==(float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha,"Transparent blend/depth/queue state incorrect.");
@@ -145,6 +156,8 @@ namespace Aftermath.Stylise
                     !material.IsKeywordEnabled("_ALPHATEST_ON"),"Opaque state incorrect.");
             }finally{UnityEngine.Object.DestroyImmediate(material);}
 
+            var debugShader=Resources.Load<Shader>("AftermathPlotDiagnostics");
+            Check(debugShader&&debugShader.isSupported&&!ShaderUtil.ShaderHasError(debugShader),"Plot diagnostics shader missing or invalid.");
             foreach(var name in new[]{"Aftermath/Stylise/Atmosphere","Aftermath/Stylise/World","Aftermath/Stylise/Sprite","Aftermath/Urban Surface Unlit"})
             {
                 var shader = Shader.Find(name);

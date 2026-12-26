@@ -28,6 +28,44 @@ namespace Aftermath.Prototype
             return value;
         }
 
+        readonly Dictionary<Material,Material> diffuserMaterials=new Dictionary<Material,Material>();
+        readonly List<Material> standardDiffusers=new List<Material>();
+        Vector4 lastDiffuserEmission;
+        void AssignDiffuser(GameObject lamp,Material assigned,TownshipPool.Lease lease){
+            if(!assigned)return;
+            Material replacement=null;
+            foreach(var renderer in lamp.GetComponentsInChildren<Renderer>(true)){
+                var slots=renderer.sharedMaterials;
+                if(System.Array.IndexOf(slots,assigned)<0)continue;
+                if(!replacement&&!diffuserMaterials.TryGetValue(assigned,out replacement)){
+                    if(!assigned.HasProperty("_AMStreetDiffuser")&&!assigned.HasProperty("_EmissionColor")){
+                        Debug.LogWarning("Unsupported streetlight diffuser shader on "+assigned.name,assigned);return;
+                    }
+                    replacement=new Material(assigned){name=assigned.name+" (Township diffuser)"};
+                    if(replacement.HasProperty("_AMStreetDiffuser")){
+                        replacement.SetFloat("_AMStreetDiffuser",1);
+                        replacement.SetColor("_LabEmission",Color.black);
+                    }else{
+                        replacement.EnableKeyword("_EMISSION");
+                        replacement.SetVector("_EmissionColor",Shader.GetGlobalVector("_AM_DiffuserEmission"));
+                        standardDiffusers.Add(replacement);
+                    }
+                    diffuserMaterials.Add(assigned,replacement);shared.Add(replacement);
+                }
+                lease.LampMaterials(renderer,slots);
+                var copy=(Material[])slots.Clone();
+                for(int i=0;i<copy.Length;i++)if(copy[i]==assigned)copy[i]=replacement;
+                renderer.sharedMaterials=copy;
+            }
+        }
+        void RefreshDiffusers(){
+            if(standardDiffusers.Count==0)return;
+            var emission=Shader.GetGlobalVector("_AM_DiffuserEmission");
+            if(emission==lastDiffuserEmission)return;
+            lastDiffuserEmission=emission;
+            foreach(var material in standardDiffusers)if(material)material.SetVector("_EmissionColor",emission);
+        }
+
         Mesh Card(bool upright)
         {
             int i=upright?1:0;
@@ -144,7 +182,7 @@ namespace Aftermath.Prototype
                         mirrored=row.pair && ((j%2==1)^row.firstMirrored)});
                     x+=w;
                 }
-                var visuals=new UrbanBuildingVisuals(chunk,Node("Workshop",basis,Vector3.down*row.phase),lease.owned,lease.Workshop,row.garden,row.sharedRear,row.rearLink,row.rearFit,row.linkDirection,row.sideJoins,payload.plotSurfaces,wetMasks,shared,row.gardens);
+                var visuals=new UrbanBuildingVisuals(chunk,Node("Workshop",basis,Vector3.down*row.phase),lease.owned,lease.Workshop,row.garden,row.sharedRear,row.rearLink,row.rearFit,row.linkDirection,row.sideJoins,payload.plotSurfaces,wetMasks,shared,row.gardens,lease.Fence);
                 visuals.SetRoofs(true);
                 BindSites(basis,row,chunk);
                 chunk.plots.Clear();
@@ -180,13 +218,14 @@ namespace Aftermath.Prototype
                 }
                 var range=forest.gameObject.AddComponent<TownshipTreeRange>();
                 range.range=payload.treeRange; range.zoom=payload.treeZoom;
+                lease.trees=range;
             }
             foreach(var lamp in payload.lamps)
             {
                 var pole=Node("Streetlight",world,lamp.point);
                 pole.localRotation=Quaternion.Inverse(WorldPlane.GridRotation)*Quaternion.LookRotation(WorldPlane.ToWorld(lamp.inward),Vector3.up);
                 float h=payload.lampHeight;
-                if(lamp.prefab) lease.Rent(lamp.prefab,pole);
+                if(lamp.prefab) AssignDiffuser(lease.Rent(lamp.prefab,pole),lamp.emissiveMaterial,lease);
                 else
                 {
                     void Part(Vector3 position,Vector3 scale,Color tint)

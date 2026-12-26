@@ -7,6 +7,14 @@ namespace Aftermath.Prototype
         public Vector2 range;
         public float zoom;
         Renderer[] trees;
+        bool debugHidden;
+        internal void SetDebugHidden(bool hidden){
+            if(debugHidden==hidden)return;
+            debugHidden=hidden;
+            if(trees==null)trees=GetComponentsInChildren<Renderer>(true);
+            if(hidden){foreach(var tree in trees)if(tree)tree.forceRenderingOff=true;}
+            else Refresh();
+        }
         void Start()
         {
             trees=GetComponentsInChildren<Renderer>(true);
@@ -23,7 +31,7 @@ namespace Aftermath.Prototype
                 var p=tree.transform.position;
                 float threshold=Mathf.Repeat(p.x*.753f+p.z*.347f,1);
                 float distance=Mathf.Lerp(range.y,range.x,threshold);
-                tree.forceRenderingOff=threshold>=density || (p-focus).sqrMagnitude>distance*distance;
+                tree.forceRenderingOff=debugHidden||threshold>=density || (p-focus).sqrMagnitude>distance*distance;
             }
         }
     }

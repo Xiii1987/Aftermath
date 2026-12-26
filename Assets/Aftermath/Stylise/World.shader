@@ -3,6 +3,7 @@ Shader "Aftermath/Stylise/World" {
  [NoScaleOffset] _LabMap("Metal / smoothness / AO",2D)="white"{}
  [HideInInspector] _LabValues("Lab constants",Vector)=(0,.25,1,1)
  _LabEmission("Emission",Color)=(0,0,0,1)
+ [HideInInspector] _AMStreetDiffuser("Township diffuser",Float)=0
  [HideInInspector] _LabPreview("Preview",Vector)=(0,0,0,0)
  [HideInInspector] _LabLight("Preview light",Vector)=(0,0,0,0)
  [MainTexture] _BaseMap("Albedo",2D)="white"{}
@@ -52,6 +53,7 @@ Shader "Aftermath/Stylise/World" {
  TEXTURE2D(_LabMap); SAMPLER(sampler_LabMap);
  CBUFFER_START(UnityPerMaterial)
  float4 _LabValues, _LabEmission, _LabPreview, _LabLight;
+ float _AMStreetDiffuser;
  float4 _BaseMap_ST, _BaseColor;
  float _BumpScale,_ShadeWeight,_Cutoff,_AlphaClip,_Cull,_SrcBlend,_DstBlend,_ZWrite,_Opacity;
  CBUFFER_END
@@ -90,6 +92,7 @@ Shader "Aftermath/Stylise/World" {
     return 1-smoothstep(radius,radius+max(.01,_AMWallCut.y),distanceToRay);
  }
  float _AMStreamHide;
+ float4 _AM_DiffuserEmission;
  half4 frag(V i):SV_Target {
     if(_AMStreamHide>0) clip(frac(52.9829189*frac(dot(floor(i.positionCS.xy),float2(.06711056,.00583715))))-_AMStreamHide);
     // Existing bakes may have arbitrary UV2 data. Never let that data protect
@@ -127,7 +130,10 @@ Shader "Aftermath/Stylise/World" {
  float glint=pow(saturate(dot(n,halfDir)),lerp(6,72,props.g));
  graded=graded*props.b+labPower*glint*props.g*lerp(float3(.08,.08,.08),c.rgb,props.r)+c.rgb*_LabEmission.rgb;
  #endif
- return half4(_LabPreview.x>.5?graded:AMVisibility(graded,i.world),c.a*_Opacity); }
+ float3 result=_LabPreview.x>.5?graded:AMVisibility(graded,i.world);
+ // Only the runtime copy of an explicitly assigned diffuser opts in.
+ result+=_AMStreetDiffuser*_AM_DiffuserEmission.rgb;
+ return half4(result,c.a*_Opacity); }
  ENDHLSL
  }
  }

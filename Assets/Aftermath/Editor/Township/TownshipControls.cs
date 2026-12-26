@@ -158,7 +158,10 @@ namespace Aftermath.Prototype.Editor
                 setup.lights=GUILayout.Toggle(setup.lights,"Streetlights");
                 if (setup.lights)
                 {
+                    EditorGUILayout.LabelField("Township baked placement",EditorStyles.boldLabel);
                     setup.lamp=(GameObject)EditorGUILayout.ObjectField("Optional prefab",setup.lamp,typeof(GameObject),false);
+                    setup.lampEmission=(Material)EditorGUILayout.ObjectField("Emissive Material",setup.lampEmission,typeof(Material),false);
+                    EditorGUILayout.HelpBox("Assign only the diffuser material. Streetlight colour, exposure and schedule are in Stylise / Lighting.",MessageType.Info);
                     Fixtures();
                     setup.lampHeight=EditorGUILayout.Slider("Height (m)",setup.lampHeight,3,12);
                     setup.intensity=EditorGUILayout.Slider("Light intensity",setup.intensity,0,20);

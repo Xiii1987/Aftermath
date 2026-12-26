@@ -118,6 +118,7 @@ namespace Aftermath.Prototype
         {
             public Vector2 point,inward;
             public GameObject prefab;
+            public Material emissiveMaterial;
         }
         [Serializable] public struct Surface
         {
