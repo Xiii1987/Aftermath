@@ -197,7 +197,7 @@ namespace Aftermath.Prototype
                 bool isLink=isRear && rearLink>0 && Mathf.Min(from.x,to.x)>=linkStart;
                 if(joined.HasValue){
                     var j=joined.Value;var phase=Vector2.up*edge.plot.front.y;
-                    void Connector(Vector2 a,Vector2 b){
+                    void Connector(Vector2 a,Vector2 b,bool postA=true,bool postB=true){
                         float length=Vector2.Distance(a,b);
                         if(length<.001f)return;
                         int max=item.style.twoMetrePanel?2:1;
@@ -205,10 +205,17 @@ namespace Aftermath.Prototype
                         for(int k=0;k<count;k++){
                             float lo=k*max,hi=Mathf.Min(length,lo+max);
                             span=item.span=hi-lo>1.001f&&max==2?2:1;
-                            Render(Vector2.Lerp(a,b,lo/length)+phase,Vector2.Lerp(a,b,hi/length)+phase);
+                            Render(Vector2.Lerp(a,b,lo/length)+phase,Vector2.Lerp(a,b,hi/length)+phase,
+                                k>0||postA,k<count-1||postB);
                         }
                     }
-                    Connector(j.anchor,j.join);Connector(j.rear,j.target);
+                    // Both old sides are absent. End connectors keep their
+                    // authored wall/rear anchors, and shared intervals are
+                    // built once with the exact same scaled panel routine.
+                    Connector(j.anchor,j.join,true,!j.usesSharedLine);
+                    Connector(j.rear,j.target,true,!j.usesSharedLine);
+                    if(j.usesSharedLine&&j.sharedSpans!=null)foreach(var piece in j.sharedSpans)
+                        Connector(j.OnLine(piece.from),j.OnLine(piece.to),piece.startPost,piece.endPost);
                     continue;
                 }
                 if(isRear&&!isLink){
@@ -232,7 +239,7 @@ namespace Aftermath.Prototype
                 }
                 Render(from,to);
 
-                void Render(Vector2 a,Vector2 b){
+                void Render(Vector2 a,Vector2 b,bool postA=true,bool postB=true){
                 if((b-a).sqrMagnitude<.000001f)return;
                 Vector2 Local(Vector2 v){
                     var p=parent.InverseTransformPoint(root.transform.TransformPoint(new Vector3(v.x,v.y,0)));
@@ -273,7 +280,7 @@ namespace Aftermath.Prototype
                     }
                     Spawn(item.style.post,at,basis,item.style.post.transform.localScale,"Shared fence post");
                 }
-                Post(a,start);Post(b,end);
+                if(postA)Post(a,start);if(postB)Post(b,end);
                 }
             }
         }

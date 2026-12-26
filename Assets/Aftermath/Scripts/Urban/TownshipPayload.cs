@@ -27,12 +27,23 @@ namespace Aftermath.Prototype
             if(right-cursor>.0001f)yield return new Vector2(cursor,right);
         }
 
-        // Coordinates are relative to the row's unshifted frontage. A shared
-        // side is supplied by the neighbouring row, not duplicated here.
+        // Fractions of the resolved join-to-target segment. Exactly one
+        // owner emits each interval; a neighbouring garden can own all of it.
+        [Serializable] public struct SideSpan
+        {
+            public float from,to;
+            public bool startPost,endPost;
+        }
+        // Coordinates are relative to the row's unshifted frontage.
         [Serializable] public struct SideJoin
         {
             public int x,fromY;
             public Vector2 anchor,join,rear,target;
+            // Old chunks have connectors only and retain the other original
+            // run. New bilateral joins also own zero or more line intervals.
+            public bool usesSharedLine;
+            public SideSpan[] sharedSpans;
+            public Vector2 OnLine(float fraction)=>Vector2.Lerp(join,target,fraction);
             public bool Contains(Vector2 point){
                 // The two triangles cover the absorbed strip (including wedges).
                 bool Triangle(Vector2 a,Vector2 b,Vector2 c){

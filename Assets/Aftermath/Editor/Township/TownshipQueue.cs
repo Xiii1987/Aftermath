@@ -66,6 +66,7 @@ namespace Aftermath.Prototype.Editor
             // Version the construction format separately from the seed and actual
             // local geometry. Global plot weights are already resolved into rows.
             var keyBuilder=new StringBuilder("Township-records-v2|").Append(layer).Append('|').Append(r.seed);
+            if(layer==0||layer==1||layer==3)keyBuilder.Append("|bilateral-side-runs-v4|");
             if(layer==0)keyBuilder.Append("|plot-wetness-v3|");
             if(layer==1||layer==3)keyBuilder.Append("|shared-rear-v3-industrial|")
                 .Append(ListKey(new List<TownshipPlan.District>(data.plan.districts??Array.Empty<TownshipPlan.District>())))

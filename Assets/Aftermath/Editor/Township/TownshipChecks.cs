@@ -64,6 +64,12 @@ namespace Aftermath.Prototype.Editor
                         x==j.x&&start==j.fromY&&allowance>0&&
                         Vector2.Distance(j.anchor,j.join)<=allowance+.01f&&Vector2.Distance(j.rear,j.target)<=allowance+.01f,
                         "Side expansion permissions or anchors changed. Refresh the building mockup.");
+                    if(j.usesSharedLine){
+                        Require(j.sharedSpans!=null&&Vector2.Distance(j.join,j.target)>.25f,
+                            "Invalid shared fence line.");
+                        foreach(var piece in j.sharedSpans)
+                            Require(piece.from>=0&&piece.to<=1&&piece.to>piece.from,"Invalid shared fence interval.");
+                    }
                 }
                 bool mixed=row.members!=null && row.members.Length>0;
                 Require(!mixed || row.members.Length==row.count,"Incomplete terrace manifest.");
@@ -140,9 +146,8 @@ namespace Aftermath.Prototype.Editor
                     new BuildingBoundary{x=4,y=4,vertical=true,span=2,style=style,extendable=true}};
                 var row=new TownshipBake.Row{template=template,count=1,span=4,depth=6,right=Vector2.right};
                 Require(TownshipPlanner.GardenLimit(row,out bool continuous)==5&&continuous,"Expandable rear should not need Extendable.");
-                // Offset detached houses with a narrow parallel side gap.
-                // The shared fence stays on exactly one side; both endpoints
-                // of the redundant run connect to it, including angled ends.
+                // Two opposing expansion envelopes share ONE intermediate
+                // line. Assert the actual line as well as the absence of duplicates.
                 var left=new TownshipBake.Row{template=template,count=1,span=4,depth=6,right=Vector2.right,
                     origin=new Vector2(10,10),garden=2};
                 var right=new TownshipBake.Row{template=template,count=1,span=4,depth=6,right=Vector2.right,
@@ -151,21 +156,98 @@ namespace Aftermath.Prototype.Editor
                 var sideNearby=new Dictionary<TownshipBake.Row,List<TownshipBake.Row>>{
                     {left,new List<TownshipBake.Row>{right}},{right,new List<TownshipBake.Row>{left}}};
                 var roads=new bool[64*64];
+                Vector2 World(TownshipBake.Row r,Vector2 p)=>r.origin+r.right*p.x+r.Away*p.y;
+                void CheckShared(float expectedX,float expectedLength,params TownshipBake.Row[] group){
+                    var line=new List<Vector2>();
+                    Vector2 a=Vector2.zero,axis=Vector2.zero;
+                    foreach(var r in group){
+                        Require(r.sideJoins!=null&&r.sideJoins.Length==1&&r.sideJoins[0].usesSharedLine,
+                            "Every facing garden must participate in the shared line.");
+                        var join=r.sideJoins[0];
+                        Require(Mathf.Abs(join.anchor.y-4)<.002f&&join.Contains((join.anchor+join.join+join.target+join.rear)*.25f),
+                            "Shared line lost its original anchor or expanded land.");
+                        if(axis==Vector2.zero){
+                            a=World(r,join.join);axis=(World(r,join.target)-a).normalized;
+                        }
+                        foreach(var point in new[]{join.join,join.target}){
+                            var world=World(r,point);
+                            var delta=world-a;
+                            Require(Mathf.Abs(delta.x*axis.y-delta.y*axis.x)<.003f,"Fences are not on one common line.");
+                            if(!float.IsNaN(expectedX))Require(Mathf.Abs(world.x-expectedX)<.003f,"Shared line not at the expected offset.");
+                        }
+                        foreach(var piece in join.sharedSpans){
+                            float x=Vector2.Dot(World(r,join.OnLine(piece.from))-a,axis);
+                            float y=Vector2.Dot(World(r,join.OnLine(piece.to))-a,axis);
+                            line.Add(new Vector2(Mathf.Min(x,y),Mathf.Max(x,y)));
+                        }
+                    }
+                    Require(line.Count>0,"Shared fence has no owner.");
+                    line.Sort((x,y)=>x.x.CompareTo(y.x));
+                    for(int i=1;i<line.Count;i++)
+                        Require(Mathf.Abs(line[i].x-line[i-1].y)<.003f,"Shared line has a gap or duplicate panels.");
+                    if(!float.IsNaN(expectedLength))Require(Mathf.Abs(line[line.Count-1].y-line[0].x-expectedLength)<.003f,
+                        "Shared fence did not cover the full union.");
+                }
+                void Reset(){left.sideJoins=right.sideJoins=null;}
                 TownshipPlanner.ResolveSideRuns(sidePairs,sideNearby,roads,64);
-                Require((left.sideJoins?.Length??0)+(right.sideJoins?.Length??0)==1,"Both or neither parallel fences removed.");
-                var moving=left.sideJoins!=null?left:right;
-                var join=moving.sideJoins[0];
-                Require(join.anchor.y==4&&Mathf.Abs(Vector2.Distance(join.anchor,join.join)-1.5f)<.001f&&
-                    join.Contains((join.anchor+join.target)*.5f),"Side gap did not close from original anchor.");
-                left.sideJoins=right.sideJoins=null;
+                CheckShared(14.75f,4,left,right);
+                Reset();
+                // Neither can reach the opposite original fence: 5 + 5
+                // still closes an eight-metre gap with 4 m from each.
+                right.origin=new Vector2(22,10);
+                TownshipPlanner.ResolveSideRuns(sidePairs,sideNearby,roads,64);
+                CheckShared(18,4,left,right);
+                Reset();
+                // Different Workshop limits: move 4 m and 2 m, respectively.
+                var small=UnityEngine.Object.Instantiate(template);
+                try{
+                    small.allowSideExpansion=true;small.extraSideTiles=2;
+                    right.template=small;right.origin=new Vector2(20,10);
+                    TownshipPlanner.ResolveSideRuns(sidePairs,sideNearby,roads,64);
+                    CheckShared(18,4,left,right);
+                    Require(Vector2.Distance(right.sideJoins[0].anchor,right.sideJoins[0].join)<=2.001f,
+                        "Side expansion exceeded its configured limit.");
+                }finally{right.template=template;UnityEngine.Object.DestroyImmediate(small);Reset();}
+                // Opposite street frontages, with reversed local side direction.
+                right.origin=new Vector2(24,22);right.right=Vector2.left;
+                TownshipPlanner.ResolveSideRuns(sidePairs,sideNearby,roads,64);
+                CheckShared(17,4,left,right);
+                Reset();
+                // Slight angle: both sides still move and every panel lies on
+                // the same line. World-space ownership is independent of rotation.
                 right.right=new Vector2(Mathf.Cos(.07f),Mathf.Sin(.07f));
                 right.origin=new Vector2(16,10);
                 TownshipPlanner.ResolveSideRuns(sidePairs,sideNearby,roads,64);
-                Require((left.sideJoins?.Length??0)+(right.sideJoins?.Length??0)==1,"Angled sides did not merge.");
-                left.sideJoins=right.sideJoins=null;
+                CheckShared(float.NaN,float.NaN,left,right);
+                Reset();
                 for(int y=13;y<=19;y++)roads[y*64+14]=roads[y*64+15]=true;
                 TownshipPlanner.ResolveSideRuns(sidePairs,sideNearby,roads,64);
                 Require(left.sideJoins==null&&right.sideJoins==null,"A side join crossed a road.");
+                Array.Clear(roads,0,roads.Length);
+                // One long side meets two shorter gardens at separate points.
+                // All three participate without building overlapping panels.
+                var longTemplate=UnityEngine.Object.Instantiate(template);
+                try{
+                    longTemplate.height=14;
+                    longTemplate.boundaries=new List<BuildingBoundary>{
+                        new BuildingBoundary{x=0,y=14,span=2,style=style,expandable=true},
+                        new BuildingBoundary{x=2,y=14,span=2,style=style,expandable=true}};
+                    for(int y=4;y<14;y+=2){
+                        longTemplate.boundaries.Add(new BuildingBoundary{x=0,y=y,vertical=true,span=2,style=style,extendable=true});
+                        longTemplate.boundaries.Add(new BuildingBoundary{x=4,y=y,vertical=true,span=2,style=style,extendable=true});
+                    }
+                    left.template=longTemplate;left.depth=14;
+                    right.right=Vector2.right;right.origin=new Vector2(20,10);
+                    var third=new TownshipBake.Row{template=template,count=1,span=4,depth=6,right=Vector2.right,
+                        origin=new Vector2(20,18),garden=2};
+                    var threePairs=new List<(TownshipBake.Row,TownshipBake.Row)>{(left,right),(left,third),(right,third)};
+                    var threeNearby=new Dictionary<TownshipBake.Row,List<TownshipBake.Row>>{
+                        {left,new List<TownshipBake.Row>{right,third}},
+                        {right,new List<TownshipBake.Row>{left,third}},
+                        {third,new List<TownshipBake.Row>{left,right}}};
+                    TownshipPlanner.ResolveSideRuns(threePairs,threeNearby,roads,64);
+                    CheckShared(17,12,left,right,third);
+                }finally{left.template=template;left.depth=6;UnityEngine.Object.DestroyImmediate(longTemplate);Reset();}
                 // Identical frontage/depth with different provisional expansion:
                 // the short rear should recover the same straight datum.
                 left.origin=new Vector2(10,10);right.origin=new Vector2(15.5f,10);
@@ -176,8 +258,8 @@ namespace Aftermath.Prototype.Editor
                 TownshipPlanner.ResolveRearRuns(straightRows,sidePairs,straightLimits,straightFlexible,sideNearby);
                 Require(Mathf.Abs(right.garden-5)<.001f,"Same-depth gardens did not align to the deeper valid run.");
                 // Perpendicular neighbour's side supplies the moving rear.
-                left.origin=new Vector2(25,10);left.right=Vector2.up;left.garden=2;
-                right.origin=new Vector2(17,1);right.right=Vector2.right;right.garden=2;
+                left.origin=new Vector2(25,10);left.right=Vector2.up;left.garden=2;left.rearFit=Vector2.zero;
+                right.origin=new Vector2(17,1);right.right=Vector2.right;right.garden=2;right.rearFit=Vector2.zero;
                 var locked=new HashSet<(TownshipBake.Row,int)>();
                 TownshipPlanner.ResolveRearRuns(straightRows,sidePairs,straightLimits,straightFlexible,sideNearby,straightFlexible,locked);
                 Require(right.sharedRear!=null&&right.sharedRear.Length==1&&Mathf.Abs(right.garden-3)<.001f&&locked.Contains((left,0)),

@@ -77,7 +77,7 @@ namespace Aftermath.Prototype
                     for(int k=0;k<panel.span;k++){
                         panel.Cells(k,out var u,out var v);
                         var a=d.Norm(u);var b=d.Norm(v);
-                        if(a.y==b.y&&((skipLeft>=0&&Mathf.Max(a.x,b.x)==0&&a.y>=skipLeft)||
+                        if(panel.kind==BoundaryKind.Fence&&a.y==b.y&&((skipLeft>=0&&Mathf.Max(a.x,b.x)==0&&a.y>=skipLeft)||
                             (skipRight>=0&&Mathf.Max(a.x,b.x)==d.w&&a.y>=skipRight)))continue;
                         // Fitted extensions are rasterised from the final world lines in StampSite.
                         if(fitted&&extra>0){

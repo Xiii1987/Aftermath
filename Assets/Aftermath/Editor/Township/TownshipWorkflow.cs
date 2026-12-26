@@ -477,6 +477,8 @@ namespace Aftermath.Prototype.Editor
                 if((j.x==offset&&member==0)||(j.x==offset+w&&member==row.count-1)){
                     Vector2 World(Vector2 p)=>row.origin+row.right*p.x+row.Away*p.y;
                     Add(World(j.anchor),World(j.join));Add(World(j.rear),World(j.target));
+                    if(j.usesSharedLine&&j.sharedSpans!=null)foreach(var piece in j.sharedSpans)
+                        Add(World(j.OnLine(piece.from)),World(j.OnLine(piece.to)));
                 }
             if(row.garden<=0)return lines.ToArray();
             foreach(var panel in template.boundaries){
