@@ -55,6 +55,41 @@ namespace Aftermath.Prototype
                 return Triangle(anchor,join,target)||Triangle(anchor,target,rear);
             }
         }
+        // Per-member, frontage-normalised coordinates. Keep references to
+        // Workshop source indices so styles and flips survive each generation.
+        [Serializable] public struct GardenLine
+        {
+            public Vector2 a,b;
+            public int source;
+        }
+        [Serializable] public struct Garden
+        {
+            public int member,offset;
+            public Vector2[] outline;
+            public Vector4[] removed;
+            public GardenLine[] lines;
+            public bool Removes(Vector2 mid){
+                if(removed!=null)foreach(var e in removed)
+                    if(mid.x>=Mathf.Min(e.x,e.z)-.001f&&mid.x<=Mathf.Max(e.x,e.z)+.001f&&
+                       mid.y>=Mathf.Min(e.y,e.w)-.001f&&mid.y<=Mathf.Max(e.y,e.w)+.001f)return true;
+                return false;
+            }
+        }
+        public static bool InPolygon(Vector2[] loop,Vector2 p){
+            if(loop==null||loop.Length<3)return false;
+            bool inside=false;
+            var a=loop[loop.Length-1];
+            foreach(var b in loop){
+                if((a.y>p.y)!=(b.y>p.y)&&p.x<(b.x-a.x)*(p.y-a.y)/(b.y-a.y)+a.x)inside=!inside;
+                a=b;
+            }
+            return inside;
+        }
+        public static bool InGarden(Garden[] plans,Vector2 rowPoint){
+            if(plans!=null)foreach(var g in plans)
+                if(InPolygon(g.outline,rowPoint-Vector2.right*g.offset))return true;
+            return false;
+        }
         [Serializable] public struct Row
         {
             public Vector2 origin,right;
@@ -63,6 +98,7 @@ namespace Aftermath.Prototype
             public Vector2 rearFit,linkDirection;
             public Vector2[] sharedRear;
             public TownshipPayload.SideJoin[] sideJoins;
+            public TownshipPayload.Garden[] gardens;
             public int gap,phase;
             public bool pair,firstMirrored;
             public BuildingTemplate[] members;

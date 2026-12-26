@@ -23,6 +23,7 @@ namespace Aftermath.Prototype
             public int frontOffset;
             public Vector2 rearFit,linkDirection;
             public Vector4[] gardenEdges;
+            public Vector2[] plotLoop;
             public TownshipPayload.SideJoin[] sideJoins;
         }
         [HideInInspector] public Site[] sites;
@@ -208,6 +209,20 @@ namespace Aftermath.Prototype
             if(rightJoin.HasValue){var j=rightJoin.Value;outline.Add(JoinPoint(j.anchor));outline.Add(JoinPoint(j.join));outline.Add(JoinPoint(j.target));}
             outline.Add(Point(shape.width,Rear(shape.width)));outline.Add(Point(0,Rear(0)));
             if(left.HasValue){var j=left.Value;outline.Add(JoinPoint(j.target));outline.Add(JoinPoint(j.join));outline.Add(JoinPoint(j.anchor));}
+            if(site.plotLoop!=null&&site.plotLoop.Length>=3){
+                outline.Clear();
+                foreach(var p in site.plotLoop){
+                    var v=Point(p.x,p.y);outline.Add(v);
+                    lo=Vector2Int.Min(lo,Cell(v));hi=Vector2Int.Max(hi,Cell(v));
+                }
+                lo=Vector2Int.Max(Vector2Int.zero,lo);hi=Vector2Int.Min(Vector2Int.one*(Side-1),hi);
+                for(int y=lo.y;y<=hi.y;y++)for(int x=lo.x;x<=hi.x;x++){
+                    var delta=new Vector2(x+.5f,y+.5f)-site.origin;
+                    var local=new Vector2(Vector2.Dot(delta,right),Vector2.Dot(delta,away));
+                    if(tiles[Offset(x,y)]==Tile.Grass&&TownshipPayload.InPolygon(site.plotLoop,local))
+                        tiles[Offset(x,y)]=Tile.Garden;
+                }
+            }
             buildings.Add(new BuildingState{id=id,kind=shape.kind,businessName=shape.label,plotOutline=outline.ToArray(),
                 x=lo.x,y=lo.y,w=hi.x-lo.x+1,h=hi.y-lo.y+1,doorX=door.x,doorY=door.y,
                 interiorX=interior.x,interiorY=interior.y,exitX=exit.x,exitY=exit.y,

@@ -464,7 +464,7 @@ namespace Aftermath.Prototype.Editor
         // world-space edges, including the fractional last panel of each side.
         static Vector4[] GardenEdges(TownshipBake.Row row,int member,int offset,bool mirror)
         {
-            if(row.garden<=0&&row.sideJoins==null)return null;
+            if(row.garden<=0&&row.sideJoins==null&&row.gardens==null)return null;
             var template=row.At(member);
             int w=TownshipBake.Row.WidthOf(template),h=TownshipBake.Row.DepthOf(template);
             var lines=new List<Vector4>();
@@ -480,6 +480,10 @@ namespace Aftermath.Prototype.Editor
                     if(j.usesSharedLine&&j.sharedSpans!=null)foreach(var piece in j.sharedSpans)
                         Add(World(j.OnLine(piece.from)),World(j.OnLine(piece.to)));
                 }
+            if(row.gardens!=null)foreach(var plan in row.gardens)if(plan.member==member){
+                Vector2 WorldPoint(Vector2 p)=>row.origin+row.right*(offset+p.x)+row.Away*p.y;
+                foreach(var line in plan.lines)Add(WorldPoint(line.a),WorldPoint(line.b));
+            }
             if(row.garden<=0)return lines.ToArray();
             foreach(var panel in template.boundaries){
                 if(panel==null||!panel.Blocks)continue;
@@ -507,7 +511,7 @@ namespace Aftermath.Prototype.Editor
         void ConfigureSimulation(TownshipStream stream)
         {
             var shapes=new List<TownshipStream.Footprint>();
-            var indices=new Dictionary<(Aftermath.Buildings.BuildingTemplate,bool,int,int,int),int>();
+            var indices=new Dictionary<(Aftermath.Buildings.BuildingTemplate,bool,int,int,int,string),int>();
             var sites=new List<TownshipStream.Site>();
             foreach(var row in baked.rows)
             {
@@ -522,15 +526,21 @@ namespace Aftermath.Prototype.Editor
                         if(i==0&&j.x==offset)skipLeft=j.fromY;
                         if(i==row.count-1&&j.x==offset+TownshipBake.Row.WidthOf(template))skipRight=j.fromY;
                     }
-                    if(!indices.TryGetValue((template,mirror,extra,skipLeft,skipRight),out int shape))
+                    TownshipPayload.Garden? plan=null;
+                    if(row.gardens!=null)foreach(var g in row.gardens)if(g.member==i){plan=g;break;}
+                    // Shape sharing depends on which authored units were removed,
+                    // independent of how far this particular garden expanded.
+                    string mask=plan.HasValue?string.Join("|",Array.ConvertAll(plan.Value.removed,
+                        e=>Vector2Int.RoundToInt(new Vector2(e.x,e.y)).ToString()+"/"+Vector2Int.RoundToInt(new Vector2(e.z,e.w)).ToString())):"";
+                    if(!indices.TryGetValue((template,mirror,extra,skipLeft,skipRight,mask),out int shape))
                     {
                         shape=shapes.Count;
-                        indices.Add((template,mirror,extra,skipLeft,skipRight),shape);
-                        shapes.Add(DesignerPlotPacker.SimulationFootprint(template,mirror,extra,true,skipLeft,skipRight));
+                        indices.Add((template,mirror,extra,skipLeft,skipRight,mask),shape);
+                        shapes.Add(DesignerPlotPacker.SimulationFootprint(template,mirror,extra,true,skipLeft,skipRight,plan));
                     }
                     sites.Add(new TownshipStream.Site{origin=row.origin+row.right*offset,
                         right=row.right,shape=shape,owner=row.owner,
-                        gardenEdges=GardenEdges(row,i,offset,mirror),sideJoins=row.sideJoins,
+                        plotLoop=plan?.outline,gardenEdges=GardenEdges(row,i,offset,mirror),sideJoins=row.sideJoins,
                         garden=row.garden,rearFit=row.rearFit,linkDirection=row.linkDirection,frontOffset=offset,
                         rearLink=i==row.count-1?row.rearLink:0});
                     offset+=shapes[shape].width;

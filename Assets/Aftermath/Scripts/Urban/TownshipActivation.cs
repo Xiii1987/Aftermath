@@ -144,7 +144,7 @@ namespace Aftermath.Prototype
                         mirrored=row.pair && ((j%2==1)^row.firstMirrored)});
                     x+=w;
                 }
-                var visuals=new UrbanBuildingVisuals(chunk,Node("Workshop",basis,Vector3.down*row.phase),lease.owned,lease.Workshop,row.garden,row.sharedRear,row.rearLink,row.rearFit,row.linkDirection,row.sideJoins,payload.plotSurfaces,wetMasks,shared);
+                var visuals=new UrbanBuildingVisuals(chunk,Node("Workshop",basis,Vector3.down*row.phase),lease.owned,lease.Workshop,row.garden,row.sharedRear,row.rearLink,row.rearFit,row.linkDirection,row.sideJoins,payload.plotSurfaces,wetMasks,shared,row.gardens);
                 visuals.SetRoofs(true);
                 BindSites(basis,row,chunk);
                 chunk.plots.Clear();

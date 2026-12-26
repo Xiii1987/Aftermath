@@ -222,7 +222,7 @@ namespace Aftermath.Prototype.Editor
                 scratch.plots.Add(member);
             }
             var shifted=Child("Workshop",basis,Vector3.down*phase);
-            var visuals=new UrbanBuildingVisuals(scratch,shifted,resources,null,row.garden,row.sharedRear,row.rearLink,row.rearFit,row.linkDirection,row.sideJoins,lib);
+            var visuals=new UrbanBuildingVisuals(scratch,shifted,resources,null,row.garden,row.sharedRear,row.rearLink,row.rearFit,row.linkDirection,row.sideJoins,lib,gardens:row.gardens);
             visuals.SetRoofs(true);
             if(groundPass) PlotGround(row,id,basis,details);
         }
@@ -236,13 +236,13 @@ namespace Aftermath.Prototype.Editor
         static void Exclude(TownshipChunk c,Row row,Vector2 origin)
         {
             Vector2 centre=row.origin-origin+(row.right*row.span+row.Away*row.depth)*.5f;
-            int radius=Mathf.CeilToInt((row.span+row.depth)*.5f+row.garden)+6;
+            int radius=Mathf.CeilToInt((row.span+row.depth)*.5f+row.garden)+11;
             for(int y=Mathf.Max(0,(int)centre.y-radius);y<=Mathf.Min(TownshipChunk.Size-1,(int)centre.y+radius);y++)
             for(int x=Mathf.Max(0,(int)centre.x-radius);x<=Mathf.Min(TownshipChunk.Size-1,(int)centre.x+radius);x++)
             {
                 var v=new Vector2(x+.5f,y+.5f)+origin-row.origin;
                 float a=Vector2.Dot(v,row.right), b=Vector2.Dot(v,row.Away);
-                if (!(row.sideJoins!=null&&System.Array.Exists(row.sideJoins,j=>j.Contains(new Vector2(a,b)))) && (a<-.7f || a>row.span+.7f || b< -row.apron[Mathf.Clamp(Mathf.RoundToInt(a),0,row.apron.Length-1)]-1 || b>row.depth+TownshipPayload.GardenAt(row.garden,row.rearFit,a)+.7f)) continue;
+                if (!TownshipPayload.InGarden(row.gardens,new Vector2(a,b)) && !(row.sideJoins!=null&&System.Array.Exists(row.sideJoins,j=>j.Contains(new Vector2(a,b)))) && (a<-.7f || a>row.span+.7f || b< -row.apron[Mathf.Clamp(Mathf.RoundToInt(a),0,row.apron.Length-1)]-1 || b>row.depth+TownshipPayload.GardenAt(row.garden,row.rearFit,a)+.7f)) continue;
                 c.reserved[y*TownshipChunk.Size+x]=true;
             }
         }
@@ -307,7 +307,7 @@ namespace Aftermath.Prototype.Editor
                         for(int j=0;j<row.count;j++) members[j]=row.At(j);
                         output.rows.Add(new TownshipPayload.Row{origin=row.origin,right=row.right,gap=row.gap,
                             phase=unchecked(id*7919+bake.plan.rules.seed)&127,pair=row.pair,
-                            firstMirrored=row.firstMirrored,members=members,rearLink=row.rearLink,garden=row.garden,rearFit=row.rearFit,linkDirection=row.linkDirection,sharedRear=row.sharedRear,sideJoins=row.sideJoins});
+                            firstMirrored=row.firstMirrored,members=members,rearLink=row.rearLink,garden=row.garden,rearFit=row.rearFit,linkDirection=row.linkDirection,sharedRear=row.sharedRear,sideJoins=row.sideJoins,gardens=row.gardens});
                         count+=row.count;
                         continue;
                     }

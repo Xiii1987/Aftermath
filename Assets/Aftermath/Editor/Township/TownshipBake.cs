@@ -51,6 +51,7 @@ namespace Aftermath.Prototype.Editor
             public Vector2 rearFit,linkDirection;
             public Vector2[] sharedRear;
             public TownshipPayload.SideJoin[] sideJoins;
+            public TownshipPayload.Garden[] gardens;
             public Vector2 Away => new Vector2(-right.y,right.x);
             public float span;
             public float[] apron;

@@ -56,7 +56,7 @@ namespace Aftermath.Prototype
             d.pieces=pieces.ToArray();switch(t.category){case BuildingCategory.Shop:d.kind=BuildingKind.Shop;d.paved=true;break;case BuildingCategory.Industrial:d.kind=BuildingKind.Warehouse;d.paved=true;break;default:d.kind=BuildingKind.House;break;}return d;
         }
         // Reuse Workshop validation and orientation without retaining any prefab references.
-        public static TownshipStream.Footprint SimulationFootprint(BuildingTemplate template,bool mirror,int extra=0,bool fitted=false,int skipLeft=-1,int skipRight=-1)
+        public static TownshipStream.Footprint SimulationFootprint(BuildingTemplate template,bool mirror,int extra=0,bool fitted=false,int skipLeft=-1,int skipRight=-1,TownshipPayload.Garden? plan=null)
         {
             var d=Prepare(template,mirror);
             if(d==null) throw new InvalidOperationException("Invalid Township template "+template.name);
@@ -69,7 +69,7 @@ namespace Aftermath.Prototype
                 Array.Resize(ref tiles,d.w*height);
                 for(int i=d.w*d.h;i<tiles.Length;i++) tiles[i]=Tile.Garden;
             }
-            if(extra>0||skipLeft>=0||skipRight>=0){
+            if(extra>0||skipLeft>=0||skipRight>=0||plan.HasValue){
                 int height=d.h+extra;
                 d.boundary=new byte[tiles.Length];
                 foreach(var panel in template.boundaries){
@@ -77,6 +77,8 @@ namespace Aftermath.Prototype
                     for(int k=0;k<panel.span;k++){
                         panel.Cells(k,out var u,out var v);
                         var a=d.Norm(u);var b=d.Norm(v);
+                        if(plan.HasValue&&panel.kind==BoundaryKind.Fence&&
+                            plan.Value.Removes(((Vector2)a+(Vector2)b+Vector2.one)*.5f))continue;
                         if(panel.kind==BoundaryKind.Fence&&a.y==b.y&&((skipLeft>=0&&Mathf.Max(a.x,b.x)==0&&a.y>=skipLeft)||
                             (skipRight>=0&&Mathf.Max(a.x,b.x)==d.w&&a.y>=skipRight)))continue;
                         // Fitted extensions are rasterised from the final world lines in StampSite.

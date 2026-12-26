@@ -312,8 +312,7 @@ namespace Aftermath.Prototype.Editor
             }
         }
 
-        // All rows compete for the same land before the chunk split. Reduce both
-        // extensions together until the separating axis test permits contact.
+        // Original footprint, including legacy rectangular rear extensions.
         static Plot Parcel(Row row,float extra) => new Plot {
             centre=row.origin+(row.right*row.span+row.Away*(row.depth+extra))*.5f,
             along=row.right,frontage=row.span,depth=row.depth+extra,use=Use.Housing
@@ -322,33 +321,21 @@ namespace Aftermath.Prototype.Editor
         void ReserveGarden(Row row)
         {
             var lot=Parcel(row,row.garden);
-            float radius=(lot.frontage+lot.depth)*.5f+6;
+            float radius=(lot.frontage+lot.depth)*.5f+11;
             for(int y=Mathf.Max(0,(int)(lot.centre.y-radius));y<Size && y<=lot.centre.y+radius;y++)
             for(int x=Mathf.Max(0,(int)(lot.centre.x-radius));x<Size && x<=lot.centre.x+radius;x++)
             {
                 var d=new Vector2(x+.5f,y+.5f)-lot.centre;
                 float along=Vector2.Dot(d,row.right)+row.span*.5f;
                 float depth=Vector2.Dot(d,row.Away)+lot.depth*.5f;
-                if((along>=0 && along<=row.span && depth>=0 &&
+                if(TownshipPayload.InGarden(row.gardens,new Vector2(along,depth))||(along>=0 && along<=row.span && depth>=0 &&
                    depth<=row.depth+TownshipPayload.GardenAt(row.garden,row.rearFit,along))||
                    (row.sideJoins!=null&&Array.Exists(row.sideJoins,j=>j.Contains(new Vector2(along,depth)))))
                     occupied[y*Size+x]=true;
             }
         }
 
-        static bool Touches(Plot a,Plot b)
-        {
-            var delta=a.centre-b.centre;
-            bool Apart(Vector2 axis,float length) =>
-                2*Mathf.Abs(Vector2.Dot(delta,axis))>=length+
-                Mathf.Abs(Vector2.Dot(b.along,axis))*b.frontage+Mathf.Abs(Vector2.Dot(Normal(b.along),axis))*b.depth;
-            if(Apart(a.along,a.frontage)||Apart(Normal(a.along),a.depth)) return false;
-            var tmp=a;a=b;b=tmp;
-            return !Apart(a.along,a.frontage)&&!Apart(Normal(a.along),a.depth);
-        }
-
-        // Each joined row shares a rear datum. Use the smallest permitted depth.
-        // An attached fixed end must never be torn away from a moving run.
+        // Validation of older saved bakes only. New plans use per-panel permissions.
         internal static int GardenLimit(Row row,out bool continuous)
         {
             continuous=true;
@@ -383,160 +370,6 @@ namespace Aftermath.Prototype.Editor
             return Mathf.Max(0,limit);
         }
 
-        // A fixed residential rear fence can be a target, provided it is
-        // continuous. It is never moved or removed to accommodate a neighbour.
-        static bool ContinuousRearFence(Row row){
-            for(int j=0;j<row.count;j++){
-                var t=row.At(j);
-                if(t.category==BuildingCategory.Shop||t.category==BuildingCategory.Industrial||
-                    t.category==BuildingCategory.Other||t.boundaries==null||Row.DepthOf(t)!=row.depth)return false;
-                int h=Row.DepthOf(t),w=Row.WidthOf(t),count=0;
-                foreach(var panel in t.boundaries){
-                    if(panel==null||!panel.Model||panel.kind==BoundaryKind.Bollard)continue;
-                    for(int k=0;k<panel.span;k++){
-                        panel.Cells(k,out var a,out var b);
-                        a=UrbanSurfaceConnections.NormalCell(t,a.x,a.y);
-                        b=UrbanSurfaceConnections.NormalCell(t,b.x,b.y);
-                        if(Mathf.Max(a.y,b.y)!=h)continue;
-                        if(panel.kind!=BoundaryKind.Fence)return false;
-                        count++;
-                    }
-                }
-                if(count!=w)return false;
-            }
-            return true;
-        }
-
-        void PlanGardens(bool[] roadsOnly)
-        {
-            var bins=new Dictionary<Vector2Int,List<Row>>();
-            var pairs=new List<(Row a,Row b)>();
-            var adjacent=new List<(Row left,Row right)>();
-            var limits=new Dictionary<Row,float>();
-            var flexible=new HashSet<Row>();
-            var owners=new HashSet<Row>();
-            var nearby=new Dictionary<Row,List<Row>>();
-            foreach(var row in placed)
-            {
-                nearby[row]=new List<Row>();
-                int permitted=GardenLimit(row,out bool continuous);
-                if(continuous && permitted>0)flexible.Add(row);
-                if(ContinuousRearFence(row))owners.Add(row);
-                if(permitted>0)
-                {
-                    // Check the road and plot mask beyond the existing rear line.
-                    for(int m=1;m<=permitted;m++){
-                        bool free=FitsBoundary(Parcel(row,m));
-                        for(float x=.25f;free && x<row.span;x+=.5f)
-                        for(float y=m-.75f;y<m;y+=.5f){
-                            var p=row.origin+row.right*x+row.Away*(row.depth+y);
-                            var cell=Vector2Int.FloorToInt(p);
-                            if((uint)cell.x>=Size || (uint)cell.y>=Size ||
-                               roadsOnly[cell.y*Size+cell.x])
-                                free=false;
-                        }
-                        if(!free) break;
-                        row.garden=m;
-                    }
-                }
-                limits[row]=row.garden;
-                var box=Parcel(row,5);
-                var pad=Vector2.one*((box.frontage+box.depth)*.5f+6);
-                var lo=Vector2Int.FloorToInt((box.centre-pad)/Bin);
-                var hi=Vector2Int.FloorToInt((box.centre+pad)/Bin);
-                var seen=new HashSet<Row>();
-                for(int y=lo.y;y<=hi.y;y++)
-                for(int x=lo.x;x<=hi.x;x++){
-                    var key=new Vector2Int(x,y);
-                    if(!bins.TryGetValue(key,out var list)) bins[key]=list=new List<Row>();
-                    foreach(var other in list)
-                        if(seen.Add(other)){
-                            var area=Parcel(row,5.01f);area.frontage+=10;
-                            var otherArea=Parcel(other,5.01f);otherArea.frontage+=10;
-                            if(Touches(area,otherArea)){
-                                pairs.Add((other,row));
-                                nearby[row].Add(other);nearby[other].Add(row);
-                            }
-                            if(Vector2.Dot(other.right,row.right)>.86f){
-                                if(Vector2.Dot(row.origin-other.origin,row.right)>0) adjacent.Add((other,row));
-                                else adjacent.Add((row,other));
-                            }
-                        }
-                    list.Add(row);
-                }
-            }
-            foreach(var (a,b) in pairs){
-                float low=0,high=Mathf.Max(a.garden,b.garden);
-                if(!Touches(Parcel(a,a.garden),Parcel(b,b.garden))) continue;
-                for(int k=0;k<16;k++){
-                    float mid=(low+high)*.5f;
-                    if(Touches(Parcel(a,Mathf.Min(a.garden,mid)),Parcel(b,Mathf.Min(b.garden,mid)))) high=mid;
-                    else low=mid;
-                }
-                a.garden=Mathf.Min(a.garden,low);
-                b.garden=Mathf.Min(b.garden,low);
-            }
-            // Pairwise shrinking is only a collision-free starting point. Recover
-            // unused space independently before choosing the shared lines.
-            foreach(var row in placed){
-                float low=row.garden,high=limits[row];
-                bool Clear(float depth){
-                    foreach(var other in nearby[row])
-                        if(Touches(Parcel(row,depth),Parcel(other,other.garden)))return false;
-                    return true;
-                }
-                if(Clear(high))row.garden=high;
-                else{
-                    for(int k=0;k<14;k++){
-                        float mid=(low+high)*.5f;
-                        if(Clear(mid))low=mid;else high=mid;
-                    }
-                    row.garden=low;
-                }
-            }
-            var retainedSides=new HashSet<(Row,int)>();
-            ResolveRearRuns(placed,pairs,limits,flexible,nearby,owners,retainedSides,roadsOnly,Size);
-            ResolveSideRuns(pairs,nearby,roadsOnly,Size,retainedSides);
-            // Connect consecutive detached and semi-detached rear runs on the
-            // same street, including gentle bends. Never bridge an authored opening.
-            foreach(var (left,right) in adjacent){
-                if(left.garden<=0 || right.garden<=0 || left.route!=right.route) continue;
-                if(Array.Exists(left.sideJoins??Array.Empty<TownshipPayload.SideJoin>(),j=>j.x==left.span-left.gap)||
-                   Array.Exists(right.sideJoins??Array.Empty<TownshipPayload.SideJoin>(),j=>j.x==right.gap))continue;
-                // Do not bridge across a run where the rear corner is already
-                // owned by a neighbouring fence.
-                bool Covered(Row row,float x)=>row.sharedRear!=null&&Array.Exists(row.sharedRear,c=>x>=c.x-.001f&&x<=c.y+.001f);
-                if(Covered(left,left.span-left.gap)||Covered(right,right.gap))continue;
-                var start=RearPoint(left,left.span-left.gap);
-                var end=RearPoint(right,right.gap);
-                float gap=Vector2.Distance(start,end);
-                var axis=(end-start).normalized;
-                if(gap<.01f || gap>Mathf.Min(limits[left],limits[right]) ||
-                   Vector2.Dot(axis,left.right)<.8f || Vector2.Dot(axis,right.right)<.8f)continue;
-                if(!RearCorner(left,left.count-1,true) || !RearCorner(right,0,false)) continue;
-                bool clear=true;
-                for(float s=.1f;s<gap;s+=.25f){
-                    var sample=start+axis*s;
-                    var cell=Vector2Int.FloorToInt(sample);
-                    foreach(var other in nearby[left]){
-                        if(other==right)continue;
-                        var d=sample-other.origin;
-                        float x=Vector2.Dot(d,other.right),y=Vector2.Dot(d,other.Away);
-                        if(x>=0 && x<=other.span && y>=0 && y<=other.depth+TownshipPayload.GardenAt(other.garden,other.rearFit,x)){clear=false;break;}
-                    }
-                    if(!clear)break;
-                    if((uint)cell.x>=Size || (uint)cell.y>=Size || roadsOnly[cell.y*Size+cell.x]){clear=false;break;}
-                }
-                if(clear && (left.rearLink==0 || gap<left.rearLink)){
-                    left.rearLink=gap;
-                    left.linkDirection=new Vector2(Vector2.Dot(axis,left.right),Vector2.Dot(axis,left.Away));
-                }
-            }
-            foreach(var row in placed) ReserveGarden(row);
-        }
-
-        // Find the continuous authored side fence running back from its last
-        // fixed anchor. A gate, opening or change of style terminates the run.
         internal static bool SideRun(Row row,bool right,out int x,out int from,out int allowance){
             x=(int)(right?row.span-row.gap:row.gap);from=0;allowance=0;
             int j=right?row.count-1:0;
@@ -578,627 +411,474 @@ namespace Aftermath.Prototype.Editor
             return true;
         }
 
-        // A run is an authored, continuous side fence between its fixed wall
-        // anchor and its fitted rear corner. Propose a lateral sweep for each
-        // end, rather than requiring either fence to reach the other's old line.
-        sealed class SideRunPlan
+        // The Workshop grid is used only to identify enclosed outdoor regions.
+        // All expansion, overlap and clipping takes place in world metres.
+        const float Eps=.001f;
+        sealed class GardenLot
         {
             public Row row;
-            public int side,x,from,allowance,order;
-            public Vector2 anchor,rear,outward,rearOutward,axis;
-            public (Row,int) Key=>(row,side);
+            public int member,offset,w,h,id;
+            public Vector2[] core;
+            public readonly List<Growth> runs=new List<Growth>();
+            public readonly List<Piece> pieces=new List<Piece>();
+            public readonly List<GardenLot> neighbours=new List<GardenLot>();
+            public readonly List<Border> perimeter=new List<Border>();
+            public readonly List<Border> fixedEdges=new List<Border>();
+            public readonly List<Border> wallEdges=new List<Border>();
+            public Vector2 World(Vector2 p)=>row.origin+row.right*(offset+p.x)+row.Away*p.y;
+            public Vector2 Local(Vector2 p){
+                var q=p-row.origin;
+                return new Vector2(Vector2.Dot(q,row.right)-offset,Vector2.Dot(q,row.Away));
+            }
         }
-
-        sealed class SideMove
+        sealed class Growth
         {
-            public SideRunPlan run;
-            public Vector2 join,target;
-            public float lo,hi,first,last;
-            public readonly List<TownshipPayload.SideSpan> spans=new List<TownshipPayload.SideSpan>();
-            public Vector2[] Strip()=>new[]{run.anchor,join,target,run.rear};
+            public GardenLot lot;
+            public Vector2 a,b,normal;
+            public float limit,reach;
+            public int source,first,last;
+            public Growth previous,next;
+            public Vector2[] shape;
+            public float Distance(Vector2 p)=>Vector2.Dot(p-a,normal);
         }
-
-        static Vector2 SideWorld(Row row,Vector2 p)=>row.origin+row.right*p.x+row.Away*p.y;
-        static Vector2 SideLocal(Row row,Vector2 p){
-            p-=row.origin;
-            return new Vector2(Vector2.Dot(p,row.right),Vector2.Dot(p,row.Away));
+        sealed class Piece
+        {
+            public Growth run;
+            public Vector2[] points;
+            public bool connected;
         }
-
-        static Vector2[] GardenPolygon(Row row){
-            float left=row.gap,right=row.span-row.gap;
-            return new[]{SideWorld(row,new Vector2(left,0)),SideWorld(row,new Vector2(right,0)),
-                RearPoint(row,right),RearPoint(row,left)};
+        struct Border
+        {
+            public Vector2 a,b;
+            public Growth run;
+            public Border(Vector2 a,Vector2 b,Growth run=null){this.a=a;this.b=b;this.run=run;}
         }
-
-        static Vector2[] SideStrip(Row row,TownshipPayload.SideJoin j)=>
-            new[]{SideWorld(row,j.anchor),SideWorld(row,j.join),SideWorld(row,j.target),SideWorld(row,j.rear)};
-
-        static float StripArea(Vector2[] p){
-            float Cross(Vector2 a,Vector2 b)=>a.x*b.y-a.y*b.x;
-            return Mathf.Abs(Cross(p[1]-p[0],p[2]-p[0])+Cross(p[2]-p[0],p[3]-p[0]))*.5f;
+        static float Cross2(Vector2 a,Vector2 b)=>a.x*b.y-a.y*b.x;
+        static float Area2(Vector2[] p){
+            float sum=0;
+            for(int i=2;i<p.Length;i++)sum+=Cross2(p[i-1]-p[0],p[i]-p[0]);
+            return sum;
         }
-
-        // Positive-area overlap only. Shared edges and exact junctions are
-        // legal, but a proposed garden may not claim a neighbour's land.
-        static bool GardenOverlap(Vector2[] a,Vector2[] b){
-            if(StripArea(a)<.0001f||StripArea(b)<.0001f)return false;
-            bool Separates(Vector2[] source){
-                for(int i=0;i<source.Length;i++){
-                    var edge=source[(i+1)%source.Length]-source[i];
-                    if(edge.sqrMagnitude<.000001f)continue;
-                    var axis=Normal(edge.normalized);
-                    float alo=float.PositiveInfinity,ahi=float.NegativeInfinity,blo=float.PositiveInfinity,bhi=float.NegativeInfinity;
-                    foreach(var p in a){float d=Vector2.Dot(p-a[0],axis);alo=Mathf.Min(alo,d);ahi=Mathf.Max(ahi,d);}
-                    foreach(var p in b){float d=Vector2.Dot(p-a[0],axis);blo=Mathf.Min(blo,d);bhi=Mathf.Max(bhi,d);}
-                    if(ahi<=blo+.002f||bhi<=alo+.002f)return true;
+        static bool HasWidth(Vector2[] p){
+            // Clipping coplanar edges at distant world coordinates can leave
+            // sub-millimetre slivers. They must not cancel a real perimeter.
+            if(p.Length<3)return false;
+            float longest=0;
+            for(int i=0;i<p.Length;i++)longest=Mathf.Max(longest,(p[(i+1)%p.Length]-p[i]).sqrMagnitude);
+            return Area2(p)>.002f*Mathf.Sqrt(longest);
+        }
+        static bool SamePoint(Vector2 a,Vector2 b)=>(a-b).sqrMagnitude<=Eps*Eps*4;
+        static Vector2[] Clip(Vector2[] p,Vector2 origin,Vector2 normal,float shift=0){
+            if(p.Length==0)return p;
+            var result=new List<Vector2>(p.Length+1);
+            var a=p[p.Length-1];float da=Vector2.Dot(a-origin,normal)-shift;
+            if(Mathf.Abs(da)<.00025f)da=0;
+            foreach(var b in p){
+                float db=Vector2.Dot(b-origin,normal)-shift;
+                if(Mathf.Abs(db)<.00025f)db=0;
+                if(da*db<0)result.Add(Vector2.Lerp(a,b,da/(da-db)));
+                if(db>=0)result.Add(b);
+                a=b;da=db;
+            }
+            return result.Count<3?Array.Empty<Vector2>():result.ToArray();
+        }
+        static bool Separate(Vector2[] a,Vector2[] b){
+            for(int i=0;i<a.Length;i++){
+                var d=a[(i+1)%a.Length]-a[i];
+                if(d.sqrMagnitude<Eps*Eps)continue;
+                var n=Normal(d.normalized);
+                bool outside=true;
+                foreach(var q in b)if(Vector2.Dot(q-a[i],n)>Eps){outside=false;break;}
+                if(outside)return true;
+            }
+            return false;
+        }
+        // Subtract only the disputed polygon. A short neighbour cannot
+        // truncate an entire long garden along an infinite cut line.
+        static void Subtract(List<Vector2[]> cells,Vector2[] mask){
+            if(mask.Length<3||Area2(mask)<.0001f)return;
+            for(int k=cells.Count-1;k>=0;k--){
+                var p=cells[k];
+                if(Separate(p,mask)||Separate(mask,p))continue;
+                cells.RemoveAt(k);
+                for(int i=0;i<mask.Length&&p.Length>0;i++){
+                    var n=Normal((mask[(i+1)%mask.Length]-mask[i]).normalized);
+                    if(n==Vector2.zero)continue;
+                    var outside=Clip(p,mask[i],-n);
+                    if(Area2(outside)>.0001f)cells.Add(outside);
+                    p=Clip(p,mask[i],n);
                 }
-                return false;
             }
-            return !Separates(a)&&!Separates(b);
         }
-
-        static bool SideStripClear(Row row,Vector2[] strip,Dictionary<Row,List<Row>> nearby,bool[] roadsOnly,int size){
-            if(StripArea(strip)<.0001f)return true;
-            Vector2 lo=strip[0],hi=lo;
-            foreach(var p in strip){lo=Vector2.Min(lo,p);hi=Vector2.Max(hi,p);}
-            if(lo.x<0||lo.y<0||hi.x>size||hi.y>size)return false;
-            // Test occupied road cells against the whole proposed polygon,
-            // not just a few fence samples that could miss a thin road corner.
-            for(int y=Mathf.FloorToInt(lo.y);y<Mathf.CeilToInt(hi.y);y++)
-            for(int x=Mathf.FloorToInt(lo.x);x<Mathf.CeilToInt(hi.x);x++){
-                if(!roadsOnly[y*size+x])continue;
-                var p=new Vector2(x,y);
-                if(GardenOverlap(strip,new[]{p,p+Vector2.right,p+Vector2.one,p+Vector2.up}))return false;
+        static void ReadGarden(GardenLot lot){
+            var row=lot.row;int member=lot.member;
+            var t=row.At(member);
+            bool movable=t.category!=BuildingCategory.Shop&&t.category!=BuildingCategory.Industrial&&
+                t.category!=BuildingCategory.Other&&t.boundaries!=null&&
+                t.boundaries.Exists(item=>item!=null&&item.kind==BoundaryKind.Fence&&item.expandable);
+            int w=lot.w,h=lot.h;
+            bool mirror=row.pair&&((member%2==1)^row.firstMirrored);
+            Vector2Int Cell(Vector2Int p){
+                var q=UrbanSurfaceConnections.NormalCell(t,p.x,p.y);
+                if(mirror)q.x=w-1-q.x;
+                return q;
             }
-            if(nearby.TryGetValue(row,out var others))foreach(var other in others){
-                if(other==row)continue;
-                if(GardenOverlap(strip,GardenPolygon(other)))return false;
-                if(other.sideJoins!=null)foreach(var j in other.sideJoins)
-                    if(GardenOverlap(strip,SideStrip(other,j)))return false;
+            var walls=new HashSet<(Vector2Int,Vector2Int)>();
+            var fences=new Dictionary<(Vector2Int,Vector2Int),int>();
+            (Vector2Int,Vector2Int) Key(Vector2Int a,Vector2Int b)=>a.x<b.x||a.y<b.y?(a,b):(b,a);
+            var meta=t.visualPrefab?t.visualPrefab.GetComponent<WorkshopBuilding>():null;
+            if(meta&&meta.storeys!=null&&meta.storeys.Length>0&&meta.storeys[0]?.walls!=null)
+                foreach(var wall in meta.storeys[0].walls){
+                    if(wall==null)continue;
+                    var p=wall.Start;
+                    walls.Add(Key(Cell(p),Cell(p-(wall.vertical?Vector2Int.right:Vector2Int.up))));
+                }
+            for(int i=0;t.boundaries!=null&&i<t.boundaries.Count;i++){
+                var panel=t.boundaries[i];
+                if(panel==null||panel.kind==BoundaryKind.Bollard||!panel.Model)continue;
+                for(int k=0;k<panel.span;k++){
+                    panel.Cells(k,out var a,out var b);
+                    fences[Key(Cell(a),Cell(b))]=i;
+                }
+            }
+            // Gates are closure edges even when open. Walls (including doors)
+            // close a region but never become fence sources.
+            var dirs=new[]{Vector2Int.right,Vector2Int.up,Vector2Int.left,Vector2Int.down};
+            var floors=new HashSet<Vector2Int>();
+            if(movable&&t.placements!=null)foreach(var p in t.placements)
+                if(p!=null&&p.piece&&p.piece.layer==BuildingLayer.Floor)floors.Add(Cell(new Vector2Int(p.x,p.y)));
+            var seen=new HashSet<Vector2Int>();
+            var enclosed=new HashSet<Vector2Int>();
+            var queue=new Queue<Vector2Int>();
+            var region=new List<Vector2Int>();
+            for(int y=0;movable&&y<h;y++)for(int x=0;x<w;x++){
+                var seed=new Vector2Int(x,y);
+                if(!seen.Add(seed))continue;
+                bool closed=true;region.Clear();queue.Enqueue(seed);
+                while(queue.Count>0){
+                    var p=queue.Dequeue();region.Add(p);
+                    if(floors.Contains(p))closed=false;
+                    foreach(var d in dirs){
+                        var q=p+d;var key=Key(p,q);
+                        if(walls.Contains(key)||fences.ContainsKey(key))continue;
+                        if(q.x<0||q.x>=w||q.y<0||q.y>=h){closed=false;continue;}
+                        if(seen.Add(q))queue.Enqueue(q);
+                    }
+                }
+                if(closed)enclosed.UnionWith(region);
+            }
+            // Walk the plot counterclockwise, splitting at fixed panels, gates,
+            // wall anchors and internal dividers between different gardens.
+            var corners=new[]{new Vector2Int(0,0),new Vector2Int(w,0),new Vector2Int(w,h),new Vector2Int(0,h)};
+            for(int side=0;side<4;side++){
+                var start=corners[side];var along=dirs[side];var inward=dirs[(side+1)%4];
+                int length=side%2==0?w:h;
+                int limit=side==2?(t.allowRearExpansion?t.extraRearTiles:0):
+                    (t.allowSideExpansion?t.extraSideTiles:t.allowRearExpansion?t.extraRearTiles:0);
+                // A party boundary between members of one row stays put.
+                if(side==1&&member+1<row.count||side==3&&member>0)limit=0;
+                limit=Mathf.Clamp(limit,0,5);
+                var cell=start+new Vector2Int(Mathf.Min(0,along.x)+Mathf.Min(0,inward.x),
+                    Mathf.Min(0,along.y)+Mathf.Min(0,inward.y));
+                Growth active=null;
+                for(int i=0;i<length;i++,cell+=along){
+                    var key=Key(cell,cell-inward);
+                    var a=lot.World(start+along*i);var b=lot.World(start+along*(i+1));
+                    if(walls.Contains(key)){lot.wallEdges.Add(new Border(a,b));active=null;continue;}
+                    if(!fences.TryGetValue(key,out int source)){active=null;continue;}
+                    var panel=t.boundaries[source];
+                    if(limit==0||!enclosed.Contains(cell)||panel.kind!=BoundaryKind.Fence||!panel.expandable){
+                        lot.fixedEdges.Add(new Border(a,b));active=null;continue;
+                    }
+                    var seam=Key(cell-along,cell);
+                    if(active==null||walls.Contains(seam)||fences.ContainsKey(seam)||
+                        t.boundaries[active.source].style!=panel.style||t.boundaries[active.source].flipDirection!=panel.flipDirection){
+                        active=new Growth{lot=lot,a=a,normal=-Normal((b-a).normalized),source=source,
+                            first=source,last=source,limit=limit,reach=limit};
+                        lot.runs.Add(active);
+                    }
+                    active.b=b;
+                    // Extendable controls the artwork used to continue a side.
+                    // The original fixed connector itself is never displaced.
+                    int Connector(Vector2Int p,Vector2Int q){
+                        if(fences.TryGetValue(Key(p,q),out int index)){
+                            var item=t.boundaries[index];
+                            if(item.kind==BoundaryKind.Fence&&item.extendable)return index;
+                        }
+                        return source;
+                    }
+                    if(SamePoint(active.a,a))active.first=Connector(cell,cell-along);
+                    active.last=Connector(cell,cell+along);
+                }
+            }
+            foreach(var a in lot.runs)foreach(var b in lot.runs)
+                if(a!=b&&SamePoint(a.b,b.a)&&Mathf.Abs(Vector2.Dot(a.normal,b.normal))<.01f){
+                    a.next=b;b.previous=a;
+                }
+        }
+        // Both fronts first consume their normal budgets. Only a residual
+        // gap of at most two metres can trigger extra reach.
+        static void CloseGap(Growth a,Vector2 start,Vector2 end,Growth b){
+            var axis=(a.b-a.a).normalized;
+            if(Vector2.Dot((end-start).normalized,axis)>-.866f)return;
+            float p=Vector2.Dot(start-a.a,axis),q=Vector2.Dot(end-a.a,axis);
+            float lo=Mathf.Max(0,q),hi=Mathf.Min((a.b-a.a).magnitude,p);
+            if(hi-lo<.05f)return;
+            float gap0=a.Distance(Vector2.Lerp(start,end,(p-lo)/(p-q)));
+            float gap1=a.Distance(Vector2.Lerp(start,end,(p-hi)/(p-q)));
+            float share=b==null?0:b.limit/-Vector2.Dot(a.normal,b.normal);
+            float residual=Mathf.Max(gap0,gap1)-a.limit-share;
+            if(Mathf.Min(gap0,gap1)<-Eps||residual<=0||residual>2+Eps)return;
+            a.reach=Mathf.Max(a.reach,a.limit+residual*(b==null?1:.5f));
+            if(b!=null)b.reach=Mathf.Max(b.reach,b.limit+residual*.5f*-Vector2.Dot(a.normal,b.normal));
+        }
+        static Vector2[] Envelope(Growth r){
+            var delta=r.normal*r.reach;
+            var left=r.previous==null?Vector2.zero:r.previous.normal*r.previous.reach;
+            var right=r.next==null?Vector2.zero:r.next.normal*r.next.reach;
+            // Adjacent strips share a diagonal until the final perimeter is traced.
+            return new[]{r.a,r.a+delta+left,r.b+delta+right,r.b};
+        }
+        // Choose the same separating line for the adjoining corner pieces
+        // of both lots. Otherwise two rear strips growing at the same speed
+        // can tie over an entire region and leave an arbitrary diagonal kink.
+        static void Divider(Growth run,Growth rival,out Vector2 origin,out Vector2 n,out float s){
+            Growth first=run,second=rival;
+            float best=.01f;
+            foreach(var a in run.lot.runs)foreach(var b in rival.lot.runs){
+                if(Vector2.Dot(a.normal,b.normal)>-.866f)continue;
+                var axis=(a.b-a.a).normalized;
+                float length=Mathf.Min((a.b-a.a).magnitude,Vector2.Dot(b.a-a.a,axis))-
+                    Mathf.Max(0,Vector2.Dot(b.b-a.a,axis));
+                if(length<=best||a.Distance((b.a+b.b)*.5f)<-Eps||
+                    b.Distance((a.a+a.b)*.5f)<-Eps)continue;
+                if(Separate(a.shape,b.shape)||Separate(b.shape,a.shape))continue;
+                first=a;second=b;best=length;
+            }
+            origin=first.a;n=first.normal-second.normal;s=second.Distance(first.a);
+        }
+        static void ResolveClaims(GardenLot lot,bool[] blocked,int size,float margin){
+            // Keep all intermediate intersections near zero, even on the
+            // far side of a large town. Translate back once at the end.
+            var origin=lot.core[0];
+            Vector2[] Relative(Vector2[] polygon)=>Array.ConvertAll(polygon,q=>q-origin);
+            foreach(var run in lot.runs){
+                var p=run.shape;
+                p=Clip(p,Vector2.zero,Vector2.right,margin);
+                p=Clip(p,Vector2.zero,Vector2.up,margin);
+                p=Clip(p,Vector2.zero,Vector2.left,margin-size);
+                p=Clip(p,Vector2.zero,Vector2.down,margin-size);
+                if(p.Length==0)continue;
+                var cells=new List<Vector2[]>{Relative(p)};
+                Vector2 low=p[0],high=p[0];
+                foreach(var v in p){low=Vector2.Min(low,v);high=Vector2.Max(high,v);}
+                for(int y=Mathf.Max(0,Mathf.FloorToInt(low.y));y<Mathf.Min(size,Mathf.CeilToInt(high.y));y++)
+                for(int x=Mathf.Max(0,Mathf.FloorToInt(low.x));x<Mathf.Min(size,Mathf.CeilToInt(high.x));x++){
+                    if(!blocked[y*size+x])continue;
+                    var a=new Vector2(x,y)-origin;
+                    Subtract(cells,new[]{a,a+Vector2.right,a+Vector2.one,a+Vector2.up});
+                }
+                foreach(var other in lot.neighbours){
+                    if(!Separate(p,other.core)&&!Separate(other.core,p))Subtract(cells,Relative(other.core));
+                    foreach(var rival in other.runs){
+                        if(Separate(run.shape,rival.shape)||Separate(rival.shape,run.shape))continue;
+                        // Equal distance to the two authored lines gives the
+                        // angular bisector, restricted to their actual overlap.
+                        // Compute in a stable order so reversed or rotated pairs
+                        // use exactly the same plane on both sides of the cut.
+                        bool forward=lot.id<other.id;
+                        Divider(forward?run:rival,forward?rival:run,out var anchor,out var n,out float s);
+                        if(!forward){n=-n;s=-s;}
+                        if(n.sqrMagnitude<.000001f){
+                            if(s>Eps||Mathf.Abs(s)<=Eps&&lot.id<other.id)continue;
+                            Subtract(cells,Relative(rival.shape));
+                        }else Subtract(cells,Clip(Relative(rival.shape),anchor-origin,n,s));
+                    }
+                }
+                foreach(var cell in cells)if(HasWidth(cell))
+                    lot.pieces.Add(new Piece{points=Array.ConvertAll(cell,q=>q+origin),run=run});
+            }
+        }
+        static bool Covers(Border e,Vector2 p){
+            var d=e.b-e.a;
+            float length=d.magnitude;
+            if(length<Eps)return false;
+            d/=length;
+            float t=Vector2.Dot(p-e.a,d);
+            return t>=-2*Eps&&t<=length+2*Eps&&Mathf.Abs(Cross2(d,p-e.a))<Eps*2;
+        }
+        static IEnumerable<Border> Edges(Vector2[] p,Growth run=null){
+            for(int i=0;i<p.Length;i++)
+                if(!SamePoint(p[i],p[(i+1)%p.Length]))yield return new Border(p[i],p[(i+1)%p.Length],run);
+        }
+        static bool TouchesEdge(Vector2[] p,Border edge){
+            var dir=(edge.b-edge.a).normalized;
+            foreach(var e in Edges(p)){
+                if(Mathf.Abs(Cross2(dir,e.a-edge.a))>.002f||Mathf.Abs(Cross2(dir,e.b-edge.a))>.002f)continue;
+                float a=Vector2.Dot(e.a-edge.a,dir),b=Vector2.Dot(e.b-edge.a,dir);
+                if(Mathf.Min(Mathf.Max(a,b),(edge.b-edge.a).magnitude)-Mathf.Max(Mathf.Min(a,b),0)>.005f)return true;
+            }
+            return false;
+        }
+        static IEnumerable<Border> Split(Border e,List<Border> others){
+            float length=(e.b-e.a).magnitude;
+            if(length<.002f)yield break;
+            var dir=(e.b-e.a)/length;
+            var cuts=new List<float>{0,length};
+            foreach(var other in others){
+                if(Covers(e,other.a))cuts.Add(Mathf.Clamp(Vector2.Dot(other.a-e.a,dir),0,length));
+                if(Covers(e,other.b))cuts.Add(Mathf.Clamp(Vector2.Dot(other.b-e.a,dir),0,length));
+            }
+            cuts.Sort();
+            float last=0;
+            foreach(var value in cuts){
+                if(value-last<.002f)continue;
+                yield return new Border(e.a+dir*last,e.a+dir*value,e.run);
+                last=value;
+            }
+        }
+        static bool Trace(GardenLot lot){
+            // Connectivity must use a real edge, not just a point at a corner.
+            var queue=new Queue<Piece>();
+            foreach(var part in lot.pieces)
+                if(TouchesEdge(part.points,new Border(part.run.a,part.run.b))){
+                    part.connected=true;queue.Enqueue(part);
+                }
+            while(queue.Count>0){
+                var part=queue.Dequeue();
+                foreach(var edge in Edges(part.points))foreach(var next in lot.pieces)
+                    if(!next.connected&&TouchesEdge(next.points,edge)){
+                        next.connected=true;queue.Enqueue(next);
+                    }
+            }
+            lot.pieces.RemoveAll(piece=>!piece.connected);
+            if(lot.pieces.Count==0)return false;
+            var edges=new List<Border>(Edges(lot.core));
+            foreach(var part in lot.pieces)edges.AddRange(Edges(part.points,part.run));
+            // Split T junctions before cancelling interior edges. This removes
+            // the short closing line that used to trap a pocket between plots.
+            var exposed=new List<Border>();
+            foreach(var edge in edges)foreach(var span in Split(edge,edges)){
+                if(edges.Exists(other=>Vector2.Dot(other.b-other.a,span.b-span.a)<0&&
+                    Covers(other,span.a)&&Covers(other,span.b)))continue;
+                exposed.Add(span);
+            }
+            if(exposed.Count<3)return false;
+            // Retain one simple outside loop, tolerating 2 mm of rounding.
+            // A disconnected hole or ambiguous crossing rejects this proposal.
+            var cursor=exposed[0];
+            while(true){
+                lot.perimeter.Add(cursor);exposed.Remove(cursor);
+                if(SamePoint(cursor.b,lot.perimeter[0].a))break;
+                int index=exposed.FindIndex(e=>SamePoint(e.a,cursor.b));
+                if(index<0)return false;
+                cursor=exposed[index];
+            }
+            if(exposed.Count!=0)return false;
+            // Catch non-adjacent crossings or a pinched loop before publishing.
+            for(int i=0;i<lot.perimeter.Count;i++)for(int j=i+1;j<lot.perimeter.Count;j++){
+                if(j==i+1||i==0&&j==lot.perimeter.Count-1)continue;
+                var a=lot.perimeter[i];var b=lot.perimeter[j];
+                if(Covers(a,b.a)||Covers(a,b.b))return false;
+                if(Cross2(a.b-a.a,b.a-a.a)*Cross2(a.b-a.a,b.b-a.a)<0&&
+                    Cross2(b.b-b.a,a.a-b.a)*Cross2(b.b-b.a,a.b-b.a)<0)return false;
             }
             return true;
         }
-
-        static bool FaceEachOther(SideRunPlan a,SideRunPlan b){
-            if(a.row==b.row||Vector2.Dot(a.outward,b.outward)>-.8f||
-                Mathf.Abs(Vector2.Dot(a.axis,b.axis))<.866f)return false;
-            var axis=a.axis;
-            float a0=Vector2.Dot(a.anchor,axis),a1=Vector2.Dot(a.rear,axis);
-            float b0=Vector2.Dot(b.anchor,axis),b1=Vector2.Dot(b.rear,axis);
-            return Mathf.Min(Mathf.Max(a0,a1),Mathf.Max(b0,b1))-
-                Mathf.Max(Mathf.Min(a0,a1),Mathf.Min(b0,b1))>.25f;
+        static void Publish(GardenLot lot){
+            if(lot.pieces.Count==0)return;
+            var lines=new List<TownshipPayload.GardenLine>();
+            var cuts=new List<Vector4>();
+            var splitters=new List<Border>();
+            foreach(var run in lot.runs){
+                Vector2 a=Vector2Int.RoundToInt(lot.Local(run.a)),b=Vector2Int.RoundToInt(lot.Local(run.b));
+                cuts.Add(new Vector4(a.x,a.y,b.x,b.y));
+                splitters.Add(new Border(run.a,run.b,run));
+            }
+            foreach(var other in lot.neighbours){
+                splitters.AddRange(other.perimeter);
+                splitters.AddRange(other.fixedEdges);
+                splitters.AddRange(other.wallEdges);
+            }
+            foreach(var edge in lot.perimeter)foreach(var span in Split(edge,splitters)){
+                var mid=(span.a+span.b)*.5f;
+                var run=span.run??lot.runs.Find(r=>Covers(new Border(r.a,r.b),mid));
+                if(run==null)continue;
+                // The retained original always owns a fixed fence. Otherwise
+                // choose one owner for just the common portion of two loops.
+                bool skip=false;
+                foreach(var other in lot.neighbours){
+                    if(other.fixedEdges.Exists(e=>Covers(e,mid))||other.wallEdges.Exists(e=>Covers(e,mid))){skip=true;break;}
+                    if(other.id<lot.id&&other.perimeter.Exists(e=>Covers(e,span.a)&&Covers(e,span.b)&&
+                        Vector2.Dot(e.b-e.a,span.b-span.a)<0&&(e.run!=null||
+                        other.runs.Exists(r=>Covers(new Border(r.a,r.b),mid))))){skip=true;break;}
+                }
+                if(skip)continue;
+                int source=run.source;
+                if(Mathf.Abs(Vector2.Dot((span.b-span.a).normalized,run.normal))>.999f)
+                    source=Vector2.Distance(mid,run.a)<Vector2.Distance(mid,run.b)?run.first:run.last;
+                var a=lot.Local(span.a);var b=lot.Local(span.b);
+                lines.Add(new TownshipPayload.GardenLine{a=a,b=b,source=source});
+            }
+            var outline=new Vector2[lot.perimeter.Count];
+            for(int i=0;i<outline.Length;i++)outline[i]=lot.Local(lot.perimeter[i].a);
+            var plans=new List<TownshipPayload.Garden>(lot.row.gardens??Array.Empty<TownshipPayload.Garden>());
+            plans.Add(new TownshipPayload.Garden{member=lot.member,offset=lot.offset,outline=outline,
+                removed=cuts.ToArray(),lines=lines.ToArray()});
+            lot.row.gardens=plans.ToArray();
         }
-
-        // Solve a single straight line through the intersection of every
-        // run's two swept endpoint ranges. The ranges independently respect
-        // each plot's configured allowance, including asymmetric allowances.
-        static bool FitSharedSide(List<SideRunPlan> runs,Vector2 axis,Dictionary<Row,List<Row>> nearby,
-            bool[] roadsOnly,int size,out List<SideMove> moves,out float overlap,out float quality){
-            moves=null;overlap=0;quality=float.PositiveInfinity;
-            if(axis.sqrMagnitude<.5f)return false;
-            axis.Normalize();
-            var normal=Normal(axis);
-            var reference=runs[0].anchor;
-            float Project(Vector2 p)=>Vector2.Dot(p-reference,normal);
-            float Along(Vector2 p)=>Vector2.Dot(p-reference,axis);
-            float lo=float.NegativeInfinity,hi=float.PositiveInfinity;
-            float positive=float.NegativeInfinity,negative=float.PositiveInfinity;
-            foreach(var r in runs){
-                // The common direction may bisect two slightly angled runs.
-                if(Mathf.Abs(Vector2.Dot(r.axis,axis))<Mathf.Cos(15*Mathf.Deg2Rad)-.001f)return false;
-                float a=Project(r.anchor),b=Project(r.rear);
-                float da=Vector2.Dot(r.outward,normal),db=Vector2.Dot(r.rearOutward,normal);
-                if(Mathf.Abs(da)<.8f||Mathf.Abs(db)<.5f||da*db<=0)return false;
-                float aEnd=a+da*r.allowance,bEnd=b+db*r.allowance;
-                lo=Mathf.Max(lo,Mathf.Max(Mathf.Min(a,aEnd),Mathf.Min(b,bEnd)));
-                hi=Mathf.Min(hi,Mathf.Min(Mathf.Max(a,aEnd),Mathf.Max(b,bEnd)));
-                if(da>0)positive=Mathf.Max(positive,Mathf.Max(a,b));
-                else negative=Mathf.Min(negative,Mathf.Min(a,b));
-            }
-            if(lo>hi+.001f||float.IsInfinity(positive)||float.IsInfinity(negative))return false;
-            // Equal reach => halfway. If one side has less room, clamp the
-            // centre line to that side's allowance (not the original fence).
-            float offset=Mathf.Clamp((positive+negative)*.5f,lo,Mathf.Max(lo,hi));
-            var result=new List<SideMove>(runs.Count);
-            float cost=0;
-            foreach(var r in runs){
-                Vector2 Endpoint(Vector2 p,Vector2 dir){
-                    float distance=(offset-Project(p))/Vector2.Dot(dir,normal);
-                    var q=p+dir*distance;
-                    return reference+axis*Along(q)+normal*offset;
-                }
-                var join=Endpoint(r.anchor,r.outward);
-                var target=Endpoint(r.rear,r.rearOutward);
-                float da=Vector2.Distance(r.anchor,join),db=Vector2.Distance(r.rear,target);
-                if(da>r.allowance+.002f||db>r.allowance+.002f||
-                    Vector2.Dot(join-r.anchor,r.outward)<-.002f||Vector2.Dot(target-r.rear,r.rearOutward)<-.002f||
-                    Vector2.Dot(target-join,r.axis)<.25f)return false;
-                float first=Along(join),last=Along(target);
-                var move=new SideMove{run=r,join=join,target=target,first=first,last=last,
-                    lo=Mathf.Min(first,last),hi=Mathf.Max(first,last)};
-                if(!SideStripClear(r.row,move.Strip(),nearby,roadsOnly,size))return false;
-                foreach(var prior in result)
-                    if(GardenOverlap(move.Strip(),prior.Strip()))return false;
-                result.Add(move);
-                cost+=Mathf.Max(da,db)+(1-Mathf.Abs(Vector2.Dot(r.axis,axis)))*2;
-            }
-            // Every run must actually meet an opposing run, not just an
-            // extrapolated infinite line. This permits partial overlap and
-            // staggered gardens, while keeping unrelated plots independent.
-            for(int i=0;i<result.Count;i++){
-                bool meets=false;
-                var a=result[i];
-                for(int j=0;j<result.Count;j++){
-                    if(i==j||!FaceEachOther(a.run,result[j].run))continue;
-                    var b=result[j];
-                    float shared=Mathf.Min(a.hi,b.hi)-Mathf.Max(a.lo,b.lo);
-                    if(shared>.25f){meets=true;if(j>i)overlap+=shared;}
-                }
-                if(!meets)return false;
-            }
-            moves=result;quality=cost;return true;
-        }
-
-        static bool TrySharedSide(List<SideRunPlan> runs,Dictionary<Row,List<Row>> nearby,bool[] roadsOnly,int size,
-            out List<SideMove> best,out float overlap,out float score){
-            List<SideMove> chosen=null;float chosenOverlap=0,chosenScore=float.PositiveInfinity;
-            var average=Vector2.zero;
-            foreach(var r in runs)average+=Vector2.Dot(r.axis,runs[0].axis)<0?-r.axis:r.axis;
-            void Try(Vector2 axis){
-                if(FitSharedSide(runs,axis,nearby,roadsOnly,size,out var fit,out float shared,out float quality)&&
-                    quality<chosenScore-.001f){
-                    chosen=fit;chosenOverlap=shared;chosenScore=quality;
-                }
-            }
-            Try(average.normalized);
-            foreach(var r in runs)Try(r.axis);
-            best=chosen;overlap=chosenOverlap;score=chosenScore;
-            return best!=null;
-        }
-
-        // Cut the union at every junction and give each elementary interval
-        // exactly one visual/navigation owner. Adjacent gardens can therefore
-        // attach to the middle of a long run without copying a fence or post.
-        static void PublishSharedSide(List<SideMove> moves,HashSet<(Row,int)> locked){
-            var breaks=new List<float>();
-            foreach(var m in moves){breaks.Add(m.lo);breaks.Add(m.hi);}
-            breaks.Sort();
-            var unique=new List<float>();
-            foreach(float v in breaks)if(unique.Count==0||v-unique[unique.Count-1]>.001f)unique.Add(v);
-            var intervals=new List<(SideMove owner,float lo,float hi)>();
-            for(int i=1;i<unique.Count;i++){
-                float a=unique[i-1],b=unique[i],mid=(a+b)*.5f;
-                SideMove owner=null;
-                foreach(var m in moves){
-                    if(mid<m.lo||mid>m.hi)continue;
-                    if(owner==null||m.hi-m.lo>owner.hi-owner.lo+.001f||
-                        (Mathf.Abs((m.hi-m.lo)-(owner.hi-owner.lo))<=.001f&&m.run.order<owner.run.order))owner=m;
-                }
-                if(owner!=null)intervals.Add((owner,a,b));
-            }
-            for(int i=0;i<intervals.Count;i++){
-                var entry=intervals[i];var m=entry.owner;
-                float a=Mathf.Clamp01((entry.lo-m.first)/(m.last-m.first));
-                float b=Mathf.Clamp01((entry.hi-m.first)/(m.last-m.first));
-                bool end=i==intervals.Count-1||intervals[i+1].lo-entry.hi>.001f;
-                m.spans.Add(new TownshipPayload.SideSpan{from=Mathf.Min(a,b),to=Mathf.Max(a,b),
-                    startPost=a<=b||end,endPost=a>b||end});
-            }
-            foreach(var m in moves){
-                var r=m.run;
-                var list=new List<TownshipPayload.SideJoin>(r.row.sideJoins??Array.Empty<TownshipPayload.SideJoin>());
-                list.Add(new TownshipPayload.SideJoin{x=r.x,fromY=r.from,
-                    anchor=SideLocal(r.row,r.anchor),rear=SideLocal(r.row,r.rear),
-                    join=SideLocal(r.row,m.join),target=SideLocal(r.row,m.target),
-                    usesSharedLine=true,sharedSpans=m.spans.ToArray()});
-                r.row.sideJoins=list.ToArray();
-                locked.Add(r.Key);
-            }
-        }
-
-        // Start with the longest viable pair, then grow the same line into
-        // every compatible overlapping neighbour before committing either
-        // garden. A side is locked only after the whole group has passed.
-        static void ResolveSharedSideRuns(List<(Row a,Row b)> pairs,Dictionary<Row,List<Row>> nearby,
-            bool[] roadsOnly,int size,HashSet<(Row,int)> locked){
-            var runs=new Dictionary<(Row,int),SideRunPlan>();
-            SideRunPlan Get(Row row,int side){
-                var key=(row,side);
-                if(locked.Contains(key))return null;
-                if(runs.TryGetValue(key,out var existing))return existing;
-                SideRunPlan result=null;
-                if(SideRun(row,side==1,out int x,out int from,out int allowance)&&allowance>0){
-                    var anchor=SideWorld(row,new Vector2(x,from));var rear=RearPoint(row,x);
-                    var outward=row.right*(side==1?1:-1);
-                    // Rear connectors follow the fitted rear boundary, not
-                    // an arbitrary perpendicular that would create a kink.
-                    var rearOutward=(row.right+row.Away*row.rearFit.y).normalized*(side==1?1:-1);
-                    if((rear-anchor).sqrMagnitude>.25f)
-                        result=new SideRunPlan{row=row,side=side,x=x,from=from,allowance=allowance,
-                            anchor=anchor,rear=rear,axis=(rear-anchor).normalized,outward=outward,
-                            rearOutward=rearOutward,order=runs.Count};
-                }
-                runs[key]=result;return result;
-            }
-            var candidates=new List<(SideRunPlan a,SideRunPlan b,float overlap,float cost,int order)>();
-            foreach(var (ra,rb) in pairs)for(int i=0;i<2;i++)for(int j=0;j<2;j++){
-                var a=Get(ra,i);var b=Get(rb,j);
-                if(a==null||b==null||!FaceEachOther(a,b))continue;
-                var group=new List<SideRunPlan>{a,b};
-                if(TrySharedSide(group,nearby,roadsOnly,size,out _,out float overlap,out float cost))
-                    candidates.Add((a,b,overlap,cost,candidates.Count));
-            }
-            candidates.Sort((a,b)=>{
-                int c=b.overlap.CompareTo(a.overlap);if(c!=0)return c;
-                c=a.cost.CompareTo(b.cost);return c!=0?c:a.order.CompareTo(b.order);
-            });
-            var links=new Dictionary<SideRunPlan,List<SideRunPlan>>();
-            void Link(SideRunPlan a,SideRunPlan b){
-                if(!links.TryGetValue(a,out var list))links[a]=list=new List<SideRunPlan>();
-                list.Add(b);
-            }
-            foreach(var c in candidates){Link(c.a,c.b);Link(c.b,c.a);}
-            foreach(var c in candidates){
-                if(locked.Contains(c.a.Key)||locked.Contains(c.b.Key))continue;
-                var group=new List<SideRunPlan>{c.a,c.b};
-                if(!TrySharedSide(group,nearby,roadsOnly,size,out var best,out _,out _))continue;
-                bool changed;
-                do{
-                    changed=false;
-                    // Revisit earlier candidates when the common line shifts.
-                    // Only spatially connected runs are considered.
-                    for(int i=0;i<group.Count;i++){
-                        if(!links.TryGetValue(group[i],out var list))continue;
-                        foreach(var next in list){
-                            if(locked.Contains(next.Key)||group.Contains(next))continue;
-                            group.Add(next);
-                            if(TrySharedSide(group,nearby,roadsOnly,size,out var fit,out _,out _)){
-                                best=fit;changed=true;
-                            }else group.RemoveAt(group.Count-1);
+        internal static void ResolveGardens(IList<Row> rows,bool[] roadsOnly,int size,float margin=0){
+            var lots=new List<GardenLot>();
+            var bins=new Dictionary<Vector2Int,List<GardenLot>>();
+            foreach(var row in rows){
+                row.gardens=null;
+                row.garden=row.rearLink=0;
+                row.rearFit=row.linkDirection=Vector2.zero;
+                row.sideJoins=null;row.sharedRear=null;
+                int x=row.gap;
+                for(int j=0;j<row.count;j++){
+                    var t=row.At(j);
+                    var lot=new GardenLot{row=row,member=j,offset=x,w=Row.WidthOf(t),h=Row.DepthOf(t),id=lots.Count};
+                    x+=lot.w;lots.Add(lot);
+                    lot.core=new[]{lot.World(Vector2.zero),lot.World(new Vector2(lot.w,0)),
+                        lot.World(new Vector2(lot.w,lot.h)),lot.World(new Vector2(0,lot.h))};
+                    ReadGarden(lot);
+                    Vector2 low=lot.core[0],high=low;
+                    foreach(var p in lot.core){low=Vector2.Min(low,p);high=Vector2.Max(high,p);}
+                    var lo=Vector2Int.FloorToInt((low-Vector2.one*10)/Bin);
+                    var hi=Vector2Int.FloorToInt((high+Vector2.one*10)/Bin);
+                    var seen=new HashSet<GardenLot>();
+                    for(int by=lo.y;by<=hi.y;by++)for(int bx=lo.x;bx<=hi.x;bx++){
+                        var key=new Vector2Int(bx,by);
+                        if(!bins.TryGetValue(key,out var bucket))bins.Add(key,bucket=new List<GardenLot>());
+                        foreach(var other in bucket){
+                            if(!seen.Add(other))continue;
+                            float radius=.5f*(new Vector2(lot.w,lot.h).magnitude+new Vector2(other.w,other.h).magnitude)+20;
+                            if((lot.core[0]+lot.core[2]-other.core[0]-other.core[2]).sqrMagnitude>4*radius*radius)continue;
+                            lot.neighbours.Add(other);other.neighbours.Add(lot);
                         }
+                        bucket.Add(lot);
                     }
-                }while(changed);
-                PublishSharedSide(best,locked);
+                }
             }
+            foreach(var lot in lots)foreach(var run in lot.runs)foreach(var other in lot.neighbours){
+                if(lot.id<other.id)foreach(var rival in other.runs)CloseGap(run,rival.a,rival.b,rival);
+                foreach(var edge in other.fixedEdges)CloseGap(run,edge.a,edge.b,null);
+            }
+            foreach(var lot in lots)foreach(var run in lot.runs)run.shape=Envelope(run);
+            foreach(var lot in lots){
+                if(lot.runs.Count==0)continue;
+                ResolveClaims(lot,roadsOnly,size,margin);
+                if(!Trace(lot)){
+                    lot.pieces.Clear();lot.perimeter.Clear();
+                    foreach(var run in lot.runs)lot.fixedEdges.Add(new Border(run.a,run.b));
+                }
+            }
+            foreach(var lot in lots)Publish(lot);
         }
-
-        // Resolve bilateral runs first. Fall back to a fixed receiver only
-        // when there is no viable shared expansion (e.g. a fixed boundary).
-        internal static void ResolveSideRuns(List<(Row a,Row b)> pairs,Dictionary<Row,List<Row>> nearby,bool[] roadsOnly,int size,HashSet<(Row,int)> fixedSides=null){
-            var retained=fixedSides??new HashSet<(Row,int)>();
-            ResolveSharedSideRuns(pairs,nearby,roadsOnly,size,retained);
-            var candidates=new List<(Row moving,Row owner,bool right,int receiver,float cost,TownshipPayload.SideJoin join)>();
-            void Try(Row moving,Row owner,bool right,int receiver){
-                if(retained.Contains((moving,right?1:0))||retained.Contains((owner,receiver))||
-                    !SideRun(moving,right,out int x,out int start,out int allowance)||allowance<=0)return;
-                var anchor=moving.origin+moving.right*x+moving.Away*start;
-                var rear=RearPoint(moving,x);
-                Vector2 oa,ob;
-                if(receiver==2){
-                    if(!ContinuousRearFence(owner))return;
-                    oa=RearPoint(owner,owner.gap);ob=RearPoint(owner,owner.span-owner.gap);
-                }else{
-                    if(!SideRun(owner,receiver==1,out int ox,out int os,out _))return;
-                    oa=owner.origin+owner.right*ox+owner.Away*os;ob=RearPoint(owner,ox);
-                }
-                if(Vector2.Dot(ob-oa,moving.Away)<0){var swap=oa;oa=ob;ob=swap;}
-                var axis=(ob-oa).normalized;
-                float length=Vector2.Distance(oa,ob);
-                if(length<.5f||Vector2.Dot(axis,moving.Away)<.8f)return;
-                float p=Vector2.Dot(anchor-oa,axis),q=Vector2.Dot(rear-oa,axis);
-                if(q-p<.5f||q<0||p>length)return;
-                var join=oa+axis*Mathf.Clamp(p,0,length);
-                var target=oa+axis*Mathf.Clamp(q,0,length);
-                if(Vector2.Distance(join,target)<.5f)return;
-                if(receiver==2&&owner.sharedRear!=null){
-                    float a=Vector2.Dot(join-owner.origin,owner.right),b=Vector2.Dot(target-owner.origin,owner.right);
-                    if(Array.Exists(owner.sharedRear,c=>Mathf.Max(a,b)>c.x+.001f&&Mathf.Min(a,b)<c.y-.001f))return;
-                }
-                float d0=Vector2.Distance(anchor,join),d1=Vector2.Distance(rear,target);
-                if(Mathf.Max(d0,d1)>allowance+.001f||d0+d1<.05f)return;
-                var outward=moving.right*(right?1:-1);
-                if(Vector2.Dot(join-anchor,outward)<-.01f||Vector2.Dot(target-rear,outward)<-.01f)return;
-                // A join must not enter a third plot or cross a road. Also
-                // prevent an angled run from cutting into either house's plot.
-                bool Clear(Vector2 sample){
-                    var cell=Vector2Int.FloorToInt(sample);
-                    if((uint)cell.x>=size||(uint)cell.y>=size||roadsOnly[cell.y*size+cell.x])return false;
-                    foreach(var other in nearby[moving]){
-                        var delta=sample-other.origin;
-                        float a=Vector2.Dot(delta,other.right),b=Vector2.Dot(delta,other.Away);
-                        if(a>other.gap+.02f&&a<other.span-other.gap-.02f&&b>.02f&&
-                           b<other.depth+TownshipPayload.GardenAt(other.garden,other.rearFit,a)-.02f)return false;
-                    }
-                    return true;
-                }
-                // Sample the entire strip, not just endpoints.
-                int steps=Mathf.Max(1,Mathf.CeilToInt(Vector2.Distance(anchor,rear)*4));
-                for(int i=0;i<=steps;i++){
-                    float t=(float)i/steps;
-                    var a=Vector2.Lerp(anchor,rear,t);var b=Vector2.Lerp(join,target,t);
-                    int across=Mathf.Max(1,Mathf.CeilToInt(Vector2.Distance(a,b)*4));
-                    for(int k=0;k<across;k++)if(!Clear(Vector2.Lerp(a,b,(k+.5f)/across)))return;
-                }
-                // Corner already on an opposing shared rear: do not pull the
-                // side away from that exact line into the neighbour's garden.
-                if(moving.sharedRear!=null&&Array.Exists(moving.sharedRear,c=>x>=c.x-.002f&&x<=c.y+.002f)&&
-                    Mathf.Abs(Vector2.Dot(target-rear,moving.Away)-moving.rearFit.y*Vector2.Dot(target-rear,moving.right))>.02f)return;
-                Vector2 Local(Vector2 v){
-                    v-=moving.origin;return new Vector2(Vector2.Dot(v,moving.right),Vector2.Dot(v,moving.Away));
-                }
-                float parallel=Vector2.Dot(axis,moving.Away);
-                bool close=parallel>=Mathf.Cos(15*Mathf.Deg2Rad)&&Mathf.Max(d0,d1)<=2.001f;
-                // Nearby parallel runs win over longer dog-leg connectors.
-                candidates.Add((moving,owner,right,receiver,(close?0:20)+d0+d1+(1-parallel)*4,new TownshipPayload.SideJoin{
-                    x=x,fromY=start,anchor=Local(anchor),join=Local(join),rear=Local(rear),target=Local(target)}));
-            }
-            foreach(var (a,b) in pairs)
-                for(int side=0;side<2;side++)for(int receiver=0;receiver<3;receiver++){
-                    Try(a,b,side==1,receiver);Try(b,a,side==1,receiver);
-                }
-            candidates.Sort((a,b)=>{
-                int cmp=a.cost.CompareTo(b.cost);
-                if(cmp!=0)return cmp;
-                return b.owner.span.CompareTo(a.owner.span);
-            });
-            var removed=new HashSet<(Row,int)>();
-            foreach(var c in candidates){
-                var moving=(c.moving,c.right?1:0);var owner=(c.owner,c.receiver);
-                if(removed.Contains(moving)||retained.Contains(moving)||removed.Contains(owner)||
-                    !SideStripClear(c.moving,SideStrip(c.moving,c.join),nearby,roadsOnly,size))continue;
-                // More than one moving garden may use a retained line only
-                // if their strips cannot overlap. Keep one per receiving side
-                // for now; the independent rear solver handles long rear runs.
-                if(retained.Contains(owner))continue;
-                removed.Add(moving);retained.Add(owner);
-                var list=new List<TownshipPayload.SideJoin>(c.moving.sideJoins??Array.Empty<TownshipPayload.SideJoin>());
-                list.Add(c.join);c.moving.sideJoins=list.ToArray();
-            }
-        }
-
-        static Vector2 RearPoint(Row row,float x)=>row.origin+row.right*x+
-            row.Away*(row.depth+TownshipPayload.GardenAt(row.garden,row.rearFit,x));
-
-        internal static void ResolveRearRuns(IList<Row> placed,List<(Row a,Row b)> pairs,
-            Dictionary<Row,float> limits,HashSet<Row> flexible,Dictionary<Row,List<Row>> nearby,HashSet<Row> owners=null,HashSet<(Row,int)> retainedSides=null,bool[] roadsOnly=null,int size=0)
-        {
-            // The first pass only establishes a safe rectangular baseline.
-            // Compare proposed angled gardens as actual trapezoids, not their
-            // enclosing rectangles. One retained run may receive many gardens.
-            owners=owners??flexible;
-            var retained=new HashSet<Row>();
-            var adapted=new HashSet<Row>();
-            Vector2[] Polygon(Row row,float depth,Vector2 fit){
-                // Include the reserved side margins in the collision test.
-                float At(float x)=>row.depth+TownshipPayload.GardenAt(depth,fit,x);
-                return new[]{row.origin,row.origin+row.right*row.span,
-                    row.origin+row.right*row.span+row.Away*At(row.span),
-                    row.origin+row.Away*At(0)};
-            }
-            bool Overlaps(Vector2[] a,Vector2[] b){
-                bool Separated(Vector2[] source){
-                    for(int i=0;i<source.Length;i++){
-                        var delta=source[(i+1)%source.Length]-source[i];
-                        if(delta.sqrMagnitude<.000001f)continue;
-                        var axis=Normal(delta.normalized);
-                        float alo=float.PositiveInfinity,ahi=float.NegativeInfinity;
-                        float blo=float.PositiveInfinity,bhi=float.NegativeInfinity;
-                        foreach(var p in a){float d=Vector2.Dot(p-a[0],axis);alo=Mathf.Min(alo,d);ahi=Mathf.Max(ahi,d);}
-                        foreach(var p in b){float d=Vector2.Dot(p-a[0],axis);blo=Mathf.Min(blo,d);bhi=Mathf.Max(bhi,d);}
-                        // Touching is allowed, with tolerance for large world coordinates.
-                        if(ahi<=blo+.001f || bhi<=alo+.001f)return true;
-                    }
-                    return false;
-                }
-                return !Separated(a)&&!Separated(b);
-            }
-            bool FitTo(Row owner,Row moving){
-                float dot=Vector2.Dot(moving.Away,owner.Away);
-                if(dot>-.5f || adapted.Contains(owner)||retained.Contains(moving)||adapted.Contains(moving)||
-                   !owners.Contains(owner)||!flexible.Contains(moving) ||
-                   limits[moving]<=0)return false;
-                var rear=moving.origin+moving.Away*moving.depth;
-                var baseStart=owner.origin+owner.Away*owner.depth;
-                float slope=-Vector2.Dot(moving.right,owner.Away)/dot;
-                float baseIntercept=Vector2.Dot(baseStart-rear,owner.Away)/dot;
-                // For a new owner, solve the range of rear offsets that the
-                // whole adapting run can reach. A previously retained line
-                // must stay fixed for every garden already joined to it.
-                float minimum=Mathf.Min(baseIntercept,baseIntercept+slope*moving.span);
-                float maximum=Mathf.Max(baseIntercept,baseIntercept+slope*moving.span);
-                float lo=Mathf.Max(0,(limits[moving]-maximum)*dot);
-                float hi=Mathf.Min(limits[owner],(.001f-minimum)*dot);
-                if(hi<lo)return false;
-                float ownerDepth=retained.Contains(owner)?owner.garden:Mathf.Clamp(owner.garden,lo,hi);
-                if(ownerDepth<lo-.001f||ownerDepth>hi+.001f)return false;
-                var start=baseStart+owner.Away*ownerDepth;
-                float intercept=Vector2.Dot(start-rear,owner.Away)/dot;
-                float x0=moving.gap,x1=moving.span-moving.gap;
-                float low=intercept+slope*x0,high=intercept+slope*x1;
-                // Use the maximum of the full reserved width, so the collision
-                // envelope remains a convex trapezoid including side margins.
-                float max=Mathf.Max(intercept,intercept+slope*moving.span);
-                if(Mathf.Min(intercept,intercept+slope*moving.span)<-.001f ||
-                   Mathf.Min(low,high)<-.001f || max<.0005f || max>limits[moving]+.001f)return false;
-                max=Mathf.Min(max,limits[moving]);
-                float Project(float x)=>Vector2.Dot(start+owner.right*x-rear,moving.right);
-                float left=Mathf.Max(x0,Mathf.Min(Project(owner.gap),Project(owner.span-owner.gap)));
-                float right=Mathf.Min(x1,Mathf.Max(Project(owner.gap),Project(owner.span-owner.gap)));
-                if(right-left<.25f)return false;
-                var fit=new Vector2(intercept-max,slope);
-                var polygon=Polygon(moving,max,fit);
-                foreach(var other in nearby[moving])
-                    if(other!=owner && Overlaps(polygon,Polygon(other,other.garden,other.rearFit)))return false;
-                var ownerPolygon=Polygon(owner,ownerDepth,Vector2.zero);
-                foreach(var other in nearby[owner])
-                    if(other!=moving && Overlaps(ownerPolygon,Polygon(other,other.garden,other.rearFit)))return false;
-                if(Overlaps(ownerPolygon,polygon))return false;
-                // Full-depth road/terrain clearance was checked before any fits.
-                owner.garden=ownerDepth;
-                moving.garden=max;
-                moving.rearFit=fit;
-                retained.Add(owner);adapted.Add(moving);
-                return true;
-            }
-            // Prefer longer retained runs; unlike a one-to-one pairing, several
-            // small gardens can now extend onto the same continuous rear fence.
-            var candidates=new List<(Row owner,Row moving,int order)>();
-            for(int i=0;i<pairs.Count;i++){
-                var (a,b)=pairs[i];
-                if(Vector2.Dot(a.Away,b.Away)>-.5f)continue;
-                candidates.Add((a,b,i*2));candidates.Add((b,a,i*2+1));
-            }
-            candidates.Sort((a,b)=>{
-                int c=(b.owner.span-2*b.owner.gap).CompareTo(a.owner.span-2*a.owner.gap);
-                return c!=0?c:a.order.CompareTo(b.order);
-            });
-            foreach(var pair in candidates)FitTo(pair.owner,pair.moving);
-
-            // Same-facing adjoining gardens should finish on one straight
-            // rear datum, even if the initial overlap pass shortened one.
-            // Never move a line already supplying an opposing shared garden.
-            bool Align(Row owner,Row moving){
-                if(!owners.Contains(owner)||!flexible.Contains(moving)||adapted.Contains(moving)||
-                    retained.Contains(moving)||owner.garden<=0||owner.route!=moving.route)return false;
-                float dot=Vector2.Dot(moving.Away,owner.Away);
-                if(dot<Mathf.Cos(15*Mathf.Deg2Rad))return false;
-                var a=RearPoint(owner,owner.gap);var b=RearPoint(owner,owner.span-owner.gap);
-                var axis=(b-a).normalized;var normal=Normal(axis);
-                float d=Vector2.Dot(moving.Away,normal);
-                if(Mathf.Abs(d)<.8f)return false;
-                var rear=moving.origin+moving.Away*moving.depth;
-                float intercept=Vector2.Dot(a-rear,normal)/d;
-                float slope=-Vector2.Dot(moving.right,normal)/d;
-                float max=Mathf.Max(intercept,intercept+moving.span*slope);
-                if(max<=0||max>limits[moving]+.001f||Mathf.Min(intercept,intercept+moving.span*slope)<-.001f)return false;
-                var c=RearPoint(moving,moving.gap);var e=RearPoint(moving,moving.span-moving.gap);
-                if(Mathf.Max(Mathf.Abs(Vector2.Dot(c-a,normal)),Mathf.Abs(Vector2.Dot(e-a,normal)))>2.001f)return false;
-                float lo=Mathf.Min(Vector2.Dot(c-a,axis),Vector2.Dot(e-a,axis));
-                float hi=Mathf.Max(Vector2.Dot(c-a,axis),Vector2.Dot(e-a,axis));
-                float len=Vector2.Distance(a,b);
-                if(lo<len-.05f&&hi>.05f || Mathf.Max(lo-len,-hi)>5)return false;
-                var fit=new Vector2(intercept-max,slope);
-                var polygon=Polygon(moving,max,fit);
-                foreach(var other in nearby[moving])
-                    if(Overlaps(polygon,Polygon(other,other.garden,other.rearFit)))return false;
-                moving.garden=Mathf.Min(max,limits[moving]);moving.rearFit=fit;
-                adapted.Add(moving);retained.Add(owner);
-                return true;
-            }
-            foreach(var (a,b) in pairs){
-                if(a.garden>=b.garden){if(!Align(a,b))Align(b,a);}
-                else if(!Align(b,a))Align(a,b);
-            }
-
-            if(retainedSides!=null&&roadsOnly!=null){
-                ResolveSharedSideRuns(pairs,nearby,roadsOnly,size,retainedSides);
-                // These rear corners now support a shared side line. Do not
-                // move them in the later rear-to-side adjustments.
-                foreach(var row in placed)if(row.sideJoins!=null&&row.sideJoins.Length>0)retained.Add(row);
-            }
-            var sideCuts=new Dictionary<Row,List<Vector2>>();
-            if(retainedSides!=null){
-                // A rear boundary can also meet the side of a perpendicular
-                // neighbour. Fit the whole run to that existing straight line,
-                // suppress just the overlapping portion, and lock its owner.
-                bool MeetSide(Row owner,Row moving,bool right){
-                    if(!flexible.Contains(moving)||adapted.Contains(moving)||retained.Contains(moving)||
-                        adapted.Contains(owner)||retainedSides.Contains((owner,right?1:0))||
-                        !SideRun(owner,right,out int x,out int start,out _))return false;
-                    var a=owner.origin+owner.right*x+owner.Away*start;
-                    var b=RearPoint(owner,x);
-                    var axis=(b-a).normalized;var normal=Normal(axis);
-                    if(Mathf.Abs(Vector2.Dot(axis,moving.right))<Mathf.Cos(15*Mathf.Deg2Rad))return false;
-                    float d=Vector2.Dot(moving.Away,normal);
-                    if(Mathf.Abs(d)<.8f)return false;
-                    var rear=moving.origin+moving.Away*moving.depth;
-                    float intercept=Vector2.Dot(a-rear,normal)/d,slope=-Vector2.Dot(moving.right,normal)/d;
-                    float max=Mathf.Max(intercept,intercept+slope*moving.span);
-                    if(max<=.0005f||max>limits[moving]+.001f||Mathf.Min(intercept,intercept+slope*moving.span)<-.001f)return false;
-                    float gap=Mathf.Max(Mathf.Abs(Vector2.Dot(RearPoint(moving,moving.gap)-a,normal)),
-                        Mathf.Abs(Vector2.Dot(RearPoint(moving,moving.span-moving.gap)-a,normal)));
-                    if(gap>2.001f)return false;
-                    float p=Vector2.Dot(a-moving.origin,moving.right),q=Vector2.Dot(b-moving.origin,moving.right);
-                    float left=Mathf.Max(moving.gap,Mathf.Min(p,q)),end=Mathf.Min(moving.span-moving.gap,Mathf.Max(p,q));
-                    if(end-left<.25f)return false;
-                    var fit=new Vector2(intercept-max,slope);
-                    var poly=Polygon(moving,max,fit);
-                    foreach(var other in nearby[moving]){
-                        if(Overlaps(poly,Polygon(other,other.garden,other.rearFit)))return false;
-                        if(other.sideJoins!=null)foreach(var join in other.sideJoins)
-                            if(GardenOverlap(poly,SideStrip(other,join)))return false;
-                    }
-                    moving.garden=Mathf.Min(max,limits[moving]);moving.rearFit=fit;
-                    adapted.Add(moving);retained.Add(owner);
-                    retainedSides.Add((owner,right?1:0));
-                    sideCuts[moving]=new List<Vector2>{new Vector2(left,end)};
-                    return true;
-                }
-                foreach(var (a,b) in pairs){
-                    MeetSide(a,b,false);MeetSide(a,b,true);
-                    MeetSide(b,a,false);MeetSide(b,a,true);
-                }
-            }
-
-            // Resolve all overlapping portions only after the garden shapes are
-            // final. A retained run can own several disjoint cuts. A moved run
-            // may also meet another retained run on the same line.
-            var cuts=sideCuts;
-            var rank=new Dictionary<Row,int>();
-            for(int i=0;i<placed.Count;i++)rank[placed[i]]=i;
-            void Suppress(Row owner,Row moving){
-                if(!owners.Contains(owner)||!flexible.Contains(moving)||moving.garden<=0 ||
-                    Vector2.Dot(owner.Away,moving.Away)>-.5f)return;
-                var a=RearPoint(owner,owner.gap);var b=RearPoint(owner,owner.span-owner.gap);
-                var c=RearPoint(moving,moving.gap);var d=RearPoint(moving,moving.span-moving.gap);
-                var axis=(b-a).normalized;var normal=Normal(axis);
-                // Exact shared line, including the angled case. Never remove
-                // an authored opening or a fence across an unclosed gap.
-                if(Mathf.Abs(Vector2.Dot(c-a,normal))>.006f||Mathf.Abs(Vector2.Dot(d-a,normal))>.006f)return;
-                float x0=Vector2.Dot(a-moving.origin,moving.right);
-                float x1=Vector2.Dot(b-moving.origin,moving.right);
-                float left=Mathf.Max(moving.gap,Mathf.Min(x0,x1));
-                float right=Mathf.Min(moving.span-moving.gap,Mathf.Max(x0,x1));
-                if(right-left<.001f)return;
-                if(!cuts.TryGetValue(moving,out var list))cuts[moving]=list=new List<Vector2>();
-                list.Add(new Vector2(left,right));
-            }
-            foreach(var (a,b) in pairs){
-                // Orient ownership consistently so two coincident fences can
-                // never both be deleted, including overlapping retained runs.
-                bool OwnsA=flexible.Contains(a)!=flexible.Contains(b)?!flexible.Contains(a):
-                    retained.Contains(a)!=retained.Contains(b)?retained.Contains(a):
-                    adapted.Contains(a)!=adapted.Contains(b)?!adapted.Contains(a):rank[a]<rank[b];
-                if(OwnsA)Suppress(a,b);else Suppress(b,a);
-            }
-            foreach(var entry in cuts){
-                entry.Value.Sort((a,b)=>a.x.CompareTo(b.x));
-                var merged=new List<Vector2>();
-                foreach(var cut in entry.Value){
-                    int last=merged.Count-1;
-                    if(last<0||cut.x>merged[last].y+.001f)merged.Add(cut);
-                    else merged[last]=new Vector2(merged[last].x,Mathf.Max(merged[last].y,cut.y));
-                }
-                entry.Key.sharedRear=merged.ToArray();
-            }
-        }
-
-        static bool RearCorner(Row row,int j,bool right)
-        {
-            var t=row.At(j);
-            if(Row.DepthOf(t)!=row.depth) return false;
-            bool mirror=row.pair && ((j%2==1)^row.firstMirrored);
-            int x=right!=mirror?Row.WidthOf(t)-1:0;
-            foreach(var panel in t.boundaries){
-                if(panel==null || panel.kind!=BoundaryKind.Fence || !panel.expandable || !panel.Model) continue;
-                for(int k=0;k<panel.span;k++){
-                    panel.Cells(k,out var u,out var v);
-                    u=UrbanSurfaceConnections.NormalCell(t,u.x,u.y);
-                    v=UrbanSurfaceConnections.NormalCell(t,v.x,v.y);
-                    if(u.x==x && v.x==x && Mathf.Max(u.y,v.y)==row.depth) return true;
-                }
-            }
-            return false;
+        void PlanGardens(bool[] roadsOnly){
+            ResolveGardens(placed,roadsOnly,Size,r.plotBuffer);
+            foreach(var row in placed)ReserveGarden(row);
         }
 
         // Bake tree choices from the same metre mask as the frontage pass.

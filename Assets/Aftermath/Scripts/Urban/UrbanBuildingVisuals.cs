@@ -25,6 +25,7 @@ namespace Aftermath.Prototype
             public UrbanPlot plot;
             public BuildingBoundary source;
             public Vector2Int a,b;
+            public TownshipPayload.GardenLine? resolved;
         }
         public static Dictionary<(Vector2Int,Vector2Int),BoundaryEdge> PlanBoundaries(UrbanChunk chunk){
             var result=new Dictionary<(Vector2Int,Vector2Int),BoundaryEdge>();
@@ -137,7 +138,7 @@ namespace Aftermath.Prototype
             foreach(var part in meta.boundaryVisuals)
                 if(part.visual&&!part.bollard)part.visual.SetActive(false);
         }
-        void BuildSharedBoundaries(UrbanChunk chunk,float garden,Vector2[] sharedRear,float rearLink,Vector2 rearFit,Vector2 linkDirection,TownshipPayload.SideJoin[] sideJoins){
+        void BuildSharedBoundaries(UrbanChunk chunk,float garden,Vector2[] sharedRear,float rearLink,Vector2 rearFit,Vector2 linkDirection,TownshipPayload.SideJoin[] sideJoins,TownshipPayload.Garden[] gardens){
             var plan=PlanBoundaries(chunk);
             var edges=new List<BoundaryEdge>();
             foreach(var pair in plan)
@@ -164,24 +165,35 @@ namespace Aftermath.Prototype
                 cmp=lineA.CompareTo(lineB);if(cmp!=0)return cmp;
                 return (a.a.x*ad.x+a.a.y*ad.y).CompareTo(b.a.x*bd.x+b.a.y*bd.y);
             });
+            if(gardens!=null)foreach(var gardenPlan in gardens){
+                var plot=chunk.plots[gardenPlan.member];
+                edges.RemoveAll(e=>e.plot==plot&&e.source.kind==BoundaryKind.Fence&&
+                    gardenPlan.Removes(((Vector2)e.a+(Vector2)e.b)*.5f-(Vector2)plot.front));
+                if(!boundaryBuildings.ContainsKey(plot.id))continue;
+                foreach(var line in gardenPlan.lines){
+                    var items=plot.template.boundaries;
+                    if((uint)line.source>=items.Count||items[line.source]?.kind!=BoundaryKind.Fence)continue;
+                    edges.Add(new BoundaryEdge{plot=plot,source=items[line.source],resolved=line});
+                }
+            }
             var posts=new HashSet<Vector2Int>();
             for(int i=0;i<edges.Count;i++){
                 var edge=edges[i];var item=edge.source.Copy();int span=1;var finish=edge.b;
                 TownshipPayload.SideJoin? joined=null;
-                if(sideJoins!=null&&item.kind==BoundaryKind.Fence&&edge.a.x==edge.b.x)
+                if(!edge.resolved.HasValue&&sideJoins!=null&&item.kind==BoundaryKind.Fence&&edge.a.x==edge.b.x)
                     foreach(var j in sideJoins)
                         if(edge.a.x==j.x&&Mathf.Min(edge.a.y,edge.b.y)>=edge.plot.front.y+j.fromY){joined=j;break;}
                 if(joined.HasValue&&Mathf.Min(edge.a.y,edge.b.y)!=edge.plot.front.y+joined.Value.fromY)continue;
                 bool clippedRear=sharedRear!=null && sharedRear.Length>0 && edge.a.y==edge.plot.front.y+edge.plot.depth && edge.a.y==edge.b.y;
                 int authoredRear=edge.plot.front.y+edge.plot.depth-Mathf.CeilToInt(garden);
                 bool extension=garden>0 && edge.a.x==edge.b.x && Mathf.Max(edge.a.y,edge.b.y)>authoredRear;
-                if(!joined.HasValue&&!clippedRear&&item.kind==BoundaryKind.Fence&&item.style.twoMetrePanel&&i+1<edges.Count){
+                if(!edge.resolved.HasValue&&!joined.HasValue&&!clippedRear&&item.kind==BoundaryKind.Fence&&item.style.twoMetrePanel&&i+1<edges.Count){
                     var next=edges[i+1];
                     bool nextExtension=garden>0 && next.a.x==next.b.x && Mathf.Max(next.a.y,next.b.y)>authoredRear;
                     bool linkBreak=rearLink>0 && edge.b.x==linkStart && edge.a.x!=edge.b.x;
                     bool nextJoined=sideJoins!=null&&next.a.x==next.b.x&&System.Array.Exists(sideJoins,
                         j=>j.x==next.a.x&&Mathf.Min(next.a.y,next.b.y)>=next.plot.front.y+j.fromY);
-                    if(!nextJoined&&!linkBreak&&nextExtension==extension&&next.plot==edge.plot&&next.source.kind==BoundaryKind.Fence&&next.source.style==item.style&&
+                    if(!next.resolved.HasValue&&!nextJoined&&!linkBreak&&nextExtension==extension&&next.plot==edge.plot&&next.source.kind==BoundaryKind.Fence&&next.source.style==item.style&&
                         next.source.flipDirection==item.flipDirection&&next.a==edge.b&&next.b-next.a==edge.b-edge.a){
                         span=2;finish=next.b;i++;
                     }
@@ -195,8 +207,8 @@ namespace Aftermath.Prototype
                     TownshipPayload.GardenAt(garden,rearFit,point.x));
                 bool isRear=extra>0 && from.y==rear && to.y==rear && item.kind==BoundaryKind.Fence;
                 bool isLink=isRear && rearLink>0 && Mathf.Min(from.x,to.x)>=linkStart;
-                if(joined.HasValue){
-                    var j=joined.Value;var phase=Vector2.up*edge.plot.front.y;
+                if(joined.HasValue||edge.resolved.HasValue){
+                    var phase=Vector2.up*edge.plot.front.y;
                     void Connector(Vector2 a,Vector2 b,bool postA=true,bool postB=true){
                         float length=Vector2.Distance(a,b);
                         if(length<.001f)return;
@@ -209,6 +221,13 @@ namespace Aftermath.Prototype
                                 k>0||postA,k<count-1||postB);
                         }
                     }
+                    if(edge.resolved.HasValue){
+                        var line=edge.resolved.Value;
+                        var offset=Vector2.right*edge.plot.front.x;
+                        Connector(line.a+offset,line.b+offset);
+                        continue;
+                    }
+                    var j=joined.Value;
                     // Both old sides are absent. End connectors keep their
                     // authored wall/rear anchors, and shared intervals are
                     // built once with the exact same scaled panel routine.
@@ -243,7 +262,7 @@ namespace Aftermath.Prototype
                 if((b-a).sqrMagnitude<.000001f)return;
                 Vector2 Local(Vector2 v){
                     var p=parent.InverseTransformPoint(root.transform.TransformPoint(new Vector3(v.x,v.y,0)));
-                    return extra==0&&!joined.HasValue?new Vector2(Mathf.Round(p.x),Mathf.Round(p.y)):new Vector2(p.x,p.y);
+                    return extra==0&&!joined.HasValue&&!edge.resolved.HasValue?new Vector2(Mathf.Round(p.x),Mathf.Round(p.y)):new Vector2(p.x,p.y);
                 }
                 var start=Local(a);var end=Local(b);var dir=(end-start).normalized;
                 float angle=Mathf.Atan2(dir.y,dir.x)*Mathf.Rad2Deg;
@@ -323,7 +342,7 @@ namespace Aftermath.Prototype
         }
 
         public UrbanBuildingVisuals(UrbanChunk chunk,Transform grid,List<Object> owned,
-            System.Func<GameObject,Transform,GameObject> rent=null,float garden=0,Vector2[] sharedRear=null,float rearLink=0,Vector2 rearFit=default,Vector2 linkDirection=default,TownshipPayload.SideJoin[] sideJoins=null,UrbanSurfaceLibrary plotSurfaces=null,Dictionary<BuildingTemplate,Texture2D> sharedWetMasks=null,List<Object> sharedWetAssets=null)
+            System.Func<GameObject,Transform,GameObject> rent=null,float garden=0,Vector2[] sharedRear=null,float rearLink=0,Vector2 rearFit=default,Vector2 linkDirection=default,TownshipPayload.SideJoin[] sideJoins=null,UrbanSurfaceLibrary plotSurfaces=null,Dictionary<BuildingTemplate,Texture2D> sharedWetMasks=null,List<Object> sharedWetAssets=null,TownshipPayload.Garden[] gardens=null)
         {
             this.rent=rent;
             this.owned=owned;
@@ -400,7 +419,7 @@ namespace Aftermath.Prototype
                 if(roof!=null){roof.SetActive(false);roofs.Add(roof);}
                 spawned[p.id]=true;Count++;
             }
-            BuildSharedBoundaries(chunk,garden,sharedRear,rearLink,rearFit,linkDirection,sideJoins);
+            BuildSharedBoundaries(chunk,garden,sharedRear,rearLink,rearFit,linkDirection,sideJoins,gardens);
         }
 
         // Bind existing baked objects, including Workshop upper storeys and roofs.
