@@ -128,7 +128,109 @@ namespace Aftermath.Prototype
             lighting.Apply(false,false);
         }
 
-        public string DisplayName=>string.IsNullOrWhiteSpace(townName)?"Aftermath":townName.Trim();
+        [System.Serializable]
+        public sealed class Episode
+        {
+            public string publicTitle;
+            public string subtitle="An Aftermath Simulation";
+            public Texture2D artwork;
+            public bool useAsLogo;
+            [System.Serializable]
+            public sealed class Caption
+            {
+                public TMPro.TMP_FontAsset font;
+                [Min(1)] public float size=56;
+                public Color colour=Color.white;
+                public TMPro.TextAlignmentOptions alignment=TMPro.TextAlignmentOptions.Center;
+                [Tooltip("Offset from screen centre at 1920 × 1080. Positive Y is up.")]
+                public Vector2 offset=new Vector2(0,116);
+            }
+            public Caption titleStyle=new Caption();
+            public Caption subtitleStyle=new Caption{size=26,offset=new Vector2(0,56)};
+        }
+        public Episode episode=new Episode();
+        public string DisplayName=>!string.IsNullOrWhiteSpace(episode?.publicTitle)?episode.publicTitle.Trim():
+            string.IsNullOrWhiteSpace(townName)?"Aftermath":townName.Trim();
+
+        // A temporary overlay belongs to this stream only. It reads the same
+        // counters and fade as the IMGUI fallback and owns no streaming state.
+        CanvasGroup loadingGroup;
+        TMPro.TextMeshProUGUI layerLabel,stageLabel;
+        RectTransform progress;
+        void BuildLoadingScreen(){
+            var data=episode??new Episode();
+            var title=data.titleStyle??new Episode.Caption();
+            var sub=data.subtitleStyle??new Episode.Caption{size=26,offset=new Vector2(0,56)};
+            var font=title.font?title.font:sub.font?sub.font:TMPro.TMP_Settings.defaultFontAsset;
+            if(!font)return;
+            var root=new GameObject("Town loading",typeof(RectTransform),typeof(Canvas),typeof(CanvasGroup));
+            root.transform.SetParent(transform,false);
+            var canvas=root.GetComponent<Canvas>();
+            canvas.renderMode=RenderMode.ScreenSpaceOverlay;
+            canvas.sortingOrder=32000;
+            loadingGroup=root.GetComponent<CanvasGroup>();
+            loadingGroup.blocksRaycasts=false;
+            var scaler=root.AddComponent<UnityEngine.UI.CanvasScaler>();
+            scaler.uiScaleMode=UnityEngine.UI.CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            scaler.referenceResolution=new Vector2(1920,1080);
+            scaler.screenMatchMode=UnityEngine.UI.CanvasScaler.ScreenMatchMode.Expand;
+            RectTransform Box(string label,Vector2 size,Vector2 offset,bool stretch=false){
+                var rect=(RectTransform)new GameObject(label,typeof(RectTransform)).transform;
+                rect.SetParent(root.transform,false);
+                rect.anchorMin=stretch?Vector2.zero:Vector2.one*.5f;
+                rect.anchorMax=stretch?Vector2.one:Vector2.one*.5f;
+                rect.sizeDelta=size;rect.anchoredPosition=offset;
+                return rect;
+            }
+            RectTransform Image(string label,Texture texture,Color tint,Vector2 size,Vector2 offset,bool stretch=false){
+                var rect=Box(label,size,offset,stretch);
+                var image=rect.gameObject.AddComponent<UnityEngine.UI.RawImage>();
+                image.texture=texture;image.color=tint;image.raycastTarget=false;
+                return rect;
+            }
+            TMPro.TextMeshProUGUI Text(string label,string value,Episode.Caption style){
+                var rect=Box(label,new Vector2(1740,style.size*1.6f),style.offset);
+                var tmp=rect.gameObject.AddComponent<TMPro.TextMeshProUGUI>();
+                tmp.font=style.font?style.font:font;tmp.fontSize=style.size;
+                tmp.color=style.colour;tmp.alignment=style.alignment;
+                tmp.richText=false;tmp.raycastTarget=false;tmp.text=value;
+                return tmp;
+            }
+            Image("Backdrop",Texture2D.whiteTexture,Color.black,Vector2.zero,Vector2.zero,true);
+            var art=data.artwork?data.artwork:loadingLogo;
+            if(art){
+                bool logo=!data.artwork||data.useAsLogo;
+                float aspect=(float)art.width/Mathf.Max(1,art.height);
+                float width=Mathf.Min(880,310*aspect);
+                var rect=Image("Artwork",art,Color.white,logo?new Vector2(width,width/aspect):Vector2.zero,
+                    logo?new Vector2(0,348):Vector2.zero,!logo);
+                if(!logo){
+                    var fit=rect.gameObject.AddComponent<UnityEngine.UI.AspectRatioFitter>();
+                    fit.aspectRatio=aspect;
+                    fit.aspectMode=UnityEngine.UI.AspectRatioFitter.AspectMode.EnvelopeParent;
+                }
+            }
+            Text("Title",DisplayName,title);
+            Text("Subtitle",data.subtitle??"",sub);
+            layerLabel=Text("Layers","",new Episode.Caption{size=20,offset=Vector2.zero});
+            stageLabel=Text("Stage","",new Episode.Caption{size=20,offset=new Vector2(0,-64)});
+            Image("Track",Texture2D.whiteTexture,Color.gray,new Vector2(640,7),new Vector2(0,-25));
+            progress=Image("Progress",Texture2D.whiteTexture,new Color(.75f,.78f,.65f),new Vector2(640,7),new Vector2(-320,-25));
+            progress.pivot=new Vector2(0,.5f);
+            RefreshLoadingScreen();
+        }
+        int displayedLayers=-1,displayedTotal=-1;
+        void RefreshLoadingScreen(){
+            if(!loadingGroup)return;
+            loadingGroup.alpha=opacity;
+            if(displayedLayers!=loaded||displayedTotal!=total){
+                displayedLayers=loaded;displayedTotal=total;
+                progress.localScale=new Vector3(Mathf.Clamp01((float)loaded/Mathf.Max(1,total)),1,1);
+                layerLabel.text=loaded+" / "+total+" layers";
+            }
+            if(stageLabel.text!=stage)stageLabel.text=stage;
+        }
+
         internal bool ShowPlotBoundaries {get;private set;}
         internal bool HideFences {get;private set;}
         internal bool HideVegetation {get;private set;}
@@ -209,6 +311,7 @@ namespace Aftermath.Prototype
 
         void LateUpdate()
         {
+            if(Loading)RefreshLoadingScreen();
             if(owner!=this || !reveal) return;
             RefreshDiffusers();
             if(maskDirty)
@@ -224,12 +327,14 @@ namespace Aftermath.Prototype
 
         void OnDisable()
         {
+            if(loadingGroup)loadingGroup.gameObject.SetActive(false);
             RestoreTerrainFoliage();
             if(owner==this) Shader.SetGlobalFloat("_AM_TownScale",0);
         }
 
         void OnEnable()
         {
+            if(loadingGroup)loadingGroup.gameObject.SetActive(Loading);
             if(HideVegetation){debugTerrain=GetComponent<Terrain>();if(debugTerrain){terrainFoliage=debugTerrain.drawTreesAndFoliage;debugTerrain.drawTreesAndFoliage=false;}}
             if(owner==this && reveal) BindFields();
         }
@@ -252,6 +357,7 @@ namespace Aftermath.Prototype
         void OnGUI()
         {
             if(!Loading) return;
+            if(loadingGroup)return;
             int depth=GUI.depth;
             Color color=GUI.color;
             GUI.depth=-32000;
@@ -266,17 +372,18 @@ namespace Aftermath.Prototype
             Bar(new Rect(x,y+12,w,5),Color.gray);
             Bar(new Rect(x,y+12,w*loaded/Mathf.Max(1,total),5),new Color(.75f,.78f,.65f));
             GUI.color=new Color(1,1,1,opacity);
-            if(loadingLogo)
+            var fallbackArt=episode!=null&&episode.artwork?episode.artwork:loadingLogo;
+            if(fallbackArt)
             {
-                float aspect=(float)loadingLogo.width/Mathf.Max(1,loadingLogo.height);
+                float aspect=(float)fallbackArt.width/Mathf.Max(1,fallbackArt.height);
                 float logoWidth=Mathf.Min(w,Mathf.Max(1,y-82)*aspect);
                 float logoHeight=logoWidth/aspect;
                 GUI.DrawTexture(new Rect((Screen.width-logoWidth)*.5f,y-74-logoHeight,logoWidth,logoHeight),
-                    loadingLogo,ScaleMode.ScaleToFit,true);
+                    fallbackArt,ScaleMode.ScaleToFit,true);
             }
             GUI.Label(new Rect(x,y-66,w,34),DisplayName.ToUpperInvariant(),
                 new GUIStyle(GUI.skin.label){fontSize=24,alignment=TextAnchor.MiddleCenter});
-            GUI.Label(new Rect(x,y-36,w,22),"An Aftermath Simulation",
+            GUI.Label(new Rect(x,y-36,w,22),episode?.subtitle??"An Aftermath Simulation",
                 new GUIStyle(GUI.skin.label){alignment=TextAnchor.MiddleCenter});
             GUI.Label(new Rect(x,y-13,w,24),loaded+" / "+total+" layers",
                 new GUIStyle(GUI.skin.label){alignment=TextAnchor.MiddleCenter});
@@ -332,6 +439,7 @@ namespace Aftermath.Prototype
 
         void OnDestroy()
         {
+            if(loadingGroup)Destroy(loadingGroup.gameObject);
             RestoreTerrainFoliage();
             if(owner==this)
             {
@@ -361,6 +469,12 @@ namespace Aftermath.Prototype
 #endif
             Loading=true;
             stage="Preparing colony";
+            try { BuildLoadingScreen(); }
+            catch(System.Exception error){
+                if(loadingGroup)Destroy(loadingGroup.gameObject);
+                loadingGroup=null;
+                Debug.LogWarning("Using basic loading screen. "+error.Message,this);
+            }
             InitFields();
             var terrain=GetComponent<Terrain>();
             if(terrain && (!terrain.materialTemplate || !terrain.materialTemplate.shader ||
@@ -430,6 +544,7 @@ namespace Aftermath.Prototype
                         }
                         while(opacity>0){yield return null;opacity=Mathf.Max(0,opacity-Time.unscaledDeltaTime);}
                         Loading=false;
+                        if(loadingGroup)Destroy(loadingGroup.gameObject);
                         initial=false;
                     }
                     if(release && Time.unscaledTime>nextCleanup)

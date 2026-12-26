@@ -236,7 +236,7 @@ namespace Aftermath.Prototype.Editor
         static void Exclude(TownshipChunk c,Row row,Vector2 origin)
         {
             Vector2 centre=row.origin-origin+(row.right*row.span+row.Away*row.depth)*.5f;
-            int radius=Mathf.CeilToInt((row.span+row.depth)*.5f+row.garden)+11;
+            int radius=Mathf.CeilToInt((row.span+row.depth)*.5f+row.garden+row.GardenPadding);
             for(int y=Mathf.Max(0,(int)centre.y-radius);y<=Mathf.Min(TownshipChunk.Size-1,(int)centre.y+radius);y++)
             for(int x=Mathf.Max(0,(int)centre.x-radius);x<=Mathf.Min(TownshipChunk.Size-1,(int)centre.x+radius);x++)
             {
@@ -263,7 +263,7 @@ namespace Aftermath.Prototype.Editor
         internal static void ProtectHomes(bool[] mask,int n,Vector2 origin,Row row){
             if(row.At(0).category==BuildingCategory.Shop||row.At(0).category==BuildingCategory.Industrial)return;
             var centre=row.origin-origin+(row.right*row.span+row.Away*row.depth)*.5f;
-            int radius=Mathf.CeilToInt((row.span+row.depth)*.5f)+14;
+            int radius=Mathf.CeilToInt((row.span+row.depth)*.5f+row.GardenPadding)+3;
             for(int y=Mathf.Max(0,(int)centre.y-radius);y<=Mathf.Min(n-1,(int)centre.y+radius);y++)
             for(int x=Mathf.Max(0,(int)centre.x-radius);x<=Mathf.Min(n-1,(int)centre.x+radius);x++){
                 var d=origin+new Vector2(x+.5f,y+.5f)-row.origin;

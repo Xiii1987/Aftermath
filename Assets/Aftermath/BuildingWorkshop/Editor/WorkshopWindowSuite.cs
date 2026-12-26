@@ -21,6 +21,20 @@ namespace Aftermath.BuildingWorkshop.Editor
         [MenuItem("Aftermath/Aftermath Suite",false,1)]
         static void OpenSuite()=>GetWindow<WorkshopWindow>("Aftermath Suite").Focus();
 
+        // Focus existing windows only. Do not close, recreate or select a Suite page.
+        [UnityEditor.ShortcutManagement.Shortcut("Aftermath/Toggle Suite focus",KeyCode.F8,
+            UnityEditor.ShortcutManagement.ShortcutModifiers.Shift)]
+        static void ToggleSuiteFocus(){
+            if(EditorGUIUtility.editingTextField||GUIUtility.hotControl!=0)return;
+            if(focusedWindow is WorkshopWindow){
+                var scene=SceneView.lastActiveSceneView;
+                if(scene)scene.Focus();
+                return;
+            }
+            foreach(var suite in Resources.FindObjectsOfTypeAll<WorkshopWindow>())
+                if(suite){suite.Focus();return;}
+        }
+
         internal static WorkshopWindow Navigate(Page destination){
             var host=GetWindow<WorkshopWindow>("Aftermath Suite");
             host.page=destination;

@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
 using Aftermath.Buildings;
+using Aftermath.BuildingWorkshop;
 
 namespace Aftermath.Prototype.Editor
 {
@@ -153,12 +154,40 @@ namespace Aftermath.Prototype.Editor
                 for(int angle=0;angle<360;angle+=5)
                     Require(TownshipPlanner.CheckFenceSimplification(a,angle*Mathf.PI/180f),
                         "Fence topology simplification failed at "+angle+" degrees.");
-                Solve(a);Require(Vertical(19,a)==4,"Unopposed side did not grow to its own limit.");
-                other.extraSideTiles=0;b.origin=new Vector2(21,10);
+                Solve(a);Require(a.gardens==null,"An open field attracted a fence.");
+                Setup(other,true);b.origin=new Vector2(21,10);
                 Solve(a,b);
                 Require(b.gardens==null&&Vertical(21,a)==0&&TownshipPayload.InGarden(a.gardens,new Vector2(10.5f,4)),
-                    "The fixed receiver must close the 2 m gap without duplicate panels.");
-                other.extraSideTiles=5;b.origin=new Vector2(22,10);
+                    "Fixed receiver moved or acquired duplicate panels.");
+                var third=Lot(other,32,10);
+                Solve(a,b,third);
+                Require(Vertical(21,a)==0&&Vertical(32,b)==0&&third.gardens==null&&
+                    TownshipPayload.InGarden(b.gardens,new Vector2(10.9f,4)),"Three-house ownership step.");
+                // A 5.0 to 5.3 m gap against a real Workshop wall.
+                var meta=panel.AddComponent<WorkshopBuilding>();
+                meta.storeys=new[]{new WorkshopStorey()};
+                for(int y=0;y<6;y++)meta.storeys[0].walls.Add(new WorkshopWall{x=0,y=y,vertical=true});
+                other.visualPrefab=panel;
+                b.right=new Vector2(1,-.075f).normalized;
+                b.origin=new Vector2(18.85f,10.02f);
+                Solve(a,b);
+                Require(a.gardens!=null&&b.gardens==null,"Angled fixed receiver moved.");
+                var outline=a.gardens[0].outline;
+                foreach(float y in new[]{2f,6f}){
+                    var target=new Vector2(18.85f+.075f*(10+y-10.02f),10+y);
+                    Require(Array.Exists(outline,p=>Vector2.Distance(p+a.origin,target)<.003f),"Wedge at wall end.");
+                }
+                Require(a.gardens[0].lines.Length==2,"Fence on top of a wall.");
+                b.right=Vector2.right;b.origin=new Vector2(14,10);
+                Solve(a,b);
+                Require(a.gardens!=null&&a.gardens[0].lines.Length==0&&a.gardens[0].Removes(new Vector2(4,4)),
+                    "Coincident wall retained its redundant fence.");
+                other.visualPrefab=null;
+                foreach(var item in template.boundaries)item.extendable=false;
+                b.origin=new Vector2(21,10);Solve(a,b);
+                Require(a.gardens==null,"Returns borrowed a non-extendable fence.");
+                Setup(template,true);
+                Setup(other,false);b.origin=new Vector2(22,10);
                 Solve(a,b);Check(18);
                 var supports=new List<Vector2>();
                 foreach(var row in new[]{a,b})foreach(var line in row.gardens[0].lines){
@@ -171,10 +200,10 @@ namespace Aftermath.Prototype.Editor
                 }
                 Require(supports.Exists(p=>Vector2.Distance(p,new Vector2(18,12))<.001f),"Missing corner post.");
                 b.origin=new Vector2(26,10);Solve(a,b);Check(20);
-                b.origin=new Vector2(26.1f,10);Solve(a,b);
-                Require(Vertical(19,a)==4&&Vertical(21.1f,b)==4,"Greenbelt over 2 m was consumed.");
-                other.extraSideTiles=2;b.origin=new Vector2(20,10);Solve(a,b);Check(18);
-                other.extraSideTiles=5;
+                b.origin=new Vector2(44,10);Solve(a,b);Check(29);
+                b.origin=new Vector2(44.1f,10);Solve(a,b);
+                Require(a.gardens==null&&b.gardens==null,"Greenbelt outside combined limits was consumed.");
+                TownshipPlanner.ResolveGardens(new[]{a,b},roads,64,0,15.1f,10);Check(29.05f);
                 b.origin=new Vector2(20,10);b.right=new Vector2(Mathf.Cos(.1f),Mathf.Sin(.1f));
                 Solve(a,b);
                 Require(a.gardens!=null&&b.gardens!=null,"Angled garden missing.");
@@ -182,6 +211,12 @@ namespace Aftermath.Prototype.Editor
                 foreach(var line in a.gardens[0].lines)
                     if(Mathf.Abs(line.a.x-line.b.x)>.03f&&Mathf.Abs(line.a.y-line.b.y)>1)diagonal=true;
                 Require(diagonal,"Angled shared boundary was lost.");
+                foreach(var line in a.gardens[0].lines){
+                    if(Mathf.Abs(line.a.x-line.b.x)<.03f||Mathf.Abs(line.a.y-line.b.y)<1)continue;
+                    foreach(var end in new[]{line.a,line.b})
+                        Require(Array.Exists(b.gardens[0].outline,p=>Vector2.Distance(
+                            b.origin+b.right*p.x+b.Away*p.y,a.origin+end)<.003f),"Owners disagree on angled seam.");
+                }
                 b.right=Vector2.right;
                 roads.Add(new Vector2(18,0),new Vector2(18,64),2);
                 Solve(a);Require(Vertical(16,a)==4&&!TownshipPayload.InGarden(a.gardens,new Vector2(7.5f,4)),
@@ -207,8 +242,9 @@ namespace Aftermath.Prototype.Editor
                 b.apron=new float[]{2,2,2,2,2};
                 other.extraSideTiles=0;
                 Solve(a,b);
-                Require(a.gardens!=null&&!TownshipPayload.InGarden(a.gardens,new Vector2(8,4)),
+                Require(!TownshipPayload.InGarden(a.gardens,new Vector2(8,4)),
                     "A garden claimed the front-door approach.");
+                Solve(a,Lot(template,18,10));
                 var homes=new bool[64*64];
                 TownshipConstruction.ProtectHomes(homes,64,Vector2.zero,a);
                 Require(homes[14*64+17]&&!homes[14*64+32],"Incorrect industrial buffer near housing.");
@@ -229,39 +265,70 @@ namespace Aftermath.Prototype.Editor
                 Require(tinyTail.Panels(2)==2,"Rounding created a sliver panel.");
                 other.extraSideTiles=5;b.origin=new Vector2(20,10);b.right=Vector2.right;b.apron=null;
                 template.boundaries[1].expandable=template.boundaries[3].expandable=true;
-                Solve(a);
-                Require(TownshipPayload.InGarden(a.gardens,new Vector2(8,10)),"Missing corner between expanded sides.");
-                Require(Vertical(14,a)==0,"Original side remains inside expanded garden.");
+                Solve(a);Require(a.gardens==null,"Unopposed corner grew.");
                 other.boundaries[1].expandable=other.boundaries[3].expandable=true;
+                b.right=Vector2.left;b.origin=new Vector2(14,42);
                 Solve(a,b);
-                Require(Mathf.Abs(Vertical(17,a,b)-9)<.003f,"Shared side kinked where both rear corners grew.");
-                other.boundaries[1].expandable=other.boundaries[3].expandable=false;
-                template.boundaries[1].expandable=template.boundaries[3].expandable=false;
-                // A staggered pair must share only its actual overlap. The
-                // projection beyond the neighbour remains part of its own garden.
-                b.origin=new Vector2(20,7);
+                Require(a.gardens!=null&&b.gardens!=null&&TownshipPayload.InGarden(a.gardens,new Vector2(2,15.9f)),
+                    "Rear limits failed at 20 metres.");
+                b.origin+=Vector2.up*.1f;Solve(a,b);
+                Require(a.gardens==null&&b.gardens==null,"Rear green space was consumed.");
+                Setup(template,true);Setup(other,false);
+                b.right=Vector2.right;b.origin=new Vector2(20,7);
                 var c=Lot(other,20,13);
                 Solve(a,b,c);
-                Require(Mathf.Abs(Vertical(17,a,b,c)-2)<.003f&&Mathf.Abs(Vertical(19,a)-2)<.003f,
-                    "Two short neighbours trimmed or duplicated the entire side.");
+                Require(Mathf.Abs(Vertical(17,a,b,c)-2)<.003f&&Mathf.Abs(Vertical(20,a)-2)<.003f,
+                    "Staggered plots did not preserve the actual shared spans.");
                 // Test the side-to-rear case by rotating a rear fence toward a.
                 Setup(other,false);
                 foreach(var panelItem in other.boundaries)panelItem.expandable=panelItem.y==6;
                 b.origin=new Vector2(26,12);b.right=Vector2.up;
                 Solve(a,b);
-                Require(a.gardens!=null&&b.gardens!=null&&Mathf.Abs(Vertical(17,a)-4)<.003f,
+                Require(a.gardens!=null&&b.gardens!=null&&Mathf.Abs(Vertical(17.6f,a)-4)<.003f,
                     "Rear and side gardens did not meet.");
                 Setup(other,false);b.right=Vector2.right;
 
                 template.boundaries[5].expandable=false;
-                Solve(a);Require(a.gardens!=null&&!a.gardens[0].Removes(new Vector2(4,3))&&
+                b.origin=new Vector2(20,10);Solve(a,b);Require(a.gardens!=null&&!a.gardens[0].Removes(new Vector2(4,3))&&
                     a.gardens[0].Removes(new Vector2(4,5)),"Fixed panel was displaced.");
                 template.boundaries.RemoveAt(0);
-                Solve(a);Require(a.gardens==null,"An open garden expanded.");
+                Solve(a,b);Require(a.gardens==null,"An open garden expanded.");
                 Setup(template,true);template.allowMirroredPlots=true;
                 a.count=2;a.pair=true;a.firstMirrored=true;a.span=8;
-                Solve(a);Require(a.gardens?.Length==2&&Vertical(5,a)==4&&Vertical(23,a)==4,
-                    "Mirrored pair did not grow at both outside edges.");
+                roads.Add(new Vector2(3,0),new Vector2(3,64),2);
+                roads.Add(new Vector2(25,0),new Vector2(25,64),2);
+                Solve(a);Require(a.gardens?.Length==2&&Vertical(5,a)==4&&Vertical(23,a)==4&&Vertical(14,a)==0,
+                    "Mirrored pair moved its party boundary.");
+                a.pair=false;a.count=3;a.span=12;
+                Solve(a);Require(a.gardens?.Length==1&&a.gardens[0].member==2,"Internal terrace grew.");
+                Setup(template,true);style.gateLeaf=panel;
+                template.boundaries.RemoveAt(5);
+                template.boundaries.Add(new BuildingBoundary{x=4,y=2,vertical=true,kind=BoundaryKind.Gate,style=style});
+                template.boundaries.Add(new BuildingBoundary{x=4,y=3,vertical=true,style=style});
+                a=Lot(template,10,10);Solve(a);
+                Require(a.gardens!=null&&!a.gardens[0].Removes(new Vector2(4,2.5f)),"Gate moved.");
+                Setup(template,true);roads=new TownshipPlanner.GardenRoads();
+                a=Lot(template,117,10);b=Lot(other,129,10);a.owner=0;b.owner=1;
+                TownshipPlanner.ResolveGardens(new[]{a,b},roads,250);
+                Require(Vertical(125,a,b)==4&&a.owner==0&&b.owner==1,"Duplicate seam across chunks.");
+                // Exercise float precision at the far side of a 2 km town.
+                // The seed drives these synthetic pairs, not a town layout.
+                var rng=new System.Random(5616);
+                for(int i=0;i<1000;i++){
+                    float theta=(float)rng.NextDouble()*Mathf.PI*2;
+                    var axis=new Vector2(Mathf.Cos(theta),Mathf.Sin(theta));
+                    a=Lot(template,1700,1800);a.right=axis;
+                    b=Lot(other,0,0);
+                    float turn=(float)rng.NextDouble()*.26f-.13f;
+                    b.right=axis*Mathf.Cos(turn)+a.Away*Mathf.Sin(turn);
+                    b.origin=a.origin+axis*(5+28*(float)rng.NextDouble())+a.Away*4-b.Away*4;
+                    TownshipPlanner.ResolveGardens(new[]{a,b},roads,2000);
+                    Require(a.gardens!=null&&b.gardens!=null,"Missing rotated pair "+i);
+                    bool Matches(Vector2 v)=>Array.Exists(b.gardens[0].outline,p=>Vector2.Distance(
+                        b.origin+b.right*p.x+b.Away*p.y,a.origin+axis*v.x+a.Away*v.y)<.003f);
+                    Require(Array.Exists(a.gardens[0].lines,line=>Mathf.Abs(line.a.y-line.b.y)>1&&
+                        Matches(line.a)&&Matches(line.b)),"Shared endpoints diverged at pair "+i);
+                }
             }finally{
                 UnityEngine.Object.DestroyImmediate(template);UnityEngine.Object.DestroyImmediate(other);
                 UnityEngine.Object.DestroyImmediate(style);UnityEngine.Object.DestroyImmediate(panel);

@@ -53,6 +53,15 @@ namespace Aftermath.Prototype.Editor
             public Vector2[] sharedRear;
             public TownshipPayload.SideJoin[] sideJoins;
             public TownshipPayload.Garden[] gardens;
+            // Include resolved strips in every intersected chunk's ground and exclusion passes.
+            public float GardenPadding {
+                get {
+                    float pad=11;
+                    if(gardens!=null)foreach(var g in gardens)foreach(var p in g.outline)
+                        pad=Mathf.Max(pad,1+Mathf.Max(Mathf.Max(-p.x,p.x-WidthOf(At(g.member))),p.y-depth));
+                    return pad;
+                }
+            }
             public Vector2 Away => new Vector2(-right.y,right.x);
             public float span;
             public float[] apron;

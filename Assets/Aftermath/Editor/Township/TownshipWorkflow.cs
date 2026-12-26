@@ -230,6 +230,7 @@ namespace Aftermath.Prototype.Editor
                 // terrain surface bake or full-resolution CPU alphamap on creation.
                 AssetDatabase.CreateAsset(next,folder+"/"+safe+".asset");
                 next.rules=JsonUtility.FromJson<Rules>(JsonUtility.ToJson(draft));
+                next.episode=settings.episode;
                 next.options=JsonUtility.FromJson<TownshipBake.Options>(JsonUtility.ToJson(setup));
                 next.options.surfaces=TownshipSettings.CopyLibrary(setup.surfaces,next);
                 var grass=next.options.surfaces.grass;
@@ -549,10 +550,16 @@ namespace Aftermath.Prototype.Editor
             stream.shapes=shapes.ToArray();
             stream.sites=sites.ToArray();
             stream.seed=baked.plan.rules.seed;
-            stream.townName=settings.name;
+            ApplyEpisode(stream);
             stream.palette=setup.palette;
             stream.routes=baked.plan.routes;
             stream.rules=baked.plan.rules;
+        }
+
+        void ApplyEpisode(TownshipStream stream)
+        {
+            stream.townName=settings.name;
+            stream.episode=JsonUtility.FromJson<TownshipStream.Episode>(JsonUtility.ToJson(settings.episode??new TownshipStream.Episode()));
         }
 
         void Review()
@@ -560,6 +567,21 @@ namespace Aftermath.Prototype.Editor
             GUILayout.Label(settings.name,EditorStyles.boldLabel);
             if(UnsavedTerrain){ SavePrompt(); return; }
             if(!EditorUtility.IsPersistent(settings)) return;
+            using(var town=new SerializedObject(settings)){
+                EditorGUILayout.PropertyField(town.FindProperty("episode"),new GUIContent("Episode branding"),true);
+                town.ApplyModifiedProperties();
+            }
+            var active=ActiveTerrain();
+            var target=active?active.GetComponent<TownshipStream>():null;
+            using(new EditorGUI.DisabledScope(!target))
+                if(GUILayout.Button("Apply branding to active town")){
+                    Undo.RecordObject(target,"Update episode branding");
+                    ApplyEpisode(target);
+                    EditorUtility.SetDirty(target);
+                    EditorSceneManager.MarkSceneDirty(active.gameObject.scene);
+                    Flush();
+                    notice="Branding updated. Save the scene to keep it.";
+                }
             if(GUILayout.Button("Save town data")){ KeepBuildingPreview(); Remember(); Flush(); notice="Town data saved."; }
             townName=EditorGUILayout.TextField("Copy name",townName);
             if(GUILayout.Button("Save As • new terrain and layout")) SaveTown(true);

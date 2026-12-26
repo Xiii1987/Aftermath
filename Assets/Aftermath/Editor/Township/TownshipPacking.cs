@@ -321,7 +321,7 @@ namespace Aftermath.Prototype.Editor
         void ReserveGarden(Row row)
         {
             var lot=Parcel(row,row.garden);
-            float radius=(lot.frontage+lot.depth)*.5f+11;
+            float radius=(lot.frontage+lot.depth)*.5f+row.GardenPadding;
             for(int y=Mathf.Max(0,(int)(lot.centre.y-radius));y<Size && y<=lot.centre.y+radius;y++)
             for(int x=Mathf.Max(0,(int)(lot.centre.x-radius));x<Size && x<=lot.centre.x+radius;x++)
             {
@@ -419,6 +419,8 @@ namespace Aftermath.Prototype.Editor
             public Row row;
             public int member,offset,w,h,id;
             public Vector2[] core,approach;
+            public Vector2 low,high;
+            public readonly List<Vector2[]> access=new List<Vector2[]>();
             public readonly List<Growth> runs=new List<Growth>();
             public readonly List<Piece> pieces=new List<Piece>();
             public readonly List<GardenLot> neighbours=new List<GardenLot>();
@@ -436,10 +438,12 @@ namespace Aftermath.Prototype.Editor
         {
             public GardenLot lot;
             public Vector2 a,b,normal;
-            public float limit,reach;
+            public float limit;
             public int source,first,last;
-            public Growth previous,next;
             public Vector2[] shape;
+            public readonly List<Vector2[]> obstacles=new List<Vector2[]>();
+            public Vector2 Axis=>(b-a).normalized;
+            public Vector2 Foot(Vector2 p)=>p-normal*Distance(p);
             public float Distance(Vector2 p)=>Vector2.Dot(p-a,normal);
         }
         sealed class Piece
@@ -514,11 +518,12 @@ namespace Aftermath.Prototype.Editor
                 }
             }
         }
-        static void ReadGarden(GardenLot lot){
+        static void ReadGarden(GardenLot lot,float sideLimit,float rearLimit){
             var row=lot.row;int member=lot.member;
             var t=row.At(member);
-            bool movable=t.category!=BuildingCategory.Shop&&t.category!=BuildingCategory.Industrial&&
-                t.category!=BuildingCategory.Other&&t.boundaries!=null&&
+            // Per-panel permissions and Township search limits supersede the
+            // legacy template tile budgets. Orientation is normalised below.
+            bool movable=t.boundaries!=null&&
                 t.boundaries.Exists(item=>item!=null&&item.kind==BoundaryKind.Fence&&item.expandable);
             int w=lot.w,h=lot.h;
             bool mirror=row.pair&&((member%2==1)^row.firstMirrored);
@@ -577,11 +582,9 @@ namespace Aftermath.Prototype.Editor
             for(int side=0;side<4;side++){
                 var start=corners[side];var along=dirs[side];var inward=dirs[(side+1)%4];
                 int length=side%2==0?w:h;
-                int limit=side==2?(t.allowRearExpansion?t.extraRearTiles:0):
-                    (t.allowSideExpansion?t.extraSideTiles:t.allowRearExpansion?t.extraRearTiles:0);
+                float limit=side==2?rearLimit:sideLimit;
                 // A party boundary between members of one row stays put.
                 if(side==0||side==1&&member+1<row.count||side==3&&member>0)limit=0;
-                limit=Mathf.Clamp(limit,0,5);
                 var cell=start+new Vector2Int(Mathf.Min(0,along.x)+Mathf.Min(0,inward.x),
                     Mathf.Min(0,along.y)+Mathf.Min(0,inward.y));
                 Growth active=null;
@@ -591,6 +594,11 @@ namespace Aftermath.Prototype.Editor
                     if(walls.Contains(key)){lot.wallEdges.Add(new Border(a,b));active=null;continue;}
                     if(!fences.TryGetValue(key,out int source)){active=null;continue;}
                     var panel=t.boundaries[source];
+                    if(panel.kind==BoundaryKind.Gate){
+                        // Keep the full opening and one metre of landing clear.
+                        var outwards=-Normal((b-a).normalized);
+                        lot.access.Add(new[]{a,a+outwards,b+outwards,b});
+                    }
                     if(limit==0||!enclosed.Contains(cell)||panel.kind!=BoundaryKind.Fence||!panel.expandable){
                         lot.fixedEdges.Add(new Border(a,b,null,source));active=null;continue;
                     }
@@ -598,7 +606,7 @@ namespace Aftermath.Prototype.Editor
                     if(active==null||walls.Contains(seam)||fences.ContainsKey(seam)||
                         t.boundaries[active.source].style!=panel.style||t.boundaries[active.source].flipDirection!=panel.flipDirection){
                         active=new Growth{lot=lot,a=a,normal=-Normal((b-a).normalized),source=source,
-                            first=source,last=source,limit=limit,reach=limit};
+                            first=source,last=source,limit=limit};
                         lot.runs.Add(active);
                     }
                     active.b=b;
@@ -609,7 +617,7 @@ namespace Aftermath.Prototype.Editor
                             var item=t.boundaries[index];
                             if(item.kind==BoundaryKind.Fence&&item.extendable)return index;
                         }
-                        return source;
+                        return panel.extendable?source:-1;
                     }
                     if(SamePoint(active.a,a))active.first=Connector(cell,cell-along);
                     active.last=Connector(cell,cell+along);
@@ -626,51 +634,10 @@ namespace Aftermath.Prototype.Editor
             }
             foreach(var edge in fences)Interior(edge.Key.Item1,edge.Key.Item2,edge.Value);
             foreach(var edge in walls)Interior(edge.Item1,edge.Item2,-1);
-            foreach(var a in lot.runs)foreach(var b in lot.runs)
-                if(a!=b&&SamePoint(a.b,b.a)&&Mathf.Abs(Vector2.Dot(a.normal,b.normal))<.01f){
-                    a.next=b;b.previous=a;
-                }
-        }
-        // Both fronts first consume their normal budgets. Only a residual
-        // gap of at most two metres can trigger extra reach.
-        static void CloseGap(Growth a,Vector2 start,Vector2 end,Growth b){
-            var axis=(a.b-a.a).normalized;
-            if(Vector2.Dot((end-start).normalized,axis)>-.866f)return;
-            float p=Vector2.Dot(start-a.a,axis),q=Vector2.Dot(end-a.a,axis);
-            float lo=Mathf.Max(0,q),hi=Mathf.Min((a.b-a.a).magnitude,p);
-            if(hi-lo<.05f)return;
-            float gap0=a.Distance(Vector2.Lerp(start,end,(p-lo)/(p-q)));
-            float gap1=a.Distance(Vector2.Lerp(start,end,(p-hi)/(p-q)));
-            float share=b==null?0:b.limit/-Vector2.Dot(a.normal,b.normal);
-            float residual=Mathf.Max(gap0,gap1)-a.limit-share;
-            if(Mathf.Min(gap0,gap1)<-Eps||residual<=0||residual>2+Eps)return;
-            a.reach=Mathf.Max(a.reach,a.limit+residual*(b==null?1:.5f));
-            if(b!=null)b.reach=Mathf.Max(b.reach,b.limit+residual*.5f*-Vector2.Dot(a.normal,b.normal));
-        }
-        static Vector2[] Envelope(Growth r){
-            var delta=r.normal*r.reach;
-            var left=r.previous==null?Vector2.zero:r.previous.normal*r.previous.reach;
-            var right=r.next==null?Vector2.zero:r.next.normal*r.next.reach;
-            // Adjacent strips share a diagonal until the final perimeter is traced.
-            return new[]{r.a,r.a+delta+left,r.b+delta+right,r.b};
-        }
-        // Choose the same separating line for the adjoining corner pieces
-        // of both lots. Otherwise two rear strips growing at the same speed
-        // can tie over an entire region and leave an arbitrary diagonal kink.
-        static void Divider(Growth run,Growth rival,out Vector2 origin,out Vector2 n,out float s){
-            Growth first=run,second=rival;
-            float best=.01f;
-            foreach(var a in run.lot.runs)foreach(var b in rival.lot.runs){
-                if(a.shape.Length==0||b.shape.Length==0||Vector2.Dot(a.normal,b.normal)>-.866f)continue;
-                var axis=(a.b-a.a).normalized;
-                float length=Mathf.Min((a.b-a.a).magnitude,Vector2.Dot(b.a-a.a,axis))-
-                    Mathf.Max(0,Vector2.Dot(b.b-a.a,axis));
-                if(length<=best||a.Distance((b.a+b.b)*.5f)<-Eps||
-                    b.Distance((a.a+a.b)*.5f)<-Eps)continue;
-                if(Separate(a.shape,b.shape)||Separate(b.shape,a.shape))continue;
-                first=a;second=b;best=length;
+            foreach(var run in lot.runs){
+                var delta=run.normal*run.limit;
+                run.shape=new[]{run.a,run.a+delta,run.b+delta,run.b};
             }
-            origin=first.a;n=first.normal-second.normal;s=second.Distance(first.a);
         }
         // A road is a swept centreline. Use a supporting line on the garden
         // side of the pavement, including the rounded end of a cul-de-sac.
@@ -681,6 +648,7 @@ namespace Aftermath.Prototype.Editor
             {
                 public Vector2 a,axis;
                 public float length,radius;
+                public Vector2[] mask;
             }
             readonly Dictionary<Vector2Int,List<Strip>> bins=new Dictionary<Vector2Int,List<Strip>>();
             public void Add(Vector2 a,Vector2 b,float width){
@@ -693,6 +661,36 @@ namespace Aftermath.Prototype.Editor
                     var key=new Vector2Int(x,y);
                     if(!bins.TryGetValue(key,out var bucket))bins.Add(key,bucket=new List<Strip>());
                     bucket.Add(strip);
+                }
+            }
+            // Circumscribe the end caps. Every chord is a supporting tangent,
+            // so even a return at an exposed road end stays off the pavement.
+            public IEnumerable<Vector2[]> Obstacles(Vector2[] box){
+                Vector2 lo=box[0],hi=lo;
+                foreach(var p in box){lo=Vector2.Min(lo,p);hi=Vector2.Max(hi,p);}
+                var first=Vector2Int.FloorToInt(lo/Bin);
+                var last=Vector2Int.FloorToInt(hi/Bin);
+                var seen=new HashSet<Strip>();
+                for(int y=first.y;y<=last.y;y++)for(int x=first.x;x<=last.x;x++){
+                    if(!bins.TryGetValue(new Vector2Int(x,y),out var bucket))continue;
+                    foreach(var road in bucket){
+                        if(!seen.Add(road))continue;
+                        var end=road.a+road.axis*road.length;
+                        var pad=Vector2.one*(road.radius*1.01f);
+                        var min=Vector2.Min(road.a,end)-pad;var max=Vector2.Max(road.a,end)+pad;
+                        if(max.x<lo.x||max.y<lo.y||min.x>hi.x||min.y>hi.y)continue;
+                        if(road.mask==null){
+                            const int steps=12;
+                            var points=new Vector2[2*steps];
+                            float radius=road.radius/Mathf.Cos(Mathf.PI/(2*steps));
+                            for(int i=0;i<points.Length;i++){
+                                float theta=((i+.5f)/steps-.5f)*Mathf.PI;
+                                points[i]=(i<steps?end:road.a)+radius*(road.axis*Mathf.Cos(theta)+Normal(road.axis)*Mathf.Sin(theta));
+                            }
+                            road.mask=points;
+                        }
+                        yield return road.mask;
+                    }
                 }
             }
             public Vector2[] Trim(Vector2[] polygon,Vector2 centre){
@@ -743,41 +741,172 @@ namespace Aftermath.Prototype.Editor
             return new[]{lot.World(new Vector2(-.35f,front)),lot.World(new Vector2(lot.w+.35f,front)),
                 lot.World(new Vector2(lot.w+.35f,.15f)),lot.World(new Vector2(-.35f,.15f))};
         }
-        static void ResolveClaims(GardenLot lot,int size,float margin){
-            // Keep all intermediate intersections near zero, even on the
-            // far side of a large town. Translate back once at the end.
-            var origin=lot.core[0];
-            Vector2[] Relative(Vector2[] polygon)=>Array.ConvertAll(polygon,q=>q-origin);
-            foreach(var run in lot.runs){
-                var p=run.shape;
-                p=Clip(p,Vector2.zero,Vector2.right,margin);
-                p=Clip(p,Vector2.zero,Vector2.up,margin);
-                p=Clip(p,Vector2.zero,Vector2.left,margin-size);
-                p=Clip(p,Vector2.zero,Vector2.down,margin-size);
-                if(p.Length==0)continue;
-                var cells=new List<Vector2[]>{Relative(p)};
+        // One seam, parameterised once for both owners. Every cut is made in
+        // this common parameter space, including shadows cast by third plots.
+        sealed class Claim
+        {
+            public Growth left,right;
+            public Vector2 a,b;
+            public float priority;
+            public int order;
+        }
+        static void Propose(List<Claim> list,Growth run,Vector2 a,Vector2 b,Growth rival=null){
+            float lo=0,hi=1;
+            bool Inside(Vector2 anchor,Vector2 n,float offset=0){
+                float x=Vector2.Dot(a-anchor,n)-offset,y=Vector2.Dot(b-anchor,n)-offset;
+                if(x<0&&y<0)return Mathf.Max(x,y)>=-Eps;
+                if(x<0)lo=Mathf.Max(lo,x/(x-y));
+                if(y<0)hi=Mathf.Min(hi,x/(x-y));
+                return hi>lo;
+            }
+            bool Within(Growth r)=>Inside(r.a,r.Axis)&&Inside(r.b,-r.Axis)&&
+                Inside(r.a,r.normal)&&Inside(r.a,-r.normal,-r.limit);
+            if(!Within(run)||rival!=null&&!Within(rival))return;
+            var p=Vector2.Lerp(a,b,lo);var q=Vector2.Lerp(a,b,hi);
+            if(Vector2.Dot(q-p,run.Axis)<.002f||rival!=null&&Vector2.Dot(p-q,rival.Axis)<.002f)return;
+            float d=run.Distance((p+q)*.5f);
+            if(d<Eps)return;
+            list.Add(new Claim{left=run,right=rival,a=p,b=q,priority=d+(rival?.Distance((p+q)*.5f)??0),order=list.Count});
+        }
+        static void Pair(List<Claim> claims,Growth a,Growth b){
+            if(Vector2.Dot(a.normal,b.normal)>=-Eps)return;
+            // Equal fractional use of the two search budgets gives a straight
+            // angular bisector for equal limits and respects asymmetric limits.
+            var n=a.normal/a.limit-b.normal/b.limit;
+            Vector2 Meet(Vector2 p)=>p+a.normal*(b.Distance(p)/b.limit/Vector2.Dot(n,a.normal));
+            Propose(claims,a,Meet(a.a),Meet(a.b),b);
+        }
+        static Vector2[] StripFor(Growth run,Vector2 a,Vector2 b){
+            var first=run.Foot(a);var last=run.Foot(b);
+            if(SamePoint(first,a))return new[]{first,b,last};
+            if(SamePoint(last,b))return new[]{first,a,last};
+            return new[]{first,a,b,last};
+        }
+        // Project only the portion of a convex blocker inside the proposed
+        // strip. Remove the entire occluded interval, never an island behind it.
+        static void Shadow(Growth run,Vector2 a,Vector2 b,Vector2[] strip,Vector2[] mask,List<Vector2> blocked){
+            if(mask==null||!Overlaps(strip,mask))return;
+            foreach(var edge in Edges(strip)){
+                mask=Clip(mask,edge.a,Normal((edge.b-edge.a).normalized));
+                if(mask.Length==0)return;
+            }
+            if(!HasWidth(mask))return;
+            float lo=1,hi=0;
+            var axis=run.Axis/Vector2.Dot(b-a,run.Axis);
+            foreach(var p in mask){
+                float t=Vector2.Dot(p-a,axis);
+                lo=Mathf.Min(lo,t);hi=Mathf.Max(hi,t);
+            }
+            blocked.Add(new Vector2(Mathf.Clamp01(lo),Mathf.Clamp01(hi)));
+        }
+        static void Blocked(Growth run,Vector2 a,Vector2 b,List<Vector2> blocked){
+            if(run==null)return;
+            var strip=StripFor(run,a,b);
+            void Check(Vector2[] mask)=>Shadow(run,a,b,strip,mask,blocked);
+            foreach(var mask in run.obstacles)Check(mask);
+            foreach(var part in run.lot.pieces)Check(part.points);
+            foreach(var other in run.lot.neighbours)
+                foreach(var part in other.pieces)Check(part.points);
+        }
+        static bool AddStrip(Growth run,Vector2 a,Vector2 b){
+            if(run==null)return true;
+            var points=StripFor(run,a,b);
+            if(!HasWidth(points))return false;
+            // A displaced fence cannot invent a connecting style.
+            if(run.first<0&&!SamePoint(run.Foot(a),a)||run.last<0&&!SamePoint(run.Foot(b),b))return false;
+            var lot=run.lot;
+            lot.pieces.Add(new Piece{points=points,run=run});
+            lot.perimeter.Clear();
+            return Trace(lot);
+        }
+        static void ResolveClaims(List<GardenLot> lots,GardenRoads streets,int size,float margin){
+            var claims=new List<Claim>();
+            foreach(var lot in lots)foreach(var run in lot.runs){
+                void Obstacle(Vector2[] polygon,bool target){
+                    if(polygon==null||Separate(run.shape,polygon)||Separate(polygon,run.shape)){
+                        // A target exactly at the limit has zero area in the strip.
+                        if(!target||polygon==null)return;
+                    }else run.obstacles.Add(polygon);
+                    if(target)foreach(var e in Edges(polygon))Propose(claims,run,e.b,e.a);
+                }
+                Obstacle(lot.approach,false);
+                foreach(var landing in lot.access)Obstacle(landing,false);
                 foreach(var other in lot.neighbours){
-                    if(other.approach!=null&&!Separate(p,other.approach)&&!Separate(other.approach,p))
-                        Subtract(cells,Relative(other.approach));
-                    if(!Separate(p,other.core)&&!Separate(other.core,p))Subtract(cells,Relative(other.core));
+                    Obstacle(other.approach,false);
+                    foreach(var landing in other.access)Obstacle(landing,false);
+                    Obstacle(other.core,false);
+                    // Split the receiver at permissions. An expandable span is
+                    // handled exclusively by Pair, even beyond one owner's reach.
+                    var breaks=new List<Border>();
                     foreach(var rival in other.runs){
-                        if(rival.shape.Length==0||Separate(run.shape,rival.shape)||Separate(rival.shape,run.shape))continue;
-                        // Equal distance to the two authored lines gives the
-                        // angular bisector, restricted to their actual overlap.
-                        // Compute in a stable order so reversed or rotated pairs
-                        // use exactly the same plane on both sides of the cut.
-                        bool forward=lot.id<other.id;
-                        Divider(forward?run:rival,forward?rival:run,out var anchor,out var n,out float s);
-                        if(!forward){n=-n;s=-s;}
-                        if(n.sqrMagnitude<.000001f){
-                            if(s>Eps||Mathf.Abs(s)<=Eps&&lot.id<other.id)continue;
-                            Subtract(cells,Relative(rival.shape));
-                        }else Subtract(cells,Clip(Relative(rival.shape),anchor-origin,n,s));
+                        breaks.Add(new Border(rival.a,rival.b));
+                        if(lot.id<other.id)Pair(claims,run,rival);
+                    }
+                    foreach(var e in other.fixedEdges)
+                        if(other.row.At(other.member).boundaries[e.source].kind==BoundaryKind.Gate)breaks.Add(e);
+                    foreach(var edge in Edges(other.core)){
+                        if(Vector2.Dot(edge.b-edge.a,run.Axis)>=-Eps)continue;
+                        foreach(var span in Split(edge,breaks))
+                            if(!breaks.Exists(e=>Covers(e,(span.a+span.b)*.5f)))Propose(claims,run,span.b,span.a);
                     }
                 }
-                foreach(var cell in cells)if(HasWidth(cell))
-                    lot.pieces.Add(new Piece{points=Array.ConvertAll(cell,q=>q+origin),run=run});
+                if(streets!=null)foreach(var road in streets.Obstacles(run.shape))Obstacle(road,true);
+                // The map boundary is a keep-out, never an expansion target.
+                foreach(var p in run.shape)if(p.x<margin||p.y<margin||p.x>size-margin||p.y>size-margin){
+                    float m=margin,h=size-margin,z=size;
+                    void Outside(Vector2 a,Vector2 b){
+                        var d=Normal((b-a).normalized)*z;
+                        Obstacle(new[]{a,b,b+d,a+d},false);
+                    }
+                    Outside(new Vector2(m,-z),new Vector2(m,z*2));
+                    Outside(new Vector2(h,z*2),new Vector2(h,-z));
+                    Outside(new Vector2(z*2,m),new Vector2(-z,m));
+                    Outside(new Vector2(-z,h),new Vector2(z*2,h));
+                    break;
+                }
             }
+            claims.Sort((x,y)=>x.priority!=y.priority?x.priority.CompareTo(y.priority):x.order.CompareTo(y.order));
+            foreach(var claim in claims){
+                var left=claim.left;var right=claim.right;
+                var blocked=new List<Vector2>();
+                Blocked(left,claim.a,claim.b,blocked);
+                int split=blocked.Count;
+                Blocked(right,claim.b,claim.a,blocked);
+                for(int i=split;i<blocked.Count;i++)blocked[i]=new Vector2(1-blocked[i].y,1-blocked[i].x);
+                blocked.Sort((x,y)=>x.x.CompareTo(y.x));
+                blocked.Add(Vector2.one);
+                float start=0;
+                foreach(var interval in blocked){
+                    float end=interval.x;
+                    if(end>start){
+                        var a=Vector2.Lerp(claim.a,claim.b,start);
+                        var b=Vector2.Lerp(claim.a,claim.b,end);
+                        if(Vector2.Distance(a,b)>.002f){
+                            int l=left.lot.pieces.Count,r=right?.lot.pieces.Count??0;
+                            if(!AddStrip(left,a,b)||!AddStrip(right,b,a)){
+                                Restore(left.lot,l);
+                                if(right!=null)Restore(right.lot,r);
+                            }
+                        }
+                    }
+                    start=Mathf.Max(start,interval.y);
+                }
+            }
+            foreach(var lot in lots){
+                // Leave untouched Workshop modules (including their original posts)
+                // in place when only another side of the same plot found a target.
+                for(int i=lot.runs.Count-1;i>=0;i--){
+                    var run=lot.runs[i];
+                    if(lot.pieces.Exists(piece=>piece.run==run))continue;
+                    lot.fixedEdges.Add(new Border(run.a,run.b,null,run.source));
+                    lot.runs.RemoveAt(i);
+                }
+            }
+        }
+        static void Restore(GardenLot lot,int count){
+            lot.pieces.RemoveRange(count,lot.pieces.Count-count);
+            lot.perimeter.Clear();
+            if(count>0)Trace(lot);
         }
         static bool Covers(Border e,Vector2 p){
             var d=e.b-e.a;
@@ -855,11 +984,19 @@ namespace Aftermath.Prototype.Editor
                 cursor=exposed[index];
             }
             if(exposed.Count!=0)return false;
+            return Simple(lot.perimeter);
+        }
+        static bool Simple(List<Border> loop){
+            if(loop.Count<3)return false;
+            for(int i=0;i<loop.Count;i++){
+                var edge=loop[i];
+                if(!SamePoint(edge.b,loop[(i+1)%loop.Count].a)||SamePoint(edge.a,edge.b))return false;
+            }
             // Catch non-adjacent crossings or a pinched loop before publishing.
-            for(int i=0;i<lot.perimeter.Count;i++)for(int j=i+1;j<lot.perimeter.Count;j++){
-                if(j==i+1||i==0&&j==lot.perimeter.Count-1)continue;
-                var a=lot.perimeter[i];var b=lot.perimeter[j];
-                if(Covers(a,b.a)||Covers(a,b.b))return false;
+            for(int i=0;i<loop.Count;i++)for(int j=i+1;j<loop.Count;j++){
+                if(j==i+1||i==0&&j==loop.Count-1)continue;
+                var a=loop[i];var b=loop[j];
+                if(Covers(a,b.a)||Covers(a,b.b)||Covers(b,a.a)||Covers(b,a.b))return false;
                 if(Cross2(a.b-a.a,b.a-a.a)*Cross2(a.b-a.a,b.b-a.a)<0&&
                     Cross2(b.b-b.a,a.a-b.a)*Cross2(b.b-b.a,a.b-b.a)<0)return false;
             }
@@ -949,10 +1086,11 @@ namespace Aftermath.Prototype.Editor
             if(streets!=null&&Area2(streets.Trim(triangle,(lot.core[0]+lot.core[2])*.5f))<Area2(triangle)-.005f)
                 return false;
             // A cleanup must not expand beyond the authored directional
-            // allowance (including the previously approved gap closure).
+            // allowance. Unclaimed land stays outside the ownership loop.
             var remaining=new List<Vector2[]>{triangle};
             Subtract(remaining,lot.core);
-            foreach(var run in lot.runs)Subtract(remaining,run.shape);
+            if(lot.pieces.Count==0)foreach(var run in lot.runs)Subtract(remaining,run.shape);
+            else foreach(var piece in lot.pieces)Subtract(remaining,piece.points);
             foreach(var piece in remaining)if(HasWidth(piece))return false;
             return true;
         }
@@ -1162,10 +1300,32 @@ namespace Aftermath.Prototype.Editor
             }
         }
         static void Publish(GardenLot lot){
-            if(lot.pieces.Count==0)return;
             var lines=new List<TownshipPayload.GardenLine>();
             var cuts=new List<Vector4>();
             var splitters=new List<Border>();
+            // Already coincident edges need no growth. The ordinary renderer
+            // handles party walls within a row. Across rows the baked owner
+            // removes only the coincident length, including partial wall ends.
+            var retained=new List<Border>();
+            foreach(var other in lot.neighbours){
+                if(other.row==lot.row)continue;
+                retained.AddRange(other.wallEdges);
+                if(other.id<lot.id)retained.AddRange(other.fixedEdges);
+            }
+            foreach(var edge in lot.fixedEdges){
+                if(lot.row.At(lot.member).boundaries[edge.source].kind!=BoundaryKind.Fence)continue;
+                bool Coincident(Border e)=>retained.Exists(r=>Covers(r,e.a)&&Covers(r,e.b));
+                if(!retained.Exists(r=>Mathf.Abs(Cross2((edge.b-edge.a).normalized,(r.b-r.a).normalized))<Eps&&
+                    (Covers(r,edge.a)||Covers(r,edge.b)||Covers(edge,r.a)||Covers(edge,r.b))))continue;
+                var spans=new List<Border>(Split(edge,retained));
+                if(!spans.Exists(Coincident))continue;
+                var from=lot.Local(edge.a);var to=lot.Local(edge.b);
+                cuts.Add(new Vector4(from.x,from.y,to.x,to.y));
+                foreach(var span in spans)if(!Coincident(span))
+                    AppendLine(lines,lot.row.At(lot.member),lot.Local(span.a),lot.Local(span.b),edge.source);
+            }
+            if(lot.pieces.Count==0&&cuts.Count==0)return;
+            if(lot.perimeter.Count==0)lot.perimeter.AddRange(Edges(lot.core));
             foreach(var run in lot.runs){
                 Vector2 a=Vector2Int.RoundToInt(lot.Local(run.a)),b=Vector2Int.RoundToInt(lot.Local(run.b));
                 cuts.Add(new Vector4(a.x,a.y,b.x,b.y));
@@ -1184,15 +1344,17 @@ namespace Aftermath.Prototype.Editor
                 // choose one owner for just the common portion of two loops.
                 bool skip=false;
                 foreach(var other in lot.neighbours){
-                    if(other.fixedEdges.Exists(e=>Covers(e,mid))||other.wallEdges.Exists(e=>Covers(e,mid))){skip=true;break;}
+                    if(other.fixedEdges.Exists(e=>Covers(e,span.a)&&Covers(e,span.b))||
+                        other.wallEdges.Exists(e=>Covers(e,span.a)&&Covers(e,span.b))){skip=true;break;}
                     if(other.id<lot.id&&other.perimeter.Exists(e=>Covers(e,span.a)&&Covers(e,span.b)&&
                         Vector2.Dot(e.b-e.a,span.b-span.a)<0&&(e.run!=null||
                         other.runs.Exists(r=>Covers(new Border(r.a,r.b),mid))))){skip=true;break;}
                 }
                 if(skip)continue;
                 int source=run.source;
-                if(Mathf.Abs(Vector2.Dot((span.b-span.a).normalized,run.normal))>.999f)
+                if(Mathf.Abs(Vector2.Dot((span.b-span.a).normalized,run.normal))>.99999f)
                     source=Vector2.Distance(mid,run.a)<Vector2.Distance(mid,run.b)?run.first:run.last;
+                if(source<0)source=run.first>=0?run.first:run.last;
                 var a=lot.Local(span.a);var b=lot.Local(span.b);
                 AppendLine(lines,lot.row.At(lot.member),a,b,source);
             }
@@ -1203,7 +1365,7 @@ namespace Aftermath.Prototype.Editor
                 removed=cuts.ToArray(),lines=lines.ToArray()});
             lot.row.gardens=plans.ToArray();
         }
-        internal static void ResolveGardens(IList<Row> rows,GardenRoads streets,int size,float margin=0){
+        internal static void ResolveGardens(IList<Row> rows,GardenRoads streets,int size,float margin=0,float sideLimit=15,float rearLimit=10){
             var lots=new List<GardenLot>();
             var bins=new Dictionary<Vector2Int,List<GardenLot>>();
             foreach(var row in rows){
@@ -1219,42 +1381,43 @@ namespace Aftermath.Prototype.Editor
                     lot.core=new[]{lot.World(Vector2.zero),lot.World(new Vector2(lot.w,0)),
                         lot.World(new Vector2(lot.w,lot.h)),lot.World(new Vector2(0,lot.h))};
                     lot.approach=Approach(lot);
-                    ReadGarden(lot);
+                    ReadGarden(lot,Mathf.Clamp(sideLimit,0,size),Mathf.Clamp(rearLimit,0,size));
                     Vector2 low=lot.core[0],high=low;
                     foreach(var p in lot.core){low=Vector2.Min(low,p);high=Vector2.Max(high,p);}
-                    var lo=Vector2Int.FloorToInt((low-Vector2.one*10)/Bin);
-                    var hi=Vector2Int.FloorToInt((high+Vector2.one*10)/Bin);
+                    void Include(Vector2[] points){
+                        if(points==null)return;
+                        foreach(var p in points){low=Vector2.Min(low,p);high=Vector2.Max(high,p);}
+                    }
+                    Include(lot.approach);
+                    foreach(var landing in lot.access)Include(landing);
+                    foreach(var run in lot.runs)Include(run.shape);
+                    lot.low=low-Vector2.one*.01f;lot.high=high+Vector2.one*.01f;
+                    var lo=Vector2Int.FloorToInt(lot.low/Bin);
+                    var hi=Vector2Int.FloorToInt(lot.high/Bin);
                     var seen=new HashSet<GardenLot>();
                     for(int by=lo.y;by<=hi.y;by++)for(int bx=lo.x;bx<=hi.x;bx++){
                         var key=new Vector2Int(bx,by);
                         if(!bins.TryGetValue(key,out var bucket))bins.Add(key,bucket=new List<GardenLot>());
                         foreach(var other in bucket){
                             if(!seen.Add(other))continue;
-                            float radius=.5f*(new Vector2(lot.w,lot.h).magnitude+new Vector2(other.w,other.h).magnitude)+20;
-                            if((lot.core[0]+lot.core[2]-other.core[0]-other.core[2]).sqrMagnitude>4*radius*radius)continue;
+                            if(other.high.x<lot.low.x||other.high.y<lot.low.y||
+                                other.low.x>lot.high.x||other.low.y>lot.high.y)continue;
                             lot.neighbours.Add(other);other.neighbours.Add(lot);
                         }
                         bucket.Add(lot);
                     }
                 }
             }
-            foreach(var lot in lots)foreach(var run in lot.runs)foreach(var other in lot.neighbours){
-                if(lot.id<other.id)foreach(var rival in other.runs)CloseGap(run,rival.a,rival.b,rival);
-                foreach(var edge in other.fixedEdges)CloseGap(run,edge.a,edge.b,null);
-            }
-            foreach(var lot in lots)foreach(var run in lot.runs){
-                run.shape=Envelope(run);
-                if(streets!=null)run.shape=streets.Trim(run.shape,(lot.core[0]+lot.core[2])*.5f);
-            }
-            foreach(var lot in lots){
-                if(lot.runs.Count==0)continue;
-                ResolveClaims(lot,size,margin);
-                if(!Trace(lot)){
-                    lot.pieces.Clear();lot.perimeter.Clear();
-                    foreach(var run in lot.runs)lot.fixedEdges.Add(new Border(run.a,run.b,null,run.source));
-                }
-            }
+            ResolveClaims(lots,streets,size,margin);
+            // Cleanup is transactional across owners. If any proposed shortcut
+            // pinches a loop, keep the valid pre-cleanup topology for all owners.
+            var original=new Dictionary<GardenLot,Border[]>();
+            foreach(var lot in lots)if(lot.perimeter.Count>0)original.Add(lot,lot.perimeter.ToArray());
             SimplifyGardens(lots,streets,size,margin);
+            if(lots.Exists(l=>l.pieces.Count>0&&!Simple(l.perimeter)))
+                foreach(var pair in original){
+                    pair.Key.perimeter.Clear();pair.Key.perimeter.AddRange(pair.Value);
+                }
             foreach(var lot in lots)Publish(lot);
             PlanPosts(lots);
         }
@@ -1267,7 +1430,7 @@ namespace Aftermath.Prototype.Editor
                 for(int i=1;i<road.points.Length;i++)
                     streets.Add(road.points[i-1],road.points[i],width);
             }
-            ResolveGardens(placed,streets,Size,r.plotBuffer);
+            ResolveGardens(placed,streets,Size,r.plotBuffer,r.sideSearch,r.rearSearch);
             foreach(var row in placed)ReserveGarden(row);
         }
 
@@ -1401,7 +1564,7 @@ namespace Aftermath.Prototype.Editor
                 var row=placed[i];
                 Vector2 centre=row.origin+(row.right*row.span+row.Away*row.depth)*.5f;
                 Vector2 extent=new Vector2(Mathf.Abs(row.right.x)*row.span+Mathf.Abs(row.right.y)*row.depth,
-                    Mathf.Abs(row.right.y)*row.span+Mathf.Abs(row.right.x)*row.depth)*.5f+Vector2.one*14;
+                    Mathf.Abs(row.right.y)*row.span+Mathf.Abs(row.right.x)*row.depth)*.5f+Vector2.one*(row.GardenPadding+3);
                 int min=manifest.Owner(centre-extent),max=manifest.Owner(centre+extent);
                 for(int y=min/Across;y<=max/Across;y++)
                 for(int x=min%Across;x<=max%Across;x++) bake.slices[y*Across+x].rows.Add(i);

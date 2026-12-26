@@ -114,6 +114,8 @@ namespace Aftermath.Prototype.Editor
                     draft.density=EditorGUILayout.Slider("Density",draft.density,0,1);
                     draft.falloff=EditorGUILayout.Slider("Edge falloff",draft.falloff,0,1.5f);
                     draft.plotBuffer=EditorGUILayout.Slider("Map edge buffer (m)",draft.plotBuffer,0,50);
+                    draft.sideSearch=Mathf.Clamp(EditorGUILayout.FloatField("Max sideways search (m)",draft.sideSearch),0,draft.Size);
+                    draft.rearSearch=Mathf.Clamp(EditorGUILayout.FloatField("Max rear search (m)",draft.rearSearch),0,draft.Size);
                     draft.housing=EditorGUILayout.IntSlider("Housing weight",draft.housing,0,100);
                     draft.frontage=EditorGUILayout.Slider("Frontage (m)",draft.frontage,7,16);
                     draft.gardenDepth=EditorGUILayout.Slider("Plot depth (m)",draft.gardenDepth,12,30);
