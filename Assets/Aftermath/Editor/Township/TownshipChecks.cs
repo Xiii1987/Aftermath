@@ -150,6 +150,9 @@ namespace Aftermath.Prototype.Editor
                     Require(TownshipPayload.InGarden(a.gardens,new Vector2(x-10-.1f,4))&&
                         TownshipPayload.InGarden(b.gardens,new Vector2(x-b.origin.x+.1f,4)),"Disconnected garden.");
                 }
+                for(int angle=0;angle<360;angle+=5)
+                    Require(TownshipPlanner.CheckFenceSimplification(a,angle*Mathf.PI/180f),
+                        "Fence topology simplification failed at "+angle+" degrees.");
                 Solve(a);Require(Vertical(19,a)==4,"Unopposed side did not grow to its own limit.");
                 other.extraSideTiles=0;b.origin=new Vector2(21,10);
                 Solve(a,b);
@@ -161,7 +164,7 @@ namespace Aftermath.Prototype.Editor
                 foreach(var row in new[]{a,b})foreach(var line in row.gardens[0].lines){
                     int count=line.Panels(2);
                     for(int k=0;k<=count;k++)if(line.Post(k)){
-                        var world=row.origin+Vector2.Lerp(line.a,line.b,(float)k/count);
+                        var world=row.origin+line.Point(k,2);
                         Require(!supports.Exists(p=>Vector2.Distance(p,world)<.229f),"Duplicate shared post.");
                         supports.Add(world);
                     }
@@ -212,6 +215,16 @@ namespace Aftermath.Prototype.Editor
                 var posts=new TownshipPlanner.GardenPosts();
                 Require(posts.Claim(new Vector2(9.99f,10))&&!posts.Claim(new Vector2(10.06f,10))&&
                     posts.Claim(new Vector2(11,10)),"Post spacing failed across a bucket boundary.");
+                // The through run must end a panel at the T junction rather
+                // than render a separate branch post next to a regular post.
+                var stations=TownshipPlanner.FenceStations(Vector2.zero,new Vector2(5,0),2,
+                    new List<Vector2>{new Vector2(2.3f,0),new Vector2(2.3f,.1f)});
+                var through=new TownshipPayload.GardenLine{a=Vector2.zero,b=new Vector2(5,0),stations=stations};
+                Require(Array.Exists(stations,f=>Mathf.Abs(f-.46f)<.0001f)&&through.Panels(2)==4,
+                    "The through panel ignored its T junction.");
+                for(int k=0;k<through.Panels(2);k++)
+                    Require(Vector2.Distance(through.Point(k,2),through.Point(k+1,2))<=2.015f,
+                        "A junction station exceeded the panel width.");
                 var tinyTail=new TownshipPayload.GardenLine{a=Vector2.zero,b=new Vector2(4.002f,0)};
                 Require(tinyTail.Panels(2)==2,"Rounding created a sliver panel.");
                 other.extraSideTiles=5;b.origin=new Vector2(20,10);b.right=Vector2.right;b.apron=null;

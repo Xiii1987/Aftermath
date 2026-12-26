@@ -62,10 +62,16 @@ namespace Aftermath.Prototype
             public Vector2 a,b;
             public int source;
             public int[] omit;
+            // Normalised, authoritative support stations including every shared junction.
+            public float[] stations;
             public bool Post(int index)=>omit==null||Array.IndexOf(omit,index)<0;
             // Distribute the remainder over the entire run. A few millimetres
             // of rounding must never create a tiny extra end panel.
-            public int Panels(int width)=>Mathf.Max(1,Mathf.CeilToInt((Vector2.Distance(a,b)-.015f)/width));
+            public int Panels(int width)=>stations!=null&&stations.Length>=2?stations.Length-1:
+                PanelCount(Vector2.Distance(a,b),width);
+            public static int PanelCount(float length,int width)=>Mathf.Max(1,Mathf.CeilToInt((length-.015f)/width));
+            public Vector2 Point(int index,int width)=>Vector2.Lerp(a,b,
+                stations!=null&&stations.Length>=2?stations[index]:(float)index/Panels(width));
         }
         [Serializable] public struct Garden
         {
