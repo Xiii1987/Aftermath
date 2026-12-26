@@ -20,7 +20,7 @@ namespace Aftermath.Prototype
     }
     public sealed class SurvivorActor
     {
-        public SurvivorState state;public GameObject view;public CharacterSpriteAnimator visual;public CharacterHumanoidAnimator humanoid;public readonly List<Vector2> path=new List<Vector2>();public int next;public float think,work,attack,repath;public bool defensive;public int[] danger;public bool manual,arrived;public float stalled;
+        public SurvivorState state;public GameObject view;public CharacterSpriteAnimator visual;public CharacterHumanoidAnimator humanoid;public readonly List<Vector2> path=new List<Vector2>();public int next;public float think,work,attack,repath;public bool defensive;public bool manual,arrived;public float stalled;
         public SurvivorActor(SurvivorState s){state=s;}
     }
     public sealed class ZombieActor
@@ -84,6 +84,19 @@ namespace Aftermath.Prototype
     // Individual needs are here, never in the world simulation.
     public sealed class LocalActors
     {
+        // Shared across accelerated substeps. Deferred zombies keep moving and retry next update.
+        const int ZombieRoutesPerUpdate=6, WanderSearchLimit=256, PursuitSearchLimit=1024;
+        int routesLeft, routeStart;
+        readonly List<int> touchedDanger=new List<int>();
+        int[] dangerMap;
+        static readonly Unity.Profiling.ProfilerMarker profileSurvivors=new Unity.Profiling.ProfilerMarker("Aftermath.Actors.Survivors");
+        static readonly Unity.Profiling.ProfilerMarker profileZombies=new Unity.Profiling.ProfilerMarker("Aftermath.Actors.Zombies");
+        static readonly Unity.Profiling.ProfilerMarker profileReconcile=new Unity.Profiling.ProfilerMarker("Aftermath.Actors.Reconcile");
+        static readonly Unity.Profiling.ProfilerMarker profileCombat=new Unity.Profiling.ProfilerMarker("Aftermath.Actors.Combat");
+        static readonly Unity.Profiling.ProfilerMarker profileAvoidance=new Unity.Profiling.ProfilerMarker("Aftermath.Actors.Avoidance");
+        static readonly Unity.Profiling.ProfilerMarker profileThreatMap=new Unity.Profiling.ProfilerMarker("Aftermath.Actors.ThreatMap");
+        static readonly Unity.Profiling.ProfilerMarker profileZombieRoute=new Unity.Profiling.ProfilerMarker("Aftermath.Actors.ZombieRoute");
+        static readonly Unity.Profiling.ProfilerMarker profileSeparation=new Unity.Profiling.ProfilerMarker("Aftermath.Actors.Separation");
         readonly Town town;readonly WorldSimulation sim;readonly Navigation nav;readonly SandboxSettings settings;readonly System.Random rng;
         readonly Func<string,Vector2,Color,float,GameObject> make;readonly Action<GameObject> release;readonly Dictionary<string,Stack<GameObject>> zombiePools=new Dictionary<string,Stack<GameObject>>();readonly Dictionary<GameObject,string> viewKeys=new Dictionary<GameObject,string>();readonly Dictionary<GameObject,ZombieRecord> retiringRecords=new Dictionary<GameObject,ZombieRecord>();
         readonly Func<Vector2,GameObject> makeZombie;readonly Func<ZombieRecord,GameObject> makeRecordedZombie;readonly Func<SurvivorState,string> pickSurvivor;readonly Func<SurvivorState,GameObject> makeSurvivor;bool zombieMarkers;
@@ -123,19 +136,22 @@ namespace Aftermath.Prototype
         public void Rally(SurvivorActor a){Route(a,Activity.Return,town.Colony.Interior,town.colonyId,true);}
         public void Cancel(SurvivorActor a){a.manual=false;a.defensive=false;a.next=0;a.arrived=false;a.path.Clear();a.state.activity=Activity.Idle;a.think=0;a.stalled=0;}
         public void Update(float dt,Vector2 camera){if(dt<=0)return;
+            routesLeft=ZombieRoutesPerUpdate;
             // Substeps keep local avoidance and melee stable at accelerated game speeds.
             int steps=Mathf.Max(1,Mathf.CeilToInt(dt/.08f));float step=dt/steps;
             for(int sub=0;sub<steps;sub++){
+                using(profileSurvivors.Auto())
                 foreach(var a in survivors){var s=a.state;if(s.health<=0)continue;Vector2 before=s.position;a.attack-=step;a.repath-=step;a.think-=step;
                     if(s.motion!=null&&a.next>=a.path.Count)Recover(s,step);
-                    bool defensive=RespondToThreat(a,step);
+                    bool defensive;
+                    using(profileCombat.Auto()) defensive=RespondToThreat(a,step);
                     if(!defensive){
                         if(a.next<a.path.Count){
                             // Change route at tile centers instead of reversing halfway through each step.
                             if(settings.threatAvoidance&&a.repath<=0&&(AtCellCenter(s.position)||Vector2.Distance(s.position,a.path[a.next])<.25f)&&PathThreatened(a)){
                                 a.repath=Mathf.Max(.2f,settings.repathInterval);Repath(a);
                             }
-                            FollowSurvivor(a,step);
+                            using(profileAvoidance.Auto()) FollowSurvivor(a,step);
                             if(a.stalled>=1.5f){
                                 a.stalled=0;a.repath=Mathf.Max(.2f,settings.repathInterval);
                                 if(!Repath(a)){Cancel(a);a.think=.8f;}
@@ -153,7 +169,12 @@ namespace Aftermath.Prototype
                         else if(a.humanoid!=null)a.humanoid.Tick(s.position-before,step,ActorSurfaceHeight(s.position));
                     }
                 }
-                reconcile-=step;if(reconcile<=0){reconcile=1.2f;Reconcile(camera);}UpdateZombies(step);
+                reconcile-=step;
+                if(reconcile<=0){
+                    reconcile=1.2f;
+                    using(profileReconcile.Auto()) Reconcile(camera);
+                }
+                using(profileZombies.Auto()) UpdateZombies(step);
             }}
         public void SetHumanoidPlaybackRate(float rate)
         {
@@ -177,7 +198,33 @@ namespace Aftermath.Prototype
         bool WalkSegment(Vector2 a,Vector2 b)=>Visible(a,b);
         bool AtCellCenter(Vector2 p)=>Vector2.Distance(p,Town.Center(Town.Cell(p)))<.20f;
         ZombieActor ClosestThreat(Vector2 position,float radius,out float distance){distance=radius;ZombieActor best=null;foreach(var z in zombies){float d=Vector2.Distance(position,z.position);if(d<distance&&Visible(position,z.position)){best=z;distance=d;}}return best;}
-        int[] ThreatMap(SurvivorActor a){if(!settings.threatAvoidance)return null;if(a.danger==null)a.danger=new int[town.Side*town.Side];Array.Clear(a.danger,0,a.danger.Length);float radius=Mathf.Max(.2f,settings.avoidanceRadius);int r=Mathf.CeilToInt(radius);foreach(var z in zombies){if(Vector2.Distance(a.state.position,z.position)>settings.threatDetection||!Visible(a.state.position,z.position))continue;var c=Town.Cell(z.position);for(int y=-r;y<=r;y++)for(int x=-r;x<=r;x++){int xx=c.x+x,yy=c.y+y;if(!town.Contains(xx,yy))continue;float d=Vector2.Distance(Town.Center(new Vector2Int(xx,yy)),z.position);if(d<radius)a.danger[town.Offset(xx,yy)]+=Mathf.RoundToInt(settings.threatCost*(1-d/radius));}}return a.danger;}
+        // Navigation consumes this scratch map synchronously before the next route.
+        int[] ThreatMap(SurvivorActor a){
+            if(!settings.threatAvoidance)return null;
+            using(profileThreatMap.Auto()){
+                if(dangerMap==null)dangerMap=new int[town.Side*town.Side];
+                foreach(int index in touchedDanger)dangerMap[index]=0;
+                touchedDanger.Clear();
+                float radius=Mathf.Max(.2f,settings.avoidanceRadius);
+                int r=Mathf.CeilToInt(radius);
+                foreach(var z in zombies){
+                    if(Vector2.Distance(a.state.position,z.position)>settings.threatDetection||!Visible(a.state.position,z.position))continue;
+                    var c=Town.Cell(z.position);
+                    for(int y=-r;y<=r;y++)for(int x=-r;x<=r;x++){
+                        int xx=c.x+x,yy=c.y+y;
+                        if(!town.Contains(xx,yy))continue;
+                        float d=Vector2.Distance(Town.Center(new Vector2Int(xx,yy)),z.position);
+                        if(d>=radius)continue;
+                        int cost=Mathf.RoundToInt(settings.threatCost*(1-d/radius));
+                        if(cost==0)continue;
+                        int index=town.Offset(xx,yy);
+                        if(dangerMap[index]==0)touchedDanger.Add(index);
+                        dangerMap[index]+=cost;
+                    }
+                }
+                return dangerMap;
+            }
+        }
         bool PathThreatened(SurvivorActor a){if(a.next>=a.path.Count)return false;foreach(var z in zombies){if(Vector2.Distance(a.state.position,z.position)>settings.threatDetection||!Visible(a.state.position,z.position))continue;float distance=0;Vector2 last=a.state.position;for(int i=a.next;i<a.path.Count&&distance<7;i++){distance+=Vector2.Distance(last,a.path[i]);last=a.path[i];if(Vector2.Distance(last,z.position)<settings.avoidanceRadius)return true;}}return false;}
         bool Repath(SurvivorActor a){
             var next=new List<Vector2>();if(!nav.Find(a.state.position,a.state.destination,next,true,ThreatMap(a)))return false;
@@ -265,7 +312,7 @@ namespace Aftermath.Prototype
             }
             if(settings.survivorCombat&&d<=range){
                 a.defensive=true;a.manual=false;if(s.activity!=Activity.Fight)Note(s," engaged a zombie.","combat");s.activity=Activity.Fight;a.path.Clear();a.next=0;a.arrived=false;a.stalled=0;
-                if(a.attack<=0){a.attack=Mathf.Max(.1f,settings.survivorAttackCooldown);z.health-=Mathf.Max(0,settings.survivorAttackDamage);if(z.record!=null)z.record.health=z.health;sim.Submit(new WorldRequest(RequestKind.Noise,z.region,.08f));if(z.health<=0)KillZombie(z,s);}
+                using(profileCombat.Auto()) if(a.attack<=0){a.attack=Mathf.Max(.1f,settings.survivorAttackCooldown);z.health-=Mathf.Max(0,settings.survivorAttackDamage);if(z.record!=null)z.record.health=z.health;sim.Submit(new WorldRequest(RequestKind.Noise,z.region,.08f));if(z.health<=0)KillZombie(z,s);}
                 return true;
             }
             if(a.defensive)EndDefense(a);return false;
@@ -458,12 +505,16 @@ namespace Aftermath.Prototype
         }
         void MoveZombie(ZombieActor z,Vector2 desired,float step)
         {
-            if(settings.zombieSeparationEnabled)zombieSpacing.Move(z,desired,step,settings.zombieSeparation,settings.zombieSeparationStrength,settings.zombieNeighborRadius);
+            if(settings.zombieSeparationEnabled)using(profileSeparation.Auto()) zombieSpacing.Move(z,desired,step,settings.zombieSeparation,settings.zombieSeparationStrength,settings.zombieNeighborRadius);
             else if(WalkSegment(z.position,desired))z.position=desired;
         }
         void UpdateZombies(float dt){
-            if(settings.zombieSeparationEnabled)zombieSpacing.Rebuild(zombies);
-            foreach(var z in zombies){
+            if(settings.zombieSeparationEnabled)using(profileSeparation.Auto()) zombieSpacing.Rebuild(zombies);
+            // Resume after the last budgeted search so a busy group cannot monopolise routing.
+            int start=routeStart;
+            for(int offset=0;offset<zombies.Count;offset++){
+                int index=(start+offset)%zombies.Count;
+                var z=zombies[index];
                 z.think-=dt;z.attack-=dt;z.memory=Mathf.Max(0,z.memory-dt);
                 SurvivorActor prey=null;float dist=z.profile?.sight>0?z.profile.sight:settings.zombieDetection;
                 foreach(var a in survivors){if(a.state.health<=0)continue;float d=Vector2.Distance(a.state.position,z.position);if(d<dist&&Visible(z.position,a.state.position)){dist=d;prey=a;}}
@@ -475,7 +526,7 @@ namespace Aftermath.Prototype
                     // All movement states share local spacing; melee can still act without moving.
                     z.lastSeen=prey.state.position;z.memory=3;z.path.Clear();z.next=0;z.hasRouteGoal=false;z.think=0;z.stalled=0;
                     if(dist<=settings.meleeRange){
-                        if(z.attack<=0){z.attack=Mathf.Max(.1f,z.profile?.cooldown>0?z.profile.cooldown:settings.zombieAttackCooldown);float damage=z.profile?.damage>0?z.profile.damage:settings.zombieAttackDamage;prey.state.health-=Mathf.Max(0,damage);if(damage>0)Note(prey.state," was injured by a zombie (health "+Mathf.Max(0,prey.state.health).ToString("0")+").","injury");sim.Submit(new WorldRequest(RequestKind.Noise,z.region,.16f));if(prey.state.health<=0)Die(prey);}
+                        using(profileCombat.Auto()) if(z.attack<=0){z.attack=Mathf.Max(.1f,z.profile?.cooldown>0?z.profile.cooldown:settings.zombieAttackCooldown);float damage=z.profile?.damage>0?z.profile.damage:settings.zombieAttackDamage;prey.state.health-=Mathf.Max(0,damage);if(damage>0)Note(prey.state," was injured by a zombie (health "+Mathf.Max(0,prey.state.health).ToString("0")+").","injury");sim.Submit(new WorldRequest(RequestKind.Noise,z.region,.16f));if(prey.state.health<=0)Die(prey);}
                         MoveZombie(z,z.position,step);
                     }else{
                         Vector2 desired=Vector2.MoveTowards(z.position,prey.state.position,step);
@@ -483,7 +534,7 @@ namespace Aftermath.Prototype
                     }
                 }else{
                     bool remembering=z.memory>0;
-                    if(z.think<=0){
+                    if(z.think<=0&&routesLeft>0){
                         z.think=remembering?.5f:1.6f+(float)rng.NextDouble();
                         Vector2Int goal=Town.Cell(z.position);bool move=true;
                         if(remembering)goal=Town.Cell(z.lastSeen);
@@ -497,7 +548,13 @@ namespace Aftermath.Prototype
                         }
                         if(!move){z.path.Clear();z.next=0;z.hasRouteGoal=false;z.stalled=0;}
                         else if(!z.hasRouteGoal||goal!=z.routeGoal||z.next>=z.path.Count||z.stalled>=1.5f){
-                            z.hasRouteGoal=nav.Find(z.position,goal,z.path,false);if(z.hasRouteGoal)ActorPathSmoothing.Polish(town,z.position,z.path);z.routeGoal=goal;z.next=0;z.stalled=0;
+                            if(--routesLeft==0)routeStart=index+1;
+                            using(profileZombieRoute.Auto()){
+                                z.hasRouteGoal=nav.Find(z.position,goal,z.path,false,
+                                    maxPops:remembering?PursuitSearchLimit:WanderSearchLimit);
+                                if(z.hasRouteGoal)ActorPathSmoothing.Polish(town,z.position,z.path);
+                            }
+                            z.routeGoal=goal;z.next=0;z.stalled=0;
                         }
                     }
                     if(z.next>=z.path.Count)MoveZombie(z,z.position,step);
