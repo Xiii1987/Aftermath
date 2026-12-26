@@ -50,6 +50,7 @@ namespace Aftermath.Prototype.Editor
             // Depth change per metre along the frontage, measured from the deeper end.
             public Vector2 rearFit,linkDirection;
             public Vector2[] sharedRear;
+            public TownshipPayload.SideJoin[] sideJoins;
             public Vector2 Away => new Vector2(-right.y,right.x);
             public float span;
             public float[] apron;

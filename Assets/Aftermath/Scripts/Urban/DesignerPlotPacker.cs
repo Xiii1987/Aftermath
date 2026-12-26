@@ -56,7 +56,7 @@ namespace Aftermath.Prototype
             d.pieces=pieces.ToArray();switch(t.category){case BuildingCategory.Shop:d.kind=BuildingKind.Shop;d.paved=true;break;case BuildingCategory.Industrial:d.kind=BuildingKind.Warehouse;d.paved=true;break;default:d.kind=BuildingKind.House;break;}return d;
         }
         // Reuse Workshop validation and orientation without retaining any prefab references.
-        public static TownshipStream.Footprint SimulationFootprint(BuildingTemplate template,bool mirror,int extra=0,bool fitted=false)
+        public static TownshipStream.Footprint SimulationFootprint(BuildingTemplate template,bool mirror,int extra=0,bool fitted=false,int skipLeft=-1,int skipRight=-1)
         {
             var d=Prepare(template,mirror);
             if(d==null) throw new InvalidOperationException("Invalid Township template "+template.name);
@@ -68,14 +68,19 @@ namespace Aftermath.Prototype
                 int height=d.h+extra;
                 Array.Resize(ref tiles,d.w*height);
                 for(int i=d.w*d.h;i<tiles.Length;i++) tiles[i]=Tile.Garden;
+            }
+            if(extra>0||skipLeft>=0||skipRight>=0){
+                int height=d.h+extra;
                 d.boundary=new byte[tiles.Length];
                 foreach(var panel in template.boundaries){
                     if(panel==null || !panel.Blocks) continue;
                     for(int k=0;k<panel.span;k++){
                         panel.Cells(k,out var u,out var v);
                         var a=d.Norm(u);var b=d.Norm(v);
+                        if(a.y==b.y&&((skipLeft>=0&&Mathf.Max(a.x,b.x)==0&&a.y>=skipLeft)||
+                            (skipRight>=0&&Mathf.Max(a.x,b.x)==d.w&&a.y>=skipRight)))continue;
                         // Fitted extensions are rasterised from the final world lines in StampSite.
-                        if(fitted){
+                        if(fitted&&extra>0){
                             if(Mathf.Max(a.y,b.y)!=d.h)BoundaryTraversal.Block(d.boundary,d.w,height,a,b);
                             continue;
                         }

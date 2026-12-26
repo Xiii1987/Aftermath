@@ -464,7 +464,7 @@ namespace Aftermath.Prototype.Editor
         // world-space edges, including the fractional last panel of each side.
         static Vector4[] GardenEdges(TownshipBake.Row row,int member,int offset,bool mirror)
         {
-            if(row.garden<=0)return null;
+            if(row.garden<=0&&row.sideJoins==null)return null;
             var template=row.At(member);
             int w=TownshipBake.Row.WidthOf(template),h=TownshipBake.Row.DepthOf(template);
             var lines=new List<Vector4>();
@@ -473,6 +473,12 @@ namespace Aftermath.Prototype.Editor
                 return row.origin+row.right*x+row.Away*(h+depth);
             }
             void Add(Vector2 a,Vector2 b)=>lines.Add(new Vector4(a.x,a.y,b.x,b.y));
+            if(row.sideJoins!=null)foreach(var j in row.sideJoins)
+                if((j.x==offset&&member==0)||(j.x==offset+w&&member==row.count-1)){
+                    Vector2 World(Vector2 p)=>row.origin+row.right*p.x+row.Away*p.y;
+                    Add(World(j.anchor),World(j.join));Add(World(j.rear),World(j.target));
+                }
+            if(row.garden<=0)return lines.ToArray();
             foreach(var panel in template.boundaries){
                 if(panel==null||!panel.Blocks)continue;
                 for(int k=0;k<panel.span;k++){
@@ -488,7 +494,8 @@ namespace Aftermath.Prototype.Editor
                     }else if(a.y==h-1 && b.y==a.y && (Mathf.Min(a.x,b.x)<0||Mathf.Max(a.x,b.x)==w)){
                         int side=Mathf.Max(a.x,b.x);
                         int x=offset+(mirror?w-side:side);
-                        Add(Point(x,false),Point(x,true));
+                        if(row.sideJoins==null||!Array.Exists(row.sideJoins,j=>j.x==x))
+                            Add(Point(x,false),Point(x,true));
                     }
                 }
             }
@@ -498,7 +505,7 @@ namespace Aftermath.Prototype.Editor
         void ConfigureSimulation(TownshipStream stream)
         {
             var shapes=new List<TownshipStream.Footprint>();
-            var indices=new Dictionary<(Aftermath.Buildings.BuildingTemplate,bool,int),int>();
+            var indices=new Dictionary<(Aftermath.Buildings.BuildingTemplate,bool,int,int,int),int>();
             var sites=new List<TownshipStream.Site>();
             foreach(var row in baked.rows)
             {
@@ -508,11 +515,16 @@ namespace Aftermath.Prototype.Editor
                     var template=row.At(i);
                     bool mirror=row.pair && ((i%2==1)^row.firstMirrored);
                     int extra=Mathf.CeilToInt(row.garden);
-                    if(!indices.TryGetValue((template,mirror,extra),out int shape))
+                    int skipLeft=-1,skipRight=-1;
+                    if(row.sideJoins!=null)foreach(var j in row.sideJoins){
+                        if(i==0&&j.x==offset)skipLeft=j.fromY;
+                        if(i==row.count-1&&j.x==offset+TownshipBake.Row.WidthOf(template))skipRight=j.fromY;
+                    }
+                    if(!indices.TryGetValue((template,mirror,extra,skipLeft,skipRight),out int shape))
                     {
                         shape=shapes.Count;
-                        indices.Add((template,mirror,extra),shape);
-                        shapes.Add(DesignerPlotPacker.SimulationFootprint(template,mirror,extra,true));
+                        indices.Add((template,mirror,extra,skipLeft,skipRight),shape);
+                        shapes.Add(DesignerPlotPacker.SimulationFootprint(template,mirror,extra,true,skipLeft,skipRight));
                     }
                     sites.Add(new TownshipStream.Site{origin=row.origin+row.right*offset,
                         right=row.right,shape=shape,owner=row.owner,

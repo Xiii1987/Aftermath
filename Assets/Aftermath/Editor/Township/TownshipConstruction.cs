@@ -237,7 +237,7 @@ namespace Aftermath.Prototype.Editor
                 scratch.plots.Add(member);
             }
             var shifted=Child("Workshop",basis,Vector3.down*phase);
-            var visuals=new UrbanBuildingVisuals(scratch,shifted,resources,null,row.garden,row.sharedRear,row.rearLink,row.rearFit,row.linkDirection);
+            var visuals=new UrbanBuildingVisuals(scratch,shifted,resources,null,row.garden,row.sharedRear,row.rearLink,row.rearFit,row.linkDirection,row.sideJoins);
             visuals.SetRoofs(true);
             if(groundPass) PlotGround(row,id,basis,details);
         }
@@ -257,7 +257,7 @@ namespace Aftermath.Prototype.Editor
             {
                 var v=new Vector2(x+.5f,y+.5f)+origin-row.origin;
                 float a=Vector2.Dot(v,row.right), b=Vector2.Dot(v,row.Away);
-                if (a<-.7f || a>row.span+.7f || b< -row.apron[Mathf.Clamp(Mathf.RoundToInt(a),0,row.apron.Length-1)]-1 || b>row.depth+TownshipPayload.GardenAt(row.garden,row.rearFit,a)+.7f) continue;
+                if (!(row.sideJoins!=null&&System.Array.Exists(row.sideJoins,j=>j.Contains(new Vector2(a,b)))) && (a<-.7f || a>row.span+.7f || b< -row.apron[Mathf.Clamp(Mathf.RoundToInt(a),0,row.apron.Length-1)]-1 || b>row.depth+TownshipPayload.GardenAt(row.garden,row.rearFit,a)+.7f)) continue;
                 c.reserved[y*TownshipChunk.Size+x]=true;
             }
         }
@@ -301,7 +301,7 @@ namespace Aftermath.Prototype.Editor
                         for(int j=0;j<row.count;j++) members[j]=row.At(j);
                         output.rows.Add(new TownshipPayload.Row{origin=row.origin,right=row.right,gap=row.gap,
                             phase=unchecked(id*7919+bake.plan.rules.seed)&127,pair=row.pair,
-                            firstMirrored=row.firstMirrored,members=members,rearLink=row.rearLink,garden=row.garden,rearFit=row.rearFit,linkDirection=row.linkDirection,sharedRear=row.sharedRear});
+                            firstMirrored=row.firstMirrored,members=members,rearLink=row.rearLink,garden=row.garden,rearFit=row.rearFit,linkDirection=row.linkDirection,sharedRear=row.sharedRear,sideJoins=row.sideJoins});
                         count+=row.count;
                         continue;
                     }

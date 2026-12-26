@@ -52,11 +52,18 @@ namespace Aftermath.Prototype.Editor
                     if(row.rearFit!=Vector2.zero){
                         float a=row.garden+row.rearFit.x+row.rearFit.y*row.gap;
                         float b=row.garden+row.rearFit.x+row.rearFit.y*(row.span-row.gap);
-                        Require(continuous && Mathf.Min(a,b)>0 && Mathf.Max(a,b)<=limit+.001f,
+                        Require(continuous && Mathf.Min(a,b)>=-.001f && Mathf.Max(a,b)<=limit+.001f,
                             "Angled boundary is outside its permitted garden.");
                     }
                     if(row.rearLink>0)Require(Mathf.Abs(row.linkDirection.sqrMagnitude-1)<.001f &&
                         row.rearLink<=limit,"Invalid garden connector. Refresh the building mockup.");
+                }
+                if(row.sideJoins!=null)foreach(var j in row.sideJoins){
+                    bool right=j.x==row.span-row.gap;
+                    Require((right||j.x==row.gap)&&TownshipPlanner.SideRun(row,right,out int x,out int start,out int allowance)&&
+                        x==j.x&&start==j.fromY&&allowance>0&&
+                        Vector2.Distance(j.anchor,j.join)<=allowance+.01f&&Vector2.Distance(j.rear,j.target)<=allowance+.01f,
+                        "Side expansion permissions or anchors changed. Refresh the building mockup.");
                 }
                 bool mixed=row.members!=null && row.members.Length>0;
                 Require(!mixed || row.members.Length==row.count,"Incomplete terrace manifest.");
@@ -133,12 +140,38 @@ namespace Aftermath.Prototype.Editor
                     new BuildingBoundary{x=4,y=4,vertical=true,span=2,style=style,extendable=true}};
                 var row=new TownshipBake.Row{template=template,count=1,span=4,depth=6,right=Vector2.right};
                 Require(TownshipPlanner.GardenLimit(row,out bool continuous)==5&&continuous,"Expandable rear should not need Extendable.");
+                // Offset detached houses with a narrow parallel side gap.
+                // The shared fence stays on exactly one side; both endpoints
+                // of the redundant run connect to it, including angled ends.
+                var left=new TownshipBake.Row{template=template,count=1,span=4,depth=6,right=Vector2.right,
+                    origin=new Vector2(10,10),garden=2};
+                var right=new TownshipBake.Row{template=template,count=1,span=4,depth=6,right=Vector2.right,
+                    origin=new Vector2(15.5f,10),garden=2};
+                var sidePairs=new List<(TownshipBake.Row,TownshipBake.Row)>{(left,right)};
+                var sideNearby=new Dictionary<TownshipBake.Row,List<TownshipBake.Row>>{
+                    {left,new List<TownshipBake.Row>{right}},{right,new List<TownshipBake.Row>{left}}};
+                var roads=new bool[64*64];
+                TownshipPlanner.ResolveSideRuns(sidePairs,sideNearby,roads,64);
+                Require((left.sideJoins?.Length??0)+(right.sideJoins?.Length??0)==1,"Both or neither parallel fences removed.");
+                var moving=left.sideJoins!=null?left:right;
+                var join=moving.sideJoins[0];
+                Require(join.anchor.y==4&&Mathf.Abs(Vector2.Distance(join.anchor,join.join)-1.5f)<.001f&&
+                    join.Contains((join.anchor+join.target)*.5f),"Side gap did not close from original anchor.");
+                left.sideJoins=right.sideJoins=null;
+                right.right=new Vector2(Mathf.Cos(.07f),Mathf.Sin(.07f));
+                right.origin=new Vector2(16,10);
+                TownshipPlanner.ResolveSideRuns(sidePairs,sideNearby,roads,64);
+                Require((left.sideJoins?.Length??0)+(right.sideJoins?.Length??0)==1,"Angled sides did not merge.");
+                left.sideJoins=right.sideJoins=null;
+                for(int y=13;y<=19;y++)roads[y*64+14]=roads[y*64+15]=true;
+                TownshipPlanner.ResolveSideRuns(sidePairs,sideNearby,roads,64);
+                Require(left.sideJoins==null&&right.sideJoins==null,"A side join crossed a road.");
                 template.boundaries[2].extendable=false;
                 Require(TownshipPlanner.GardenLimit(row,out _)==0,"Fixed side end was expanded.");
             }finally{
                 UnityEngine.Object.DestroyImmediate(template);UnityEngine.Object.DestroyImmediate(style);UnityEngine.Object.DestroyImmediate(panel);
             }
-            Debug.Log("Greenbelt shared rear, permissions and panel clipping checks passed.");
+            Debug.Log("Greenbelt shared rear, sideways joins, permissions and panel clipping checks passed.");
         }
 
         [MenuItem("Aftermath/Checks/Township road compression")]

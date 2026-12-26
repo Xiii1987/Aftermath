@@ -9,15 +9,14 @@ using Object=UnityEngine.Object;
 
 namespace Aftermath.BuildingWorkshop.Editor
 {
-    // One persistent prefab and mesh container per authored design. Generated meshes
-    // are staged in memory first; unchanged hierarchy slots retain their local IDs.
+    // Publish fresh visual assets, then swap the stable world template to them.
+    // Old assets are untouched until publication has succeeded.
     internal sealed class WorkshopBakeFiles : IDisposable
     {
         internal readonly string prefabPath,meshPath;
-        readonly GameObject previousPrefab;
+        readonly HashSet<string> retiredPrefabs=new HashSet<string>();
+        readonly HashSet<string> retiredMeshes=new HashSet<string>();
         readonly Dictionary<string,byte[]> backups=new Dictionary<string,byte[]>();
-        readonly Dictionary<string,Mesh> previousMeshes=new Dictionary<string,Mesh>();
-        readonly HashSet<Mesh> used=new HashSet<Mesh>();
         bool committed,changed;
 
         static bool OwnedPrefab(GameObject prefab,WorkshopDesign design,BuildingTemplate template){
@@ -108,38 +107,21 @@ namespace Aftermath.BuildingWorkshop.Editor
 
         internal WorkshopBakeFiles(WorkshopDesign d,string destination,string safeName,bool publishing){
             var template=WorkshopWorldLibrary.FindPublication(d);
-            // Prefer the prefab the world already references, even if a failed/old bake
-            // left lastBakedPrefab pointing at a newer numbered duplicate.
-            if(AssetDatabase.Contains(d)){
-                var published=template?template.visualPrefab:null;
-                if(OwnedPrefab(published,d,template))previousPrefab=published;
-                else if(OwnedPrefab(d.lastBakedPrefab,d,template))previousPrefab=d.lastBakedPrefab;
-            }
-            prefabPath=previousPrefab?AssetDatabase.GetAssetPath(previousPrefab):
-                AssetDatabase.GenerateUniqueAssetPath(destination+"/"+safeName+".prefab");
-            string companion=Path.ChangeExtension(prefabPath,"asset").Replace('\\','/');
-            if(previousPrefab){
-                var shell=previousPrefab.transform.Find("Static shell");
-                var filter=shell?shell.GetComponent<MeshFilter>():null;
-                var oldPath=filter&&filter.sharedMesh?AssetDatabase.GetAssetPath(filter.sharedMesh):"";
-                // Never modify a model's imported mesh or an unrelated asset.
-                if(oldPath.StartsWith(WorkshopAssets.Root+"/",StringComparison.Ordinal)&&
-                   Path.GetExtension(oldPath)==".asset"&&AssetDatabase.LoadMainAssetAtPath(oldPath) is Mesh&&
-                   Path.GetDirectoryName(oldPath)==Path.GetDirectoryName(prefabPath)){
-                    bool shared=false;
-                    foreach(var guid in AssetDatabase.FindAssets("t:Prefab",new[]{WorkshopAssets.Root})){
-                        string p=AssetDatabase.GUIDToAssetPath(guid);
-                        if(p!=prefabPath&&Array.IndexOf(AssetDatabase.GetDependencies(p,false),oldPath)>=0){shared=true;break;}
-                    }
-                    if(!shared){
-                        meshPath=oldPath;
-                        foreach(var mf in previousPrefab.GetComponentsInChildren<MeshFilter>(true))
-                            if(mf.sharedMesh&&AssetDatabase.GetAssetPath(mf.sharedMesh)==meshPath)
-                                previousMeshes[Slot(previousPrefab.transform,mf.transform)]=mf.sharedMesh;
+            if(publishing && AssetDatabase.Contains(d)){
+                foreach(var old in new[]{template?template.visualPrefab:null,d.lastBakedPrefab}){
+                    if(!OwnedPrefab(old,d,template))continue;
+                    var path=AssetDatabase.GetAssetPath(old);
+                    retiredPrefabs.Add(path);
+                    foreach(var filter in old.GetComponentsInChildren<MeshFilter>(true)){
+                        var mesh=filter.sharedMesh?AssetDatabase.GetAssetPath(filter.sharedMesh):"";
+                        if(mesh.StartsWith(WorkshopAssets.Root+"/",StringComparison.Ordinal)&&
+                           Path.GetExtension(mesh)==".asset"&&Path.GetDirectoryName(mesh)==Path.GetDirectoryName(path)&&
+                           AssetDatabase.LoadMainAssetAtPath(mesh) is Mesh)retiredMeshes.Add(mesh);
                     }
                 }
             }
-            if(string.IsNullOrEmpty(meshPath))meshPath=AssetDatabase.GenerateUniqueAssetPath(companion);
+            prefabPath=AssetDatabase.GenerateUniqueAssetPath(destination+"/"+safeName+".prefab");
+            meshPath=AssetDatabase.GenerateUniqueAssetPath(Path.ChangeExtension(prefabPath,"asset").Replace('\\','/'));
             AssetDatabase.SaveAssets();
             Track(prefabPath);Track(meshPath);
             if(publishing){Track(AssetDatabase.GetAssetPath(d));Track(WorkshopWorldLibrary.PublicationPath(d));}
@@ -232,96 +214,61 @@ namespace Aftermath.BuildingWorkshop.Editor
             return AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath);
         }
 
+        void RetireOldAssets(){
+            if(retiredPrefabs.Count==0)return;
+            // Direct prefab references in older chunks, scenes or other assets
+            // are not replaced by the template swap. Keep those assets intact.
+            var roots=AssetDatabase.GetAllAssetPaths().Where(p=>p.StartsWith("Assets/",StringComparison.Ordinal)&&
+                !AssetDatabase.IsValidFolder(p)&&!retiredPrefabs.Contains(p)&&!retiredMeshes.Contains(p)).ToArray();
+            var dependencies=new HashSet<string>(AssetDatabase.GetDependencies(roots,true));
+            foreach(var path in retiredPrefabs){
+                if(dependencies.Contains(path))continue;
+                if(!AssetDatabase.MoveAssetToTrash(path))Debug.LogWarning("Could not retire old Workshop prefab: "+path);
+            }
+            // Retained prefabs and any other external consumers still own their meshes.
+            roots=AssetDatabase.GetAllAssetPaths().Where(p=>p.StartsWith("Assets/",StringComparison.Ordinal)&&
+                !AssetDatabase.IsValidFolder(p)&&!retiredMeshes.Contains(p)).ToArray();
+            dependencies=new HashSet<string>(AssetDatabase.GetDependencies(roots,true));
+            foreach(var path in retiredMeshes)
+                if(!dependencies.Contains(path)&&!AssetDatabase.MoveAssetToTrash(path))
+                    Debug.LogWarning("Could not retire old Workshop mesh: "+path);
+        }
+
         internal GameObject Save(GameObject root,List<MeshFilter> generated,Action<GameObject> publish){
             changed=true;
-            bool containerExists=AssetDatabase.LoadMainAssetAtPath(meshPath)!=null;
-            var originalSlots=generated.ToDictionary(f=>f,f=>Slot(root.transform,f.transform));
             UniqueNames(root);
-            var staged=new List<(MeshFilter filter,Mesh expected,Material[] materials,Mesh old,Mesh backup)>();
-            var snapshots=new List<Mesh>();
-            Mesh Snapshot(Mesh mesh){
-                var copy=Object.Instantiate(mesh);copy.name=mesh.name;snapshots.Add(copy);return copy;
-            }
+            var staged=new List<(MeshFilter filter,Mesh expected,Material[] materials)>();
+            bool containerExists=false;
             try{
-            void Persist(Mesh fresh){
-                if(!containerExists){AssetDatabase.CreateAsset(fresh,meshPath);containerExists=true;}
-                else AssetDatabase.AddObjectToAsset(fresh,meshPath);
-            }
-            foreach(var filter in generated){
-                var fresh=filter.sharedMesh;
-                var materials=filter.GetComponent<MeshRenderer>().sharedMaterials;
-                if(materials.Length!=fresh.subMeshCount)
-                    throw new InvalidOperationException("Generated material/submesh count differs: "+filter.name);
-                foreach(var mat in materials)if(!mat||!EditorUtility.IsPersistent(mat))
-                    throw new InvalidOperationException("Generated material is missing or unsaved: "+filter.name);
-                var expectedMesh=Snapshot(fresh);
-                Mesh backup=null,reused=null;
-                if(!previousMeshes.TryGetValue(Slot(root.transform,filter.transform),out var old))
-                    previousMeshes.TryGetValue(originalSlots[filter],out old);
-                if(old&&used.Add(old)){
-                    // Preserve existing mesh identity when possible, but clear its
-                    // native layout first so obsolete submeshes cannot linger.
-                    if(!SameMesh(fresh,old)){
-                        backup=Snapshot(old);
-                        old.Clear(false);
-                        EditorUtility.CopySerialized(fresh,old);
-                        EditorUtility.SetDirty(old);
-                    }
-                    if(SameMesh(fresh,old)){filter.sharedMesh=old;reused=old;}
-                    else{
-                        if(backup){
-                            EditorUtility.CopySerialized(backup,old);EditorUtility.SetDirty(old);
-                            if(!SameMesh(backup,old))throw new InvalidOperationException("Could not restore the previous mesh.");
-                        }
-                        Persist(fresh);
-                    }
-                }else Persist(fresh);
-                staged.Add((filter,expectedMesh,materials,reused,backup));
-            }
-            AssetDatabase.SaveAssets();
-            AssetDatabase.ImportAsset(meshPath,ImportAssetOptions.ForceUpdate|ImportAssetOptions.ForceSynchronousImport);
-            foreach(var stage in staged){
-                if(!SameMesh(stage.expected,stage.filter.sharedMesh)){
-                    // Keep the old sub-asset for any external references. Publish
-                    // a fresh mesh within the same container if reuse failed.
-                    if(stage.old&&stage.backup){
-                        EditorUtility.CopySerialized(stage.backup,stage.old);
-                        EditorUtility.SetDirty(stage.old);
-                        if(!SameMesh(stage.backup,stage.old))throw new InvalidOperationException("Could not restore the previous mesh.");
-                    }
-                    var fresh=Object.Instantiate(stage.expected);fresh.name=stage.expected.name;
-                    snapshots.Add(fresh);Persist(fresh);
-                    stage.filter.sharedMesh=fresh;
+                foreach(var filter in generated){
+                    var fresh=filter.sharedMesh;
+                    var materials=filter.GetComponent<MeshRenderer>().sharedMaterials;
+                    if(materials.Length!=fresh.subMeshCount)
+                        throw new InvalidOperationException("Generated material/submesh count differs: "+filter.name);
+                    foreach(var mat in materials)if(!mat||!EditorUtility.IsPersistent(mat))
+                        throw new InvalidOperationException("Generated material is missing or unsaved: "+filter.name);
+                    staged.Add((filter,Object.Instantiate(fresh),materials));
+                    if(!containerExists){AssetDatabase.CreateAsset(fresh,meshPath);containerExists=true;}
+                    else AssetDatabase.AddObjectToAsset(fresh,meshPath);
                 }
-                stage.filter.GetComponent<MeshRenderer>().sharedMaterials=stage.materials;
-            }
-            AssetDatabase.SaveAssets();
-            var expected=Bindings(root);
-            foreach(var binding in expected)if(!binding.mesh||!EditorUtility.IsPersistent(binding.mesh))
-                throw new InvalidOperationException("Mesh did not persist: "+binding.slot);
-            var prefab=PrefabUtility.SaveAsPrefabAsset(root,prefabPath,out bool ok);
-            if(!ok||!prefab)throw new InvalidOperationException("Prefab save failed: "+prefabPath);
-            prefab=ReloadPrefab();
-            if(!VerifyBindings(prefab,expected,false)){
-                // Fix an ambiguous overwrite in the existing asset, without
-                // deleting the prefab or changing the publication's identity.
-                var contents=PrefabUtility.LoadPrefabContents(prefabPath);
-                try{
-                    if(!VerifyBindings(contents,expected,true))
-                        throw new InvalidOperationException("Published renderer hierarchy differs: "+prefabPath);
-                    PrefabUtility.SaveAsPrefabAsset(contents,prefabPath,out ok);
-                    if(!ok)throw new InvalidOperationException("Unable to repair published material bindings: "+prefabPath);
-                }finally{PrefabUtility.UnloadPrefabContents(contents);}
+                AssetDatabase.SaveAssets();
+                if(containerExists)AssetDatabase.ImportAsset(meshPath,ImportAssetOptions.ForceUpdate|ImportAssetOptions.ForceSynchronousImport);
+                foreach(var stage in staged)if(!SameMesh(stage.expected,stage.filter.sharedMesh))
+                    throw new InvalidOperationException("Fresh mesh differs from staged mesh: "+stage.filter.name);
+                var expected=Bindings(root);
+                foreach(var binding in expected)if(!binding.mesh||!EditorUtility.IsPersistent(binding.mesh))
+                    throw new InvalidOperationException("Mesh did not persist: "+binding.slot);
+                var prefab=PrefabUtility.SaveAsPrefabAsset(root,prefabPath,out bool ok);
+                if(!ok||!prefab)throw new InvalidOperationException("Prefab save failed: "+prefabPath);
                 prefab=ReloadPrefab();
-            }
-            if(!VerifyBindings(prefab,expected,false))
-                throw new InvalidOperationException("Published mesh/material bindings did not survive reimport: "+prefabPath);
-            foreach(var stage in staged)if(!SameMesh(stage.expected,stage.filter.sharedMesh))
-                throw new InvalidOperationException("Published mesh differs from staged mesh: "+stage.filter.name);
-            publish?.Invoke(prefab);
-            AssetDatabase.SaveAssets();committed=true;return prefab;
+                if(!VerifyBindings(prefab,expected,false))
+                    throw new InvalidOperationException("Fresh prefab mesh/material bindings did not survive reimport: "+prefabPath);
+                publish?.Invoke(prefab);
+                AssetDatabase.SaveAssets();committed=true;
+                try{RetireOldAssets();}catch(Exception ex){Debug.LogWarning("Published successfully; old assets could not be cleaned up: "+ex.Message);}
+                return prefab;
             }finally{
-                foreach(var mesh in snapshots)if(mesh&&!EditorUtility.IsPersistent(mesh))Object.DestroyImmediate(mesh);
+                foreach(var stage in staged)if(stage.expected)Object.DestroyImmediate(stage.expected);
             }
         }
 
@@ -338,7 +285,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             }
             if(designs.Count==0){Debug.LogWarning("No linked published Workshop designs to repair.");return;}
             if(!EditorUtility.DisplayDialog("Repair Published Buildings",
-                "Republish "+designs.Count+" saved design(s) in place. Existing template and prefab references will be retained. Save any open Workshop edits first.",
+                "Republish "+designs.Count+" saved design(s) using fresh prefab and mesh assets. Existing world templates will be retained. Old assets still referenced elsewhere will be kept. Save any open Workshop edits first.",
                 "Repair","Cancel"))return;
             int repaired=0;
             try{
@@ -347,7 +294,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                     if(EditorUtility.DisplayCancelableProgressBar("Repair Published Buildings",d.buildingName,(float)i/designs.Count))break;
                     try{
                         if(!OwnedPrefab(d.worldTemplate.visualPrefab,d,d.worldTemplate))
-                            throw new InvalidOperationException("Cannot repair a shared or external prefab in place.");
+                            throw new InvalidOperationException("Cannot replace a shared or external prefab.");
                         WorkshopAssets.Bake(d,false,publish:p=>WorkshopWorldLibrary.Publish(d,p));
                         repaired++;
                     }catch(Exception ex){Debug.LogError("Repair failed: "+d.buildingName,d);Debug.LogException(ex,d);}

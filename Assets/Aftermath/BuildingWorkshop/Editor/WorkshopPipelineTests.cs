@@ -118,10 +118,10 @@ namespace Aftermath.BuildingWorkshop.Editor
                 d.walls[0].faceB=d.glass;
                 EditorUtility.SetDirty(d);AssetDatabase.SaveAssets();
                 var updated=WorkshopAssets.Bake(d,false,folder,p=>WorkshopWorldLibrary.Publish(d,p));
-                Check(AssetDatabase.GetAssetPath(updated)==path&&AssetDatabase.AssetPathToGUID(path)==guid,"Republish changed prefab GUID");
-                Check(AssetDatabase.TryGetGUIDAndLocalFileIdentifier(Shell(updated),out string nextMeshGuid,out long nextMeshId)&&nextMeshGuid==meshGuid&&nextMeshId==meshId,"Republish changed shell identity");
+                Check(AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(updated))!=guid,"Republish reused the old prefab GUID");
+                Check(AssetDatabase.TryGetGUIDAndLocalFileIdentifier(Shell(updated),out string nextMeshGuid,out long nextMeshId)&&nextMeshGuid!=meshGuid,"Republish reused the old mesh container");
                 Check(d.worldTemplate==t&&t.visualPrefab==updated&&d.lastBakedPrefab==updated&&t.placementWeight==19,"Publication links or weight changed");
-                Check(AssetDatabase.LoadAssetAtPath<GameObject>(duplicatePath)!=null,"Old numbered prefab deleted");
+                Check(AssetDatabase.LoadAssetAtPath<GameObject>(duplicatePath)==null&&AssetDatabase.LoadAssetAtPath<GameObject>(path)==null,"Unreferenced old prefab was not retired");
                 void VerifyShell(GameObject prefab){
                     using(var expected=WorkshopGeometry.Build(d,d.plaster)){
                         var renderer=prefab.transform.Find("Static shell").GetComponent<MeshRenderer>();
@@ -136,10 +136,12 @@ namespace Aftermath.BuildingWorkshop.Editor
                 // Force a second republish with unchanged geometry and different paint.
                 d.walls[0].faceA=d.frame;d.walls[1].faceA=painted;
                 EditorUtility.SetDirty(d);AssetDatabase.SaveAssets();
+                var previousGuid=AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(updated));
                 updated=WorkshopAssets.Bake(d,false,folder,p=>WorkshopWorldLibrary.Publish(d,p));
                 VerifyShell(updated);
-                Check(AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(updated))==guid&&t.visualPrefab==updated,
+                Check(AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(updated))!=previousGuid&&t.visualPrefab==updated,
                     "Repeated publication changed the asset the Township uses");
+                path=AssetDatabase.GetAssetPath(updated);
                 var bytes=System.IO.File.ReadAllBytes(path);
                 var meshPath=AssetDatabase.GetAssetPath(Shell(updated));var meshBytes=System.IO.File.ReadAllBytes(meshPath);
                 d.exteriorThickness=.21f;EditorUtility.SetDirty(d);AssetDatabase.SaveAssets();

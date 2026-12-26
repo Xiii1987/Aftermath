@@ -137,7 +137,7 @@ namespace Aftermath.Prototype
             foreach(var part in meta.boundaryVisuals)
                 if(part.visual&&!part.bollard)part.visual.SetActive(false);
         }
-        void BuildSharedBoundaries(UrbanChunk chunk,float garden,Vector2[] sharedRear,float rearLink,Vector2 rearFit,Vector2 linkDirection){
+        void BuildSharedBoundaries(UrbanChunk chunk,float garden,Vector2[] sharedRear,float rearLink,Vector2 rearFit,Vector2 linkDirection,TownshipPayload.SideJoin[] sideJoins){
             var plan=PlanBoundaries(chunk);
             var edges=new List<BoundaryEdge>();
             foreach(var pair in plan)
@@ -167,14 +167,21 @@ namespace Aftermath.Prototype
             var posts=new HashSet<Vector2Int>();
             for(int i=0;i<edges.Count;i++){
                 var edge=edges[i];var item=edge.source.Copy();int span=1;var finish=edge.b;
+                TownshipPayload.SideJoin? joined=null;
+                if(sideJoins!=null&&item.kind==BoundaryKind.Fence&&edge.a.x==edge.b.x)
+                    foreach(var j in sideJoins)
+                        if(edge.a.x==j.x&&Mathf.Min(edge.a.y,edge.b.y)>=edge.plot.front.y+j.fromY){joined=j;break;}
+                if(joined.HasValue&&Mathf.Min(edge.a.y,edge.b.y)!=edge.plot.front.y+joined.Value.fromY)continue;
                 bool clippedRear=sharedRear!=null && sharedRear.Length>0 && edge.a.y==edge.plot.front.y+edge.plot.depth && edge.a.y==edge.b.y;
                 int authoredRear=edge.plot.front.y+edge.plot.depth-Mathf.CeilToInt(garden);
                 bool extension=garden>0 && edge.a.x==edge.b.x && Mathf.Max(edge.a.y,edge.b.y)>authoredRear;
-                if(!clippedRear&&item.kind==BoundaryKind.Fence&&item.style.twoMetrePanel&&i+1<edges.Count){
+                if(!joined.HasValue&&!clippedRear&&item.kind==BoundaryKind.Fence&&item.style.twoMetrePanel&&i+1<edges.Count){
                     var next=edges[i+1];
                     bool nextExtension=garden>0 && next.a.x==next.b.x && Mathf.Max(next.a.y,next.b.y)>authoredRear;
                     bool linkBreak=rearLink>0 && edge.b.x==linkStart && edge.a.x!=edge.b.x;
-                    if(!linkBreak&&nextExtension==extension&&next.plot==edge.plot&&next.source.kind==BoundaryKind.Fence&&next.source.style==item.style&&
+                    bool nextJoined=sideJoins!=null&&next.a.x==next.b.x&&System.Array.Exists(sideJoins,
+                        j=>j.x==next.a.x&&Mathf.Min(next.a.y,next.b.y)>=next.plot.front.y+j.fromY);
+                    if(!nextJoined&&!linkBreak&&nextExtension==extension&&next.plot==edge.plot&&next.source.kind==BoundaryKind.Fence&&next.source.style==item.style&&
                         next.source.flipDirection==item.flipDirection&&next.a==edge.b&&next.b-next.a==edge.b-edge.a){
                         span=2;finish=next.b;i++;
                     }
@@ -188,6 +195,22 @@ namespace Aftermath.Prototype
                     TownshipPayload.GardenAt(garden,rearFit,point.x));
                 bool isRear=extra>0 && from.y==rear && to.y==rear && item.kind==BoundaryKind.Fence;
                 bool isLink=isRear && rearLink>0 && Mathf.Min(from.x,to.x)>=linkStart;
+                if(joined.HasValue){
+                    var j=joined.Value;var phase=Vector2.up*edge.plot.front.y;
+                    void Connector(Vector2 a,Vector2 b){
+                        float length=Vector2.Distance(a,b);
+                        if(length<.001f)return;
+                        int max=item.style.twoMetrePanel?2:1;
+                        int count=Mathf.CeilToInt(length/max);
+                        for(int k=0;k<count;k++){
+                            float lo=k*max,hi=Mathf.Min(length,lo+max);
+                            span=item.span=hi-lo>1.001f&&max==2?2:1;
+                            Render(Vector2.Lerp(a,b,lo/length)+phase,Vector2.Lerp(a,b,hi/length)+phase);
+                        }
+                    }
+                    Connector(j.anchor,j.join);Connector(j.rear,j.target);
+                    continue;
+                }
                 if(isRear&&!isLink){
                     // Split even if both ends of a cut land within one panel.
                     // This retains both exposed pieces and removes the middle.
@@ -213,7 +236,7 @@ namespace Aftermath.Prototype
                 if((b-a).sqrMagnitude<.000001f)return;
                 Vector2 Local(Vector2 v){
                     var p=parent.InverseTransformPoint(root.transform.TransformPoint(new Vector3(v.x,v.y,0)));
-                    return extra==0?new Vector2(Mathf.Round(p.x),Mathf.Round(p.y)):new Vector2(p.x,p.y);
+                    return extra==0&&!joined.HasValue?new Vector2(Mathf.Round(p.x),Mathf.Round(p.y)):new Vector2(p.x,p.y);
                 }
                 var start=Local(a);var end=Local(b);var dir=(end-start).normalized;
                 float angle=Mathf.Atan2(dir.y,dir.x)*Mathf.Rad2Deg;
@@ -293,7 +316,7 @@ namespace Aftermath.Prototype
         }
 
         public UrbanBuildingVisuals(UrbanChunk chunk,Transform grid,List<Object> owned,
-            System.Func<GameObject,Transform,GameObject> rent=null,float garden=0,Vector2[] sharedRear=null,float rearLink=0,Vector2 rearFit=default,Vector2 linkDirection=default)
+            System.Func<GameObject,Transform,GameObject> rent=null,float garden=0,Vector2[] sharedRear=null,float rearLink=0,Vector2 rearFit=default,Vector2 linkDirection=default,TownshipPayload.SideJoin[] sideJoins=null)
         {
             this.rent=rent;
             this.owned=owned;
@@ -344,7 +367,7 @@ namespace Aftermath.Prototype
                 if(roof!=null){roof.SetActive(false);roofs.Add(roof);}
                 spawned[p.id]=true;Count++;
             }
-            BuildSharedBoundaries(chunk,garden,sharedRear,rearLink,rearFit,linkDirection);
+            BuildSharedBoundaries(chunk,garden,sharedRear,rearLink,rearFit,linkDirection,sideJoins);
         }
 
         // Bind existing baked objects, including Workshop upper storeys and roofs.

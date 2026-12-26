@@ -27,6 +27,23 @@ namespace Aftermath.Prototype
             if(right-cursor>.0001f)yield return new Vector2(cursor,right);
         }
 
+        // Coordinates are relative to the row's unshifted frontage. A shared
+        // side is supplied by the neighbouring row, not duplicated here.
+        [Serializable] public struct SideJoin
+        {
+            public int x,fromY;
+            public Vector2 anchor,join,rear,target;
+            public bool Contains(Vector2 point){
+                // The two triangles cover the absorbed strip (including wedges).
+                bool Triangle(Vector2 a,Vector2 b,Vector2 c){
+                    float Cross(Vector2 u,Vector2 v)=>u.x*v.y-u.y*v.x;
+                    if(Mathf.Abs(Cross(b-a,c-a))<.0001f)return false;
+                    float u=Cross(b-a,point-a),v=Cross(c-b,point-b),w=Cross(a-c,point-c);
+                    return (u>=0&&v>=0&&w>=0)||(u<=0&&v<=0&&w<=0);
+                }
+                return Triangle(anchor,join,target)||Triangle(anchor,target,rear);
+            }
+        }
         [Serializable] public struct Row
         {
             public Vector2 origin,right;
@@ -34,6 +51,7 @@ namespace Aftermath.Prototype
             // Depth change per metre along the frontage, measured from the deeper end.
             public Vector2 rearFit,linkDirection;
             public Vector2[] sharedRear;
+            public TownshipPayload.SideJoin[] sideJoins;
             public int gap,phase;
             public bool pair,firstMirrored;
             public BuildingTemplate[] members;
