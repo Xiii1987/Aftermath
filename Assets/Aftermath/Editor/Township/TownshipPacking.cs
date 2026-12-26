@@ -975,7 +975,7 @@ namespace Aftermath.Prototype.Editor
         static bool Continues(Growth run,Vector2 a,Vector2 b)=>run.lot.pieces.Exists(p=>
             p.run==run&&(SamePoint(p.target.b,a)||SamePoint(p.target.a,b)));
 
-        static void ResolveClaims(List<GardenLot> lots,GardenRoads streets,int size,float margin){
+        static void ResolveClaims(List<GardenLot> lots,GardenRoads streets,int size,float margin,List<TownshipPayload.PlotDiagnostic> diagnostics){
             var claims=new List<Claim>();
             var pinned=new HashSet<Growth>();
             foreach(var lot in lots)foreach(var run in lot.runs)foreach(var other in lot.neighbours)
@@ -1031,6 +1031,12 @@ namespace Aftermath.Prototype.Editor
                     Outside(new Vector2(-z,h),new Vector2(z*2,h));
                     break;
                 }
+            }
+            // Snapshot the actual proposal strips before any conflict resolution.
+            // The capture never feeds back into the solver.
+            if(diagnostics!=null)foreach(var claim in claims){
+                diagnostics[claim.left.lot.id].proposed.Add(new TownshipPayload.DebugLoop{points=StripFor(claim.left,claim.a,claim.b)});
+                if(claim.right!=null)diagnostics[claim.right.lot.id].proposed.Add(new TownshipPayload.DebugLoop{points=StripFor(claim.right,claim.b,claim.a)});
             }
             CollectTargets(claims);
             claims.Sort((x,y)=>x.priority!=y.priority?x.priority.CompareTo(y.priority):x.order.CompareTo(y.order));
@@ -1561,7 +1567,9 @@ namespace Aftermath.Prototype.Editor
                 removed=cuts.ToArray(),lines=lines.ToArray()});
             lot.row.gardens=plans.ToArray();
         }
-        internal static void ResolveGardens(IList<Row> rows,GardenRoads streets,int size,float margin=0,float sideLimit=15,float rearLimit=10,List<string> issues=null){
+        internal static void ResolveGardens(IList<Row> rows,GardenRoads streets,int size,float margin=0,float sideLimit=15,float rearLimit=10,List<string> issues=null,List<TownshipPayload.PlotDiagnostic> diagnostics=null){
+            diagnostics?.Clear();
+            int rowIndex=0;
             var lots=new List<GardenLot>();
             var bins=new Dictionary<Vector2Int,List<GardenLot>>();
             foreach(var row in rows){
@@ -1576,6 +1584,8 @@ namespace Aftermath.Prototype.Editor
                     x+=lot.w;lots.Add(lot);
                     lot.core=new[]{lot.World(Vector2.zero),lot.World(new Vector2(lot.w,0)),
                         lot.World(new Vector2(lot.w,lot.h)),lot.World(new Vector2(0,lot.h))};
+                    if(diagnostics!=null)diagnostics.Add(new TownshipPayload.PlotDiagnostic{
+                        row=rowIndex,member=j,original=(Vector2[])lot.core.Clone()});
                     lot.approach=Approach(lot);
                     ReadGarden(lot,Mathf.Clamp(sideLimit,0,size),Mathf.Clamp(rearLimit,0,size));
                     Vector2 low=lot.core[0],high=low;
@@ -1605,8 +1615,9 @@ namespace Aftermath.Prototype.Editor
                         bucket.Add(lot);
                     }
                 }
+                rowIndex++;
             }
-            ResolveClaims(lots,streets,size,margin);
+            ResolveClaims(lots,streets,size,margin,diagnostics);
             // Cleanup is transactional across owners. If any proposed shortcut
             // pinches a loop, keep the valid pre-cleanup topology for all owners.
             var original=new Dictionary<GardenLot,Border[]>();
@@ -1618,7 +1629,33 @@ namespace Aftermath.Prototype.Editor
                 }
             foreach(var lot in lots)Publish(lot);
             PlanPosts(lots);
+            if(diagnostics!=null)CaptureOverlaps(lots,diagnostics);
             if(issues!=null)AuditGardens(lots,issues);
+        }
+        // Intersect final ownership triangles, only for spatially neighbouring lots.
+        // Store the intersection under both owners so it survives either chunk unloading.
+        static void CaptureOverlaps(List<GardenLot> lots,List<TownshipPayload.PlotDiagnostic> diagnostics){
+            var loops=new Vector2[lots.Count][];
+            var triangles=new int[lots.Count][];
+            foreach(var lot in lots){
+                var plan=Published(lot);
+                var loop=loops[lot.id]=plan.HasValue?Array.ConvertAll(plan.Value.outline,lot.World):lot.core;
+                triangles[lot.id]=TownshipPayload.DebugTriangles(loop);
+            }
+            foreach(var lot in lots)foreach(var other in lot.neighbours){
+                int i=lot.id,j=other.id;
+                if(i>=j)continue;
+                var a=loops[i];var b=loops[j];var at=triangles[i];var bt=triangles[j];
+                for(int x=0;x<at.Length;x+=3)for(int y=0;y<bt.Length;y+=3){
+                    var intersection=TownshipPayload.DebugIntersection(
+                        a[at[x]],a[at[x+1]],a[at[x+2]],b[bt[y]],b[bt[y+1]],b[bt[y+2]]);
+                    if(intersection.Length<3)continue;
+                    diagnostics[i].overlaps.Add(new TownshipPayload.DebugLoop{points=intersection,other=j});
+                    // Only duplicate across chunks; both copies otherwise draw the same area.
+                    if(lot.row.owner!=other.row.owner)
+                        diagnostics[j].overlaps.Add(new TownshipPayload.DebugLoop{points=intersection,other=i});
+                }
+            }
         }
         // Editor checks only. Inspect the actual payload after local conversion,
         // including pairs assigned to different chunks.
@@ -1677,8 +1714,10 @@ namespace Aftermath.Prototype.Editor
             }
             return streets;
         }
-        void PlanGardens(){
-            ResolveGardens(placed,BoundaryRoads(roads,r),Size,r.plotBuffer,r.sideSearch,r.rearSearch);
+        void PlanGardens(bool captureDiagnostics){
+            var diagnostics=captureDiagnostics?new List<TownshipPayload.PlotDiagnostic>():null;
+            ResolveGardens(placed,BoundaryRoads(roads,r),Size,r.plotBuffer,r.sideSearch,r.rearSearch,diagnostics:diagnostics);
+            manifest.plotDiagnostics=diagnostics?.ToArray();
             foreach(var row in placed)ReserveGarden(row);
         }
 
@@ -1778,7 +1817,7 @@ namespace Aftermath.Prototype.Editor
             }
         }
 
-        public void Resolve(TownshipBake bake,bool buildDetails=true)
+        public void Resolve(TownshipBake bake,bool buildDetails=true,bool captureDiagnostics=false)
         {
             manifest=bake;
             bake.slices=new Slice[Total];
@@ -1806,7 +1845,7 @@ namespace Aftermath.Prototype.Editor
                 Pack(i,1,street); Pack(i,-1,street);
             }
             bake.rows=placed.ToArray();
-            PlanGardens();
+            PlanGardens(captureDiagnostics);
             for(int i=0;i<placed.Count;i++)
             {
                 var row=placed[i];

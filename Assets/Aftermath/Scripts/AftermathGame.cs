@@ -327,6 +327,7 @@ namespace Aftermath.Prototype
         }
         void OnGUI(){
             if(!ready||Loading||white==null)return;Styles();var e=Event.current;
+            if(stream&&e.type==EventType.Repaint)stream.DrawPlotLabels(cam);
             if(e.type==EventType.Layout){
                 if(pendingHudAction!=null){var action=pendingHudAction;pendingHudAction=null;action();}
                 if(!hideHud&&showLog){
@@ -509,10 +510,17 @@ namespace Aftermath.Prototype
             GUILayout.Space(5);GUILayout.Label("Local behaviour",header);settings.survivorCombat=GUILayout.Toggle(settings.survivorCombat,"Survivor combat");settings.threatAvoidance=GUILayout.Toggle(settings.threatAvoidance,"Threat avoidance");settings.zombieGrouping=GUILayout.Toggle(settings.zombieGrouping,"Zombie grouping");settings.survivorAttackDamage=Slider("Survivor damage",settings.survivorAttackDamage,0,100);settings.survivorAttackCooldown=Slider("Attack cooldown",settings.survivorAttackCooldown,.1f,4);settings.threatDetection=Slider("Threat detection",settings.threatDetection,1,20);settings.avoidanceRadius=Slider("Avoidance radius",settings.avoidanceRadius,.5f,6);settings.retreatHealth=Slider("Retreat health",settings.retreatHealth,0,100);settings.zombieGatherRadius=Slider("Horde gathering radius",settings.zombieGatherRadius,1,25);settings.zombieSeparationEnabled=GUILayout.Toggle(settings.zombieSeparationEnabled,"Zombie personal space");settings.zombieSeparation=Slider("Minimum spacing (m)",settings.zombieSeparation,.2f,2);settings.zombieSeparationStrength=Slider("Overlap recovery strength",settings.zombieSeparationStrength,0,2);settings.zombieNeighborRadius=Slider("Neighbour radius (m)",settings.zombieNeighborRadius,.2f,3);settings.zombieColonySpawnRadius=Slider("Colony spawn exclusion (m)",settings.zombieColonySpawnRadius,0,100);
             GUILayout.Space(5);showRegions=GUILayout.Toggle(showRegions,"Region population overlay");showPaths=GUILayout.Toggle(showPaths,"Selected path overlay");GUILayout.Label("Debug controls",header);
             if(stream){
-                bool plots=GUILayout.Toggle(stream.ShowPlotBoundaries,"Show Plot Boundaries");
+                bool plots=GUILayout.Toggle(stream.ShowPlotBoundaries,"Final plots (yellow)");
+                bool original=stream.ShowOriginalPlots,proposed=stream.ShowProposedPlots,ownership=stream.ShowPlotOwnership;
+                bool enabled=GUI.enabled;GUI.enabled=enabled&&stream.HasPlotDiagnostics;
+                original=GUILayout.Toggle(original,"Original plots (blue)");
+                proposed=GUILayout.Toggle(proposed,"Proposed expansion (red)");
+                ownership=GUILayout.Toggle(ownership,"Plot ownership (magenta = overlap)");
+                GUI.enabled=enabled;
+                if(!stream.HasPlotDiagnostics)GUILayout.Label("Capture plot diagnostics in Township, then Update Mockup and Save and enable streaming.",small);
                 bool fences=GUILayout.Toggle(stream.HideFences,"Hide Fences");
                 bool vegetation=GUILayout.Toggle(stream.HideVegetation,"Hide Vegetation");
-                stream.SetDiagnostics(plots,fences,vegetation);
+                stream.SetDiagnostics(plots,fences,vegetation,original,proposed,ownership);
             }
             if(GUILayout.Button("Load autosave"))DeferHud(()=>LoadFrom(AutosavePath));
             bool allowOrders=GUILayout.Toggle(manualOrders,"Enable manual survivor orders (debug)");

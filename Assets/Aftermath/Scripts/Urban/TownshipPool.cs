@@ -31,6 +31,7 @@ namespace Aftermath.Prototype
             readonly List<(Renderer renderer,Material[] original)> lampMaterials=new List<(Renderer,Material[])>();
             public TownshipTreeRange trees;
             public Renderer plotOverlay;
+            public Renderer[] plotStages;
             public void Fence(Renderer renderer)=>fences.Add((renderer,renderer.forceRenderingOff));
             public void SetFencesHidden(bool hidden){
                 foreach(var item in fences)if(item.renderer)item.renderer.forceRenderingOff=hidden||item.original;

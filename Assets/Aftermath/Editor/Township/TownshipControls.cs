@@ -256,6 +256,8 @@ namespace Aftermath.Prototype.Editor
 
         void BuildingMockupButton()
         {
+            bool capture=EditorGUILayout.Toggle("Capture plot diagnostics",settings.capturePlotDiagnostics);
+            if(capture!=settings.capturePlotDiagnostics){settings.capturePlotDiagnostics=capture;Remember();}
             bool ready=plan && settings.stage>=2 && plan.routes!=null && plan.routes.Length>0;
             if(!ready) EditorGUILayout.HelpBox("Update Roads and Estates first.",MessageType.Info);
             using(new EditorGUI.DisabledScope(!ready))
@@ -336,11 +338,15 @@ namespace Aftermath.Prototype.Editor
             result.settings.surfaces=setup.surfaces;
             try
             {
-                new TownshipPlanner(result.plan.rules).Resolve(result,buildDetails:false);
+                new TownshipPlanner(result.plan.rules).Resolve(result,buildDetails:false,captureDiagnostics:settings.capturePlotDiagnostics);
                 TownshipChecks.Validate(result);
                 if(settings.stage==3 && baked && baked.plan==plan &&
                     SameRows(baked,result))
                 {
+                    baked.plotDiagnostics=result.plotDiagnostics;
+                    if(EditorUtility.IsPersistent(baked)){
+                        EditorUtility.SetDirty(baked);AssetDatabase.SaveAssetIfDirty(baked);
+                    }
                     DestroyImmediate(result.plan);
                     DestroyImmediate(result);
                     if(roadsOnly && preview) DestroyImmediate(preview);

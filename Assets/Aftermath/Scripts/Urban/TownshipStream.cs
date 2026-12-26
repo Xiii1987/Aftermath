@@ -238,8 +238,9 @@ namespace Aftermath.Prototype
         Material outlineMaterial;
         Terrain debugTerrain;
         bool terrainFoliage;
-        internal void SetDiagnostics(bool plots,bool fences,bool vegetation){
-            if(plots==ShowPlotBoundaries&&fences==HideFences&&vegetation==HideVegetation)return;
+        internal void SetDiagnostics(bool plots,bool fences,bool vegetation,bool original,bool proposed,bool ownership){
+            if(plots==ShowPlotBoundaries&&fences==HideFences&&vegetation==HideVegetation&&original==ShowOriginalPlots&&proposed==ShowProposedPlots&&ownership==ShowPlotOwnership)return;
+            ShowOriginalPlots=original;ShowProposedPlots=proposed;ShowPlotOwnership=ownership;
             ShowPlotBoundaries=plots;HideFences=fences;
             if(vegetation!=HideVegetation){
                 if(vegetation){
@@ -260,15 +261,19 @@ namespace Aftermath.Prototype
             lease.SetVegetationHidden(HideVegetation);
             if(ShowPlotBoundaries&&!lease.plotOverlay)BuildPlotOverlay(id,root,lease);
             if(lease.plotOverlay)lease.plotOverlay.enabled=ShowPlotBoundaries;
+            ApplyPlotStages(id,root,lease);
         }
-        void BuildPlotOverlay(int id,GameObject root,TownshipPool.Lease lease){
-            var town=game?game.CurrentTown:null;
-            if(town==null||sites==null)return;
+        void IndexDebugSites(){
             if(debugSites.Count==0)for(int i=0;i<sites.Length;i++){
                 int chunk=sites[i].owner;
                 if(!debugSites.TryGetValue(chunk,out var list))debugSites.Add(chunk,list=new List<int>());
                 list.Add(i);
             }
+        }
+        void BuildPlotOverlay(int id,GameObject root,TownshipPool.Lease lease){
+            var town=game?game.CurrentTown:null;
+            if(town==null||sites==null)return;
+            IndexDebugSites();
             if(!debugSites.TryGetValue(id,out var ids))return;
             var vertices=new List<Vector3>();var tangents=new List<Vector4>();var indices=new List<int>();
             // World-space ownership polygons come directly from StampSite, which

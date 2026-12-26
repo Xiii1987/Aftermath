@@ -6,6 +6,7 @@ namespace Aftermath.Prototype.Editor
 {
     public sealed class TownshipSettings : ScriptableObject
     {
+        public bool capturePlotDiagnostics=true;
         public TownshipStream.Episode episode=new TownshipStream.Episode();
         public TownshipPlan.Rules rules;
         public TownshipBake.Options options;

@@ -101,6 +101,74 @@ namespace Aftermath.Prototype
                 if(InPolygon(g.outline,rowPoint-Vector2.right*g.offset))return true;
             return false;
         }
+        // Optional bake-only snapshots in world coordinates. Indexed in exactly
+        // the same row/member order as TownshipStream.sites.
+        [Serializable] public struct DebugLoop { public Vector2[] points; public int other; }
+        [Serializable] public sealed class PlotDiagnostic {
+            public int row,member;
+            public Vector2[] original;
+            public List<DebugLoop> proposed=new List<DebugLoop>();
+            public List<DebugLoop> overlaps=new List<DebugLoop>();
+        }
+        static double DebugCross(Vector2 a,Vector2 b,Vector2 c)=>
+            ((double)b.x-a.x)*((double)c.y-a.y)-((double)b.y-a.y)*((double)c.x-a.x);
+        // Ear-clipping for concave ownership loops; never alter the result of the solver.
+        public static int[] DebugTriangles(Vector2[] polygon){
+            if(polygon==null||polygon.Length<3)return Array.Empty<int>();
+            var remaining=new List<int>();var triangles=new List<int>();
+            double area=0;
+            for(int i=0;i<polygon.Length;i++){
+                if((polygon[i]-polygon[(i+1)%polygon.Length]).sqrMagnitude>1e-12f)remaining.Add(i);
+                area+=DebugCross(polygon[0],polygon[i],polygon[(i+1)%polygon.Length]);
+            }
+            if(area<0)remaining.Reverse();
+            while(remaining.Count>=3){
+                bool cut=false;
+                for(int i=0;i<remaining.Count;i++){
+                    int a=remaining[(i+remaining.Count-1)%remaining.Count],b=remaining[i],c=remaining[(i+1)%remaining.Count];
+                    double turn=DebugCross(polygon[a],polygon[b],polygon[c]);
+                    if(Math.Abs(turn)<1e-8){remaining.RemoveAt(i);cut=true;break;}
+                    if(turn<0)continue;
+                    bool contained=false;
+                    foreach(int j in remaining){
+                        if(j==a||j==b||j==c)continue;
+                        if(DebugCross(polygon[a],polygon[b],polygon[j])>=0&&
+                            DebugCross(polygon[b],polygon[c],polygon[j])>=0&&
+                            DebugCross(polygon[c],polygon[a],polygon[j])>=0){contained=true;break;}
+                    }
+                    if(contained)continue;
+                    triangles.Add(a);triangles.Add(b);triangles.Add(c);
+                    remaining.RemoveAt(i);cut=true;break;
+                }
+                if(!cut)return Array.Empty<int>();
+            }
+            return triangles.ToArray();
+        }
+        // Both triangles are CCW. Clip only diagnostic geometry, with a tiny
+        // area tolerance to avoid highlighting floating-point contact seams.
+        public static Vector2[] DebugIntersection(Vector2 a,Vector2 b,Vector2 c,Vector2 d,Vector2 e,Vector2 f){
+            if(Mathf.Max(a.x,Mathf.Max(b.x,c.x))<=Mathf.Min(d.x,Mathf.Min(e.x,f.x))||
+                Mathf.Max(d.x,Mathf.Max(e.x,f.x))<=Mathf.Min(a.x,Mathf.Min(b.x,c.x))||
+                Mathf.Max(a.y,Mathf.Max(b.y,c.y))<=Mathf.Min(d.y,Mathf.Min(e.y,f.y))||
+                Mathf.Max(d.y,Mathf.Max(e.y,f.y))<=Mathf.Min(a.y,Mathf.Min(b.y,c.y)))return Array.Empty<Vector2>();
+            var result=new List<Vector2>{a,b,c};
+            var clip=new[]{d,e,f};
+            for(int i=0;i<3&&result.Count>0;i++){
+                var p=clip[i];var q=clip[(i+1)%3];
+                var next=new List<Vector2>();var prev=result[result.Count-1];
+                double x=DebugCross(p,q,prev);
+                foreach(var curr in result){
+                    double y=DebugCross(p,q,curr);
+                    if((x<0)!=(y<0))next.Add(Vector2.Lerp(prev,curr,(float)(x/(x-y))));
+                    if(y>=0)next.Add(curr);
+                    prev=curr;x=y;
+                }
+                result=next;
+            }
+            double area=0;
+            for(int i=1;i+1<result.Count;i++)area+=DebugCross(result[0],result[i],result[i+1]);
+            return area>0.0002?result.ToArray():Array.Empty<Vector2>();
+        }
         [Serializable] public struct Row
         {
             public Vector2 origin,right;

@@ -85,6 +85,7 @@ namespace Aftermath.Prototype.Editor
         public TownshipPlan plan;
         public Options settings;
         public Row[] rows;
+        public TownshipPayload.PlotDiagnostic[] plotDiagnostics;
         public Slice[] slices;
         int Across=>plan.rules.Across;
         public int rejectedTemplates, unfilled, lampCount;

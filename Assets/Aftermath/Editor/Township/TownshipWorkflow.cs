@@ -549,6 +549,7 @@ namespace Aftermath.Prototype.Editor
             }
             stream.shapes=shapes.ToArray();
             stream.sites=sites.ToArray();
+            stream.plotDiagnostics=baked.plotDiagnostics;
             stream.seed=baked.plan.rules.seed;
             ApplyEpisode(stream);
             stream.palette=setup.palette;

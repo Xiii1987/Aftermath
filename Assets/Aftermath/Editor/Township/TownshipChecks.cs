@@ -135,10 +135,46 @@ namespace Aftermath.Prototype.Editor
                     template=t,origin=new Vector2(x,y),right=Vector2.right,depth=6,span=4,count=1};
                 var a=Lot(template,10,10);var b=Lot(other,22,10);
                 var issues=new List<string>();
-                void Solve(params TownshipBake.Row[] rows){
-                    TownshipPlanner.ResolveGardens(rows,roads,64,issues:issues);
-                    Require(issues.Count==0,string.Join(", ",issues));
+                var diagnostics=new List<TownshipPayload.PlotDiagnostic>();
+                string Signature(TownshipBake.Row[] rows){
+                    var values=new List<string>();
+                    foreach(var row in rows){
+                        values.Add(row.gardens==null?"none":row.gardens.Length.ToString());
+                        if(row.gardens==null)continue;
+                        foreach(var g in row.gardens){
+                            values.Add(g.member+":"+g.offset);
+                            foreach(var v in g.outline)values.Add(v.x.ToString("R")+","+v.y.ToString("R"));
+                            foreach(var v in g.removed)values.Add(v.x.ToString("R")+","+v.y.ToString("R")+","+v.z.ToString("R")+","+v.w.ToString("R"));
+                            foreach(var l in g.lines){
+                                values.Add(l.source+":"+l.a.x.ToString("R")+","+l.a.y.ToString("R")+":"+l.b.x.ToString("R")+","+l.b.y.ToString("R"));
+                                values.Add(l.omit==null?"null":string.Join(",",l.omit));
+                                values.Add(l.stations==null?"null":string.Join(",",Array.ConvertAll(l.stations,v=>v.ToString("R"))));
+                            }
+                        }
+                    }
+                    return string.Join("|",values);
                 }
+                void CaptureCheck(TownshipBake.Row[] rows,TownshipPlanner.GardenRoads street,int size,float margin=0){
+                    TownshipPlanner.ResolveGardens(rows,street,size,margin,issues:issues);
+                    Require(issues.Count==0,string.Join(", ",issues));
+                    var before=Signature(rows);
+                    TownshipPlanner.ResolveGardens(rows,street,size,margin,diagnostics:diagnostics);
+                    Require(before==Signature(rows),"Diagnostic capture changed baked garden or fence data.");
+                    int id=0;
+                    for(int r=0;r<rows.Length;r++){
+                        var row=rows[r];int offset=row.gap;
+                        for(int m=0;m<row.count;m++){
+                            var record=diagnostics[id++];
+                            int w=TownshipBake.Row.WidthOf(row.At(m)),h=TownshipBake.Row.DepthOf(row.At(m));
+                            Require(record.row==r&&record.member==m&&record.original.Length==4,"Diagnostic index mismatch.");
+                            Require(Vector2.Distance(record.original[0],row.origin+row.right*offset)<.001f&&
+                                Vector2.Distance(record.original[2],row.origin+row.right*(offset+w)+row.Away*h)<.001f,"Authored plot transform mismatch.");
+                            offset+=w;
+                        }
+                    }
+                    Require(id==diagnostics.Count,"Diagnostic member count mismatch.");
+                }
+                void Solve(params TownshipBake.Row[] rows)=>CaptureCheck(rows,roads,64);
                 float Vertical(float x,params TownshipBake.Row[] rows){
                     float length=0;
                     foreach(var row in rows)if(row.gardens!=null)foreach(var plan in row.gardens)
@@ -159,6 +195,21 @@ namespace Aftermath.Prototype.Editor
                     Require(TownshipPlanner.CheckFenceSimplification(a,angle*Mathf.PI/180f),
                         "Fence topology simplification failed at "+angle+" degrees.");
                 Solve(a);Require(a.gardens==null,"An open field attracted a fence.");
+                Require(diagnostics[0].proposed.Count==0,"An open field acquired a proposed strip.");
+                var concave=new[]{new Vector2(0,0),new Vector2(3,0),new Vector2(3,1),new Vector2(1,1),new Vector2(1,3),new Vector2(0,3)};
+                var triangles=TownshipPayload.DebugTriangles(concave);
+                float sum=0;
+                for(int n=0;n<triangles.Length;n+=3){
+                    var u=concave[triangles[n+1]]-concave[triangles[n]];
+                    var v=concave[triangles[n+2]]-concave[triangles[n]];
+                    sum+=(u.x*v.y-u.y*v.x)*.5f;
+                }
+                Require(Mathf.Abs(sum-5)<.0001f,"Concave ownership fill covers the wrong area.");
+                var zero=Vector2.zero;var east=new Vector2(2,0);var north=new Vector2(0,2);
+                Require(TownshipPayload.DebugIntersection(zero,east,north,zero,east,north).Length==3,
+                    "Coincident ownership was not highlighted.");
+                Require(TownshipPayload.DebugIntersection(zero,east,north,east,new Vector2(2,2),north).Length==0,
+                    "A shared edge was incorrectly highlighted as overlap.");
                 Setup(other,true);b.origin=new Vector2(21,10);
                 Solve(a,b);
                 Require(b.gardens==null&&Vertical(21,a)==0&&TownshipPayload.InGarden(a.gardens,new Vector2(10.5f,4)),
@@ -190,9 +241,15 @@ namespace Aftermath.Prototype.Editor
                 foreach(var item in template.boundaries)item.extendable=false;
                 b.origin=new Vector2(21,10);Solve(a,b);
                 Require(a.gardens==null,"Returns borrowed a non-extendable fence.");
+                Require(diagnostics[0].proposed.Count>0,"A rejected candidate was missing from the red overlay.");
                 Setup(template,true);
                 Setup(other,false);b.origin=new Vector2(22,10);
+                a.owner=0;b.owner=1;
                 Solve(a,b);Check(18);
+                Require(diagnostics[0].proposed.Count>0&&diagnostics[1].proposed.Count>0,
+                    "One side of a cross-chunk proposal was missing.");
+                Require(diagnostics[0].overlaps.Count==0&&diagnostics[1].overlaps.Count==0,
+                    "A shared boundary was flagged as an ownership overlap.");
                 var supports=new List<Vector2>();
                 foreach(var row in new[]{a,b})foreach(var line in row.gardens[0].lines){
                     int count=line.Panels(2);
@@ -369,8 +426,8 @@ namespace Aftermath.Prototype.Editor
                     new Vector2(575.5719f,848.6095f));
                 var savedRows=new[]{row581,row667,row668,row669};
                 void Replay(){
-                    TownshipPlanner.ResolveGardens(savedRows,savedRoads,1000,5,issues:issues);
-                    Require(issues.Count==0,string.Join(", ",issues));
+                    CaptureCheck(savedRows,savedRoads,1000,5);
+                    Require(diagnostics.Exists(d=>d.proposed.Count>0),"Lichwick fixture has no recorded proposals.");
                 }
                 Replay();
                 // The kerb turn, two protected apron corners and the detached
