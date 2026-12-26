@@ -3,6 +3,8 @@ Shader "Aftermath/Urban Surface Unlit"
     Properties { _MainTex ("Texture", 2D) = "white" {} _Color ("Tint", Color) = (1,1,1,1) }
     CGINCLUDE
     #include "UnityCG.cginc"
+    float _AMRoadSurface;
+    #define AM_ROAD_SURFACE _AMRoadSurface
     #include "../Stylise/StyliseCommon.hlsl"
     sampler2D _MainTex;
     fixed4 _Color;

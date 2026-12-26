@@ -154,6 +154,9 @@ AMEnvironment AMTown(float3 world,float3 normal)
     e.outside=1;
     if(_AM_TownScale>0)
     {
+        #ifdef AM_ROAD_SURFACE
+        e.hard=AM_ROAD_SURFACE;
+        #endif
         // Streamed roads and terrain use the same unlit grading as the baseline.
         // Sample actual loaded lamp heads rather than the fixed World Builder grid.
         if(_AM_Lamp.w>.001)

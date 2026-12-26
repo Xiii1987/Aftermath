@@ -180,14 +180,64 @@ namespace Aftermath.Prototype
             if(string.IsNullOrEmpty(Pick(CharacterPool.Zombie,0))&&(zombieModel==null||zombieController==null))Debug.LogWarning("Aftermath: assign Zombie Model and Zombie Controller on Aftermath Game; zombies will use markers until configured.",this);
             actors=new LocalActors(town,sim,nav,view.Marker,g=>Destroy(g),null,RecordedSurvivor,RecordedZombie,
                 AllocateSurvivor,characterLibrary);actors.SetZombieMarkers(showZombieMarkers);actors.Start(saved?.survivors);cameraRig.Begin(Town.Center(town.Colony.Interior),new Vector2(town.Side,town.Side));actors.Reconcile(cameraTarget);selected=null;minuteAccumulator=0;paintTimer=0;ready=true;sim.dirty=true;status=saved==null?"Town ready. Click a survivor or a building.":"Save loaded; active routes reconstructed.";Resize();}
-        void Update(){if(!ready||Loading)return;if(Screen.width!=lastWidth||Screen.height!=lastHeight)Resize();float real=Mathf.Min(Time.unscaledDeltaTime,.1f);Vector2 pointer=new Vector2(Input.mousePosition.x,Screen.height-Input.mousePosition.y)/HudScale;
+        static readonly Unity.Profiling.ProfilerMarker profileResize=new Unity.Profiling.ProfilerMarker("Aftermath.Resize");
+        static readonly Unity.Profiling.ProfilerMarker profileCamera=new Unity.Profiling.ProfilerMarker("Aftermath.Camera");
+        static readonly Unity.Profiling.ProfilerMarker profileSimulationStep=new Unity.Profiling.ProfilerMarker("Aftermath.SimulationStep");
+        static readonly Unity.Profiling.ProfilerMarker profileActorMinute=new Unity.Profiling.ProfilerMarker("Aftermath.ActorMinute");
+        static readonly Unity.Profiling.ProfilerMarker profileActorUpdate=new Unity.Profiling.ProfilerMarker("Aftermath.ActorUpdate");
+        static readonly Unity.Profiling.ProfilerMarker profileRequests=new Unity.Profiling.ProfilerMarker("Aftermath.Requests");
+        static readonly Unity.Profiling.ProfilerMarker profilePlayback=new Unity.Profiling.ProfilerMarker("Aftermath.Playback");
+        static readonly Unity.Profiling.ProfilerMarker profileAutosave=new Unity.Profiling.ProfilerMarker("Aftermath.Autosave");
+        static readonly Unity.Profiling.ProfilerMarker profilePaint=new Unity.Profiling.ProfilerMarker("Aftermath.Paint");
+        static readonly Unity.Profiling.ProfilerMarker profileSaveSnapshot=new Unity.Profiling.ProfilerMarker("Aftermath.SaveSnapshot");
+        static readonly Unity.Profiling.ProfilerMarker profileSaveJson=new Unity.Profiling.ProfilerMarker("Aftermath.SaveJson");
+        static readonly Unity.Profiling.ProfilerMarker profileSaveDisk=new Unity.Profiling.ProfilerMarker("Aftermath.SaveDisk");
+
+        void Update()
+        {
+            if(!ready||Loading) return;
+            if(Screen.width!=lastWidth||Screen.height!=lastHeight)
+                using(profileResize.Auto()) Resize();
+            float real=Mathf.Min(Time.unscaledDeltaTime,.1f);
+            Vector2 pointer=new Vector2(Input.mousePosition.x,Screen.height-Input.mousePosition.y)/HudScale;
             if(!Input.GetMouseButton(0)){draggingLog=false;resizingLog=false;}
-            for(int i=0;i<3;i++)if(!Input.GetMouseButton(i))uiMouseCapture&=~(1<<i);
-            cameraRig.Tick(real,GUIUtility.keyboardControl==0&&!PointerOverHud(pointer)&&uiMouseCapture==0,mapRect);if(speed>0){AtmosphereSeconds+=real*speed;minuteAccumulator+=real*speed*1440/(Mathf.Max(1,settings.realMinutesPerDay)*60);int budget=90;while(minuteAccumulator>=1&&budget-->0){sim.Step();actors.Minute();minuteAccumulator-=1;}actors.Update(real*speed,cameraTarget);sim.ProcessRequests();}
+            for(int i=0;i<3;i++) if(!Input.GetMouseButton(i)) uiMouseCapture&=~(1<<i);
+            using(profileCamera.Auto())
+                cameraRig.Tick(real,GUIUtility.keyboardControl==0&&!PointerOverHud(pointer)&&uiMouseCapture==0,mapRect);
+            if(speed>0)
+            {
+                AtmosphereSeconds+=real*speed;
+                minuteAccumulator+=real*speed*1440/(Mathf.Max(1,settings.realMinutesPerDay)*60);
+                int budget=90;
+                while(minuteAccumulator>=1&&budget-->0)
+                {
+                    using(profileSimulationStep.Auto()) sim.Step();
+                    using(profileActorMinute.Auto()) actors.Minute();
+                    minuteAccumulator-=1;
+                }
+                using(profileActorUpdate.Auto()) actors.Update(real*speed,cameraTarget);
+                using(profileRequests.Auto()) sim.ProcessRequests();
+            }
             // Match Mecanim playback to the same capped unscaled clock as LocalActors.
-            actors.SetHumanoidPlaybackRate(Time.unscaledDeltaTime>0f?speed*real/Time.unscaledDeltaTime:0f);
-            if(speed>0&&autosaveSeconds>0){autosaveTimer+=real;if(autosaveTimer>=autosaveSeconds){autosaveTimer=0;SaveTo(AutosavePath,false);}}
-            paintTimer-=real;if(sim.dirty&&paintTimer<=0){view.Paint();sim.dirty=false;paintTimer=.6f;} }
+            using(profilePlayback.Auto())
+                actors.SetHumanoidPlaybackRate(Time.unscaledDeltaTime>0f?speed*real/Time.unscaledDeltaTime:0f);
+            if(speed>0&&autosaveSeconds>0)
+            {
+                autosaveTimer+=real;
+                if(autosaveTimer>=autosaveSeconds)
+                {
+                    autosaveTimer=0;
+                    using(profileAutosave.Auto()) SaveTo(AutosavePath,false);
+                }
+            }
+            paintTimer-=real;
+            if(sim.dirty&&paintTimer<=0)
+            {
+                using(profilePaint.Auto()) view.Paint();
+                sim.dirty=false;
+                paintTimer=.6f;
+            }
+        }
         void Resize(){
             lastWidth=Screen.width;lastHeight=Screen.height;
             mapRect=new Rect(0,0,Screen.width,Screen.height);
@@ -468,9 +518,16 @@ namespace Aftermath.Prototype
         void Save()=>SaveTo(SavePath,true);
         void SaveTo(string path,bool manual){
             try{
-                var s=new SavedTown{seed=town.seed,minute=sim.minute,layoutHash=town.LayoutHash,initialZombies=town.initialZombies,zombieKills=town.zombieKills,settingsJson=JsonUtility.ToJson(settings),weather=sim.weather,temperature=sim.temperature,rain=sim.rain,wind=sim.wind,surfaces=sim.surfaces,buildings=town.buildings,regions=town.regions,survivors=actors.Snapshot(),zombies=sim.PopulationRecords.records,events=sim.history};
-                string temp=path+".tmp";File.WriteAllText(temp,JsonUtility.ToJson(s,true));
-                if(File.Exists(path))File.Replace(temp,path,path+".bak");else File.Move(temp,path);
+                SavedTown s;
+                using(profileSaveSnapshot.Auto()) s=new SavedTown{seed=town.seed,minute=sim.minute,layoutHash=town.LayoutHash,initialZombies=town.initialZombies,zombieKills=town.zombieKills,settingsJson=JsonUtility.ToJson(settings),weather=sim.weather,temperature=sim.temperature,rain=sim.rain,wind=sim.wind,surfaces=sim.surfaces,buildings=town.buildings,regions=town.regions,survivors=actors.Snapshot(),zombies=sim.PopulationRecords.records,events=sim.history};
+                string json;
+                using(profileSaveJson.Auto()) json=JsonUtility.ToJson(s,true);
+                using(profileSaveDisk.Auto())
+                {
+                    string temp=path+".tmp";
+                    File.WriteAllText(temp,json);
+                    if(File.Exists(path))File.Replace(temp,path,path+".bak");else File.Move(temp,path);
+                }
                 if(manual)status="Saved to persistent data folder.";
             }catch(Exception ex){status="Save failed: "+ex.Message;Debug.LogException(ex);}
         }

@@ -64,6 +64,13 @@ namespace Aftermath.Prototype
             t.gameObject.AddComponent<MeshFilter>().sharedMesh=mesh;
             var renderer=t.gameObject.AddComponent<MeshRenderer>();
             renderer.sharedMaterial=Art(shader,s.texture,Color.white);
+            // TownshipRoadVisuals bakes smooth asphalt at -4, including in existing saves.
+            if(s.order==-4)
+            {
+                var block=new MaterialPropertyBlock();
+                block.SetFloat("_AMRoadSurface",1f);
+                renderer.SetPropertyBlock(block);
+            }
             renderer.sortingOrder=s.order;
             renderer.shadowCastingMode=ShadowCastingMode.Off;
             renderer.receiveShadows=false;

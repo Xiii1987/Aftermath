@@ -87,7 +87,7 @@ namespace Aftermath.Prototype.Editor
             }
             if(layer==2)
             {
-                keyBuilder.Append(lib.enableRoadDecals).Append(Stable(new Vector2(lib.kerbWidth,lib.kerbFaceWidth)));
+                keyBuilder.Append("moss-rotation-v1").Append(lib.enableRoadDecals).Append(Stable(new Vector2(lib.kerbWidth,lib.kerbFaceWidth)));
                 foreach(var category in new[]{lib.asphaltCracks,lib.asphaltWorn,lib.oilStains,lib.pavementCracks,
                     lib.pavementDirt,lib.mossPatches,lib.drainCovers,lib.manholeCovers}) keyBuilder.Append(Stable(category));
             }
