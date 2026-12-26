@@ -163,7 +163,7 @@ namespace Aftermath.Prototype
                     var go=lease.Rent(tree.prefab,forest);
                     if(!go.GetComponent<LODGroup>()) UrbanTrees.ConfigureLods(go);
                     go.transform.localPosition=new Vector3(tree.cell.x+.5f,tree.cell.y+.5f,WorldPlane.TerrainLocalZ);
-                    go.transform.localRotation=Quaternion.Inverse(WorldPlane.GridRotation)*Quaternion.Euler(0,tree.yaw,0);
+                    go.transform.localRotation=Quaternion.Inverse(WorldPlane.GridRotation)*Quaternion.Euler(0,tree.yaw,0)*Quaternion.Euler(-90f,0f,0f);
                     go.transform.localScale=tree.prefab.transform.localScale*tree.scale;
                     foreach(var r in go.GetComponentsInChildren<Renderer>(true)) r.forceRenderingOff=false;
                     foreach(var c in go.GetComponentsInChildren<Collider>(true)) c.enabled=false;
