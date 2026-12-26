@@ -166,6 +166,22 @@ namespace Aftermath.Prototype.Editor
                 for(int y=13;y<=19;y++)roads[y*64+14]=roads[y*64+15]=true;
                 TownshipPlanner.ResolveSideRuns(sidePairs,sideNearby,roads,64);
                 Require(left.sideJoins==null&&right.sideJoins==null,"A side join crossed a road.");
+                // Identical frontage/depth with different provisional expansion:
+                // the short rear should recover the same straight datum.
+                left.origin=new Vector2(10,10);right.origin=new Vector2(15.5f,10);
+                right.right=Vector2.right;left.garden=5;right.garden=3.5f;
+                var straightRows=new List<TownshipBake.Row>{left,right};
+                var straightLimits=new Dictionary<TownshipBake.Row,float>{{left,5},{right,5}};
+                var straightFlexible=new HashSet<TownshipBake.Row>(straightRows);
+                TownshipPlanner.ResolveRearRuns(straightRows,sidePairs,straightLimits,straightFlexible,sideNearby);
+                Require(Mathf.Abs(right.garden-5)<.001f,"Same-depth gardens did not align to the deeper valid run.");
+                // Perpendicular neighbour's side supplies the moving rear.
+                left.origin=new Vector2(25,10);left.right=Vector2.up;left.garden=2;
+                right.origin=new Vector2(17,1);right.right=Vector2.right;right.garden=2;
+                var locked=new HashSet<(TownshipBake.Row,int)>();
+                TownshipPlanner.ResolveRearRuns(straightRows,sidePairs,straightLimits,straightFlexible,sideNearby,straightFlexible,locked);
+                Require(right.sharedRear!=null&&right.sharedRear.Length==1&&Mathf.Abs(right.garden-3)<.001f&&locked.Contains((left,0)),
+                    "Near-parallel rear-to-side run did not retain one shared boundary.");
                 template.boundaries[2].extendable=false;
                 Require(TownshipPlanner.GardenLimit(row,out _)==0,"Fixed side end was expanded.");
             }finally{

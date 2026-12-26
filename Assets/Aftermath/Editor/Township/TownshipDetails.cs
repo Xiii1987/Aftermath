@@ -67,7 +67,7 @@ namespace Aftermath.Prototype.Editor
                 bool grass=k>=3; bool dense=grass&&cfg.denseGrass; int attempts=dense?Mathf.Clamp(cfg.grassAttempts,1,12):1;
                 for(int y=0;y<N;y++)for(int x=0;x<N;x++){
                     int index=y*N+x;
-                    if (c.navigation[index]==Tile.Divider || (k<2 && c.reserved[index])) continue;
+                    if (c.hard[index] || c.navigation[index]==Tile.Divider || (k<2 && c.reserved[index])) continue;
                     int wx=unchecked(x+c.coordinate.x*N),wy=unchecked(y+c.coordinate.y*N);
                     for(int attempt=0;attempt<attempts;attempt++){
                     int salt=1000+k*31+attempt*1009;
@@ -76,7 +76,7 @@ namespace Aftermath.Prototype.Editor
                     float noise=Noise(c,p,Mathf.Max(.05f,cfg.clusterSize),44);float cluster=Mathf.Lerp(1,Mathf.SmoothStep(.08f,1.8f,Mathf.InverseLerp(.22f,.78f,noise)),Mathf.Clamp01(cfg.clustering));
                     if(dense)cluster=Mathf.Lerp(1,Mathf.SmoothStep(.45f,2.4f,Mathf.InverseLerp(.2f,.8f,noise)),cfg.grassClusterStrength);
 
-                    if (p.x<0 || p.y<0 || p.x>=N || p.y>=N) continue;
+                    if (p.x<0 || p.y<0 || p.x>=N || p.y>=N || c.hard[(int)p.y*N+(int)p.x]) continue;
                     int px=Mathf.RoundToInt(p.x*Sub), py=Mathf.RoundToInt(p.y*Sub);
                     float clearance=Mathf.Min(distance[py*Stride+px],roads.QuarterPavementDistance(px,py));
                     if (clearance<=0) continue;

@@ -316,7 +316,7 @@ namespace Aftermath.Prototype
         }
 
         public UrbanBuildingVisuals(UrbanChunk chunk,Transform grid,List<Object> owned,
-            System.Func<GameObject,Transform,GameObject> rent=null,float garden=0,Vector2[] sharedRear=null,float rearLink=0,Vector2 rearFit=default,Vector2 linkDirection=default,TownshipPayload.SideJoin[] sideJoins=null)
+            System.Func<GameObject,Transform,GameObject> rent=null,float garden=0,Vector2[] sharedRear=null,float rearLink=0,Vector2 rearFit=default,Vector2 linkDirection=default,TownshipPayload.SideJoin[] sideJoins=null,UrbanSurfaceLibrary plotSurfaces=null,Dictionary<BuildingTemplate,Texture2D> sharedWetMasks=null,List<Object> sharedWetAssets=null)
         {
             this.rent=rent;
             this.owned=owned;
@@ -325,6 +325,7 @@ namespace Aftermath.Prototype
             CollectWallEdges(chunk);
             var usedNames=new HashSet<string>(System.StringComparer.OrdinalIgnoreCase);
             var fonts=new Dictionary<Font,Material>();
+            var wetMasks=sharedWetMasks??new Dictionary<BuildingTemplate,Texture2D>();
             foreach(var p in chunk.plots){
                 var t=p.template;if(!ValidPrefab(t))continue;
                 // Generated previews are independent scene snapshots; mesh and material assets stay shared.
@@ -353,6 +354,31 @@ namespace Aftermath.Prototype
                         var offset=authoredGround.localPosition;
                         offset.z=WorldPlane.TerrainLocalZ-filter.sharedMesh.bounds.center.z;
                         authoredGround.localPosition=offset;
+                    }
+                    // The baked authored ground may mix grass and painted
+                    // paving in one mesh/material. Sample the same base-surface
+                    // classification used to exclude vegetation, per tile.
+                    var renderer=authoredGround.GetComponent<MeshRenderer>();
+                    if(renderer&&plotSurfaces){
+                        if(!wetMasks.TryGetValue(t,out var mask)){
+                            var data=new Color32[t.width*t.height];
+                            var blocked=new bool[data.Length];
+                            foreach(var item in t.placements){
+                                if(item==null||!item.piece||!t.Contains(item.x,item.y))continue;
+                                int at=item.y*t.width+item.x;
+                                if(item.piece.layer==BuildingLayer.Ground)
+                                    data[at]=new Color32((byte)(plotSurfaces.PlotGrass(plotSurfaces.PlotSurface(item.piece))?0:255),0,0,255);
+                                else if(item.piece.layer==BuildingLayer.Floor||item.piece.layer==BuildingLayer.Structure)blocked[at]=true;
+                            }
+                            for(int at=0;at<data.Length;at++)if(blocked[at])data[at]=new Color32(0,0,0,255);
+                            mask=new Texture2D(t.width,t.height,TextureFormat.RGBA32,false,true){name="Plot hard mask",filterMode=FilterMode.Point,wrapMode=TextureWrapMode.Clamp};
+                            mask.SetPixels32(data);mask.Apply(false,true);(sharedWetAssets??owned).Add(mask);wetMasks.Add(t,mask);
+                        }
+                        var block=new MaterialPropertyBlock();
+                        renderer.GetPropertyBlock(block);
+                        block.SetTexture("_AMPlotMask",mask);
+                        block.SetVector("_AMPlotSize",new Vector4(t.width,t.height,1f/t.width,1f/t.height));
+                        renderer.SetPropertyBlock(block);
                     }
                 }
                 // No physics authority: prefab colliders must not affect the simulation.

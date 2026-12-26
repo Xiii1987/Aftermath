@@ -528,7 +528,7 @@ namespace Aftermath.Prototype.Editor
                     }
                     sites.Add(new TownshipStream.Site{origin=row.origin+row.right*offset,
                         right=row.right,shape=shape,owner=row.owner,
-                        gardenEdges=GardenEdges(row,i,offset,mirror),
+                        gardenEdges=GardenEdges(row,i,offset,mirror),sideJoins=row.sideJoins,
                         garden=row.garden,rearFit=row.rearFit,linkDirection=row.linkDirection,frontOffset=offset,
                         rearLink=i==row.count-1?row.rearLink:0});
                     offset+=shapes[shape].width;

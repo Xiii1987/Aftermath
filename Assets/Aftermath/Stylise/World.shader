@@ -16,6 +16,8 @@ Shader "Aftermath/Stylise/World" {
  [Enum(UnityEngine.Rendering.CullMode)] _Cull("Cull",Float)=2
  [HideInInspector] _SrcBlend("Source blend",Float)=1
  [HideInInspector] _DstBlend("Destination blend",Float)=0
+ [HideInInspector] _AMPlotMask("Plot hard mask",2D)="black"{}
+ [HideInInspector] _AMPlotSize("Plot mask dimensions",Vector)=(0,0,0,0)
  [HideInInspector] _AMHidden("Visibility dissolve",Float)=0
  [HideInInspector] _AMCutawayKind("Cutaway category",Float)=0
  [HideInInspector] _ZWrite("Depth write",Float)=1
@@ -35,6 +37,15 @@ Shader "Aftermath/Stylise/World" {
  #pragma multi_compile_instancing
  #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
  #define AM_URP_TEXTURES 1
+ TEXTURE2D(_AMPlotMask); SAMPLER(sampler_AMPlotMask);
+ float4 _AMPlotSize;
+ float AMPlotHard(float3 world){
+    if(_AMPlotSize.x<=0)return 0;
+    float2 uv=TransformWorldToObject(world).xy*_AMPlotSize.zw;
+    if(any(uv<0)||any(uv>=1))return 0;
+    return SAMPLE_TEXTURE2D_LOD(_AMPlotMask,sampler_AMPlotMask,uv,0).r;
+ }
+ #define AM_ROAD_SURFACE AMPlotHard(world)
  #include "StyliseCommon.hlsl"
  TEXTURE2D(_BaseMap); SAMPLER(sampler_BaseMap);
  TEXTURE2D(_BumpMap); SAMPLER(sampler_BumpMap);

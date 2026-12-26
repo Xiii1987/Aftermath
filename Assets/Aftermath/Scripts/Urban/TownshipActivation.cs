@@ -9,6 +9,7 @@ namespace Aftermath.Prototype
     public sealed partial class TownshipStream
     {
         UrbanChunk scratch;
+        readonly Dictionary<BuildingTemplate,Texture2D> wetMasks=new Dictionary<BuildingTemplate,Texture2D>();
         readonly Mesh[] cards=new Mesh[2];
         readonly Dictionary<(Shader,Texture,Color,float),Material> materials=new Dictionary<(Shader,Texture,Color,float),Material>();
 
@@ -143,7 +144,7 @@ namespace Aftermath.Prototype
                         mirrored=row.pair && ((j%2==1)^row.firstMirrored)});
                     x+=w;
                 }
-                var visuals=new UrbanBuildingVisuals(chunk,Node("Workshop",basis,Vector3.down*row.phase),lease.owned,lease.Workshop,row.garden,row.sharedRear,row.rearLink,row.rearFit,row.linkDirection,row.sideJoins);
+                var visuals=new UrbanBuildingVisuals(chunk,Node("Workshop",basis,Vector3.down*row.phase),lease.owned,lease.Workshop,row.garden,row.sharedRear,row.rearLink,row.rearFit,row.linkDirection,row.sideJoins,payload.plotSurfaces,wetMasks,shared);
                 visuals.SetRoofs(true);
                 BindSites(basis,row,chunk);
                 chunk.plots.Clear();

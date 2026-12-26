@@ -167,6 +167,7 @@ namespace Aftermath.Prototype
         public Vector2 origin,treeRange;
         public float treeZoom,wind,lampHeight,intensity;
         public Shader groundShader,plantShader,litShader;
+        public UrbanSurfaceLibrary plotSurfaces;
         public List<Row> rows=new List<Row>();
         public List<Surface> surfaces=new List<Surface>();
         public List<Marks> marks=new List<Marks>();

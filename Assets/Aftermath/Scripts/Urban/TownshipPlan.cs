@@ -89,6 +89,20 @@ namespace Aftermath.Prototype
             return chunks[y * Across + x];
         }
 
+        public bool IndustrialAt(Vector2 point){
+            int x=Mathf.FloorToInt(point.x/Metres),y=Mathf.FloorToInt(point.y/Metres);
+            if((uint)x>=rules.Across*Cells||(uint)y>=rules.Across*Cells||rules.industry<=0)return false;
+            var use=At(x,y);
+            if(use==Use.Industry)return true;
+            if(use==Use.Housing||use==Use.Shops)return false;
+            if(districts==null)return false;
+            foreach(var d in districts){
+                float weight=d.use==Use.Shops?rules.shops:rules.industry;
+                float radius=d.radius*Mathf.Clamp(1.55f*weight/(weight+rules.housing*.14f+1),.35f,1.2f);
+                if((point-d.centre).sqrMagnitude<radius*radius)return d.use==Use.Industry;
+            }
+            return false;
+        }
         public Use At(int x, int y) => GetChunk(x / Cells, y / Cells).At(x % Cells, y % Cells);
     }
 }

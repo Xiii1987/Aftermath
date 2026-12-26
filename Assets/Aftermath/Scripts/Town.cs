@@ -12,6 +12,7 @@ namespace Aftermath.Prototype
         public string DisplayName=>string.IsNullOrEmpty(streetAddress)?(string.IsNullOrEmpty(businessName)?kind+" #"+id:businessName):
             string.IsNullOrEmpty(businessName)?streetAddress:businessName+", "+streetAddress;
         public int id,x,y,w,h,doorX,doorY,region,interiorX,interiorY,exitX,exitY;
+        public Vector2[] plotOutline; // Exact world-space boundary; legacy saves retain the grid fallback.
         public BuildingKind kind;
         public float condition=1,lootPotential=1,fire;
         public bool revealed,colony;

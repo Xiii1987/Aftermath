@@ -66,7 +66,10 @@ namespace Aftermath.Prototype.Editor
             // Version the construction format separately from the seed and actual
             // local geometry. Global plot weights are already resolved into rows.
             var keyBuilder=new StringBuilder("Township-records-v2|").Append(layer).Append('|').Append(r.seed);
-            if(layer==1||layer==3)keyBuilder.Append("|shared-rear-v2|");
+            if(layer==0)keyBuilder.Append("|plot-wetness-v3|");
+            if(layer==1||layer==3)keyBuilder.Append("|shared-rear-v3-industrial|")
+                .Append(ListKey(new List<TownshipPlan.District>(data.plan.districts??Array.Empty<TownshipPlan.District>())))
+                .Append(Stable(new Vector2(r.industry,r.housing))).Append(r.shops);
             if(across!=TownshipPlan.DefaultAcross) keyBuilder.Append("|across=").Append(across);
             if(layer!=4) keyBuilder.Append(Stable(new Vector4(r.arterialWidth,r.secondaryWidth,r.linkWidth,r.localWidth)))
                 .Append(Stable(new Vector2(r.pavement,r.rounding)));
@@ -131,6 +134,7 @@ namespace Aftermath.Prototype.Editor
                 layer==0 && slice.routes.Count==0 && slice.rows.Count==0)
                 return "empty-records-v2";
             var keyBuilder=new StringBuilder(global).Append('|').Append(i);
+            if(layer==1||layer==3)keyBuilder.Append(Convert.ToBase64String(data.plan.GetChunk(i%across,i/across).cells));
             if(layer==4) keyBuilder.Append(ListKey(slice.lamps));
             else
             {
@@ -435,7 +439,7 @@ namespace Aftermath.Prototype.Editor
                         position=root.transform.InverseTransformPoint(filter.transform.position),
                         rotation=Quaternion.Inverse(root.transform.rotation)*filter.transform.rotation,
                         texture=material.HasProperty("_MainTex")?material.GetTexture("_MainTex"):null,
-                        order=renderer.sortingOrder,paved=filter.name=="Workshop pavement",vertices=mesh.vertices,uv=mesh.uv,
+                        order=renderer.sortingOrder,paved=filter.name=="Workshop pavement"||filter.name.StartsWith("Workshop hard • ",StringComparison.Ordinal)||filter.name=="Industrial concrete",vertices=mesh.vertices,uv=mesh.uv,
                         colours=mesh.colors32,triangles=mesh.triangles};
                     if(piece.texture==Texture2D.whiteTexture) piece.texture=null;
                     if(layer==0) piece.PackRoad();

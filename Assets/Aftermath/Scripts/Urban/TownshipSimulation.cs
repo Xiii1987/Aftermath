@@ -23,6 +23,7 @@ namespace Aftermath.Prototype
             public int frontOffset;
             public Vector2 rearFit,linkDirection;
             public Vector4[] gardenEdges;
+            public TownshipPayload.SideJoin[] sideJoins;
         }
         [HideInInspector] public Site[] sites;
         [HideInInspector] public Footprint[] shapes;
@@ -194,7 +195,20 @@ namespace Aftermath.Prototype
             }
             Join(door,exit,Tile.Garden); Join(door,interior,Tile.Floor);
             Set(exit,Tile.Garden); Set(interior,Tile.Floor); Set(door,Tile.Door);
-            buildings.Add(new BuildingState{id=id,kind=shape.kind,businessName=shape.label,
+            float baseDepth=shape.depth-Mathf.CeilToInt(site.garden);
+            Vector2 Point(float x,float y)=>site.origin+right*x+away*y;
+            float Rear(float x)=>baseDepth+TownshipPayload.GardenAt(site.garden,site.rearFit,site.frontOffset+x);
+            var outline=new List<Vector2>{Point(0,0),Point(shape.width,0)};
+            TownshipPayload.SideJoin? left=null,rightJoin=null;
+            if(site.sideJoins!=null)foreach(var j in site.sideJoins){
+                if(j.x==site.frontOffset)left=j;
+                if(j.x==site.frontOffset+shape.width)rightJoin=j;
+            }
+            Vector2 JoinPoint(Vector2 p)=>Point(p.x-site.frontOffset,p.y);
+            if(rightJoin.HasValue){var j=rightJoin.Value;outline.Add(JoinPoint(j.anchor));outline.Add(JoinPoint(j.join));outline.Add(JoinPoint(j.target));}
+            outline.Add(Point(shape.width,Rear(shape.width)));outline.Add(Point(0,Rear(0)));
+            if(left.HasValue){var j=left.Value;outline.Add(JoinPoint(j.target));outline.Add(JoinPoint(j.join));outline.Add(JoinPoint(j.anchor));}
+            buildings.Add(new BuildingState{id=id,kind=shape.kind,businessName=shape.label,plotOutline=outline.ToArray(),
                 x=lo.x,y=lo.y,w=hi.x-lo.x+1,h=hi.y-lo.y+1,doorX=door.x,doorY=door.y,
                 interiorX=interior.x,interiorY=interior.y,exitX=exit.x,exitY=exit.y,
                 region=Region(Center(interior)),condition=settings.initialCondition,lootPotential=settings.initialLoot});

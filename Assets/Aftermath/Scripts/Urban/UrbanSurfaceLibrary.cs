@@ -48,6 +48,19 @@ namespace Aftermath.Prototype
             if(mossPatches==null){mossPatches=new UrbanRoadDecalSettings(.07f,.45f,.8f);changed=true;}
             if(drainCovers==null){drainCovers=new UrbanRoadDecalSettings(.025f,.45f,1);changed=true;}
             if(manholeCovers==null){manholeCovers=new UrbanRoadDecalSettings(.012f,.65f,1);changed=true;}return changed;}
+        public UrbanSurfaceDefinition PlotSurface(BuildingPiece piece){
+            var mapped=ForPiece(piece);
+            if(mapped||!piece)return mapped;
+            switch(piece.Label){
+                case "Grass":return grass;
+                case "Concrete":return concrete;
+                case "Paving":return pavement;
+                case "Soil":return soil;
+                default:return null;
+            }
+        }
+        public bool PlotGrass(UrbanSurfaceDefinition surface)=>surface &&
+            (surface==grass||(surface!=pavement&&surface!=concrete&&surface!=soil&&AllowsVegetation(surface)));
         public UrbanSurfaceDefinition ForPiece(BuildingPiece piece)
         {
             if(piece==null)return null;

@@ -372,7 +372,7 @@ namespace Aftermath.Prototype.Editor
                             // A movable rear run can be retained or replaced by
                             // a single shared fence. Only its attached side ends
                             // require Extendable permission.
-                        }else if(a.y==h-1 && b.y==a.y){
+                        }else if(a.y==h-1 && b.y==a.y && (Mathf.Min(a.x,b.x)<0 || Mathf.Max(a.x,b.x)==w)){
                             if(panel.kind!=BoundaryKind.Fence || !panel.extendable)return 0;
                         }
                     }
@@ -476,8 +476,27 @@ namespace Aftermath.Prototype.Editor
                 a.garden=Mathf.Min(a.garden,low);
                 b.garden=Mathf.Min(b.garden,low);
             }
-            ResolveRearRuns(placed,pairs,limits,flexible,nearby,owners);
-            ResolveSideRuns(pairs,nearby,roadsOnly,Size);
+            // Pairwise shrinking is only a collision-free starting point. Recover
+            // unused space independently before choosing the shared lines.
+            foreach(var row in placed){
+                float low=row.garden,high=limits[row];
+                bool Clear(float depth){
+                    foreach(var other in nearby[row])
+                        if(Touches(Parcel(row,depth),Parcel(other,other.garden)))return false;
+                    return true;
+                }
+                if(Clear(high))row.garden=high;
+                else{
+                    for(int k=0;k<14;k++){
+                        float mid=(low+high)*.5f;
+                        if(Clear(mid))low=mid;else high=mid;
+                    }
+                    row.garden=low;
+                }
+            }
+            var retainedSides=new HashSet<(Row,int)>();
+            ResolveRearRuns(placed,pairs,limits,flexible,nearby,owners,retainedSides);
+            ResolveSideRuns(pairs,nearby,roadsOnly,Size,retainedSides);
             // Connect consecutive detached and semi-detached rear runs on the
             // same street, including gentle bends. Never bridge an authored opening.
             foreach(var (left,right) in adjacent){
@@ -562,7 +581,7 @@ namespace Aftermath.Prototype.Editor
         // Match facing side runs in world space, not grid directions. The
         // retained side stays exactly where authored; the other side is
         // replaced by two short connectors from its existing ends.
-        internal static void ResolveSideRuns(List<(Row a,Row b)> pairs,Dictionary<Row,List<Row>> nearby,bool[] roadsOnly,int size){
+        internal static void ResolveSideRuns(List<(Row a,Row b)> pairs,Dictionary<Row,List<Row>> nearby,bool[] roadsOnly,int size,HashSet<(Row,int)> fixedSides=null){
             var candidates=new List<(Row moving,Row owner,bool right,int receiver,float cost,TownshipPayload.SideJoin join)>();
             void Try(Row moving,Row owner,bool right,int receiver){
                 if(!SideRun(moving,right,out int x,out int start,out int allowance)||allowance<=0)return;
@@ -621,16 +640,23 @@ namespace Aftermath.Prototype.Editor
                 Vector2 Local(Vector2 v){
                     v-=moving.origin;return new Vector2(Vector2.Dot(v,moving.right),Vector2.Dot(v,moving.Away));
                 }
-                candidates.Add((moving,owner,right,receiver,d0+d1,new TownshipPayload.SideJoin{
+                float parallel=Vector2.Dot(axis,moving.Away);
+                bool close=parallel>=Mathf.Cos(15*Mathf.Deg2Rad)&&Mathf.Max(d0,d1)<=2.001f;
+                // Nearby parallel runs win over longer dog-leg connectors.
+                candidates.Add((moving,owner,right,receiver,(close?0:20)+d0+d1+(1-parallel)*4,new TownshipPayload.SideJoin{
                     x=x,fromY=start,anchor=Local(anchor),join=Local(join),rear=Local(rear),target=Local(target)}));
             }
             foreach(var (a,b) in pairs)
                 for(int side=0;side<2;side++)for(int receiver=0;receiver<3;receiver++){
                     Try(a,b,side==1,receiver);Try(b,a,side==1,receiver);
                 }
-            candidates.Sort((a,b)=>a.cost.CompareTo(b.cost));
+            candidates.Sort((a,b)=>{
+                int cmp=a.cost.CompareTo(b.cost);
+                if(cmp!=0)return cmp;
+                return b.owner.span.CompareTo(a.owner.span);
+            });
             var removed=new HashSet<(Row,int)>();
-            var retained=new HashSet<(Row,int)>();
+            var retained=fixedSides??new HashSet<(Row,int)>();
             foreach(var c in candidates){
                 var moving=(c.moving,c.right?1:0);var owner=(c.owner,c.receiver);
                 if(removed.Contains(moving)||retained.Contains(moving)||removed.Contains(owner))continue;
@@ -648,7 +674,7 @@ namespace Aftermath.Prototype.Editor
             row.Away*(row.depth+TownshipPayload.GardenAt(row.garden,row.rearFit,x));
 
         internal static void ResolveRearRuns(IList<Row> placed,List<(Row a,Row b)> pairs,
-            Dictionary<Row,float> limits,HashSet<Row> flexible,Dictionary<Row,List<Row>> nearby,HashSet<Row> owners=null)
+            Dictionary<Row,float> limits,HashSet<Row> flexible,Dictionary<Row,List<Row>> nearby,HashSet<Row> owners=null,HashSet<(Row,int)> retainedSides=null)
         {
             // The first pass only establishes a safe rectangular baseline.
             // Compare proposed angled gardens as actual trapezoids, not their
@@ -742,10 +768,86 @@ namespace Aftermath.Prototype.Editor
             });
             foreach(var pair in candidates)FitTo(pair.owner,pair.moving);
 
+            var sideCuts=new Dictionary<Row,List<Vector2>>();
+            if(retainedSides!=null){
+                // A rear boundary can also meet the side of a perpendicular
+                // neighbour. Fit the whole run to that existing straight line,
+                // suppress just the overlapping portion, and lock its owner.
+                bool MeetSide(Row owner,Row moving,bool right){
+                    if(!flexible.Contains(moving)||adapted.Contains(moving)||retained.Contains(moving)||
+                        adapted.Contains(owner)||!SideRun(owner,right,out int x,out int start,out _))return false;
+                    var a=owner.origin+owner.right*x+owner.Away*start;
+                    var b=RearPoint(owner,x);
+                    var axis=(b-a).normalized;var normal=Normal(axis);
+                    if(Mathf.Abs(Vector2.Dot(axis,moving.right))<Mathf.Cos(15*Mathf.Deg2Rad))return false;
+                    float d=Vector2.Dot(moving.Away,normal);
+                    if(Mathf.Abs(d)<.8f)return false;
+                    var rear=moving.origin+moving.Away*moving.depth;
+                    float intercept=Vector2.Dot(a-rear,normal)/d,slope=-Vector2.Dot(moving.right,normal)/d;
+                    float max=Mathf.Max(intercept,intercept+slope*moving.span);
+                    if(max<=.0005f||max>limits[moving]+.001f||Mathf.Min(intercept,intercept+slope*moving.span)<-.001f)return false;
+                    float gap=Mathf.Max(Mathf.Abs(Vector2.Dot(RearPoint(moving,moving.gap)-a,normal)),
+                        Mathf.Abs(Vector2.Dot(RearPoint(moving,moving.span-moving.gap)-a,normal)));
+                    if(gap>2.001f)return false;
+                    float p=Vector2.Dot(a-moving.origin,moving.right),q=Vector2.Dot(b-moving.origin,moving.right);
+                    float left=Mathf.Max(moving.gap,Mathf.Min(p,q)),end=Mathf.Min(moving.span-moving.gap,Mathf.Max(p,q));
+                    if(end-left<.25f)return false;
+                    var fit=new Vector2(intercept-max,slope);
+                    var poly=Polygon(moving,max,fit);
+                    foreach(var other in nearby[moving])
+                        if(Overlaps(poly,Polygon(other,other.garden,other.rearFit)))return false;
+                    moving.garden=Mathf.Min(max,limits[moving]);moving.rearFit=fit;
+                    adapted.Add(moving);retained.Add(owner);
+                    retainedSides.Add((owner,right?1:0));
+                    sideCuts[moving]=new List<Vector2>{new Vector2(left,end)};
+                    return true;
+                }
+                foreach(var (a,b) in pairs){
+                    MeetSide(a,b,false);MeetSide(a,b,true);
+                    MeetSide(b,a,false);MeetSide(b,a,true);
+                }
+            }
+
+            // Same-facing adjoining gardens should finish on one straight
+            // rear datum, even if the initial overlap pass shortened one.
+            // Never move a line already supplying an opposing shared garden.
+            bool Align(Row owner,Row moving){
+                if(!owners.Contains(owner)||!flexible.Contains(moving)||adapted.Contains(moving)||
+                    retained.Contains(moving)||owner.garden<=0||owner.route!=moving.route)return false;
+                float dot=Vector2.Dot(moving.Away,owner.Away);
+                if(dot<Mathf.Cos(15*Mathf.Deg2Rad))return false;
+                var a=RearPoint(owner,owner.gap);var b=RearPoint(owner,owner.span-owner.gap);
+                var axis=(b-a).normalized;var normal=Normal(axis);
+                float d=Vector2.Dot(moving.Away,normal);
+                if(Mathf.Abs(d)<.8f)return false;
+                var rear=moving.origin+moving.Away*moving.depth;
+                float intercept=Vector2.Dot(a-rear,normal)/d;
+                float slope=-Vector2.Dot(moving.right,normal)/d;
+                float max=Mathf.Max(intercept,intercept+moving.span*slope);
+                if(max<=0||max>limits[moving]+.001f||Mathf.Min(intercept,intercept+moving.span*slope)<-.001f)return false;
+                var c=RearPoint(moving,moving.gap);var e=RearPoint(moving,moving.span-moving.gap);
+                if(Mathf.Max(Mathf.Abs(Vector2.Dot(c-a,normal)),Mathf.Abs(Vector2.Dot(e-a,normal)))>2.001f)return false;
+                float lo=Mathf.Min(Vector2.Dot(c-a,axis),Vector2.Dot(e-a,axis));
+                float hi=Mathf.Max(Vector2.Dot(c-a,axis),Vector2.Dot(e-a,axis));
+                float len=Vector2.Distance(a,b);
+                if(lo<len-.05f&&hi>.05f || Mathf.Max(lo-len,-hi)>5)return false;
+                var fit=new Vector2(intercept-max,slope);
+                var polygon=Polygon(moving,max,fit);
+                foreach(var other in nearby[moving])
+                    if(Overlaps(polygon,Polygon(other,other.garden,other.rearFit)))return false;
+                moving.garden=Mathf.Min(max,limits[moving]);moving.rearFit=fit;
+                adapted.Add(moving);retained.Add(owner);
+                return true;
+            }
+            foreach(var (a,b) in pairs){
+                if(a.garden>=b.garden){if(!Align(a,b))Align(b,a);}
+                else if(!Align(b,a))Align(a,b);
+            }
+
             // Resolve all overlapping portions only after the garden shapes are
             // final. A retained run can own several disjoint cuts. A moved run
             // may also meet another retained run on the same line.
-            var cuts=new Dictionary<Row,List<Vector2>>();
+            var cuts=sideCuts;
             var rank=new Dictionary<Row,int>();
             for(int i=0;i<placed.Count;i++)rank[placed[i]]=i;
             void Suppress(Row owner,Row moving){
@@ -839,7 +941,7 @@ namespace Aftermath.Prototype.Editor
             bool Eligible(Vector2Int cell)
             {
                 int x=ox+cell.x,y=oy+cell.y;
-                return (uint)x<Size && (uint)y<Size && !occupied[y*Size+x];
+                return (uint)x<Size && (uint)y<Size && !occupied[y*Size+x] && !manifest.plan.IndustrialAt(new Vector2(x+.5f,y+.5f));
             }
             double total=0;
             foreach(var v in variants)if(v!=null&&v.prefab&&v.weight>0)total+=v.weight;
@@ -939,12 +1041,12 @@ namespace Aftermath.Prototype.Editor
                 for(int y=min/Across;y<=max/Across;y++)
                 for(int x=min%Across;x<=max%Across;x++) bake.slices[y*Across+x].rows.Add(i);
             }
+            Export(bake.plan);
             if(buildDetails)
             {
                 Refresh(bake,3);
                 Refresh(bake,4);
             }
-            Export(bake.plan);
         }
     }
 }
