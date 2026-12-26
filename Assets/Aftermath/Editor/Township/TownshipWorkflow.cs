@@ -182,6 +182,41 @@ namespace Aftermath.Prototype.Editor
             GrassDefaults();
             Flush();
             if(!AssetDatabase.IsValidFolder(Output)) AssetDatabase.CreateFolder("Assets/Aftermath","TownshipData");
+            if(AssetDatabase.IsValidFolder(Output+"/"+safe))
+            {
+                var existing=AssetDatabase.LoadAssetAtPath<TownshipSettings>(Output+"/"+safe+"/"+safe+".asset");
+                if(copy || !existing || !existing.terrain || existing.options==null || !existing.options.surfaces || existing.rules==null)
+                {
+                    notice="That town folder already exists. Choose a different name for Save As.";
+                    return;
+                }
+                if(existing.rules.Across!=draft.Across)
+                {
+                    notice="Town size differs. Open the existing town or choose a different name.";
+                    return;
+                }
+                // Keep the terrain, library and stream GUIDs. Only the layout
+                // inputs change when starting the same town again.
+                var active=ActiveTerrain();
+                if(active){
+                    active.terrainData=existing.terrain;
+                    if(active.TryGetComponent<TerrainCollider>(out var c)) c.terrainData=existing.terrain;
+                    if(!active.GetComponent<TownshipStream>()) Undo.AddComponent<TownshipStream>(active.gameObject);
+                    EditorSceneManager.MarkSceneDirty(active.gameObject.scene);
+                }
+                existing.rules=JsonUtility.FromJson<Rules>(JsonUtility.ToJson(draft));
+                existing.stage=existing.completed=0;
+                if(plan && settings.stage>0 && settings.stage<=2){
+                    existing.mockup=SaveLayout(Instantiate(plan),Output+"/"+safe);
+                    existing.stage=settings.stage;
+                    existing.bake=null;
+                }
+                existing.start=-1;
+                EditorUtility.SetDirty(existing);
+                AssetDatabase.SaveAssetIfDirty(existing);
+                OpenTown(existing);
+                return;
+            }
             string folder=AssetDatabase.GUIDToAssetPath(AssetDatabase.CreateFolder(Output,safe));
             if(string.IsNullOrEmpty(folder)) throw new IOException("Could not create town folder.");
             var elapsed=System.Diagnostics.Stopwatch.StartNew();
@@ -213,7 +248,7 @@ namespace Aftermath.Prototype.Editor
                 {
                     next.mockup=Instantiate(plan);
                     next.mockup.hideFlags=HideFlags.None;
-                    AssetDatabase.CreateAsset(next.mockup,AssetDatabase.GenerateUniqueAssetPath(folder+"/Layout.asset"));
+                    AssetDatabase.CreateAsset(next.mockup,folder+"/Layout.asset");
                     next.stage=Math.Min(2,settings.stage);
                 }
                 AssetDatabase.CreateAsset(data,folder+"/"+safe+" Terrain.asset");
@@ -295,12 +330,29 @@ namespace Aftermath.Prototype.Editor
             Remember();
         }
 
+        static TownshipPlan SaveLayout(TownshipPlan next,string folder)
+        {
+            string path=folder+"/Layout.asset";
+            var layout=AssetDatabase.LoadAssetAtPath<TownshipPlan>(path);
+            if(layout)
+            {
+                EditorUtility.CopySerialized(next,layout);
+                DestroyImmediate(next);
+                next=layout;
+                EditorUtility.SetDirty(layout);
+                AssetDatabase.SaveAssetIfDirty(layout);
+            }
+            else if(File.Exists(path)) throw new IOException("Unexpected asset at "+path);
+            else AssetDatabase.CreateAsset(next,path);
+            return next;
+        }
+
         void LayoutPreview()
         {
             var next=CreateInstance<TownshipPlan>();
             next.rules=JsonUtility.FromJson<Rules>(JsonUtility.ToJson(draft));
             new TownshipPlanner(next.rules).Build(next,tab==2?plan.routes:null,tab==1);
-            if(!UnsavedTerrain) AssetDatabase.CreateAsset(next,AssetDatabase.GenerateUniqueAssetPath(Folder+"/Layout.asset"));
+            if(!UnsavedTerrain) next=SaveLayout(next,Folder);
             Show(next);
             Recount();
             settings.stage=tab; settings.completed=0; settings.start=-1;
@@ -411,7 +463,7 @@ namespace Aftermath.Prototype.Editor
         void ConfigureSimulation(TownshipStream stream)
         {
             var shapes=new List<TownshipStream.Footprint>();
-            var indices=new Dictionary<(Aftermath.Buildings.BuildingTemplate,bool),int>();
+            var indices=new Dictionary<(Aftermath.Buildings.BuildingTemplate,bool,int),int>();
             var sites=new List<TownshipStream.Site>();
             foreach(var row in baked.rows)
             {
@@ -420,14 +472,16 @@ namespace Aftermath.Prototype.Editor
                 {
                     var template=row.At(i);
                     bool mirror=row.pair && ((i%2==1)^row.firstMirrored);
-                    if(!indices.TryGetValue((template,mirror),out int shape))
+                    int extra=Mathf.RoundToInt(row.garden);
+                    if(!indices.TryGetValue((template,mirror,extra),out int shape))
                     {
                         shape=shapes.Count;
-                        indices.Add((template,mirror),shape);
-                        shapes.Add(DesignerPlotPacker.SimulationFootprint(template,mirror));
+                        indices.Add((template,mirror,extra),shape);
+                        shapes.Add(DesignerPlotPacker.SimulationFootprint(template,mirror,extra));
                     }
                     sites.Add(new TownshipStream.Site{origin=row.origin+row.right*offset,
-                        right=row.right,shape=shape,owner=row.owner});
+                        right=row.right,shape=shape,owner=row.owner,
+                        rearLink=i==row.count-1?row.rearLink:0});
                     offset+=shapes[shape].width;
                 }
             }

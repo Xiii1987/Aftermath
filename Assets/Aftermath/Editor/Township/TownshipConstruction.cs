@@ -233,10 +233,11 @@ namespace Aftermath.Prototype.Editor
             for(int j=0;j<row.count;j++) {
                 var member=Member(row,j);
                 member.front+=Vector2Int.up*phase;
+                member.depth+=Mathf.CeilToInt(row.garden);
                 scratch.plots.Add(member);
             }
             var shifted=Child("Workshop",basis,Vector3.down*phase);
-            var visuals=new UrbanBuildingVisuals(scratch,shifted,resources);
+            var visuals=new UrbanBuildingVisuals(scratch,shifted,resources,null,row.garden,row.sharedRear,row.rearLink);
             visuals.SetRoofs(true);
             if(groundPass) PlotGround(row,id,basis,details);
         }
@@ -250,13 +251,13 @@ namespace Aftermath.Prototype.Editor
         static void Exclude(TownshipChunk c,Row row,Vector2 origin)
         {
             Vector2 centre=row.origin-origin+(row.right*row.span+row.Away*row.depth)*.5f;
-            int radius=Mathf.CeilToInt((row.span+row.depth)*.5f)+6;
+            int radius=Mathf.CeilToInt((row.span+row.depth)*.5f+row.garden)+6;
             for(int y=Mathf.Max(0,(int)centre.y-radius);y<=Mathf.Min(TownshipChunk.Size-1,(int)centre.y+radius);y++)
             for(int x=Mathf.Max(0,(int)centre.x-radius);x<=Mathf.Min(TownshipChunk.Size-1,(int)centre.x+radius);x++)
             {
                 var v=new Vector2(x+.5f,y+.5f)+origin-row.origin;
                 float a=Vector2.Dot(v,row.right), b=Vector2.Dot(v,row.Away);
-                if (a<-.7f || a>row.span+.7f || b< -row.apron[Mathf.Clamp(Mathf.RoundToInt(a),0,row.apron.Length-1)]-1 || b>row.depth+.7f) continue;
+                if (a<-.7f || a>row.span+.7f || b< -row.apron[Mathf.Clamp(Mathf.RoundToInt(a),0,row.apron.Length-1)]-1 || b>row.depth+row.garden+.7f) continue;
                 c.reserved[y*TownshipChunk.Size+x]=true;
             }
         }
@@ -300,7 +301,7 @@ namespace Aftermath.Prototype.Editor
                         for(int j=0;j<row.count;j++) members[j]=row.At(j);
                         output.rows.Add(new TownshipPayload.Row{origin=row.origin,right=row.right,gap=row.gap,
                             phase=unchecked(id*7919+bake.plan.rules.seed)&127,pair=row.pair,
-                            firstMirrored=row.firstMirrored,members=members});
+                            firstMirrored=row.firstMirrored,members=members,rearLink=row.rearLink,garden=row.garden,sharedRear=row.sharedRear});
                         count+=row.count;
                         continue;
                     }

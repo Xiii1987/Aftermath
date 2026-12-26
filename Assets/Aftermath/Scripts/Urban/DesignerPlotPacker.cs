@@ -56,7 +56,7 @@ namespace Aftermath.Prototype
             d.pieces=pieces.ToArray();switch(t.category){case BuildingCategory.Shop:d.kind=BuildingKind.Shop;d.paved=true;break;case BuildingCategory.Industrial:d.kind=BuildingKind.Warehouse;d.paved=true;break;default:d.kind=BuildingKind.House;break;}return d;
         }
         // Reuse Workshop validation and orientation without retaining any prefab references.
-        public static TownshipStream.Footprint SimulationFootprint(BuildingTemplate template,bool mirror)
+        public static TownshipStream.Footprint SimulationFootprint(BuildingTemplate template,bool mirror,int extra=0)
         {
             var d=Prepare(template,mirror);
             if(d==null) throw new InvalidOperationException("Invalid Township template "+template.name);
@@ -64,7 +64,25 @@ namespace Aftermath.Prototype
             for(int i=0;i<tiles.Length;i++)
                 tiles[i]=d.blocked[i]?Tile.Wall:d.floor[i]?Tile.Floor:Tile.Garden;
             tiles[d.door.y*d.w+d.door.x]=Tile.Door;
-            return new TownshipStream.Footprint{width=d.w,depth=d.h,kind=d.kind,tiles=tiles,
+            if(extra>0){
+                int height=d.h+extra;
+                Array.Resize(ref tiles,d.w*height);
+                for(int i=d.w*d.h;i<tiles.Length;i++) tiles[i]=Tile.Garden;
+                d.boundary=new byte[tiles.Length];
+                foreach(var panel in template.boundaries){
+                    if(panel==null || !panel.Blocks) continue;
+                    for(int k=0;k<panel.span;k++){
+                        panel.Cells(k,out var u,out var v);
+                        var a=d.Norm(u);var b=d.Norm(v);
+                        int first=Mathf.Max(a.y,b.y)==d.h?extra:0;
+                        bool terminal=panel.kind==BoundaryKind.Fence && a.y==d.h-1 && b.y==a.y &&
+                            (Mathf.Min(a.x,b.x)==-1 || Mathf.Max(a.x,b.x)==d.w);
+                        for(int n=first;n<=(terminal?extra:first);n++)
+                            BoundaryTraversal.Block(d.boundary,d.w,height,a+Vector2Int.up*n,b+Vector2Int.up*n);
+                    }
+                }
+            }
+            return new TownshipStream.Footprint{width=d.w,depth=d.h+extra,kind=d.kind,tiles=tiles,
                 edges=d.boundary,door=d.door,inside=d.interior,exit=d.exit,
                 label=template.displayName};
         }

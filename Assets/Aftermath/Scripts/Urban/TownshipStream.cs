@@ -38,7 +38,7 @@ namespace Aftermath.Prototype
         float lampRadius;
         static TownshipStream owner;
 
-        static Texture2D Field(int side,string label) => new Texture2D(side,side,TextureFormat.R8,false,true)
+        static Texture2D Field(int side,string label,TextureFormat format=TextureFormat.R8) => new Texture2D(side,side,format,false,true)
         {
             name=label, filterMode=FilterMode.Bilinear, wrapMode=TextureWrapMode.Clamp
         };
@@ -46,9 +46,9 @@ namespace Aftermath.Prototype
         void InitFields()
         {
             int side=chunksAcross*TownshipPlan.ChunkSize;
-            reveal=Field(chunksAcross*Feather,"Township streaming visibility");
+            reveal=Field(chunksAcross*Feather,"Township streaming visibility",TextureFormat.RG16);
             lighting=Field((side+1)/2,"Township sodium light");
-            visibility=new byte[reveal.width*reveal.height];
+            visibility=new byte[2*reveal.width*reveal.height];
             lux=new byte[lighting.width*lighting.height];
             maskDirty=lampsDirty=true;
             owner=this;
@@ -66,9 +66,33 @@ namespace Aftermath.Prototype
         {
             int corner=(id/chunksAcross*reveal.width+id%chunksAcross)*Feather;
             byte value=(byte)Mathf.RoundToInt(Mathf.Clamp01(amount)*255);
-            if(visibility[corner]==value) return;
+            if(visibility[2*corner]==value) return;
+            // R keeps the original mist. G softens colour across 25 m on
+            // the loaded side. Revisit only this chunk and its neighbours.
+            int width=reveal.width;
             for(int y=0;y<Feather;y++)
-                for(int x=0;x<Feather;x++) visibility[corner+y*reveal.width+x]=value;
+                for(int x=0;x<Feather;x++) visibility[2*(corner+y*width+x)]=value;
+            int cx=corner%width,cy=corner/width;
+            const int pad=4;
+            for(int y=Mathf.Max(0,cy-pad);y<Mathf.Min(width,cy+Feather+pad);y++)
+            for(int x=Mathf.Max(0,cx-pad);x<Mathf.Min(width,cx+Feather+pad);x++)
+            {
+                int index=2*(x+y*width);
+                float colour=visibility[index];
+                int ax=x/Feather*Feather,ay=y/Feather*Feather;
+                for(int j=-1;j<=1;j++)
+                for(int i=-1;i<=1;i++){
+                    int u=ax+i*Feather,v=ay+j*Feather;
+                    if((uint)u>=width || (uint)v>=width) continue;
+                    byte adjacent=visibility[2*(u+v*width)];
+                    if(adjacent>=colour) continue;
+                    float dx=x+.5f-Mathf.Clamp(x+.5f,u,u+Feather);
+                    float dy=y+.5f-Mathf.Clamp(y+.5f,v,v+Feather);
+                    float t=Mathf.Sqrt(dx*dx+dy*dy)*TownshipPlan.ChunkSize/(25f*Feather);
+                    colour=Mathf.Min(colour,Mathf.SmoothStep(adjacent,255,t));
+                }
+                visibility[index+1]=(byte)Mathf.RoundToInt(colour);
+            }
             maskDirty=true;
         }
 

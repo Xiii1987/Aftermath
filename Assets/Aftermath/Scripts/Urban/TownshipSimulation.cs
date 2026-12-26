@@ -19,6 +19,7 @@ namespace Aftermath.Prototype
         {
             public Vector2 origin,right;
             public int shape,owner;
+            public float rearLink;
         }
         [HideInInspector] public Site[] sites;
         [HideInInspector] public Footprint[] shapes;
@@ -136,6 +137,28 @@ namespace Aftermath.Prototype
                         BoundaryTraversal.Block(boundaries,Side,Side,new Vector2Int(x,y),new Vector2Int(x+dx,y+dy));
                 }
                 Edge(1,0); Edge(-1,0); Edge(0,1); Edge(0,-1);
+            }
+            if(site.rearLink>0)
+            {
+                // Rasterise the short connecting fence on the same four-way grid.
+                var start=site.origin+right*shape.width+away*shape.depth;
+                var end=start+right*site.rearLink;
+                var lower=Cell(Vector2.Min(start,end)-Vector2.one);
+                var upper=Cell(Vector2.Max(start,end)+Vector2.one);
+                for(int y=lower.y;y<=upper.y;y++)
+                for(int x=lower.x;x<=upper.x;x++){
+                    var p=new Vector2(x+.5f,y+.5f)-start;
+                    void Cross(Vector2Int dir){
+                        float step=Vector2.Dot(dir,away);
+                        if(Mathf.Abs(step)<.00001f) return;
+                        float t=-Vector2.Dot(p,away)/step;
+                        if(t<0 || t>=1) return;
+                        float s=Vector2.Dot(p+(Vector2)dir*t,right);
+                        var cell=new Vector2Int(x,y);
+                        if(s>=0 && s<=site.rearLink) BoundaryTraversal.Block(boundaries,Side,Side,cell,cell+dir);
+                    }
+                    Cross(Vector2Int.right);Cross(Vector2Int.up);
+                }
             }
             // Join the authored entrance cells to keep diagonal doors connected on a four-way grid.
             var door=Map(shape.door); var interior=Map(shape.inside); var exit=Map(shape.exit);

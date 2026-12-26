@@ -217,6 +217,12 @@ namespace Aftermath.Prototype.Editor
             var so=new SerializedObject(cfg);
             category=GUILayout.SelectionGrid(category,new[]{"Global","Dirt (Surfaces)","Large bushes","Small bushes","Long grass","Short grass","Weeds","Trees"},2);
             if(category==1){ EditorGUILayout.HelpBox("Adjust dirt in Surfaces.",MessageType.Info); return; }
+            if(category==7)
+            {
+                setup.useTreeCatalogue=EditorGUILayout.Toggle("Use manual tree list",setup.useTreeCatalogue);
+                setup.greenbeltDensity=EditorGUILayout.Slider("Open land trees / ha",setup.greenbeltDensity*10000,0,100)*.0001f;
+                if(!setup.useTreeCatalogue) EditorGUILayout.HelpBox("Uses *_LOD prefabs in Assets/Models/Trees/Prefab. Falls back to the manual list.",MessageType.Info);
+            }
             VegetationControls(cfg);
             string[] categories={"","dirtPatches","largeBushes","smallBushes","longGrass","shortGrass","weeds"};
             var field=so.GetIterator();
@@ -226,6 +232,7 @@ namespace Aftermath.Prototype.Editor
                 enter=false;
                 if (field.name=="m_Script" || field.name.StartsWith("edge") || field.name=="enableTransitions" ||
                     field.name=="blendGardenEdges" || field.name=="dirtRepeat") continue;
+                if(field.name=="treeDensity") continue;
                 bool tree=field.name.StartsWith("tree") || field.name=="enableTrees";
                 int index=Array.IndexOf(categories,field.name);
                 if (category!=(tree?7:Mathf.Max(0,index))) continue;
@@ -267,7 +274,27 @@ namespace Aftermath.Prototype.Editor
             saved.plan=Instantiate(previewBake.plan);
             saved.plan.hideFlags=HideFlags.None;
             saved.plan.name="Resolved township";
-            string path=AssetDatabase.GenerateUniqueAssetPath(folder+"/Packed_"+saved.plan.rules.seed+".asset");
+            string path=folder+"/Packed_"+saved.plan.rules.seed+".asset";
+            var current=AssetDatabase.LoadAssetAtPath<TownshipBake>(path);
+            if(current)
+            {
+                if(!current.plan || AssetDatabase.GetAssetPath(current.plan)!=path)
+                    throw new InvalidOperationException("Unexpected packed town. Check "+path);
+                var layout=current.plan;
+                EditorUtility.CopySerialized(saved.plan,layout);
+                DestroyImmediate(saved.plan);
+                saved.plan=layout;
+                // The town owns the editable library. Avoid cloning another set
+                // of surface subassets on each generation.
+                saved.settings.surfaces=previewBake.settings.surfaces;
+                EditorUtility.CopySerialized(saved,current);
+                DestroyImmediate(saved);
+                EditorUtility.SetDirty(layout);
+                EditorUtility.SetDirty(current);
+                AssetDatabase.SaveAssetIfDirty(current);
+                return current;
+            }
+            if(System.IO.File.Exists(path)) throw new InvalidOperationException("Unexpected asset at "+path);
             AssetDatabase.CreateAsset(saved,path);
             AssetDatabase.AddObjectToAsset(saved.plan,saved);
             saved.settings.surfaces=TownshipSettings.CopyLibrary(previewBake.settings.surfaces,saved);

@@ -131,12 +131,12 @@ namespace Aftermath.Prototype
                     var t=row.members[j];
                     bool sideways=t.frontage==Frontage.East || t.frontage==Frontage.West;
                     int w=sideways?t.height:t.width;
-                    chunk.plots.Add(new UrbanPlot{id=j,width=w,depth=sideways?t.width:t.height,template=t,
+                    chunk.plots.Add(new UrbanPlot{id=j,width=w,depth=(sideways?t.width:t.height)+Mathf.CeilToInt(row.garden),template=t,
                         front=new Vector2Int(x,row.phase),right=Vector2Int.right,away=Vector2Int.up,
                         mirrored=row.pair && ((j%2==1)^row.firstMirrored)});
                     x+=w;
                 }
-                var visuals=new UrbanBuildingVisuals(chunk,Node("Workshop",basis,Vector3.down*row.phase),lease.owned,lease.Workshop);
+                var visuals=new UrbanBuildingVisuals(chunk,Node("Workshop",basis,Vector3.down*row.phase),lease.owned,lease.Workshop,row.garden,row.sharedRear,row.rearLink);
                 visuals.SetRoofs(true);
                 BindSites(basis,row,chunk);
                 chunk.plots.Clear();

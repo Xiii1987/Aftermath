@@ -312,13 +312,201 @@ namespace Aftermath.Prototype.Editor
             }
         }
 
+        // All rows compete for the same land before the chunk split. Reduce both
+        // extensions together until the separating axis test permits contact.
+        static Plot Parcel(Row row,float extra) => new Plot {
+            centre=row.origin+(row.right*row.span+row.Away*(row.depth+extra))*.5f,
+            along=row.right,frontage=row.span,depth=row.depth+extra,use=Use.Housing
+        };
+
+        void ReserveGarden(Row row)
+        {
+            var lot=Parcel(row,row.garden);
+            float radius=(lot.frontage+lot.depth)*.5f+1;
+            for(int y=Mathf.Max(0,(int)(lot.centre.y-radius));y<Size && y<=lot.centre.y+radius;y++)
+            for(int x=Mathf.Max(0,(int)(lot.centre.x-radius));x<Size && x<=lot.centre.x+radius;x++)
+            {
+                var d=new Vector2(x+.5f,y+.5f)-lot.centre;
+                if(Mathf.Abs(Vector2.Dot(d,row.right))<=row.span*.5f &&
+                   Mathf.Abs(Vector2.Dot(d,row.Away))<=lot.depth*.5f) occupied[y*Size+x]=true;
+            }
+        }
+
+        static bool Touches(Plot a,Plot b)
+        {
+            var delta=a.centre-b.centre;
+            bool Apart(Vector2 axis,float length) =>
+                2*Mathf.Abs(Vector2.Dot(delta,axis))>=length+
+                Mathf.Abs(Vector2.Dot(b.along,axis))*b.frontage+Mathf.Abs(Vector2.Dot(Normal(b.along),axis))*b.depth;
+            if(Apart(a.along,a.frontage)||Apart(Normal(a.along),a.depth)) return false;
+            var tmp=a;a=b;b=tmp;
+            return !Apart(a.along,a.frontage)&&!Apart(Normal(a.along),a.depth);
+        }
+
+        void PlanGardens(bool[] roadsOnly)
+        {
+            var bins=new Dictionary<Vector2Int,List<Row>>();
+            var pairs=new List<(Row a,Row b)>();
+            var adjacent=new List<(Row left,Row right)>();
+            foreach(var row in placed)
+            {
+                bool housing=true;
+                for(int j=0;j<row.count;j++){
+                    var t=row.At(j);
+                    if(t.category==BuildingCategory.Shop || t.category==BuildingCategory.Industrial ||
+                       t.boundaries==null || t.boundaries.Count==0) housing=false;
+                }
+                if(housing)
+                {
+                    // Check the road and plot mask beyond the existing rear line.
+                    for(int m=1;m<=5;m++){
+                        bool free=FitsBoundary(Parcel(row,m));
+                        for(float x=.25f;free && x<row.span;x+=.5f)
+                        for(float y=m-.75f;y<m;y+=.5f){
+                            var p=row.origin+row.right*x+row.Away*(row.depth+y);
+                            var cell=Vector2Int.FloorToInt(p);
+                            if((uint)cell.x>=Size || (uint)cell.y>=Size ||
+                               roadsOnly[cell.y*Size+cell.x])
+                                free=false;
+                        }
+                        if(!free) break;
+                        row.garden=m;
+                    }
+                }
+                var box=Parcel(row,5);
+                var pad=Vector2.one*((box.frontage+box.depth)*.5f+1);
+                var lo=Vector2Int.FloorToInt((box.centre-pad)/Bin);
+                var hi=Vector2Int.FloorToInt((box.centre+pad)/Bin);
+                var seen=new HashSet<Row>();
+                for(int y=lo.y;y<=hi.y;y++)
+                for(int x=lo.x;x<=hi.x;x++){
+                    var key=new Vector2Int(x,y);
+                    if(!bins.TryGetValue(key,out var list)) bins[key]=list=new List<Row>();
+                    foreach(var other in list)
+                        if(seen.Add(other)){
+                            if(Touches(box,Parcel(other,5.01f))) pairs.Add((other,row));
+                            else if(other.route==row.route && (other.right-row.right).sqrMagnitude<1e-8f){
+                                if(Vector2.Dot(row.origin-other.origin,row.right)>0) adjacent.Add((other,row));
+                                else adjacent.Add((row,other));
+                            }
+                        }
+                    list.Add(row);
+                }
+            }
+            foreach(var (a,b) in pairs){
+                float low=0,high=Mathf.Max(a.garden,b.garden);
+                if(!Touches(Parcel(a,a.garden),Parcel(b,b.garden))) continue;
+                for(int k=0;k<16;k++){
+                    float mid=(low+high)*.5f;
+                    if(Touches(Parcel(a,Mathf.Min(a.garden,mid)),Parcel(b,Mathf.Min(b.garden,mid)))) high=mid;
+                    else low=mid;
+                }
+                a.garden=Mathf.Min(a.garden,low);
+                b.garden=Mathf.Min(b.garden,low);
+            }
+            foreach(var (a,b) in pairs){
+                if(a.garden<=0 || b.garden<=0 || (a.right+b.right).sqrMagnitude>1e-8f) continue;
+                if(b.members!=null && Array.Exists(b.members,t=>Row.DepthOf(t)!=b.depth)) continue;
+                var delta=a.origin+a.Away*(a.depth+a.garden)-b.origin-b.Away*(b.depth+b.garden);
+                if(Mathf.Abs(Vector2.Dot(delta,b.Away))>.005f) continue;
+                float end=Vector2.Dot(delta,b.right);
+                var intervals=new List<Vector2>(b.sharedRear??Array.Empty<Vector2>());
+                int cursor=a.gap;
+                for(int j=0;j<a.count;j++){
+                    var t=a.At(j);
+                    int h=Row.DepthOf(t),w=Row.WidthOf(t);
+                    bool mirror=a.pair && ((j%2==1)^a.firstMirrored);
+                    if(h!=a.depth){cursor+=w;continue;}
+                    foreach(var panel in t.boundaries){
+                        if(panel==null || !panel.Model || panel.kind!=BoundaryKind.Fence) continue;
+                        for(int k=0;k<panel.span;k++){
+                            panel.Cells(k,out var u,out var v);
+                            u=UrbanSurfaceConnections.NormalCell(t,u.x,u.y);
+                            v=UrbanSurfaceConnections.NormalCell(t,v.x,v.y);
+                            if(Mathf.Min(u.y,v.y)!=h-1 || Mathf.Max(u.y,v.y)!=h) continue;
+                            float x=end-cursor-(mirror?w-1-u.x:u.x);
+                            if(x>b.gap && x-1<b.span-b.gap) intervals.Add(new Vector2(x-1,x));
+                        }
+                    }
+                    cursor+=w;
+                }
+                intervals.Sort((p,q)=>p.x.CompareTo(q.x));
+                var merged=new List<Vector2>();
+                foreach(var p in intervals){
+                    int last=merged.Count-1;
+                    if(last<0 || p.x>merged[last].y+.001f) merged.Add(p);
+                    else merged[last]=new Vector2(merged[last].x,Mathf.Max(merged[last].y,p.y));
+                }
+                b.sharedRear=merged.ToArray();
+            }
+            // Connect consecutive detached and semi-detached rear runs on the
+            // same straight street. Never bridge an authored opening.
+            foreach(var (left,right) in adjacent){
+                if(left.garden<=0 || right.garden<=0 || left.sharedRear?.Length>0 || right.sharedRear?.Length>0) continue;
+                var start=left.origin+left.right*(left.span-left.gap)+left.Away*(left.depth+left.garden);
+                var end=right.origin+right.right*right.gap+right.Away*(right.depth+right.garden);
+                float gap=Vector2.Dot(end-start,left.right);
+                if(gap<=0 || gap>5 || Mathf.Abs(Vector2.Dot(end-start,left.Away))>.005f) continue;
+                if(!RearCorner(left,left.count-1,true) || !RearCorner(right,0,false)) continue;
+                bool clear=true;
+                for(float s=.1f;s<gap;s+=.25f){
+                    var cell=Vector2Int.FloorToInt(start+left.right*s);
+                    if((uint)cell.x>=Size || (uint)cell.y>=Size || roadsOnly[cell.y*Size+cell.x]){clear=false;break;}
+                }
+                if(clear && (left.rearLink==0 || gap<left.rearLink)) left.rearLink=gap;
+            }
+            foreach(var row in placed) ReserveGarden(row);
+        }
+
+        static bool RearCorner(Row row,int j,bool right)
+        {
+            var t=row.At(j);
+            if(Row.DepthOf(t)!=row.depth) return false;
+            bool mirror=row.pair && ((j%2==1)^row.firstMirrored);
+            int x=right!=mirror?Row.WidthOf(t)-1:0;
+            foreach(var panel in t.boundaries){
+                if(panel==null || panel.kind!=BoundaryKind.Fence || !panel.Model) continue;
+                for(int k=0;k<panel.span;k++){
+                    panel.Cells(k,out var u,out var v);
+                    u=UrbanSurfaceConnections.NormalCell(t,u.x,u.y);
+                    v=UrbanSurfaceConnections.NormalCell(t,v.x,v.y);
+                    if(u.x==x && v.x==x && Mathf.Max(u.y,v.y)==row.depth) return true;
+                }
+            }
+            return false;
+        }
+
         // Bake tree choices from the same metre mask as the frontage pass.
         // Copy only the compact placements into the manifest.
+        UrbanDecorationLibrary.TreeVariant[] variants;
+        readonly HashSet<Vector2Int> treeCells=new HashSet<Vector2Int>();
+        void SelectTrees()
+        {
+            treeCells.Clear();
+            var cfg=manifest.settings.surfaces.decorations;
+            variants=cfg?cfg.trees:null;
+            const string folder="Assets/Models/Trees/Prefab";
+            if(!manifest.settings.trees || manifest.settings.useTreeCatalogue ||
+               !UnityEditor.AssetDatabase.IsValidFolder(folder)) return;
+            var paths=Array.ConvertAll(UnityEditor.AssetDatabase.FindAssets("t:Prefab",new[]{folder}),
+                id=>UnityEditor.AssetDatabase.GUIDToAssetPath(id));
+            Array.Sort(paths,StringComparer.Ordinal);
+            var found=new List<UrbanDecorationLibrary.TreeVariant>();
+            foreach(var path in paths){
+                if(!path.EndsWith("_LOD.prefab",StringComparison.OrdinalIgnoreCase)) continue;
+                var prefab=UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(path);
+                if(!prefab) continue;
+                var manual=variants==null?null:Array.Find(variants,v=>v!=null && v.prefab==prefab);
+                found.Add(manual??new UrbanDecorationLibrary.TreeVariant{prefab=prefab});
+            }
+            if(found.Count>0) variants=found.ToArray();
+        }
+
         void Trees(int i)
         {
             if (!manifest.settings.trees || !manifest.settings.surfaces.decorations) return;
             var cfg=manifest.settings.surfaces.decorations;
-            if (!cfg.enableDecorations || !cfg.enableTrees || cfg.trees==null) return;
+            if (!cfg.enableTrees || variants==null) return;
             int ox=i%Across*ChunkSize,oy=i/Across*ChunkSize;
             var trees=manifest.slices[i].trees;
             bool Eligible(Vector2Int cell)
@@ -327,28 +515,33 @@ namespace Aftermath.Prototype.Editor
                 return (uint)x<Size && (uint)y<Size && !occupied[y*Size+x];
             }
             double total=0;
-            foreach(var v in cfg.trees)if(v!=null&&v.prefab&&v.weight>0)total+=v.weight;
+            foreach(var v in variants)if(v!=null&&v.prefab&&v.weight>0)total+=v.weight;
             if(total<=0)return;
             var random=new System.Random(unchecked(r.seed*16777619^(i%Across)*73856093^(i/Across)*19349663^19319));
             int n=ChunkSize,clear=Mathf.Clamp(cfg.treeClearance,0,20);
-            float spacing=Mathf.Max(1,cfg.treeSpacing);
+            float spacing=Mathf.Clamp(cfg.treeSpacing,1,ChunkSize);
             for(int y=0;y<n;y++)for(int x=0;x<n;x++){
                 var cell=new Vector2Int(x,y);
-                if(!Eligible(cell)||random.NextDouble()>=cfg.treeDensity)continue;
+                if(!Eligible(cell)||random.NextDouble()>=manifest.settings.greenbeltDensity)continue;
                 bool fit=true;
                 for(int dy=-clear;dy<=clear&&fit;dy++)for(int dx=-clear;dx<=clear;dx++)
                     if(!Eligible(cell+new Vector2Int(dx,dy))){fit=false;break;}
                 if(!fit)continue;
-                foreach(var tree in trees)if((tree.cell-cell).sqrMagnitude<spacing*spacing){fit=false;break;}
+                var point=new Vector2Int(ox+x,oy+y);
+                int radius=Mathf.CeilToInt(spacing);
+                for(int dy=-radius;dy<=radius && fit;dy++)
+                for(int dx=-radius;dx<=radius;dx++)
+                    if(dx*dx+dy*dy<spacing*spacing && treeCells.Contains(point+new Vector2Int(dx,dy))){fit=false;break;}
                 if(!fit)continue;
                 double roll=random.NextDouble()*total;
                 UrbanDecorationLibrary.TreeVariant selected=null;
-                foreach(var v in cfg.trees){
+                foreach(var v in variants){
                     if(v==null||!v.prefab||v.weight<=0)continue;
                     selected=v;roll-=v.weight;if(roll<0)break;
                 }
                 if(selected==null)continue;
                 float scale=Mathf.Lerp(Mathf.Max(.1f,cfg.treeMinScale),Mathf.Max(.1f,cfg.treeMaxScale),(float)random.NextDouble());
+                treeCells.Add(point);
                 trees.Add(new UrbanTreePlacement{cell=cell,prefab=selected.prefab,scale=scale,height=selected.height*scale,yaw=(float)random.NextDouble()*360});
             }
         }
@@ -363,12 +556,14 @@ namespace Aftermath.Prototype.Editor
                 {
                     ReserveRoads();
                     foreach(var row in data.rows)
-                        Stamp(new Plot{centre=row.origin+(row.right*row.span+row.Away*row.depth)*.5f,
-                            along=row.right,frontage=row.span,depth=row.depth,use=Use.Housing},true);
+                        ReserveGarden(row);
                 }
             }
             if(layer==3)
+            {
+                SelectTrees();
                 for(int i=0;i<Total;i++){ data.slices[i].trees.Clear(); Trees(i); }
+            }
             if(layer==4)
             {
                 data.lampCount=0;
@@ -391,6 +586,7 @@ namespace Aftermath.Prototype.Editor
             }
             if (library.Count==0) throw new InvalidOperationException("No eligible Workshop templates. Import the profile or refresh published templates and check maximum depth.");
             ReserveRoads();
+            var roadsOnly=(bool[])occupied.Clone();
             for(int i=0;i<Total;i++)
             {
                 var slice=bake.slices[i]=new Slice();
@@ -405,12 +601,13 @@ namespace Aftermath.Prototype.Editor
                 Pack(i,1,street); Pack(i,-1,street);
             }
             bake.rows=placed.ToArray();
+            PlanGardens(roadsOnly);
             for(int i=0;i<placed.Count;i++)
             {
                 var row=placed[i];
                 Vector2 centre=row.origin+(row.right*row.span+row.Away*row.depth)*.5f;
                 Vector2 extent=new Vector2(Mathf.Abs(row.right.x)*row.span+Mathf.Abs(row.right.y)*row.depth,
-                    Mathf.Abs(row.right.y)*row.span+Mathf.Abs(row.right.x)*row.depth)*.5f+Vector2.one*5;
+                    Mathf.Abs(row.right.y)*row.span+Mathf.Abs(row.right.x)*row.depth)*.5f+Vector2.one*11;
                 int min=manifest.Owner(centre-extent),max=manifest.Owner(centre+extent);
                 for(int y=min/Across;y<=max/Across;y++)
                 for(int x=min%Across;x<=max%Across;x++) bake.slices[y*Across+x].rows.Add(i);

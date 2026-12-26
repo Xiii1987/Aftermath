@@ -15,6 +15,8 @@ namespace Aftermath.Prototype
         [Serializable] public struct Row
         {
             public Vector2 origin,right;
+            public float garden,rearLink;
+            public Vector2[] sharedRear;
             public int gap,phase;
             public bool pair,firstMirrored;
             public BuildingTemplate[] members;

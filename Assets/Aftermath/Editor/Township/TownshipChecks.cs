@@ -41,6 +41,11 @@ namespace Aftermath.Prototype.Editor
             Require(lamps==data.lampCount && counted.Count==data.rows.Length,"Missing lamp or row owner.");
             foreach(var row in data.rows)
             {
+                Require(row.garden>=0 && row.garden<=5 && row.rearLink>=0 && row.rearLink<=5,"Invalid garden span.");
+                if(row.garden>0)
+                    for(int j=0;j<row.count;j++)
+                        Require(row.At(j) && row.At(j).category!=BuildingCategory.Shop &&
+                            row.At(j).category!=BuildingCategory.Industrial,"Non-residential garden extension.");
                 bool mixed=row.members!=null && row.members.Length>0;
                 Require(!mixed || row.members.Length==row.count,"Incomplete terrace manifest.");
                 Require(!row.pair || row.count%2==0,"Incomplete mirrored pair.");

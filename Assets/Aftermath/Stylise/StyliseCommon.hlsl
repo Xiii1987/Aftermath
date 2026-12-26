@@ -73,10 +73,11 @@ float _AM_TownScale;
 TEXTURE2D(_AM_Reveal);
 TEXTURE2D(_AM_Sodium);
 SAMPLER(sampler_AM_Reveal);
-#define AM_STREAM(tex,uv) SAMPLE_TEXTURE2D_LOD(tex,sampler_AM_Reveal,uv,0).r
+SAMPLER(sampler_AM_Sodium);
+#define AM_STREAM(tex,samp,uv) SAMPLE_TEXTURE2D_LOD(tex,samp,uv,0)
 #else
 sampler2D _AM_Reveal, _AM_Sodium;
-#define AM_STREAM(tex,uv) tex2Dlod(tex,float4(uv,0,0)).r
+#define AM_STREAM(tex,samp,uv) tex2Dlod(tex,float4(uv,0,0))
 #endif
 
 float3 AMVisibility(float3 c,float3 worldPos)
@@ -85,7 +86,9 @@ float3 AMVisibility(float3 c,float3 worldPos)
     if(_AM_TownScale<=0) return c;
     float2 uv=worldPos.xz*_AM_TownScale;
     if(any(uv<0)||any(uv>1)) return c;
-    float cover=1-AM_STREAM(_AM_Reveal,uv);
+    float2 streamed=AM_STREAM(_AM_Reveal,sampler_AM_Reveal,uv).rg;
+    float cover=1-streamed.r;
+    c=lerp(AMLuma(c).xxx,c,streamed.g);
     if(cover<.001) return c;
     // Feather straight patch borders and let fog drift without moving the coverage map.
     float2 drift=worldPos.xz*.022+float2(.011,.006)*_AM_VisualTime;
@@ -95,7 +98,7 @@ float3 AMVisibility(float3 c,float3 worldPos)
     fogColour*=.74+.48*banks;
     float mist=saturate(_AM_Mist.x);
     fogColour=lerp(fogColour,_AM_MistColour.rgb*max(.12,daylight),mist*.55);
-    return lerp(lerp(c,AMLuma(c).xxx,cover),fogColour,cover*(.94+.06*banks));
+    return lerp(c,fogColour,cover*(.94+.06*banks));
 }
 
 float4 AMField(float2 p)
@@ -156,7 +159,7 @@ AMEnvironment AMTown(float3 world,float3 normal)
         if(_AM_Lamp.w>.001)
         {
             float2 townUV=(world.xz+normal.xz*.38)*_AM_TownScale;
-            float pool=AM_STREAM(_AM_Sodium,townUV);
+            float pool=AM_STREAM(_AM_Sodium,sampler_AM_Sodium,townUV).r;
             pool*=1-smoothstep(_AM_LampShape.x,_AM_LampShape.x+2,world.y);
             e.lamp=_AM_Lamp.rgb*_AM_Lamp.w*pow(saturate(pool),max(.1,_AM_LampShape.y));
         }

@@ -28,6 +28,8 @@ namespace Aftermath.Prototype.Editor
             public int depth=40, fill=100, terraceChance=80;
             public float tolerance=1.8f, setback=.6f;
             public bool vegetation=true, trees=true, lights=true, decals=true;
+            public bool useTreeCatalogue;
+            [Range(0,.01f)] public float greenbeltDensity=.0015f;
             public GameObject lamp;
             [Serializable] public class Fixture { public GameObject prefab; public int weight=1; }
             public List<Fixture> fixtures=new List<Fixture>();
@@ -43,7 +45,9 @@ namespace Aftermath.Prototype.Editor
         {
             public int owner, route, count, gap, width, depth;
             public bool pair, firstMirrored;
-            public Vector2 origin, right;
+            public Vector2 origin,right;
+            public float garden,rearLink;
+            public Vector2[] sharedRear;
             public Vector2 Away => new Vector2(-right.y,right.x);
             public float span;
             public float[] apron;
