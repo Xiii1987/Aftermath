@@ -172,7 +172,7 @@ namespace Aftermath.Prototype
             if(site.gardenEdges!=null)foreach(var line in site.gardenEdges)
                 Raster(new Vector2(line.x,line.y),new Vector2(line.z,line.w));
             if(site.rearLink>0){
-                var start=site.origin+right*shape.width+away*(shape.depth-Mathf.CeilToInt(site.garden)+site.garden);
+                var start=site.origin+right*shape.width+away*(shape.depth-Mathf.CeilToInt(site.garden)+TownshipPayload.GardenAt(site.garden,site.rearFit,site.frontOffset+shape.width));
                 var axis=site.linkDirection==Vector2.zero?Vector2.right:site.linkDirection;
                 Raster(start,start+(right*axis.x+away*axis.y)*site.rearLink);
             }

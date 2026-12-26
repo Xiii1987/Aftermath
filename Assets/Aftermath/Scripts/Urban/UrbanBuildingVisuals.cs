@@ -183,31 +183,34 @@ namespace Aftermath.Prototype
                 var meta=boundaryBuildings[edge.plot.id];var parent=meta.transform;
                 int rear=edge.plot.front.y+edge.plot.depth;
                 int extra=Mathf.CeilToInt(garden);
-                Vector2 a=edge.a,b=finish;
-                if(extra>0){
-                    // Keep the grid for panel selection. Fit the extension to the
-                    // exact meeting line even for fractional street offsets.
-                    float Fit(Vector2 point)=>Mathf.Min(point.y,authoredRear+
-                        TownshipPayload.GardenAt(garden,rearFit,point.x));
-                    if(a.y==rear && b.y==rear && sharedRear!=null && item.kind==BoundaryKind.Fence){
-                        float left=Mathf.Min(a.x,b.x),right=Mathf.Max(a.x,b.x);
-                        foreach(var cut in sharedRear){
-                            if(cut.x<=left+.001f) left=Mathf.Max(left,cut.y);
-                            else if(cut.y>=right-.001f) right=Mathf.Min(right,cut.x);
-                        }
-                        if(right-left<.001f) continue;
-                        bool forward=a.x<b.x;
-                        a.x=forward?left:right;b.x=forward?right:left;
+                Vector2 from=edge.a,to=finish;
+                float Fit(Vector2 point)=>Mathf.Min(point.y,authoredRear+
+                    TownshipPayload.GardenAt(garden,rearFit,point.x));
+                bool isRear=extra>0 && from.y==rear && to.y==rear && item.kind==BoundaryKind.Fence;
+                bool isLink=isRear && rearLink>0 && Mathf.Min(from.x,to.x)>=linkStart;
+                if(isRear&&!isLink){
+                    // Split even if both ends of a cut land within one panel.
+                    // This retains both exposed pieces and removes the middle.
+                    foreach(var piece in TownshipPayload.RearSpans(Mathf.Min(from.x,to.x),Mathf.Max(from.x,to.x),sharedRear)){
+                        var start=new Vector2(from.x<to.x?piece.x:piece.y,rear);
+                        var end=new Vector2(from.x<to.x?piece.y:piece.x,rear);
+                        start.y=Fit(start);end.y=Fit(end);
+                        Render(start,end);
                     }
-                    a.y=Fit(a);b.y=Fit(b);
-                    if(rearLink>0){
-                        var axis=linkDirection==Vector2.zero?Vector2.right:linkDirection;
-                        Vector2 Link(Vector2 v)=>v.x<=linkStart?v:
-                            new Vector2(linkStart,v.y)+axis*Mathf.Min(v.x-linkStart,rearLink);
-                        a=Link(a);b=Link(b);
-                    }
-                    if((b-a).sqrMagnitude<.000001f)continue;
+                    continue;
                 }
+                if(extra>0){
+                    if(isLink){
+                        var axis=linkDirection==Vector2.zero?Vector2.right:linkDirection;
+                        float height=authoredRear+TownshipPayload.GardenAt(garden,rearFit,linkStart);
+                        Vector2 Link(Vector2 v)=>new Vector2(linkStart,height)+axis*Mathf.Clamp(v.x-linkStart,0,rearLink);
+                        from=Link(from);to=Link(to);
+                    }else{from.y=Fit(from);to.y=Fit(to);}
+                }
+                Render(from,to);
+
+                void Render(Vector2 a,Vector2 b){
+                if((b-a).sqrMagnitude<.000001f)return;
                 Vector2 Local(Vector2 v){
                     var p=parent.InverseTransformPoint(root.transform.TransformPoint(new Vector3(v.x,v.y,0)));
                     return extra==0?new Vector2(Mathf.Round(p.x),Mathf.Round(p.y)):new Vector2(p.x,p.y);
@@ -232,10 +235,9 @@ namespace Aftermath.Prototype
                 var modelScale=item.ModelScale;
                 if(item.kind==BoundaryKind.Fence) modelScale.x*=Vector2.Distance(a,b)/span;
                 Spawn(item.Model,item.kind==BoundaryKind.Gate?start+dir*item.style.hingeInset:(start+end)*.5f,rotation,modelScale,"Shared "+item.kind);
-                if(!item.style.usePosts||!item.style.post)continue;
-                void Post(Vector2Int v,Vector2 at){
-                    var point=v==edge.a?a:b;
-                    if(rearLink>0 && (point-new Vector2(linkStart,authoredRear+garden)-
+                if(!item.style.usePosts||!item.style.post)return;
+                void Post(Vector2 point,Vector2 at){
+                    if(isLink && (point-new Vector2(linkStart,authoredRear+TownshipPayload.GardenAt(garden,rearFit,linkStart))-
                         (linkDirection==Vector2.zero?Vector2.right:linkDirection)*rearLink).sqrMagnitude<.000001f)return;
                     if(!posts.Add(Vector2Int.RoundToInt(point*1000f)))return;
                     // Reuse the exact authored post pose at unchanged wall
@@ -248,7 +250,8 @@ namespace Aftermath.Prototype
                     }
                     Spawn(item.style.post,at,basis,item.style.post.transform.localScale,"Shared fence post");
                 }
-                Post(edge.a,start);Post(finish,end);
+                Post(a,start);Post(b,end);
+                }
             }
         }
         Material defaultRoof,defaultProp,commercialProp;

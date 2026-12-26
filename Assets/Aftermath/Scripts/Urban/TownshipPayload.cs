@@ -15,6 +15,18 @@ namespace Aftermath.Prototype
         public static float GardenAt(float max,Vector2 fit,float x)=>
             Mathf.Clamp(max+fit.x+fit.y*x,0,max);
 
+        public static IEnumerable<Vector2> RearSpans(float left,float right,Vector2[] cuts){
+            float cursor=left;
+            if(cuts!=null)foreach(var cut in cuts){
+                if(cut.y<=cursor+.0001f)continue;
+                if(cut.x>=right-.0001f)break;
+                if(cut.x>cursor+.0001f)yield return new Vector2(cursor,Mathf.Min(right,cut.x));
+                cursor=Mathf.Max(cursor,cut.y);
+                if(cursor>=right-.0001f)yield break;
+            }
+            if(right-cursor>.0001f)yield return new Vector2(cursor,right);
+        }
+
         [Serializable] public struct Row
         {
             public Vector2 origin,right;

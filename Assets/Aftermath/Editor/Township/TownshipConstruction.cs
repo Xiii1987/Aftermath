@@ -257,7 +257,7 @@ namespace Aftermath.Prototype.Editor
             {
                 var v=new Vector2(x+.5f,y+.5f)+origin-row.origin;
                 float a=Vector2.Dot(v,row.right), b=Vector2.Dot(v,row.Away);
-                if (a<-.7f || a>row.span+.7f || b< -row.apron[Mathf.Clamp(Mathf.RoundToInt(a),0,row.apron.Length-1)]-1 || b>row.depth+row.garden+.7f) continue;
+                if (a<-.7f || a>row.span+.7f || b< -row.apron[Mathf.Clamp(Mathf.RoundToInt(a),0,row.apron.Length-1)]-1 || b>row.depth+TownshipPayload.GardenAt(row.garden,row.rearFit,a)+.7f) continue;
                 c.reserved[y*TownshipChunk.Size+x]=true;
             }
         }

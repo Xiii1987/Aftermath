@@ -66,6 +66,7 @@ namespace Aftermath.Prototype.Editor
             // Version the construction format separately from the seed and actual
             // local geometry. Global plot weights are already resolved into rows.
             var keyBuilder=new StringBuilder("Township-records-v2|").Append(layer).Append('|').Append(r.seed);
+            if(layer==1||layer==3)keyBuilder.Append("|shared-rear-v2|");
             if(across!=TownshipPlan.DefaultAcross) keyBuilder.Append("|across=").Append(across);
             if(layer!=4) keyBuilder.Append(Stable(new Vector4(r.arterialWidth,r.secondaryWidth,r.linkWidth,r.localWidth)))
                 .Append(Stable(new Vector2(r.pavement,r.rounding)));

@@ -86,6 +86,61 @@ namespace Aftermath.Prototype.Editor
             Require(total==data.plan.plots.Length,"2D and 3D building counts disagree.");
         }
 
+        [MenuItem("Aftermath/Checks/Greenbelt shared runs")]
+        static void CheckGardenRuns()
+        {
+            // A long fence receives two separately rotated gardens. The
+            // retained line must survive both joins.
+            var owner=new TownshipBake.Row{origin=Vector2.zero,right=Vector2.right,span=30,depth=10,garden=3};
+            Vector2 Direction(float angle)=>new Vector2(-Mathf.Cos(angle),Mathf.Sin(angle));
+            var a=new TownshipBake.Row{origin=new Vector2(10,26),right=Direction(.08f),span=8,depth=10,garden=2};
+            var b=new TownshipBake.Row{origin=new Vector2(24,26),right=Direction(-.09f),span=8,depth=10,garden=2};
+            var rows=new List<TownshipBake.Row>{owner,a,b};
+            var pairs=new List<(TownshipBake.Row,TownshipBake.Row)>{(owner,a),(owner,b)};
+            var limits=new Dictionary<TownshipBake.Row,float>{{owner,5},{a,5},{b,5}};
+            var flexible=new HashSet<TownshipBake.Row>(rows);
+            var nearby=new Dictionary<TownshipBake.Row,List<TownshipBake.Row>>{
+                {owner,new List<TownshipBake.Row>{a,b}},
+                {a,new List<TownshipBake.Row>{owner,b}},
+                {b,new List<TownshipBake.Row>{owner,a}}};
+            TownshipPlanner.ResolveRearRuns(rows,pairs,limits,flexible,nearby);
+            foreach(var row in new[]{a,b}){
+                Require(row.sharedRear!=null&&row.sharedRear.Length==1&&row.sharedRear[0].x<.01f&&
+                    row.sharedRear[0].y>row.span-.01f,"A neighbouring garden did not join the retained fence.");
+                foreach(float x in new[]{0f,row.span}){
+                    float depth=TownshipPayload.GardenAt(row.garden,row.rearFit,x);
+                    var end=row.origin+row.right*x+row.Away*(row.depth+depth);
+                    Require(depth>=0&&depth<=5&&Mathf.Abs(end.y-owner.depth-owner.garden)<.006f,
+                        "Side fence did not terminate on the retained run.");
+                }
+            }
+            Require(owner.sharedRear==null,"Retained fence was removed.");
+            var pieces=new List<Vector2>(TownshipPayload.RearSpans(0,1,new[]{new Vector2(.2f,.7f)}));
+            Require(pieces.Count==2&&Mathf.Abs(pieces[0].y-.2f)<.0001f&&Mathf.Abs(pieces[1].x-.7f)<.0001f,
+                "A cut inside one panel must split it into two scaled pieces.");
+            // Existing permissions: rear expandable, only terminating sides extendable.
+            var template=ScriptableObject.CreateInstance<BuildingTemplate>();
+            var style=ScriptableObject.CreateInstance<BoundaryStyle>();
+            var panel=new GameObject("Test fence");
+            try{
+                style.panel=panel;style.twoMetrePanel=panel;
+                template.width=4;template.height=6;template.frontage=Frontage.South;
+                template.category=BuildingCategory.Detached;template.allowRearExpansion=true;template.extraRearTiles=5;
+                template.boundaries=new List<BuildingBoundary>{
+                    new BuildingBoundary{x=0,y=6,span=2,style=style,expandable=true},
+                    new BuildingBoundary{x=2,y=6,span=2,style=style,expandable=true},
+                    new BuildingBoundary{x=0,y=4,vertical=true,span=2,style=style,extendable=true},
+                    new BuildingBoundary{x=4,y=4,vertical=true,span=2,style=style,extendable=true}};
+                var row=new TownshipBake.Row{template=template,count=1,span=4,depth=6,right=Vector2.right};
+                Require(TownshipPlanner.GardenLimit(row,out bool continuous)==5&&continuous,"Expandable rear should not need Extendable.");
+                template.boundaries[2].extendable=false;
+                Require(TownshipPlanner.GardenLimit(row,out _)==0,"Fixed side end was expanded.");
+            }finally{
+                UnityEngine.Object.DestroyImmediate(template);UnityEngine.Object.DestroyImmediate(style);UnityEngine.Object.DestroyImmediate(panel);
+            }
+            Debug.Log("Greenbelt shared rear, permissions and panel clipping checks passed.");
+        }
+
         [MenuItem("Aftermath/Checks/Township road compression")]
         static void CheckRoadCompression()
         {

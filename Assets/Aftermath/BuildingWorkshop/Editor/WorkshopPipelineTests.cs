@@ -70,6 +70,12 @@ namespace Aftermath.BuildingWorkshop.Editor
             }finally{if(t!=null)Object.DestroyImmediate(t);Object.DestroyImmediate(d);}
         }
 
+        [MenuItem("Aftermath/Checks/Workshop republish materials")]
+        static void RunRepublishTests(){
+            RepublishTests();
+            Debug.Log("Workshop republish material and identity checks passed.");
+        }
+
         static void RepublishTests(){
             string folder=WorkshopAssets.Root+"/PublishCheck_"+Guid.NewGuid().ToString("N");
             WorkshopAssets.Folder(folder);
@@ -97,12 +103,43 @@ namespace Aftermath.BuildingWorkshop.Editor
                 string duplicatePath=AssetDatabase.GetAssetPath(duplicate);
                 Check(duplicatePath!=path,"Independent design overwrote published prefab");
                 // Recreate the legacy state: a newer bake exists but the world template points to the original.
-                d.lastBakedPrefab=duplicate;d.exteriorThickness=.3f;EditorUtility.SetDirty(d);AssetDatabase.SaveAssets();
+                d.lastBakedPrefab=duplicate;d.exteriorThickness=.3f;
+                // Introduce a real texture asset and reorder material buckets
+                // during an overwrite, as a Workshop paint edit would.
+                var texture=new Texture2D(2,2){name="Republish texture"};
+                texture.SetPixels(new[]{Color.red,Color.green,Color.blue,Color.white});texture.Apply();
+                AssetDatabase.CreateAsset(texture,folder+"/Texture.asset");
+                var painted=new Material(d.brick){name="Republish painted material"};
+                string textureProperty=painted.HasProperty("_BaseMap")?"_BaseMap":"_MainTex";
+                Check(painted.HasProperty(textureProperty),"Test shader has no texture property");
+                painted.SetTexture(textureProperty,texture);
+                AssetDatabase.CreateAsset(painted,folder+"/Paint.mat");
+                d.walls[0].faceA=painted;d.walls[1].faceA=d.frame;
+                d.walls[0].faceB=d.glass;
+                EditorUtility.SetDirty(d);AssetDatabase.SaveAssets();
                 var updated=WorkshopAssets.Bake(d,false,folder,p=>WorkshopWorldLibrary.Publish(d,p));
                 Check(AssetDatabase.GetAssetPath(updated)==path&&AssetDatabase.AssetPathToGUID(path)==guid,"Republish changed prefab GUID");
                 Check(AssetDatabase.TryGetGUIDAndLocalFileIdentifier(Shell(updated),out string nextMeshGuid,out long nextMeshId)&&nextMeshGuid==meshGuid&&nextMeshId==meshId,"Republish changed shell identity");
                 Check(d.worldTemplate==t&&t.visualPrefab==updated&&d.lastBakedPrefab==updated&&t.placementWeight==19,"Publication links or weight changed");
                 Check(AssetDatabase.LoadAssetAtPath<GameObject>(duplicatePath)!=null,"Old numbered prefab deleted");
+                void VerifyShell(GameObject prefab){
+                    using(var expected=WorkshopGeometry.Build(d,d.plaster)){
+                        var renderer=prefab.transform.Find("Static shell").GetComponent<MeshRenderer>();
+                        Check(WorkshopBakeFiles.SameMesh(expected.shell.mesh,Shell(prefab)),"Republished mesh partitions or UVs differ");
+                        Check(System.Linq.Enumerable.SequenceEqual(expected.shell.materials,renderer.sharedMaterials),
+                            "Republished materials are missing or in the wrong order");
+                        Check(Array.Exists(renderer.sharedMaterials,m=>m==painted&&m.GetTexture(textureProperty)==texture),
+                            "Published painted material lost its texture");
+                    }
+                }
+                VerifyShell(updated);
+                // Force a second republish with unchanged geometry and different paint.
+                d.walls[0].faceA=d.frame;d.walls[1].faceA=painted;
+                EditorUtility.SetDirty(d);AssetDatabase.SaveAssets();
+                updated=WorkshopAssets.Bake(d,false,folder,p=>WorkshopWorldLibrary.Publish(d,p));
+                VerifyShell(updated);
+                Check(AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(updated))==guid&&t.visualPrefab==updated,
+                    "Repeated publication changed the asset the Township uses");
                 var bytes=System.IO.File.ReadAllBytes(path);
                 var meshPath=AssetDatabase.GetAssetPath(Shell(updated));var meshBytes=System.IO.File.ReadAllBytes(meshPath);
                 d.exteriorThickness=.21f;EditorUtility.SetDirty(d);AssetDatabase.SaveAssets();

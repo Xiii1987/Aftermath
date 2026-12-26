@@ -327,8 +327,11 @@ namespace Aftermath.Prototype.Editor
             for(int x=Mathf.Max(0,(int)(lot.centre.x-radius));x<Size && x<=lot.centre.x+radius;x++)
             {
                 var d=new Vector2(x+.5f,y+.5f)-lot.centre;
-                if(Mathf.Abs(Vector2.Dot(d,row.right))<=row.span*.5f &&
-                   Mathf.Abs(Vector2.Dot(d,row.Away))<=lot.depth*.5f) occupied[y*Size+x]=true;
+                float along=Vector2.Dot(d,row.right)+row.span*.5f;
+                float depth=Vector2.Dot(d,row.Away)+lot.depth*.5f;
+                if(along>=0 && along<=row.span && depth>=0 &&
+                   depth<=row.depth+TownshipPayload.GardenAt(row.garden,row.rearFit,along))
+                    occupied[y*Size+x]=true;
             }
         }
 
@@ -365,7 +368,9 @@ namespace Aftermath.Prototype.Editor
                         if(Mathf.Max(a.y,b.y)==h){
                             if(panel.kind!=BoundaryKind.Fence || !panel.expandable)return 0;
                             covered++;
-                            if(!panel.extendable)continuous=false;
+                            // A movable rear run can be retained or replaced by
+                            // a single shared fence. Only its attached side ends
+                            // require Extendable permission.
                         }else if(a.y==h-1 && b.y==a.y){
                             if(panel.kind!=BoundaryKind.Fence || !panel.extendable)return 0;
                         }
@@ -377,6 +382,30 @@ namespace Aftermath.Prototype.Editor
             return Mathf.Max(0,limit);
         }
 
+        // A fixed residential rear fence can be a target, provided it is
+        // continuous. It is never moved or removed to accommodate a neighbour.
+        static bool ContinuousRearFence(Row row){
+            for(int j=0;j<row.count;j++){
+                var t=row.At(j);
+                if(t.category==BuildingCategory.Shop||t.category==BuildingCategory.Industrial||
+                    t.category==BuildingCategory.Other||t.boundaries==null||Row.DepthOf(t)!=row.depth)return false;
+                int h=Row.DepthOf(t),w=Row.WidthOf(t),count=0;
+                foreach(var panel in t.boundaries){
+                    if(panel==null||!panel.Model||panel.kind==BoundaryKind.Bollard)continue;
+                    for(int k=0;k<panel.span;k++){
+                        panel.Cells(k,out var a,out var b);
+                        a=UrbanSurfaceConnections.NormalCell(t,a.x,a.y);
+                        b=UrbanSurfaceConnections.NormalCell(t,b.x,b.y);
+                        if(Mathf.Max(a.y,b.y)!=h)continue;
+                        if(panel.kind!=BoundaryKind.Fence)return false;
+                        count++;
+                    }
+                }
+                if(count!=w)return false;
+            }
+            return true;
+        }
+
         void PlanGardens(bool[] roadsOnly)
         {
             var bins=new Dictionary<Vector2Int,List<Row>>();
@@ -384,12 +413,14 @@ namespace Aftermath.Prototype.Editor
             var adjacent=new List<(Row left,Row right)>();
             var limits=new Dictionary<Row,float>();
             var flexible=new HashSet<Row>();
+            var owners=new HashSet<Row>();
             var nearby=new Dictionary<Row,List<Row>>();
             foreach(var row in placed)
             {
                 nearby[row]=new List<Row>();
                 int permitted=GardenLimit(row,out bool continuous);
                 if(continuous && permitted>0)flexible.Add(row);
+                if(ContinuousRearFence(row))owners.Add(row);
                 if(permitted>0)
                 {
                     // Check the road and plot mask beyond the existing rear line.
@@ -419,7 +450,7 @@ namespace Aftermath.Prototype.Editor
                     if(!bins.TryGetValue(key,out var list)) bins[key]=list=new List<Row>();
                     foreach(var other in list)
                         if(seen.Add(other)){
-                            if(Touches(box,Parcel(other,5.01f))){
+                            if(Touches(Parcel(row,5.01f),Parcel(other,5.01f))){
                                 pairs.Add((other,row));
                                 nearby[row].Add(other);nearby[other].Add(row);
                             }
@@ -442,81 +473,17 @@ namespace Aftermath.Prototype.Editor
                 a.garden=Mathf.Min(a.garden,low);
                 b.garden=Mathf.Min(b.garden,low);
             }
-            // Intersect the side rays of the adapting row with a retained rear
-            // line. The fit is affine, so both ends bound every intermediate depth.
-            var joined=new HashSet<Row>();
-            bool FitTo(Row owner,Row moving){
-                float dot=Vector2.Dot(moving.Away,owner.Away);
-                if(dot>-.5f || (moving.right+owner.right).sqrMagnitude<1e-8f || joined.Contains(owner)||joined.Contains(moving)||
-                   !flexible.Contains(owner)||!flexible.Contains(moving) ||
-                   owner.garden<=0 || moving.garden<=0)return false;
-                var start=owner.origin+owner.Away*(owner.depth+owner.garden);
-                var rear=moving.origin+moving.Away*moving.depth;
-                float slope=-Vector2.Dot(moving.right,owner.Away)/dot;
-                float intercept=Vector2.Dot(start-rear,owner.Away)/dot;
-                float x0=moving.gap,x1=moving.span-moving.gap;
-                float low=intercept+slope*x0,high=intercept+slope*x1;
-                float max=Mathf.Max(low,high);
-                if(Mathf.Min(low,high)<.01f || max>limits[moving])return false;
-                float Project(float x)=>Vector2.Dot(start+owner.right*x-rear,moving.right);
-                float left=Mathf.Max(x0,Project(owner.span-owner.gap));
-                float right=Mathf.Min(x1,Project(owner.gap));
-                if(right-left<.25f || Mathf.FloorToInt(left)==Mathf.FloorToInt(right))return false;
-                // Respect third plots even where the tilted run extends beyond
-                // the original point of contact.
-                foreach(var other in nearby[moving])
-                    if(other!=owner && Touches(Parcel(moving,max),Parcel(other,other.garden)))return false;
-                moving.garden=max;
-                moving.rearFit=new Vector2(intercept-max,slope);
-                moving.sharedRear=new[]{new Vector2(left,right)};
-                joined.Add(owner);joined.Add(moving);
-                return true;
-            }
-            foreach(var (a,b) in pairs){
-                if(!FitTo(a,b))FitTo(b,a);
-            }
-            foreach(var (a,b) in pairs){
-                if(joined.Contains(a)||joined.Contains(b))continue;
-                if(a.garden<=0 || b.garden<=0 || (a.right+b.right).sqrMagnitude>1e-8f) continue;
-                if(b.members!=null && Array.Exists(b.members,t=>Row.DepthOf(t)!=b.depth)) continue;
-                var delta=a.origin+a.Away*(a.depth+a.garden)-b.origin-b.Away*(b.depth+b.garden);
-                if(Mathf.Abs(Vector2.Dot(delta,b.Away))>.005f) continue;
-                float end=Vector2.Dot(delta,b.right);
-                var intervals=new List<Vector2>(b.sharedRear??Array.Empty<Vector2>());
-                int cursor=a.gap;
-                for(int j=0;j<a.count;j++){
-                    var t=a.At(j);
-                    int h=Row.DepthOf(t),w=Row.WidthOf(t);
-                    bool mirror=a.pair && ((j%2==1)^a.firstMirrored);
-                    if(h!=a.depth){cursor+=w;continue;}
-                    foreach(var panel in t.boundaries){
-                        if(panel==null || !panel.Model || panel.kind!=BoundaryKind.Fence) continue;
-                        for(int k=0;k<panel.span;k++){
-                            panel.Cells(k,out var u,out var v);
-                            u=UrbanSurfaceConnections.NormalCell(t,u.x,u.y);
-                            v=UrbanSurfaceConnections.NormalCell(t,v.x,v.y);
-                            if(Mathf.Min(u.y,v.y)!=h-1 || Mathf.Max(u.y,v.y)!=h) continue;
-                            float x=end-cursor-(mirror?w-1-u.x:u.x);
-                            if(x>b.gap && x-1<b.span-b.gap) intervals.Add(new Vector2(x-1,x));
-                        }
-                    }
-                    cursor+=w;
-                }
-                intervals.Sort((p,q)=>p.x.CompareTo(q.x));
-                var merged=new List<Vector2>();
-                foreach(var p in intervals){
-                    int last=merged.Count-1;
-                    if(last<0 || p.x>merged[last].y+.001f) merged.Add(p);
-                    else merged[last]=new Vector2(merged[last].x,Mathf.Max(merged[last].y,p.y));
-                }
-                b.sharedRear=merged.ToArray();
-            }
+            ResolveRearRuns(placed,pairs,limits,flexible,nearby,owners);
             // Connect consecutive detached and semi-detached rear runs on the
             // same street, including gentle bends. Never bridge an authored opening.
             foreach(var (left,right) in adjacent){
-                if(joined.Contains(left)||joined.Contains(right)||left.garden<=0 || right.garden<=0 || left.sharedRear?.Length>0 || right.sharedRear?.Length>0) continue;
-                var start=left.origin+left.right*(left.span-left.gap)+left.Away*(left.depth+left.garden);
-                var end=right.origin+right.right*right.gap+right.Away*(right.depth+right.garden);
+                if(left.garden<=0 || right.garden<=0) continue;
+                // Do not bridge across a run where the rear corner is already
+                // owned by a neighbouring fence.
+                bool Covered(Row row,float x)=>row.sharedRear!=null&&Array.Exists(row.sharedRear,c=>x>=c.x-.001f&&x<=c.y+.001f);
+                if(Covered(left,left.span-left.gap)||Covered(right,right.gap))continue;
+                var start=RearPoint(left,left.span-left.gap);
+                var end=RearPoint(right,right.gap);
                 float gap=Vector2.Distance(start,end);
                 var axis=(end-start).normalized;
                 if(gap<.01f || gap>Mathf.Min(limits[left],limits[right]) ||
@@ -530,7 +497,7 @@ namespace Aftermath.Prototype.Editor
                         if(other==right)continue;
                         var d=sample-other.origin;
                         float x=Vector2.Dot(d,other.right),y=Vector2.Dot(d,other.Away);
-                        if(x>=0 && x<=other.span && y>=0 && y<=other.depth+other.garden){clear=false;break;}
+                        if(x>=0 && x<=other.span && y>=0 && y<=other.depth+TownshipPayload.GardenAt(other.garden,other.rearFit,x)){clear=false;break;}
                     }
                     if(!clear)break;
                     if((uint)cell.x>=Size || (uint)cell.y>=Size || roadsOnly[cell.y*Size+cell.x]){clear=false;break;}
@@ -543,6 +510,147 @@ namespace Aftermath.Prototype.Editor
             foreach(var row in placed) ReserveGarden(row);
         }
 
+        static Vector2 RearPoint(Row row,float x)=>row.origin+row.right*x+
+            row.Away*(row.depth+TownshipPayload.GardenAt(row.garden,row.rearFit,x));
+
+        internal static void ResolveRearRuns(IList<Row> placed,List<(Row a,Row b)> pairs,
+            Dictionary<Row,float> limits,HashSet<Row> flexible,Dictionary<Row,List<Row>> nearby,HashSet<Row> owners=null)
+        {
+            // The first pass only establishes a safe rectangular baseline.
+            // Compare proposed angled gardens as actual trapezoids, not their
+            // enclosing rectangles. One retained run may receive many gardens.
+            owners=owners??flexible;
+            var retained=new HashSet<Row>();
+            var adapted=new HashSet<Row>();
+            Vector2[] Polygon(Row row,float depth,Vector2 fit){
+                // Include the reserved side margins in the collision test.
+                float At(float x)=>row.depth+TownshipPayload.GardenAt(depth,fit,x);
+                return new[]{row.origin,row.origin+row.right*row.span,
+                    row.origin+row.right*row.span+row.Away*At(row.span),
+                    row.origin+row.Away*At(0)};
+            }
+            bool Overlaps(Vector2[] a,Vector2[] b){
+                bool Separated(Vector2[] source){
+                    for(int i=0;i<source.Length;i++){
+                        var delta=source[(i+1)%source.Length]-source[i];
+                        if(delta.sqrMagnitude<.000001f)continue;
+                        var axis=Normal(delta.normalized);
+                        float alo=float.PositiveInfinity,ahi=float.NegativeInfinity;
+                        float blo=float.PositiveInfinity,bhi=float.NegativeInfinity;
+                        foreach(var p in a){float d=Vector2.Dot(p-a[0],axis);alo=Mathf.Min(alo,d);ahi=Mathf.Max(ahi,d);}
+                        foreach(var p in b){float d=Vector2.Dot(p-a[0],axis);blo=Mathf.Min(blo,d);bhi=Mathf.Max(bhi,d);}
+                        // Touching is allowed, with tolerance for large world coordinates.
+                        if(ahi<=blo+.001f || bhi<=alo+.001f)return true;
+                    }
+                    return false;
+                }
+                return !Separated(a)&&!Separated(b);
+            }
+            bool FitTo(Row owner,Row moving){
+                float dot=Vector2.Dot(moving.Away,owner.Away);
+                if(dot>-.5f || adapted.Contains(owner)||retained.Contains(moving)||adapted.Contains(moving)||
+                   !owners.Contains(owner)||!flexible.Contains(moving) ||
+                   limits[moving]<=0)return false;
+                var rear=moving.origin+moving.Away*moving.depth;
+                var baseStart=owner.origin+owner.Away*owner.depth;
+                float slope=-Vector2.Dot(moving.right,owner.Away)/dot;
+                float baseIntercept=Vector2.Dot(baseStart-rear,owner.Away)/dot;
+                // For a new owner, solve the range of rear offsets that the
+                // whole adapting run can reach. A previously retained line
+                // must stay fixed for every garden already joined to it.
+                float minimum=Mathf.Min(baseIntercept,baseIntercept+slope*moving.span);
+                float maximum=Mathf.Max(baseIntercept,baseIntercept+slope*moving.span);
+                float lo=Mathf.Max(0,(limits[moving]-maximum)*dot);
+                float hi=Mathf.Min(limits[owner],(.001f-minimum)*dot);
+                if(hi<lo)return false;
+                float ownerDepth=retained.Contains(owner)?owner.garden:Mathf.Clamp(owner.garden,lo,hi);
+                if(ownerDepth<lo-.001f||ownerDepth>hi+.001f)return false;
+                var start=baseStart+owner.Away*ownerDepth;
+                float intercept=Vector2.Dot(start-rear,owner.Away)/dot;
+                float x0=moving.gap,x1=moving.span-moving.gap;
+                float low=intercept+slope*x0,high=intercept+slope*x1;
+                // Use the maximum of the full reserved width, so the collision
+                // envelope remains a convex trapezoid including side margins.
+                float max=Mathf.Max(intercept,intercept+slope*moving.span);
+                if(Mathf.Min(intercept,intercept+slope*moving.span)<-.001f ||
+                   Mathf.Min(low,high)<.0005f || max>limits[moving]+.001f)return false;
+                max=Mathf.Min(max,limits[moving]);
+                float Project(float x)=>Vector2.Dot(start+owner.right*x-rear,moving.right);
+                float left=Mathf.Max(x0,Mathf.Min(Project(owner.gap),Project(owner.span-owner.gap)));
+                float right=Mathf.Min(x1,Mathf.Max(Project(owner.gap),Project(owner.span-owner.gap)));
+                if(right-left<.25f)return false;
+                var fit=new Vector2(intercept-max,slope);
+                var polygon=Polygon(moving,max,fit);
+                foreach(var other in nearby[moving])
+                    if(other!=owner && Overlaps(polygon,Polygon(other,other.garden,other.rearFit)))return false;
+                var ownerPolygon=Polygon(owner,ownerDepth,Vector2.zero);
+                foreach(var other in nearby[owner])
+                    if(other!=moving && Overlaps(ownerPolygon,Polygon(other,other.garden,other.rearFit)))return false;
+                if(Overlaps(ownerPolygon,polygon))return false;
+                // Full-depth road/terrain clearance was checked before any fits.
+                owner.garden=ownerDepth;
+                moving.garden=max;
+                moving.rearFit=fit;
+                retained.Add(owner);adapted.Add(moving);
+                return true;
+            }
+            // Prefer longer retained runs; unlike a one-to-one pairing, several
+            // small gardens can now extend onto the same continuous rear fence.
+            var candidates=new List<(Row owner,Row moving,int order)>();
+            for(int i=0;i<pairs.Count;i++){
+                var (a,b)=pairs[i];
+                if(Vector2.Dot(a.Away,b.Away)>-.5f)continue;
+                candidates.Add((a,b,i*2));candidates.Add((b,a,i*2+1));
+            }
+            candidates.Sort((a,b)=>{
+                int c=(b.owner.span-2*b.owner.gap).CompareTo(a.owner.span-2*a.owner.gap);
+                return c!=0?c:a.order.CompareTo(b.order);
+            });
+            foreach(var pair in candidates)FitTo(pair.owner,pair.moving);
+
+            // Resolve all overlapping portions only after the garden shapes are
+            // final. A retained run can own several disjoint cuts. A moved run
+            // may also meet another retained run on the same line.
+            var cuts=new Dictionary<Row,List<Vector2>>();
+            var rank=new Dictionary<Row,int>();
+            for(int i=0;i<placed.Count;i++)rank[placed[i]]=i;
+            void Suppress(Row owner,Row moving){
+                if(!owners.Contains(owner)||!flexible.Contains(moving)||moving.garden<=0 ||
+                    Vector2.Dot(owner.Away,moving.Away)>-.5f)return;
+                var a=RearPoint(owner,owner.gap);var b=RearPoint(owner,owner.span-owner.gap);
+                var c=RearPoint(moving,moving.gap);var d=RearPoint(moving,moving.span-moving.gap);
+                var axis=(b-a).normalized;var normal=Normal(axis);
+                // Exact shared line, including the angled case. Never remove
+                // an authored opening or a fence across an unclosed gap.
+                if(Mathf.Abs(Vector2.Dot(c-a,normal))>.006f||Mathf.Abs(Vector2.Dot(d-a,normal))>.006f)return;
+                float x0=Vector2.Dot(a-moving.origin,moving.right);
+                float x1=Vector2.Dot(b-moving.origin,moving.right);
+                float left=Mathf.Max(moving.gap,Mathf.Min(x0,x1));
+                float right=Mathf.Min(moving.span-moving.gap,Mathf.Max(x0,x1));
+                if(right-left<.001f)return;
+                if(!cuts.TryGetValue(moving,out var list))cuts[moving]=list=new List<Vector2>();
+                list.Add(new Vector2(left,right));
+            }
+            foreach(var (a,b) in pairs){
+                // Orient ownership consistently so two coincident fences can
+                // never both be deleted, including overlapping retained runs.
+                bool OwnsA=flexible.Contains(a)!=flexible.Contains(b)?!flexible.Contains(a):
+                    retained.Contains(a)!=retained.Contains(b)?retained.Contains(a):
+                    adapted.Contains(a)!=adapted.Contains(b)?!adapted.Contains(a):rank[a]<rank[b];
+                if(OwnsA)Suppress(a,b);else Suppress(b,a);
+            }
+            foreach(var entry in cuts){
+                entry.Value.Sort((a,b)=>a.x.CompareTo(b.x));
+                var merged=new List<Vector2>();
+                foreach(var cut in entry.Value){
+                    int last=merged.Count-1;
+                    if(last<0||cut.x>merged[last].y+.001f)merged.Add(cut);
+                    else merged[last]=new Vector2(merged[last].x,Mathf.Max(merged[last].y,cut.y));
+                }
+                entry.Key.sharedRear=merged.ToArray();
+            }
+        }
+
         static bool RearCorner(Row row,int j,bool right)
         {
             var t=row.At(j);
@@ -550,7 +658,7 @@ namespace Aftermath.Prototype.Editor
             bool mirror=row.pair && ((j%2==1)^row.firstMirrored);
             int x=right!=mirror?Row.WidthOf(t)-1:0;
             foreach(var panel in t.boundaries){
-                if(panel==null || panel.kind!=BoundaryKind.Fence || !panel.extendable || !panel.Model) continue;
+                if(panel==null || panel.kind!=BoundaryKind.Fence || !panel.expandable || !panel.Model) continue;
                 for(int k=0;k<panel.span;k++){
                     panel.Cells(k,out var u,out var v);
                     u=UrbanSurfaceConnections.NormalCell(t,u.x,u.y);

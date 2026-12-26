@@ -481,7 +481,9 @@ namespace Aftermath.Prototype.Editor
                     b=UrbanSurfaceConnections.NormalCell(template,b.x,b.y);
                     if(Mathf.Max(a.y,b.y)==h){
                         int x=offset+(mirror?w-1-a.x:a.x);
-                        // The owner covers any clipped overlap on this same line.
+                        // Where the visible panel was removed, the retained
+                        // neighbour occupies the same exact world line. Keep
+                        // that line blocked even for an unexpanded owner.
                         Add(Point(x,true),Point(x+1,true));
                     }else if(a.y==h-1 && b.y==a.y && (Mathf.Min(a.x,b.x)<0||Mathf.Max(a.x,b.x)==w)){
                         int side=Mathf.Max(a.x,b.x);
