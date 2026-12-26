@@ -47,6 +47,8 @@ namespace Aftermath.Prototype.Editor
             public bool pair, firstMirrored;
             public Vector2 origin,right;
             public float garden,rearLink;
+            // Depth change per metre along the frontage, measured from the deeper end.
+            public Vector2 rearFit,linkDirection;
             public Vector2[] sharedRear;
             public Vector2 Away => new Vector2(-right.y,right.x);
             public float span;

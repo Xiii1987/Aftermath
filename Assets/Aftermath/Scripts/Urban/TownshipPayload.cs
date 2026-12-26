@@ -12,10 +12,15 @@ namespace Aftermath.Prototype
     [PreferBinarySerialization]
     public sealed class TownshipPayload : ScriptableObject
     {
+        public static float GardenAt(float max,Vector2 fit,float x)=>
+            Mathf.Clamp(max+fit.x+fit.y*x,0,max);
+
         [Serializable] public struct Row
         {
             public Vector2 origin,right;
             public float garden,rearLink;
+            // Depth change per metre along the frontage, measured from the deeper end.
+            public Vector2 rearFit,linkDirection;
             public Vector2[] sharedRear;
             public int gap,phase;
             public bool pair,firstMirrored;
@@ -32,6 +37,7 @@ namespace Aftermath.Prototype
             public Quaternion rotation;
             public Texture texture;
             public int order;
+            public bool paved;
             public Vector3[] vertices;
             public Vector2[] uv;
             public Color32[] colours;

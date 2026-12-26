@@ -95,7 +95,7 @@ namespace Aftermath.Prototype.Editor
             {
                 if(lib.plotMappings!=null) keyBuilder.Append(ListKey(new List<UrbanSurfaceLibrary.PlotMapping>(lib.plotMappings)));
                 if(layer==1)
-                    keyBuilder.Append(cfg.enableDecorations).Append(cfg.enableTransitions).Append(Stable(cfg.dirtPatches))
+                    keyBuilder.Append("paved-v1").Append(cfg.enableDecorations).Append(cfg.enableTransitions).Append(Stable(cfg.dirtPatches))
                         .Append(Stable(cfg.edgeTint)).Append(Stable(new Vector4(cfg.edgeWidth,cfg.edgeOpacity,cfg.edgeRoughness,cfg.dirtRepeat)))
                         .Append(Stable(new Vector2(cfg.clusterSize,cfg.clustering)));
                 else
@@ -434,7 +434,7 @@ namespace Aftermath.Prototype.Editor
                         position=root.transform.InverseTransformPoint(filter.transform.position),
                         rotation=Quaternion.Inverse(root.transform.rotation)*filter.transform.rotation,
                         texture=material.HasProperty("_MainTex")?material.GetTexture("_MainTex"):null,
-                        order=renderer.sortingOrder,vertices=mesh.vertices,uv=mesh.uv,
+                        order=renderer.sortingOrder,paved=filter.name=="Workshop pavement",vertices=mesh.vertices,uv=mesh.uv,
                         colours=mesh.colors32,triangles=mesh.triangles};
                     if(piece.texture==Texture2D.whiteTexture) piece.texture=null;
                     if(layer==0) piece.PackRoad();

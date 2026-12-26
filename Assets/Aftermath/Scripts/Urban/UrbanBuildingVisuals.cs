@@ -137,7 +137,7 @@ namespace Aftermath.Prototype
             foreach(var part in meta.boundaryVisuals)
                 if(part.visual&&!part.bollard)part.visual.SetActive(false);
         }
-        void BuildSharedBoundaries(UrbanChunk chunk,float garden,Vector2[] sharedRear,float rearLink){
+        void BuildSharedBoundaries(UrbanChunk chunk,float garden,Vector2[] sharedRear,float rearLink,Vector2 rearFit,Vector2 linkDirection){
             var plan=PlanBoundaries(chunk);
             var edges=new List<BoundaryEdge>();
             foreach(var pair in plan)
@@ -168,9 +168,13 @@ namespace Aftermath.Prototype
             for(int i=0;i<edges.Count;i++){
                 var edge=edges[i];var item=edge.source.Copy();int span=1;var finish=edge.b;
                 bool clippedRear=sharedRear!=null && sharedRear.Length>0 && edge.a.y==edge.plot.front.y+edge.plot.depth && edge.a.y==edge.b.y;
+                int authoredRear=edge.plot.front.y+edge.plot.depth-Mathf.CeilToInt(garden);
+                bool extension=garden>0 && edge.a.x==edge.b.x && Mathf.Max(edge.a.y,edge.b.y)>authoredRear;
                 if(!clippedRear&&item.kind==BoundaryKind.Fence&&item.style.twoMetrePanel&&i+1<edges.Count){
                     var next=edges[i+1];
-                    if(next.plot==edge.plot&&next.source.kind==BoundaryKind.Fence&&next.source.style==item.style&&
+                    bool nextExtension=garden>0 && next.a.x==next.b.x && Mathf.Max(next.a.y,next.b.y)>authoredRear;
+                    bool linkBreak=rearLink>0 && edge.b.x==linkStart && edge.a.x!=edge.b.x;
+                    if(!linkBreak&&nextExtension==extension&&next.plot==edge.plot&&next.source.kind==BoundaryKind.Fence&&next.source.style==item.style&&
                         next.source.flipDirection==item.flipDirection&&next.a==edge.b&&next.b-next.a==edge.b-edge.a){
                         span=2;finish=next.b;i++;
                     }
@@ -183,7 +187,8 @@ namespace Aftermath.Prototype
                 if(extra>0){
                     // Keep the grid for panel selection. Fit the extension to the
                     // exact meeting line even for fractional street offsets.
-                    float Fit(float y)=>y<=rear-extra?y:rear-extra+(y-rear+extra)*garden/extra;
+                    float Fit(Vector2 point)=>Mathf.Min(point.y,authoredRear+
+                        TownshipPayload.GardenAt(garden,rearFit,point.x));
                     if(a.y==rear && b.y==rear && sharedRear!=null && item.kind==BoundaryKind.Fence){
                         float left=Mathf.Min(a.x,b.x),right=Mathf.Max(a.x,b.x);
                         foreach(var cut in sharedRear){
@@ -194,18 +199,23 @@ namespace Aftermath.Prototype
                         bool forward=a.x<b.x;
                         a.x=forward?left:right;b.x=forward?right:left;
                     }
+                    a.y=Fit(a);b.y=Fit(b);
                     if(rearLink>0){
-                        a.x=Mathf.Min(a.x,linkStart+rearLink);
-                        b.x=Mathf.Min(b.x,linkStart+rearLink);
+                        var axis=linkDirection==Vector2.zero?Vector2.right:linkDirection;
+                        Vector2 Link(Vector2 v)=>v.x<=linkStart?v:
+                            new Vector2(linkStart,v.y)+axis*Mathf.Min(v.x-linkStart,rearLink);
+                        a=Link(a);b=Link(b);
                     }
-                    a.y=Fit(a.y);b.y=Fit(b.y);
+                    if((b-a).sqrMagnitude<.000001f)continue;
                 }
                 Vector2 Local(Vector2 v){
                     var p=parent.InverseTransformPoint(root.transform.TransformPoint(new Vector3(v.x,v.y,0)));
                     return extra==0?new Vector2(Mathf.Round(p.x),Mathf.Round(p.y)):new Vector2(p.x,p.y);
                 }
                 var start=Local(a);var end=Local(b);var dir=(end-start).normalized;
-                var basis=Quaternion.AngleAxis(Mathf.Abs(dir.y)>.5f?90:0,Vector3.forward)*Quaternion.Euler(-90,0,0);
+                float angle=Mathf.Atan2(dir.y,dir.x)*Mathf.Rad2Deg;
+                if(Mathf.Abs(dir.x)<.0001f)angle=90;else if(dir.x<0)angle+=180;
+                var basis=Quaternion.AngleAxis(angle,Vector3.forward)*Quaternion.Euler(-90,0,0);
                 var rotation=basis;
                 if(item.kind==BoundaryKind.Fence&&item.flipDirection)rotation*=Quaternion.AngleAxis(180,Vector3.up);
                 if(item.kind==BoundaryKind.Gate&&item.open)rotation*=Quaternion.AngleAxis(item.reverseSwing?90:-90,Vector3.up);
@@ -224,7 +234,10 @@ namespace Aftermath.Prototype
                 Spawn(item.Model,item.kind==BoundaryKind.Gate?start+dir*item.style.hingeInset:(start+end)*.5f,rotation,modelScale,"Shared "+item.kind);
                 if(!item.style.usePosts||!item.style.post)continue;
                 void Post(Vector2Int v,Vector2 at){
-                    if(!posts.Add(v))return;
+                    var point=v==edge.a?a:b;
+                    if(rearLink>0 && (point-new Vector2(linkStart,authoredRear+garden)-
+                        (linkDirection==Vector2.zero?Vector2.right:linkDirection)*rearLink).sqrMagnitude<.000001f)return;
+                    if(!posts.Add(Vector2Int.RoundToInt(point*1000f)))return;
                     // Reuse the exact authored post pose at unchanged wall
                     // ends, otherwise insert a matching post on the new line.
                     if(meta.boundaryVisuals!=null)foreach(var old in meta.boundaryVisuals){
@@ -277,7 +290,7 @@ namespace Aftermath.Prototype
         }
 
         public UrbanBuildingVisuals(UrbanChunk chunk,Transform grid,List<Object> owned,
-            System.Func<GameObject,Transform,GameObject> rent=null,float garden=0,Vector2[] sharedRear=null,float rearLink=0)
+            System.Func<GameObject,Transform,GameObject> rent=null,float garden=0,Vector2[] sharedRear=null,float rearLink=0,Vector2 rearFit=default,Vector2 linkDirection=default)
         {
             this.rent=rent;
             this.owned=owned;
@@ -328,7 +341,7 @@ namespace Aftermath.Prototype
                 if(roof!=null){roof.SetActive(false);roofs.Add(roof);}
                 spawned[p.id]=true;Count++;
             }
-            BuildSharedBoundaries(chunk,garden,sharedRear,rearLink);
+            BuildSharedBoundaries(chunk,garden,sharedRear,rearLink,rearFit,linkDirection);
         }
 
         // Bind existing baked objects, including Workshop upper storeys and roofs.

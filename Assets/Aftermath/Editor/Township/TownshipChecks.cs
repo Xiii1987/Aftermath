@@ -46,6 +46,18 @@ namespace Aftermath.Prototype.Editor
                     for(int j=0;j<row.count;j++)
                         Require(row.At(j) && row.At(j).category!=BuildingCategory.Shop &&
                             row.At(j).category!=BuildingCategory.Industrial,"Non-residential garden extension.");
+                if(row.garden>0){
+                    int limit=TownshipPlanner.GardenLimit(row,out bool continuous);
+                    Require(row.garden<=limit,"Garden permissions or depth changed. Refresh the building mockup.");
+                    if(row.rearFit!=Vector2.zero){
+                        float a=row.garden+row.rearFit.x+row.rearFit.y*row.gap;
+                        float b=row.garden+row.rearFit.x+row.rearFit.y*(row.span-row.gap);
+                        Require(continuous && Mathf.Min(a,b)>0 && Mathf.Max(a,b)<=limit+.001f,
+                            "Angled boundary is outside its permitted garden.");
+                    }
+                    if(row.rearLink>0)Require(Mathf.Abs(row.linkDirection.sqrMagnitude-1)<.001f &&
+                        row.rearLink<=limit,"Invalid garden connector. Refresh the building mockup.");
+                }
                 bool mixed=row.members!=null && row.members.Length>0;
                 Require(!mixed || row.members.Length==row.count,"Incomplete terrace manifest.");
                 Require(!row.pair || row.count%2==0,"Incomplete mirrored pair.");

@@ -270,7 +270,8 @@ float3 AMAtmosphere(float3 graded,float3 albedo,float3 world,float3 normal,float
             // Water retreats into the deepest parts of each basin and fades
             // continuously, including below the old hard wetness cutoff.
             float retained=smoothstep(.02,.48,wet);
-            puddle=smoothstep(.88,.98,basin+wet*.44)*retained*pavement;
+            float pathBias=(e.hard>0 && e.hard<.99 && _AM_TownScale>0)?.095:0;
+            puddle=smoothstep(.88,.98,basin+wet*.44-pathBias)*retained*pavement;
             float2 cell=p*1.65;
             float phase=frac(_AM_VisualTime*1.6+AMHash(floor(cell)));
             ripple=(1-smoothstep(.008,.045,abs(length(frac(cell)-.5)-phase*.46)))*(1-phase)*_AM_Weather.w;

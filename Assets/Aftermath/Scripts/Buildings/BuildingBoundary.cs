@@ -15,6 +15,7 @@ namespace Aftermath.Buildings
         public BoundaryKind kind;
         public BoundaryStyle style;
         public bool open, reverseSwing, flipDirection;
+        public bool expandable, extendable;
         public Vector2Int Start=>new Vector2Int(x,y);
         public Vector2Int Direction=>vertical?Vector2Int.up:Vector2Int.right;
         public Vector2Int End=>Start+Direction*span;
@@ -22,7 +23,8 @@ namespace Aftermath.Buildings
         public bool OnPerimeter(int width,int depth)=>vertical?x==0||x==width:y==0||y==depth;
         public BuildingBoundary Copy()=>(BuildingBoundary)MemberwiseClone();
         public static bool Same(BuildingBoundary a,BuildingBoundary b)=>a!=null&&b!=null&&a.x==b.x&&a.y==b.y&&
-            a.vertical==b.vertical&&a.span==b.span&&a.kind==b.kind&&a.style==b.style&&a.open==b.open&&a.reverseSwing==b.reverseSwing&&a.flipDirection==b.flipDirection;
+            a.vertical==b.vertical&&a.span==b.span&&a.kind==b.kind&&a.style==b.style&&a.open==b.open&&a.reverseSwing==b.reverseSwing&&a.flipDirection==b.flipDirection&&
+            a.expandable==b.expandable&&a.extendable==b.extendable;
         public static bool SameList(IList<BuildingBoundary> a,IList<BuildingBoundary> b){
             int count=a?.Count??0;if((b?.Count??0)!=count)return false;
             for(int i=0;i<count;i++)if(!Same(a[i],b[i]))return false;

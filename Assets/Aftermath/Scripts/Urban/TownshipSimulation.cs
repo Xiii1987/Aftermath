@@ -19,7 +19,10 @@ namespace Aftermath.Prototype
         {
             public Vector2 origin,right;
             public int shape,owner;
-            public float rearLink;
+            public float rearLink,garden;
+            public int frontOffset;
+            public Vector2 rearFit,linkDirection;
+            public Vector4[] gardenEdges;
         }
         [HideInInspector] public Site[] sites;
         [HideInInspector] public Footprint[] shapes;
@@ -125,6 +128,11 @@ namespace Aftermath.Prototype
             {
                 var p=Local(x,y);
                 if(!Inside(p)) continue;
+                if(site.garden>0){
+                    var delta=new Vector2(x+.5f,y+.5f)-site.origin;
+                    float depth=TownshipPayload.GardenAt(site.garden,site.rearFit,site.frontOffset+Vector2.Dot(delta,right));
+                    if(Vector2.Dot(delta,away)>=shape.depth-Mathf.CeilToInt(site.garden)+depth)continue;
+                }
                 int i=Offset(x,y),k=p.y*shape.width+p.x;
                 tiles[i]=shape.tiles[k];
                 if(tiles[i]==Tile.Floor || tiles[i]==Tile.Door) buildingIds[i]=id;
@@ -138,27 +146,35 @@ namespace Aftermath.Prototype
                 }
                 Edge(1,0); Edge(-1,0); Edge(0,1); Edge(0,-1);
             }
-            if(site.rearLink>0)
+            void Raster(Vector2 start,Vector2 end)
             {
-                // Rasterise the short connecting fence on the same four-way grid.
-                var start=site.origin+right*shape.width+away*shape.depth;
-                var end=start+right*site.rearLink;
+                float length=Vector2.Distance(start,end);
+                if(length<.001f)return;
+                var tangent=(end-start)/length;
+                var normal=new Vector2(-tangent.y,tangent.x);
                 var lower=Cell(Vector2.Min(start,end)-Vector2.one);
                 var upper=Cell(Vector2.Max(start,end)+Vector2.one);
                 for(int y=lower.y;y<=upper.y;y++)
                 for(int x=lower.x;x<=upper.x;x++){
                     var p=new Vector2(x+.5f,y+.5f)-start;
                     void Cross(Vector2Int dir){
-                        float step=Vector2.Dot(dir,away);
+                        float step=Vector2.Dot(dir,normal);
                         if(Mathf.Abs(step)<.00001f) return;
-                        float t=-Vector2.Dot(p,away)/step;
+                        float t=-Vector2.Dot(p,normal)/step;
                         if(t<0 || t>=1) return;
-                        float s=Vector2.Dot(p+(Vector2)dir*t,right);
+                        float s=Vector2.Dot(p+(Vector2)dir*t,tangent);
                         var cell=new Vector2Int(x,y);
-                        if(s>=0 && s<=site.rearLink) BoundaryTraversal.Block(boundaries,Side,Side,cell,cell+dir);
+                        if(s>=-.0001f && s<=length+.0001f && Contains(x,y) && Contains(x+dir.x,y+dir.y)) BoundaryTraversal.Block(boundaries,Side,Side,cell,cell+dir);
                     }
                     Cross(Vector2Int.right);Cross(Vector2Int.up);
                 }
+            }
+            if(site.gardenEdges!=null)foreach(var line in site.gardenEdges)
+                Raster(new Vector2(line.x,line.y),new Vector2(line.z,line.w));
+            if(site.rearLink>0){
+                var start=site.origin+right*shape.width+away*(shape.depth-Mathf.CeilToInt(site.garden)+site.garden);
+                var axis=site.linkDirection==Vector2.zero?Vector2.right:site.linkDirection;
+                Raster(start,start+(right*axis.x+away*axis.y)*site.rearLink);
             }
             // Join the authored entrance cells to keep diagonal doors connected on a four-way grid.
             var door=Map(shape.door); var interior=Map(shape.inside); var exit=Map(shape.exit);

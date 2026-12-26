@@ -216,7 +216,7 @@ namespace Aftermath.Prototype.Editor
                 }
 
             }
-            foreach(var pair in batches) Surface("Workshop surface • "+pair.Key.name,pair.Value,basis,-7,pair.Key);
+            foreach(var pair in batches) Surface(pair.Key==lib.pavement?"Workshop pavement":"Workshop surface • "+pair.Key.name,pair.Value,basis,-7,pair.Key);
         }
 
         void Buildings(int id,Row row,TownshipDetails details,bool groundPass=true)
@@ -237,7 +237,7 @@ namespace Aftermath.Prototype.Editor
                 scratch.plots.Add(member);
             }
             var shifted=Child("Workshop",basis,Vector3.down*phase);
-            var visuals=new UrbanBuildingVisuals(scratch,shifted,resources,null,row.garden,row.sharedRear,row.rearLink);
+            var visuals=new UrbanBuildingVisuals(scratch,shifted,resources,null,row.garden,row.sharedRear,row.rearLink,row.rearFit,row.linkDirection);
             visuals.SetRoofs(true);
             if(groundPass) PlotGround(row,id,basis,details);
         }
@@ -301,7 +301,7 @@ namespace Aftermath.Prototype.Editor
                         for(int j=0;j<row.count;j++) members[j]=row.At(j);
                         output.rows.Add(new TownshipPayload.Row{origin=row.origin,right=row.right,gap=row.gap,
                             phase=unchecked(id*7919+bake.plan.rules.seed)&127,pair=row.pair,
-                            firstMirrored=row.firstMirrored,members=members,rearLink=row.rearLink,garden=row.garden,sharedRear=row.sharedRear});
+                            firstMirrored=row.firstMirrored,members=members,rearLink=row.rearLink,garden=row.garden,rearFit=row.rearFit,linkDirection=row.linkDirection,sharedRear=row.sharedRear});
                         count+=row.count;
                         continue;
                     }

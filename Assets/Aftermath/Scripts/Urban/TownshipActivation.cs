@@ -64,11 +64,11 @@ namespace Aftermath.Prototype
             t.gameObject.AddComponent<MeshFilter>().sharedMesh=mesh;
             var renderer=t.gameObject.AddComponent<MeshRenderer>();
             renderer.sharedMaterial=Art(shader,s.texture,Color.white);
-            // TownshipRoadVisuals bakes smooth asphalt at -4, including in existing saves.
-            if(s.order==-4)
+            // Existing road layers use -4 for asphalt and -5 for pavement. Plot surfaces carry an explicit flag.
+            if(s.order==-4 || s.order==-5 || s.paved)
             {
                 var block=new MaterialPropertyBlock();
-                block.SetFloat("_AMRoadSurface",1f);
+                block.SetFloat("_AMRoadSurface",s.order==-4?1f:.65f);
                 renderer.SetPropertyBlock(block);
             }
             renderer.sortingOrder=s.order;
@@ -143,7 +143,7 @@ namespace Aftermath.Prototype
                         mirrored=row.pair && ((j%2==1)^row.firstMirrored)});
                     x+=w;
                 }
-                var visuals=new UrbanBuildingVisuals(chunk,Node("Workshop",basis,Vector3.down*row.phase),lease.owned,lease.Workshop,row.garden,row.sharedRear,row.rearLink);
+                var visuals=new UrbanBuildingVisuals(chunk,Node("Workshop",basis,Vector3.down*row.phase),lease.owned,lease.Workshop,row.garden,row.sharedRear,row.rearLink,row.rearFit,row.linkDirection);
                 visuals.SetRoofs(true);
                 BindSites(basis,row,chunk);
                 chunk.plots.Clear();

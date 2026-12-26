@@ -343,23 +343,57 @@ namespace Aftermath.Prototype.Editor
             return !Apart(a.along,a.frontage)&&!Apart(Normal(a.along),a.depth);
         }
 
+        // Each joined row shares a rear datum. Use the smallest permitted depth.
+        // An attached fixed end must never be torn away from a moving run.
+        internal static int GardenLimit(Row row,out bool continuous)
+        {
+            continuous=true;
+            int limit=5;
+            for(int j=0;j<row.count;j++){
+                var t=row.At(j);
+                if(!t.allowRearExpansion || t.category==BuildingCategory.Shop ||
+                   t.category==BuildingCategory.Industrial || t.category==BuildingCategory.Other || t.boundaries==null)return 0;
+                limit=Mathf.Min(limit,t.extraRearTiles);
+                int w=Row.WidthOf(t),h=Row.DepthOf(t),covered=0;
+                if(h!=row.depth)continuous=false;
+                foreach(var panel in t.boundaries){
+                    if(panel==null || !panel.Model || panel.kind==BoundaryKind.Bollard)continue;
+                    for(int k=0;k<panel.span;k++){
+                        panel.Cells(k,out var a,out var b);
+                        a=UrbanSurfaceConnections.NormalCell(t,a.x,a.y);
+                        b=UrbanSurfaceConnections.NormalCell(t,b.x,b.y);
+                        if(Mathf.Max(a.y,b.y)==h){
+                            if(panel.kind!=BoundaryKind.Fence || !panel.expandable)return 0;
+                            covered++;
+                            if(!panel.extendable)continuous=false;
+                        }else if(a.y==h-1 && b.y==a.y){
+                            if(panel.kind!=BoundaryKind.Fence || !panel.extendable)return 0;
+                        }
+                    }
+                }
+                if(covered==0)return 0;
+                if(covered!=w)continuous=false;
+            }
+            return Mathf.Max(0,limit);
+        }
+
         void PlanGardens(bool[] roadsOnly)
         {
             var bins=new Dictionary<Vector2Int,List<Row>>();
             var pairs=new List<(Row a,Row b)>();
             var adjacent=new List<(Row left,Row right)>();
+            var limits=new Dictionary<Row,float>();
+            var flexible=new HashSet<Row>();
+            var nearby=new Dictionary<Row,List<Row>>();
             foreach(var row in placed)
             {
-                bool housing=true;
-                for(int j=0;j<row.count;j++){
-                    var t=row.At(j);
-                    if(t.category==BuildingCategory.Shop || t.category==BuildingCategory.Industrial ||
-                       t.boundaries==null || t.boundaries.Count==0) housing=false;
-                }
-                if(housing)
+                nearby[row]=new List<Row>();
+                int permitted=GardenLimit(row,out bool continuous);
+                if(continuous && permitted>0)flexible.Add(row);
+                if(permitted>0)
                 {
                     // Check the road and plot mask beyond the existing rear line.
-                    for(int m=1;m<=5;m++){
+                    for(int m=1;m<=permitted;m++){
                         bool free=FitsBoundary(Parcel(row,m));
                         for(float x=.25f;free && x<row.span;x+=.5f)
                         for(float y=m-.75f;y<m;y+=.5f){
@@ -373,6 +407,7 @@ namespace Aftermath.Prototype.Editor
                         row.garden=m;
                     }
                 }
+                limits[row]=row.garden;
                 var box=Parcel(row,5);
                 var pad=Vector2.one*((box.frontage+box.depth)*.5f+1);
                 var lo=Vector2Int.FloorToInt((box.centre-pad)/Bin);
@@ -384,8 +419,11 @@ namespace Aftermath.Prototype.Editor
                     if(!bins.TryGetValue(key,out var list)) bins[key]=list=new List<Row>();
                     foreach(var other in list)
                         if(seen.Add(other)){
-                            if(Touches(box,Parcel(other,5.01f))) pairs.Add((other,row));
-                            else if(other.route==row.route && (other.right-row.right).sqrMagnitude<1e-8f){
+                            if(Touches(box,Parcel(other,5.01f))){
+                                pairs.Add((other,row));
+                                nearby[row].Add(other);nearby[other].Add(row);
+                            }
+                            if(other.route==row.route && Vector2.Dot(other.right,row.right)>.86f){
                                 if(Vector2.Dot(row.origin-other.origin,row.right)>0) adjacent.Add((other,row));
                                 else adjacent.Add((row,other));
                             }
@@ -404,7 +442,41 @@ namespace Aftermath.Prototype.Editor
                 a.garden=Mathf.Min(a.garden,low);
                 b.garden=Mathf.Min(b.garden,low);
             }
+            // Intersect the side rays of the adapting row with a retained rear
+            // line. The fit is affine, so both ends bound every intermediate depth.
+            var joined=new HashSet<Row>();
+            bool FitTo(Row owner,Row moving){
+                float dot=Vector2.Dot(moving.Away,owner.Away);
+                if(dot>-.5f || (moving.right+owner.right).sqrMagnitude<1e-8f || joined.Contains(owner)||joined.Contains(moving)||
+                   !flexible.Contains(owner)||!flexible.Contains(moving) ||
+                   owner.garden<=0 || moving.garden<=0)return false;
+                var start=owner.origin+owner.Away*(owner.depth+owner.garden);
+                var rear=moving.origin+moving.Away*moving.depth;
+                float slope=-Vector2.Dot(moving.right,owner.Away)/dot;
+                float intercept=Vector2.Dot(start-rear,owner.Away)/dot;
+                float x0=moving.gap,x1=moving.span-moving.gap;
+                float low=intercept+slope*x0,high=intercept+slope*x1;
+                float max=Mathf.Max(low,high);
+                if(Mathf.Min(low,high)<.01f || max>limits[moving])return false;
+                float Project(float x)=>Vector2.Dot(start+owner.right*x-rear,moving.right);
+                float left=Mathf.Max(x0,Project(owner.span-owner.gap));
+                float right=Mathf.Min(x1,Project(owner.gap));
+                if(right-left<.25f || Mathf.FloorToInt(left)==Mathf.FloorToInt(right))return false;
+                // Respect third plots even where the tilted run extends beyond
+                // the original point of contact.
+                foreach(var other in nearby[moving])
+                    if(other!=owner && Touches(Parcel(moving,max),Parcel(other,other.garden)))return false;
+                moving.garden=max;
+                moving.rearFit=new Vector2(intercept-max,slope);
+                moving.sharedRear=new[]{new Vector2(left,right)};
+                joined.Add(owner);joined.Add(moving);
+                return true;
+            }
             foreach(var (a,b) in pairs){
+                if(!FitTo(a,b))FitTo(b,a);
+            }
+            foreach(var (a,b) in pairs){
+                if(joined.Contains(a)||joined.Contains(b))continue;
                 if(a.garden<=0 || b.garden<=0 || (a.right+b.right).sqrMagnitude>1e-8f) continue;
                 if(b.members!=null && Array.Exists(b.members,t=>Row.DepthOf(t)!=b.depth)) continue;
                 var delta=a.origin+a.Away*(a.depth+a.garden)-b.origin-b.Away*(b.depth+b.garden);
@@ -440,20 +512,33 @@ namespace Aftermath.Prototype.Editor
                 b.sharedRear=merged.ToArray();
             }
             // Connect consecutive detached and semi-detached rear runs on the
-            // same straight street. Never bridge an authored opening.
+            // same street, including gentle bends. Never bridge an authored opening.
             foreach(var (left,right) in adjacent){
-                if(left.garden<=0 || right.garden<=0 || left.sharedRear?.Length>0 || right.sharedRear?.Length>0) continue;
+                if(joined.Contains(left)||joined.Contains(right)||left.garden<=0 || right.garden<=0 || left.sharedRear?.Length>0 || right.sharedRear?.Length>0) continue;
                 var start=left.origin+left.right*(left.span-left.gap)+left.Away*(left.depth+left.garden);
                 var end=right.origin+right.right*right.gap+right.Away*(right.depth+right.garden);
-                float gap=Vector2.Dot(end-start,left.right);
-                if(gap<=0 || gap>5 || Mathf.Abs(Vector2.Dot(end-start,left.Away))>.005f) continue;
+                float gap=Vector2.Distance(start,end);
+                var axis=(end-start).normalized;
+                if(gap<.01f || gap>Mathf.Min(limits[left],limits[right]) ||
+                   Vector2.Dot(axis,left.right)<.8f || Vector2.Dot(axis,right.right)<.8f)continue;
                 if(!RearCorner(left,left.count-1,true) || !RearCorner(right,0,false)) continue;
                 bool clear=true;
                 for(float s=.1f;s<gap;s+=.25f){
-                    var cell=Vector2Int.FloorToInt(start+left.right*s);
+                    var sample=start+axis*s;
+                    var cell=Vector2Int.FloorToInt(sample);
+                    foreach(var other in nearby[left]){
+                        if(other==right)continue;
+                        var d=sample-other.origin;
+                        float x=Vector2.Dot(d,other.right),y=Vector2.Dot(d,other.Away);
+                        if(x>=0 && x<=other.span && y>=0 && y<=other.depth+other.garden){clear=false;break;}
+                    }
+                    if(!clear)break;
                     if((uint)cell.x>=Size || (uint)cell.y>=Size || roadsOnly[cell.y*Size+cell.x]){clear=false;break;}
                 }
-                if(clear && (left.rearLink==0 || gap<left.rearLink)) left.rearLink=gap;
+                if(clear && (left.rearLink==0 || gap<left.rearLink)){
+                    left.rearLink=gap;
+                    left.linkDirection=new Vector2(Vector2.Dot(axis,left.right),Vector2.Dot(axis,left.Away));
+                }
             }
             foreach(var row in placed) ReserveGarden(row);
         }
@@ -465,7 +550,7 @@ namespace Aftermath.Prototype.Editor
             bool mirror=row.pair && ((j%2==1)^row.firstMirrored);
             int x=right!=mirror?Row.WidthOf(t)-1:0;
             foreach(var panel in t.boundaries){
-                if(panel==null || panel.kind!=BoundaryKind.Fence || !panel.Model) continue;
+                if(panel==null || panel.kind!=BoundaryKind.Fence || !panel.extendable || !panel.Model) continue;
                 for(int k=0;k<panel.span;k++){
                     panel.Cells(k,out var u,out var v);
                     u=UrbanSurfaceConnections.NormalCell(t,u.x,u.y);

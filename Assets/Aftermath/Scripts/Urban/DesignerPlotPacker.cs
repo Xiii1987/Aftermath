@@ -56,7 +56,7 @@ namespace Aftermath.Prototype
             d.pieces=pieces.ToArray();switch(t.category){case BuildingCategory.Shop:d.kind=BuildingKind.Shop;d.paved=true;break;case BuildingCategory.Industrial:d.kind=BuildingKind.Warehouse;d.paved=true;break;default:d.kind=BuildingKind.House;break;}return d;
         }
         // Reuse Workshop validation and orientation without retaining any prefab references.
-        public static TownshipStream.Footprint SimulationFootprint(BuildingTemplate template,bool mirror,int extra=0)
+        public static TownshipStream.Footprint SimulationFootprint(BuildingTemplate template,bool mirror,int extra=0,bool fitted=false)
         {
             var d=Prepare(template,mirror);
             if(d==null) throw new InvalidOperationException("Invalid Township template "+template.name);
@@ -74,6 +74,11 @@ namespace Aftermath.Prototype
                     for(int k=0;k<panel.span;k++){
                         panel.Cells(k,out var u,out var v);
                         var a=d.Norm(u);var b=d.Norm(v);
+                        // Fitted extensions are rasterised from the final world lines in StampSite.
+                        if(fitted){
+                            if(Mathf.Max(a.y,b.y)!=d.h)BoundaryTraversal.Block(d.boundary,d.w,height,a,b);
+                            continue;
+                        }
                         int first=Mathf.Max(a.y,b.y)==d.h?extra:0;
                         bool terminal=panel.kind==BoundaryKind.Fence && a.y==d.h-1 && b.y==a.y &&
                             (Mathf.Min(a.x,b.x)==-1 || Mathf.Max(a.x,b.x)==d.w);

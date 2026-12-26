@@ -460,6 +460,39 @@ namespace Aftermath.Prototype.Editor
             return preferred.Count>0?preferred:homes;
         }
 
+        // Keep the expensive footprint shared. Only the changed perimeter needs
+        // world-space edges, including the fractional last panel of each side.
+        static Vector4[] GardenEdges(TownshipBake.Row row,int member,int offset,bool mirror)
+        {
+            if(row.garden<=0)return null;
+            var template=row.At(member);
+            int w=TownshipBake.Row.WidthOf(template),h=TownshipBake.Row.DepthOf(template);
+            var lines=new List<Vector4>();
+            Vector2 Point(int x,bool extended){
+                float depth=extended?TownshipPayload.GardenAt(row.garden,row.rearFit,x):0;
+                return row.origin+row.right*x+row.Away*(h+depth);
+            }
+            void Add(Vector2 a,Vector2 b)=>lines.Add(new Vector4(a.x,a.y,b.x,b.y));
+            foreach(var panel in template.boundaries){
+                if(panel==null||!panel.Blocks)continue;
+                for(int k=0;k<panel.span;k++){
+                    panel.Cells(k,out var a,out var b);
+                    a=UrbanSurfaceConnections.NormalCell(template,a.x,a.y);
+                    b=UrbanSurfaceConnections.NormalCell(template,b.x,b.y);
+                    if(Mathf.Max(a.y,b.y)==h){
+                        int x=offset+(mirror?w-1-a.x:a.x);
+                        // The owner covers any clipped overlap on this same line.
+                        Add(Point(x,true),Point(x+1,true));
+                    }else if(a.y==h-1 && b.y==a.y && (Mathf.Min(a.x,b.x)<0||Mathf.Max(a.x,b.x)==w)){
+                        int side=Mathf.Max(a.x,b.x);
+                        int x=offset+(mirror?w-side:side);
+                        Add(Point(x,false),Point(x,true));
+                    }
+                }
+            }
+            return lines.ToArray();
+        }
+
         void ConfigureSimulation(TownshipStream stream)
         {
             var shapes=new List<TownshipStream.Footprint>();
@@ -472,15 +505,17 @@ namespace Aftermath.Prototype.Editor
                 {
                     var template=row.At(i);
                     bool mirror=row.pair && ((i%2==1)^row.firstMirrored);
-                    int extra=Mathf.RoundToInt(row.garden);
+                    int extra=Mathf.CeilToInt(row.garden);
                     if(!indices.TryGetValue((template,mirror,extra),out int shape))
                     {
                         shape=shapes.Count;
                         indices.Add((template,mirror,extra),shape);
-                        shapes.Add(DesignerPlotPacker.SimulationFootprint(template,mirror,extra));
+                        shapes.Add(DesignerPlotPacker.SimulationFootprint(template,mirror,extra,true));
                     }
                     sites.Add(new TownshipStream.Site{origin=row.origin+row.right*offset,
                         right=row.right,shape=shape,owner=row.owner,
+                        gardenEdges=GardenEdges(row,i,offset,mirror),
+                        garden=row.garden,rearFit=row.rearFit,linkDirection=row.linkDirection,frontOffset=offset,
                         rearLink=i==row.count-1?row.rearLink:0});
                     offset+=shapes[shape].width;
                 }
