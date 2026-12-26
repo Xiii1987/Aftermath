@@ -134,7 +134,11 @@ namespace Aftermath.Prototype.Editor
                 TownshipBake.Row Lot(BuildingTemplate t,float x,float y)=>new TownshipBake.Row{
                     template=t,origin=new Vector2(x,y),right=Vector2.right,depth=6,span=4,count=1};
                 var a=Lot(template,10,10);var b=Lot(other,22,10);
-                void Solve(params TownshipBake.Row[] rows)=>TownshipPlanner.ResolveGardens(rows,roads,64);
+                var issues=new List<string>();
+                void Solve(params TownshipBake.Row[] rows){
+                    TownshipPlanner.ResolveGardens(rows,roads,64,issues:issues);
+                    Require(issues.Count==0,string.Join(", ",issues));
+                }
                 float Vertical(float x,params TownshipBake.Row[] rows){
                     float length=0;
                     foreach(var row in rows)if(row.gardens!=null)foreach(var plan in row.gardens)
@@ -311,6 +315,85 @@ namespace Aftermath.Prototype.Editor
                 a=Lot(template,117,10);b=Lot(other,129,10);a.owner=0;b.owner=1;
                 TownshipPlanner.ResolveGardens(new[]{a,b},roads,250);
                 Require(Vertical(125,a,b)==4&&a.owner==0&&b.owner==1,"Duplicate seam across chunks.");
+
+                // Packed_5616, chunk 52. Zero-based rows 581, 667–669.
+                // Retain measured row transforms, aprons and road samples.
+                // Reconstruct runs from the removal masks. The referenced
+                // templates aren't embedded, so use a single test style.
+                void House(BuildingTemplate t,int w,bool pair){
+                    t.width=w;t.height=19;t.boundaries.Clear();
+                    for(int x=0;x<w;x++)foreach(int y in new[]{5,19})
+                        t.boundaries.Add(new BuildingBoundary{x=x,y=y,style=style,extendable=true,expandable=y==19});
+                    for(int y=5;y<19;y++)foreach(int x in new[]{0,w})
+                        t.boundaries.Add(new BuildingBoundary{x=x,y=y,vertical=true,style=style,extendable=true,
+                            expandable=pair?x==w:x==0||y>=16});
+                }
+                template.category=BuildingCategory.SemiDetached;
+                House(template,13,true);House(other,14,false);
+                other.visualPrefab=panel;
+                var ground=new WorkshopStorey();
+                meta.storeys=new[]{ground};
+                for(int y=0;y<16;y++)ground.walls.Add(new WorkshopWall{x=14,y=y,vertical=true});
+                var row581=new TownshipBake.Row{origin=new Vector2(604.6937f,827.0425f),right=new Vector2(0.87352544f,0.4867784f),
+                    owner=52,span=32,depth=19,gap=3,count=2,template=template,pair=true,firstMirrored=true,
+                    apron=new float[]{1.7459242f,1.6860595f,1.6261117f,1.5662172f,1.5062162f,1.446132f,1.3860478f,1.3259873f,1.2659032f,1.2058724f,1.1457883f,1.0857041f,1.026195f,0.96690536f,0.907586f,0.8482963f,0.7890066f,0.7296872f,0.6703975f,0.6111078f,0.65f,0.74134433f,0.832659f,0.92400336f,1.015318f,1.1066326f,1.1979771f,1.2892916f,1.380636f,1.4719507f,1.5632653f,1.6546097f,1.7459244f}};
+                var row667=new TownshipBake.Row{origin=new Vector2(580.0183f,850.10675f),right=new Vector2(0.6926625f,-0.72126186f),
+                    owner=52,span=14,depth=19,gap=0,count=1,template=other,
+                    apron=new float[]{0.6500002f,0.6529535f,0.6558645f,0.6587755f,0.66172874f,0.6646398f,0.6675948f,0.66541064f,0.6631842f,0.6610018f,0.6587754f,0.65659297f,0.65436655f,0.65222645f,0.65f}};
+                var row668=new TownshipBake.Row{origin=new Vector2(570.0992f,860.60443f),right=new Vector2(0.6866737f,-0.7269658f),
+                    owner=52,span=14,depth=19,gap=0,count=1,template=other,
+                    apron=new float[]{0.6500004f,0.6532766f,0.65655035f,0.6598266f,0.66314465f,0.6642614f,0.6634355f,0.6626072f,0.6617813f,0.66099733f,0.6601715f,0.6593875f,0.65856165f,0.6553593f,0.65f}};
+                var row669=new TownshipBake.Row{origin=new Vector2(560.1175f,871.32117f),right=new Vector2(0.6814384f,-0.7318755f),
+                    owner=52,span=14,depth=19,gap=0,count=1,template=other,
+                    apron=new float[]{0.6500006f,0.6537f,0.6573994f,0.66105413f,0.6616004f,0.6614981f,0.66148216f,0.6613799f,0.6613223f,0.6612617f,0.66120404f,0.6611018f,0.6578048f,0.65385926f,0.65f}};
+                var savedRoads=new TownshipPlanner.GardenRoads();
+                void Road(params Vector2[] path){
+                    for(int i=1;i<path.Length;i++)savedRoads.Add(path[i-1],path[i],4.2f);
+                }
+                Road(new Vector2(576.37946f,802.76825f),
+                    new Vector2(583.15186f,807.02673f),
+                    new Vector2(589.914f,811.3015f),
+                    new Vector2(596.6672f,815.5904f),
+                    new Vector2(603.4135f,819.89f),
+                    new Vector2(610.1558f,824.196f),
+                    new Vector2(616.8975f,828.5029f),
+                    new Vector2(623.6425f,832.8047f),
+                    new Vector2(630.47296f,835.82996f),
+                    new Vector2(637.3034f,838.8552f),
+                    new Vector2(644.1338f,841.88055f));
+                Road(new Vector2(603.4135f,819.89f),
+                    new Vector2(597.82574f,825.6151f),
+                    new Vector2(592.238f,831.3402f),
+                    new Vector2(586.6502f,837.0653f),
+                    new Vector2(581.09625f,842.8232f),
+                    new Vector2(575.5719f,848.6095f));
+                var savedRows=new[]{row581,row667,row668,row669};
+                void Replay(){
+                    TownshipPlanner.ResolveGardens(savedRows,savedRoads,1000,5,issues:issues);
+                    Require(issues.Count==0,string.Join(", ",issues));
+                }
+                Replay();
+                // The kerb turn, two protected apron corners and the detached
+                // wall remain. The two returns to x=0 and rear notch disappear.
+                var expected=new[]{Vector2.zero,new Vector2(13,0),new Vector2(13,19),
+                    new Vector2(8.605f,19),new Vector2(8.605f,23.443f),new Vector2(-9.627f,18.656f),
+                    new Vector2(-9.538f,18.317f),new Vector2(-9.728f,18.267f),
+                    new Vector2(-6.13f,5),new Vector2(0,5)};
+                var corner=row581.gardens[0];
+                Require(corner.member==0&&corner.outline.Length==expected.Length,"Lichwick corner contains an extra return.");
+                for(int k=0;k<expected.Length;k++)
+                    Require(Vector2.Distance(corner.outline[k],expected[k])<.003f,"Changed Lichwick turn "+k);
+                Require(corner.lines.Length==6,"Duplicate fence on Lichwick wall or extra return.");
+                foreach(var row in new[]{row667,row668}){
+                    var outlinePoints=row.gardens[0].outline;
+                    Require(outlinePoints.Length==6&&!Array.Exists(outlinePoints,p=>Mathf.Abs(p.y-16)<.002f),
+                        "Detached row steps away from the wall at the movable tail.");
+                }
+                Replay();
+                for(int k=0;k<expected.Length;k++)
+                    Require(corner.outline[k].Equals(row581.gardens[0].outline[k]),"Non-deterministic corner.");
+                other.visualPrefab=null;
+                Setup(template,true);Setup(other,false);
                 // Exercise float precision at the far side of a 2 km town.
                 // The seed drives these synthetic pairs, not a town layout.
                 var rng=new System.Random(5616);
@@ -322,7 +405,8 @@ namespace Aftermath.Prototype.Editor
                     float turn=(float)rng.NextDouble()*.26f-.13f;
                     b.right=axis*Mathf.Cos(turn)+a.Away*Mathf.Sin(turn);
                     b.origin=a.origin+axis*(5+28*(float)rng.NextDouble())+a.Away*4-b.Away*4;
-                    TownshipPlanner.ResolveGardens(new[]{a,b},roads,2000);
+                    TownshipPlanner.ResolveGardens(new[]{a,b},roads,2000,issues:issues);
+                    Require(issues.Count==0,string.Join(", ",issues));
                     Require(a.gardens!=null&&b.gardens!=null,"Missing rotated pair "+i);
                     bool Matches(Vector2 v)=>Array.Exists(b.gardens[0].outline,p=>Vector2.Distance(
                         b.origin+b.right*p.x+b.Away*p.y,a.origin+axis*v.x+a.Away*v.y)<.003f);
@@ -334,6 +418,75 @@ namespace Aftermath.Prototype.Editor
                 UnityEngine.Object.DestroyImmediate(style);UnityEngine.Object.DestroyImmediate(panel);
             }
             Debug.Log("Greenbelt ownership, enclosure, kerb, frontage, industrial buffer and post checks passed.");
+        }
+
+        [Serializable] sealed class BoundaryCapture {
+            public Rules rules;
+            public Route[] routes;
+            public List<BoundaryRow> rows=new List<BoundaryRow>();
+            public List<string> issues=new List<string>();
+        }
+        [Serializable] sealed class BoundaryRow {
+            public int owner,gap;
+            public Vector2 origin,right;
+            public bool pair,firstMirrored;
+            public float[] apron;
+            public List<BoundaryMember> members=new List<BoundaryMember>();
+            public TownshipPayload.Garden[] before,after;
+        }
+        [Serializable] sealed class BoundaryMember {
+            public string template;
+            public int width,height;
+            public Frontage frontage;
+            public List<Vector4> walls=new List<Vector4>();
+            public List<Vector2Int> floors=new List<Vector2Int>();
+            public List<PanelInput> panels=new List<PanelInput>();
+        }
+        [Serializable] struct PanelInput {
+            public Vector2Int start,end;
+            public BoundaryKind kind;
+            public bool expandable,extendable,flip,model;
+            public string style;
+        }
+
+        [MenuItem("Aftermath/Checks/Replay selected Township boundaries")]
+        static void ReplayBoundaries(){
+            var source=Selection.activeObject as TownshipBake;
+            Require(source&&source.plan&&source.rows!=null,"Select the saved Packed_<seed> bake before rebuilding.");
+            var rules=source.plan.rules;
+            string path=EditorUtility.SaveFilePanel("Save boundary comparison","",$"Boundaries-{rules.seed}","json");
+            if(string.IsNullOrEmpty(path))return;
+            var capture=new BoundaryCapture{rules=rules,routes=source.plan.routes};
+            var copy=UnityEngine.Object.Instantiate(source);
+            try{
+                var roads=TownshipPlanner.BoundaryRoads(capture.routes,rules);
+                TownshipPlanner.ResolveGardens(copy.rows,roads,rules.Size,rules.plotBuffer,rules.sideSearch,rules.rearSearch,capture.issues);
+                int changed=0;
+                for(int i=0;i<copy.rows.Length;i++){
+                    var row=source.rows[i];
+                    var item=new BoundaryRow{owner=row.owner,origin=row.origin,right=row.right,apron=row.apron,
+                        pair=row.pair,firstMirrored=row.firstMirrored,gap=row.gap,before=row.gardens,after=copy.rows[i].gardens};
+                    if(JsonUtility.ToJson(row)!=JsonUtility.ToJson(copy.rows[i]))changed++;
+                    capture.rows.Add(item);
+                    for(int m=0;m<row.count;m++){
+                        var t=row.At(m);
+                        var input=new BoundaryMember{template=t.name,width=t.width,height=t.height,frontage=t.frontage};
+                        item.members.Add(input);
+                        var meta=t.visualPrefab?t.visualPrefab.GetComponent<WorkshopBuilding>():null;
+                        if(meta&&meta.storeys!=null&&meta.storeys.Length>0&&meta.storeys[0]?.walls!=null)
+                            foreach(var w in meta.storeys[0].walls)if(w!=null)
+                                input.walls.Add(new Vector4(w.Start.x,w.Start.y,w.End.x,w.End.y));
+                        if(t.placements!=null)foreach(var f in t.placements)
+                            if(f!=null&&f.piece&&f.piece.layer==BuildingLayer.Floor)input.floors.Add(new Vector2Int(f.x,f.y));
+                        if(t.boundaries!=null)foreach(var b in t.boundaries)if(b!=null)
+                            input.panels.Add(new PanelInput{start=b.Start,end=b.End,kind=b.kind,expandable=b.expandable,
+                                extendable=b.extendable,flip=b.flipDirection,style=AssetDatabase.GetAssetPath(b.style),model=b.Model!=null});
+                    }
+                }
+                System.IO.File.WriteAllText(path,JsonUtility.ToJson(capture));
+                var summary=$"Boundary replay for seed {rules.seed}. {changed} changed rows, {capture.issues.Count} findings. {path}";
+                if(capture.issues.Count==0)Debug.Log(summary);else Debug.LogWarning(summary);
+            }finally{UnityEngine.Object.DestroyImmediate(copy);}
         }
 
         [MenuItem("Aftermath/Checks/Township road compression")]
