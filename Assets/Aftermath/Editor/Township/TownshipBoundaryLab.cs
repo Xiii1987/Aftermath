@@ -183,171 +183,233 @@ namespace Aftermath.Prototype.Editor
                     }
                     r.shape=Sweep(r,r.limit);active.Add(r);
                 }
-                var proposals=new Dictionary<Growth,List<Border>>();
+                // Freeze every full-width sweep before accepting any land.
+                // All final changes are trapezoids attached to the entire authored run.
                 var domains=new Dictionary<Growth,List<Vector2[]>>();
-                foreach(var r in active){
-                    var list=proposals[r]=new List<Border>();
-                    var lot=r.lot;
-                    var supports=new List<Vector2>();
-                    float reach=0;
-                    void Target(Vector2[] p){
-                        supports.Clear();
-                        float d=ContactDepth(r,p,supports);
-                        if(d<=Eps)return;
-                        reach=Mathf.Max(reach,d);
-                        for(int k=0;k+1<supports.Count;k+=2)
-                            if(Vector2.Distance(supports[k],supports[k+1])>.01f)
-                                list.Add(new Border(supports[k+1],supports[k]));
-                    }
-                    foreach(var other in lot.neighbours){
-                        Target(other.core);
-                        foreach(var piece in other.pieces)Target(piece.points);
-                    }
-                    if(roads!=null)foreach(var mask in roads.Obstacles(r.shape))Target(mask);
-                    // Offer one common bearing for each opposing group. Both
-                    // parties compute the same plane from frozen group data.
-                    foreach(var other in lot.neighbours)foreach(var q in other.runs){
-                        if(q.shape==null||Rear(q)!=rear||!Eligible(q)||Vector2.Dot(r.normal,q.normal)>-.5f||
-                            !(Overlaps(r.shape,q.shape)||LandTouches(r.shape,q.shape)))continue;
-                        var a=rear?groups[Root(lot.id)]:null;var b=rear?groups[Root(other.id)]:null;
-                        Vector2 Centre(List<GardenLot> g,Growth run){
-                            if(g==null)return (run.a+run.b)*.5f;
-                            var sum=Vector2.zero;foreach(var home in g)sum+=(home.core[2]+home.core[3])*.5f;
-                            return sum/g.Count;
-                        }
-                        var na=rear?normals[Root(lot.id)]:r.normal;var nb=rear?normals[Root(other.id)]:q.normal;
-                        float wa=rear?output[lot.id].weight:1,wb=rear?output[other.id].weight:1;
-                        var normal=(na*wa-nb*wb).normalized;
-                        var origin=(Centre(a,r)+Centre(b,q))*.5f;
-                        float divisor=Vector2.Dot(normal,r.normal);
-                        if(divisor<Eps)continue;
-                        Vector2 Project(Vector2 p)=>p+r.normal*(Vector2.Dot(origin-p,normal)/divisor);
-                        var seam=new Border(Project(r.a),Project(r.b),q);
-                        if(Mathf.Max(r.Distance(seam.a),r.Distance(seam.b))<=Eps)continue;
-                        list.Add(seam);reach=r.limit;
-                    }
-                    if(reach<=Eps){output[lot.id].reason+=rear?"No rear target. ":"No side target. ";continue;}
-                    var cells=DiscoverLand(r,Sweep(r,Mathf.Min(reach,r.limit)),r.normal,roads,size,margin);
-                    foreach(var n in lot.neighbours)foreach(var p in n.pieces)SubtractLand(cells,p.points);
-                    domains[r]=cells;
-                    if(!rear)output[lot.id].sides.AddRange(cells);
-                }
-                // Stable spatial tie-breaks. Group weight is only a preference
-                // between feasible contacts, never an override of a mask.
+                var activeSet=new HashSet<Growth>(active);
                 active.Sort((a,b)=>{
                     int c=rear?output[b.lot.id].weight.CompareTo(output[a.lot.id].weight):0;
                     if(c==0)c=CompareLot(a.lot,b.lot);
                     return c!=0?c:ComparePoint(a.a,b.a);
                 });
-                foreach(var r in active){
-                    if(!domains.TryGetValue(r,out var cells))continue;
-                    var l=r.lot;var list=proposals[r];
-                    foreach(var other in l.neighbours)foreach(var p in other.pieces)
-                        foreach(var e in Edges(p.points))if(Vector2.Dot(e.b-e.a,r.Axis)<-Eps)
-                            list.Add(new Border(e.b,e.a));
-                    float best=float.NegativeInfinity;
-                    Border winner=default;Vector2[] chosen=null;
-                    void Offer(Vector2 a,Vector2 b,bool shared){
-                        float da=r.Distance(a),db=r.Distance(b);
-                        if(Mathf.Min(da,db)<-Eps||Mathf.Max(da,db)>r.limit+Eps||
-                            Vector2.Dot(b-a,r.Axis)<.01f)return;
-                        var poly=Hull(new List<Vector2>{r.a,a,b,r.b});
-                        if(!HasWidth(poly)||Overlaps(poly,l.core)||l.pieces.Exists(p=>Overlaps(poly,p.points)))return;
-                        foreach(var v in poly)if(v.x<margin||v.y<margin||v.x>size-margin||v.y>size-margin)return;
-                        foreach(var mask in StaticLand(l,roads,poly))if(Overlaps(poly,mask))return;
-                        foreach(var n in l.neighbours)if(n.pieces.Exists(p=>Overlaps(poly,p.points)))return;
-                        float score=(shared?10000:0)+Area2(poly)*.5f;
-                        if(score<=best)return;
-                        l.pieces.Add(new Piece{run=r,points=poly});l.perimeter.Clear();
-                        bool valid=Trace(l)&&NarrowLand(l)==null;
-                        l.pieces.RemoveAt(l.pieces.Count-1);l.perimeter.Clear();
-                        if(!valid)return;
-                        best=score;chosen=poly;winner=new Border(a,b);
-                    }
-                    bool grouped=whole.Contains(r);
-                    float stop=float.PositiveInfinity;
-                    void Limit(Vector2[] mask){
-                        if(!Overlaps(r.shape,mask))return;
-                        foreach(var p in Intersection(r.shape,mask))stop=Mathf.Min(stop,r.Distance(p));
-                    }
-                    if(grouped){
-                        foreach(var mask in StaticLand(l,roads,r.shape))Limit(mask);
-                        foreach(var n in l.neighbours)foreach(var piece in n.pieces)Limit(piece.points);
-                    }
-                    foreach(var edge in list){
-                        var d=edge.b-edge.a;float width=Vector2.Dot(d,r.Axis);
-                        if(width<Eps)continue;
-                        float u=Vector2.Dot(r.a-edge.a,r.Axis)/width,v=Vector2.Dot(r.b-edge.a,r.Axis)/width;
-                        if(v<=0||u>=1)continue;
-                        var x=edge.a+d*Mathf.Clamp01(u);var y=edge.a+d*Mathf.Clamp01(v);
-                        if(r.Distance(x)<-Eps||r.Distance(y)<-Eps)continue;
-                        if(grouped){
-                            // A short contact limits the entire parallel translation.
-                            float depth=Mathf.Min(r.Distance(x),r.Distance(y));
-                            if(depth<=r.limit+Eps)stop=Mathf.Min(stop,depth);
-                            continue;
-                        }
-                        if(u*d.magnitude>=-cfg.snap&&(v-1)*d.magnitude<=cfg.snap)
-                            Offer(edge.a+d*u,edge.a+d*v,edge.run!=null);
-                        if(width>=(r.b-r.a).magnitude*.4f)Offer(x,y,edge.run!=null);
-                    }
-                    if(grouped&&stop>Eps&&stop<=r.limit+Eps)
-                        Offer(r.a+r.normal*stop,r.b+r.normal*stop,false);
-                    // A pavement may already cover the end of the base.
-                    // Keep that protected interval authored and use one
-                    // connected convex contact for the remaining frontage.
-                    if(!grouped&&chosen==null){
-                        var points=new List<Vector2>();
-                        foreach(var cell in cells)points.AddRange(cell);
-                        if(points.Count>=3){
-                            var clipped=Hull(points);
-                            // Intersect supporting half-planes at real junctions.
-                            // Keep the convex side containing the longest base.
-                            void Trim(Vector2[] obstacle){
-                                if(!HasWidth(clipped)||!Overlaps(clipped,obstacle))return;
-                                Vector2[] keep=Array.Empty<Vector2>();float area=0;
-                                foreach(var edge in Edges(obstacle)){
-                                    var candidate=ClipLand(clipped,edge.a,-Normal((edge.b-edge.a).normalized));
-                                    if(!HasWidth(candidate)||!TouchesEdge(candidate,new Border(r.a,r.b)))continue;
-                                    if(Area2(candidate)>area){area=Area2(candidate);keep=candidate;}
-                                }
-                                clipped=keep;
-                            }
-                            foreach(var mask in StaticLand(l,roads,r.shape))Trim(mask);
-                            foreach(var n in l.neighbours)foreach(var piece in n.pieces)Trim(piece.points);
-                            if(HasWidth(clipped))clipped=LandCorners(new List<Border>(Edges(clipped))).ToArray();
-                            float baseWidth=0;
-                            foreach(var edge in Edges(clipped))
-                                if(Mathf.Abs(r.Distance(edge.a))<.002f&&Mathf.Abs(r.Distance(edge.b))<.002f)
-                                    baseWidth=Mathf.Max(baseWidth,Vector2.Distance(edge.a,edge.b));
-                            bool contact=false;
-                            foreach(var mask in StaticLand(l,roads,r.shape))
-                                if(LandTouches(clipped,mask))contact=true;
-                            foreach(var n in l.neighbours)foreach(var piece in n.pieces)
-                                if(LandTouches(clipped,piece.points))contact=true;
-                            if(baseWidth>(r.b-r.a).magnitude*.5f&&contact&&clipped.Length<=6&&HasWidth(clipped)){
-                                bool clear=!Overlaps(clipped,l.core)&&!l.pieces.Exists(p=>Overlaps(clipped,p.points));
-                                foreach(var mask in StaticLand(l,roads,clipped))if(Overlaps(clipped,mask))clear=false;
-                                foreach(var n in l.neighbours)if(n.pieces.Exists(p=>Overlaps(clipped,p.points)))clear=false;
-                                if(clear){
-                                    l.pieces.Add(new Piece{run=r,points=clipped});l.perimeter.Clear();
-                                    if(Trace(l)&&NarrowLand(l)==null){
-                                        chosen=clipped;winner=new Border(r.a,r.b);
-                                        foreach(var p in clipped){
-                                            if(Mathf.Abs(Vector2.Dot(p-r.a,r.Axis))<.002f&&r.Distance(p)>r.Distance(winner.a))winner.a=p;
-                                            if(Mathf.Abs(Vector2.Dot(p-r.b,r.Axis))<.002f&&r.Distance(p)>r.Distance(winner.b))winner.b=p;
-                                        }
-                                    }
-                                    l.pieces.RemoveAt(l.pieces.Count-1);
-                                }
-                            }
-                        }
-                    }
+                var stations=new Dictionary<Growth,int>();
+                for(int i=0;i<active.Count;i++)stations.Add(active[i],i);
+                bool Cut(Growth r,Vector2 origin,Vector2 normal,out Border seam,out Vector2[] poly){
+                    seam=default;poly=null;
+                    float divisor=Vector2.Dot(normal,r.normal);
+                    if(Mathf.Abs(divisor)<Eps)return false;
+                    Vector2 Project(Vector2 p)=>p+r.normal*(Vector2.Dot(origin-p,normal)/divisor);
+                    var a=Project(r.a);var b=Project(r.b);
+                    float da=r.Distance(a),db=r.Distance(b);
+                    if(Mathf.Min(da,db)<=Eps||Mathf.Max(da,db)>r.limit+Eps)return false;
+                    poly=Sweep(r,0);
+                    poly[1]=a;poly[2]=b;
+                    seam=new Border(a,b,r);
+                    return HasWidth(poly);
+                }
+                bool ClearLand(Growth r,Vector2[] poly){
+                    var l=r.lot;
+                    if(Overlaps(poly,l.core)||l.pieces.Exists(p=>Overlaps(poly,p.points)))return false;
+                    foreach(var v in poly)if(v.x<margin||v.y<margin||v.x>size-margin||v.y>size-margin)return false;
+                    foreach(var mask in StaticLand(l,roads,poly))if(Overlaps(poly,mask))return false;
+                    foreach(var n in l.neighbours)if(n.pieces.Exists(p=>Overlaps(poly,p.points)))return false;
+                    return true;
+                }
+                bool ClearRun(Growth r,List<Vector2[]> parts){
+                    var l=r.lot;
+                    foreach(var poly in parts)if(!ClearLand(r,poly))return false;
+                    int start=l.pieces.Count;
+                    foreach(var poly in parts)l.pieces.Add(new Piece{run=r,points=poly});
                     l.perimeter.Clear();
-                    if(chosen!=null){
-                        l.pieces.Add(new Piece{run=r,points=chosen});ends[r]=winner;
-                    }else output[l.id].reason+=rear?"Rear constrained. ":"Side constrained. ";
+                    bool valid=Trace(l)&&NarrowLand(l)==null;
+                    l.pieces.RemoveRange(start,l.pieces.Count-start);l.perimeter.Clear();
                     if(l.pieces.Count>0)Trace(l);
+                    return valid;
+                }
+                bool Clear(Growth r,Vector2[] poly)=>ClearRun(r,new List<Vector2[]>{poly});
+                void AcceptRun(Growth r,Border seam,List<Vector2[]> parts){
+                    foreach(var poly in parts)r.lot.pieces.Add(new Piece{run=r,points=poly});
+                    ends[r]=seam;
+                    r.lot.perimeter.Clear();Trace(r.lot);
+                }
+                var sharedLines=new List<Border>();
+                var sharedRuns=new HashSet<Growth>();
+                // One plane per competing street-group pair (or side-run pair).
+                // Its position is the mean of local midpoints in the actual overlap,
+                // while group strength only determines its bearing.
+                var pairs=new Dictionary<(int,int),List<(Growth a,Growth b,Vector2 point)>>();
+                foreach(var r in active)foreach(var other in r.lot.neighbours)foreach(var q in other.runs){
+                    if(!activeSet.Contains(q)||stations[q]<=stations[r]||Vector2.Dot(r.normal,q.normal)>-.5f||
+                        !Overlaps(r.shape,q.shape))continue;
+                    var overlap=Intersection(r.shape,q.shape);
+                    if(!HasWidth(overlap))continue;
+                    var centre=Vector2.zero;
+                    foreach(var v in overlap)centre+=v;
+                    centre/=overlap.Length;
+                    int i=rear?Root(r.lot.id):stations[r],j=rear?Root(q.lot.id):stations[q];
+                    if(i==j)continue;
+                    var key=i<j?(i,j):(j,i);
+                    if(!pairs.TryGetValue(key,out var contacts))pairs.Add(key,contacts=new List<(Growth,Growth,Vector2)>());
+                    contacts.Add(i<j?(r,q,centre):(q,r,centre));
+                }
+                var competitions=new List<List<(Growth a,Growth b,Vector2 point)>>(pairs.Values);
+                competitions.Sort((a,b)=>{
+                    int weight=rear?Mathf.Max(output[b[0].a.lot.id].homes,output[b[0].b.lot.id].homes)
+                        .CompareTo(Mathf.Max(output[a[0].a.lot.id].homes,output[a[0].b.lot.id].homes)):0;
+                    if(weight!=0)return weight;
+                    int firstOrder=Mathf.Min(stations[a[0].a],stations[a[0].b])
+                        .CompareTo(Mathf.Min(stations[b[0].a],stations[b[0].b]));
+                    return firstOrder!=0?firstOrder:Mathf.Max(stations[a[0].a],stations[a[0].b])
+                        .CompareTo(Mathf.Max(stations[b[0].a],stations[b[0].b]));
+                });
+                foreach(var contacts in competitions){
+                    var first=contacts[0];
+                    var na=rear?normals[Root(first.a.lot.id)]:first.a.normal;
+                    var nb=rear?normals[Root(first.b.lot.id)]:first.b.normal;
+                    float wa=rear?output[first.a.lot.id].weight:1,wb=rear?output[first.b.lot.id].weight:1;
+                    var normal=(na*wa-nb*wb).normalized;
+                    var origin=Vector2.zero;int count=0;
+                    foreach(var contact in contacts){
+                        var a=contact.a;var b=contact.b;
+                        float da=Vector2.Dot(normal,a.normal),db=Vector2.Dot(normal,b.normal);
+                        if(Mathf.Abs(da)<Eps||Mathf.Abs(db)<Eps)continue;
+                        var x=contact.point-normal*(a.Distance(contact.point)/da);
+                        var y=contact.point-normal*(b.Distance(contact.point)/db);
+                        origin+=(x+y)*.5f;count++;
+                    }
+                    if(count==0)continue;
+                    origin/=count;
+                    var cuts=new Dictionary<Growth,(Border seam,Vector2[] poly)>();
+                    void Prepare(Growth r){
+                        if(ends.ContainsKey(r)||cuts.ContainsKey(r))return;
+                        if(Cut(r,origin,normal,out var seam,out var poly)&&Clear(r,poly))
+                            cuts.Add(r,(seam,poly));
+                    }
+                    foreach(var contact in contacts){Prepare(contact.a);Prepare(contact.b);}
+                    // Only accept cuts that actually share a segment. Test the
+                    // entire batch before committing either side of the median.
+                    var joined=new HashSet<Growth>();
+                    foreach(var contact in contacts)
+                        if(cuts.TryGetValue(contact.a,out var a)&&cuts.TryGetValue(contact.b,out var b)&&
+                            TouchesEdge(a.poly,b.seam)){joined.Add(contact.a);joined.Add(contact.b);}
+                    var batch=active.FindAll(r=>joined.Contains(r));
+                    bool valid=batch.Count>1;
+                    for(int i=0;i<batch.Count&&valid;i++)for(int j=0;j<i;j++)
+                        if(Overlaps(cuts[batch[i]].poly,cuts[batch[j]].poly))valid=false;
+                    if(!valid)continue;
+                    var affected=new HashSet<GardenLot>();
+                    foreach(var r in batch){
+                        r.lot.pieces.Add(new Piece{run=r,points=cuts[r].poly});
+                        affected.Add(r.lot);
+                    }
+                    foreach(var l in affected){
+                        l.perimeter.Clear();
+                        if(!Trace(l)||NarrowLand(l)!=null)valid=false;
+                    }
+                    foreach(var r in batch){
+                        if(valid){ends[r]=cuts[r].seam;sharedRuns.Add(r);}
+                        else r.lot.pieces.RemoveAll(p=>p.run==r);
+                    }
+                    if(!valid){
+                        foreach(var l in affected){l.perimeter.Clear();if(l.pieces.Count>0)Trace(l);}
+                        continue;
+                    }
+                    sharedLines.Add(cuts[batch[0]].seam);
+                }
+                // The fixed-line pass sees completed median edges as obstacles.
+                // Use the real support line, extended across the full run. If it
+                // cannot be reached safely, keep the first-contact parallel stop.
+                foreach(var r in active){
+                    var l=r.lot;
+                    var targets=new List<Border>();
+                    float stop=float.PositiveInfinity;
+                    void Target(Vector2[] polygon,bool qualifies){
+                        if(polygon==null||!HasWidth(polygon))return;
+                        if(Overlaps(r.shape,polygon))
+                            foreach(var v in Intersection(r.shape,polygon))stop=Mathf.Min(stop,r.Distance(v));
+                        if(!qualifies)return;
+                        var support=new List<Vector2>();
+                        if(ContactDepth(r,polygon,support)<=Eps)return;
+                        for(int i=0;i+1<support.Count;i+=2)
+                            if(Vector2.Distance(support[i],support[i+1])>.01f)
+                                targets.Add(new Border(support[i+1],support[i]));
+                    }
+                    foreach(var n in l.neighbours){
+                        Target(n.core,true);
+                        foreach(var p in n.pieces)Target(p.points,true);
+                    }
+                    if(roads!=null)foreach(var mask in roads.Obstacles(r.shape))Target(mask,true);
+                    foreach(var mask in StaticLand(l,roads,r.shape))Target(mask,false);
+                    if(targets.Count==0&&!ends.ContainsKey(r)){
+                        output[l.id].reason+=rear?"No rear target. ":"No side target. ";continue;
+                    }
+                    float reach=0;
+                    foreach(var edge in targets)reach=Mathf.Max(reach,Mathf.Max(r.Distance(edge.a),r.Distance(edge.b)));
+                    if(ends.TryGetValue(r,out var resolved))
+                        reach=Mathf.Max(reach,Mathf.Max(r.Distance(resolved.a),r.Distance(resolved.b)));
+                    var cells=DiscoverLand(r,Sweep(r,Mathf.Min(reach,r.limit)),r.normal,roads,size,margin);
+                    foreach(var n in l.neighbours)foreach(var p in n.pieces)SubtractLand(cells,p.points);
+                    domains[r]=cells;
+                    if(!rear)output[l.id].sides.AddRange(cells);
+                    if(ends.ContainsKey(r))continue;
+                    float best=float.NegativeInfinity;
+                    Border winner=default;List<Vector2[]> chosen=null;
+                    foreach(var edge in targets){
+                        // ContactDepth clips the contact to the discovery envelope,
+                        // but retains the bearing of the original world-space edge.
+                        var normal=Normal((edge.b-edge.a).normalized);
+                        if(!Cut(r,edge.a,normal,out var seam,out var poly)||!Clear(r,poly))continue;
+                        float score=Area2(poly);
+                        if(score<=best)continue;
+                        best=score;winner=seam;chosen=new List<Vector2[]>{poly};
+                    }
+                    // Two real opposing edges can end at different stations on
+                    // a completed median. Bridge their genuine junction along
+                    // that same line, with no independently accepted sub-run.
+                    if(rear&&targets.Count>1)foreach(var join in sharedLines){
+                        if(!l.neighbours.Contains(join.run.lot))continue;
+                        var axis=r.Axis;
+                        float width=Vector2.Distance(r.a,r.b);
+                        float Station(Vector2 v)=>Vector2.Dot(v-r.a,axis);
+                        bool Junction(Border edge,out Vector2 point){
+                            var d=edge.b-edge.a;var e=join.b-join.a;
+                            float cross=Cross2(d,e);
+                            point=default;
+                            if(Mathf.Abs(cross)<Eps)return false;
+                            point=edge.a+d*(Cross2(join.a-edge.a,e)/cross);
+                            return Mathf.Min(Vector2.Distance(point,edge.a),Vector2.Distance(point,edge.b))<=cfg.snap+.01f&&
+                                Station(point)>Eps&&Station(point)<width-Eps&&
+                                r.Distance(point)>Eps&&r.Distance(point)<=r.limit+Eps;
+                        }
+                        foreach(var firstEdge in targets)foreach(var lastEdge in targets){
+                            if(!Junction(firstEdge,out var u)||!Junction(lastEdge,out var v)||
+                                Station(v)-Station(u)<=.01f)continue;
+                            Vector2 End(Vector2 p,Border edge){
+                                var n=Normal((edge.b-edge.a).normalized);
+                                return p+r.normal*(Vector2.Dot(edge.a-p,n)/Vector2.Dot(n,r.normal));
+                            }
+                            var a=End(r.a,firstEdge);var b=End(r.b,lastEdge);
+                            if(!(r.Distance(a)>Eps&&r.Distance(b)>Eps&&
+                                r.Distance(a)<=r.limit+Eps&&r.Distance(b)<=r.limit+Eps))continue;
+                            var outer=new[]{a,u,v,b};
+                            var parts=new List<Vector2[]>();
+                            float score=0;
+                            for(int k=0;k<3;k++){
+                                var x=outer[k];var y=outer[k+1];
+                                var cell=new[]{r.a+axis*Station(x),x,y,r.a+axis*Station(y)};
+                                if(!HasWidth(cell))break;
+                                parts.Add(cell);score+=Area2(cell);
+                            }
+                            if(parts.Count!=3||score<=best||!ClearRun(r,parts))continue;
+                            best=score;winner=new Border(a,b,r);chosen=parts;
+                        }
+                    }
+                    if(chosen==null&&stop>Eps&&stop<=r.limit+Eps&&
+                        Cut(r,r.a+r.normal*stop,r.normal,out var fallback,out var parallel)&&Clear(r,parallel)){
+                        winner=fallback;chosen=new List<Vector2[]>{parallel};
+                    }
+                    if(chosen!=null)AcceptRun(r,winner,chosen);
+                    else output[l.id].reason+=rear?"Rear constrained. ":"Side constrained. ";
                 }
 
                 if(!rear)foreach(var r in active){
@@ -360,7 +422,7 @@ namespace Aftermath.Prototype.Editor
                     foreach(var p in rest){
                         if(!HasWidth(p))continue;
                         bool joined=false;
-                        if(!whole.Contains(r)&&owned!=null&&Area2(p)<=2*cfg.gap&&LandTouches(owned.points,p)){
+                        if(!whole.Contains(r)&&!sharedRuns.Contains(r)&&owned!=null&&Area2(p)<=2*cfg.gap&&LandTouches(owned.points,p)){
                             var points=new List<Vector2>(owned.points);points.AddRange(p);
                             var hull=Hull(points);
                             // Only merge a convex pocket with a common edge.
