@@ -22,7 +22,9 @@ namespace Aftermath.Prototype
                 using(new EditorGUILayout.VerticalScope(GUILayout.Width(145))){
                     int page=GUILayout.SelectionGrid(labPage,Pages,1,GUILayout.Height(180));
                     if(page!=labPage){PausePreview();labPage=page;query=jobFilter="";scroll=details=cards=Vector2.zero;GUIUtility.ExitGUI();}
-                    if(library&&GUILayout.Button("Save library"))SaveLibrary();
+                    // DrawCharacterLibrary can populate library later in this same layout pass.
+                    using(new EditorGUI.DisabledScope(!library))
+                        if(GUILayout.Button("Save library") && library)SaveLibrary();
                 }
                 using(new EditorGUILayout.VerticalScope()){
                     if(labPage==0){using(var area=new EditorGUILayout.ScrollViewScope(scroll)){scroll=area.scrollPosition;DrawHumanoid();}return;}
