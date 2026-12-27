@@ -76,10 +76,7 @@ namespace Aftermath.Prototype.Editor
                     Require(plan.member>=0&&plan.member<row.count&&plan.outline!=null&&plan.outline.Length>=3&&
                         plan.lines!=null&&plan.removed!=null,"Invalid garden ownership data.");
                     var t=row.At(plan.member);
-                    foreach(var line in plan.lines)
-                        Require(t&&t.boundaries!=null&&(uint)line.source<t.boundaries.Count&&
-                            t.boundaries[line.source]?.kind==BoundaryKind.Fence&&(line.a-line.b).sqrMagnitude>.000001f,
-                            "Garden source fence changed. Refresh the building mockup.");
+                    foreach(var line in plan.lines)ValidateGardenLine(t,line);
                 }
                 bool mixed=row.members!=null && row.members.Length>0;
                 Require(!mixed || row.members.Length==row.count,"Incomplete terrace manifest.");
@@ -107,6 +104,64 @@ namespace Aftermath.Prototype.Editor
                     if(limit.template && limit.maximum>0 && amounts.TryGetValue(limit.template,out int n))
                         Require(n<=limit.maximum,"Town limit exceeded for "+limit.template.name);
             Require(total==data.plan.plots.Length,"2D and 3D building counts disagree.");
+        }
+
+        internal static void ValidateGardenLine(BuildingTemplate template,TownshipPayload.GardenLine line){
+            TownshipPlanner.GardenFenceSource(template,line.source);
+            Require(TownshipPlanner.HasGardenLineLength(line.a,line.b),
+                "Invalid garden fence length. Refresh the building mockup.");
+        }
+
+        [MenuItem("Aftermath/Checks/Garden fence publication")]
+        static void CheckGardenFencePublication(){
+            var template=ScriptableObject.CreateInstance<BuildingTemplate>();
+            var style=ScriptableObject.CreateInstance<BoundaryStyle>();
+            var alternate=ScriptableObject.CreateInstance<BoundaryStyle>();
+            try{
+                template.boundaries=new List<BuildingBoundary>{
+                    new BuildingBoundary{style=style},new BuildingBoundary{style=alternate},
+                    new BuildingBoundary{style=style,flipDirection=true},new BuildingBoundary{kind=BoundaryKind.Gate,style=style},
+                    new BuildingBoundary{kind=BoundaryKind.Bollard,style=style},null
+                };
+                var stations=TownshipPlanner.FenceSplitStations(new List<float>{1,.5f,.50001f,0,.5f,.99995f,.00005f,.75f},10);
+                Require(stations.Count==4&&stations[0]==0&&stations[1]==.5f&&stations[2]==.75f&&stations[3]==1,
+                    "Duplicate or endpoint-adjacent style stations survived.");
+                var shortStations=TownshipPlanner.FenceSplitStations(new List<float>{.5f},.0015f);
+                Require(shortStations.Count==2&&shortStations[0]==0&&shortStations[1]==1,
+                    "A short fence lost its endpoints.");
+
+                var lines=new List<TownshipPayload.GardenLine>();
+                TownshipPlanner.AppendLine(lines,template,Vector2.zero,Vector2.right,0);
+                TownshipPlanner.AppendLine(lines,template,Vector2.right,Vector2.right,1);
+                TownshipPlanner.AppendLine(lines,template,Vector2.right,Vector2.right*1.0005f,1);
+                Require(lines.Count==1,"Degenerate garden fences were published.");
+                TownshipPlanner.AppendLine(lines,template,Vector2.right,Vector2.right*2,0);
+                TownshipPlanner.AppendLine(lines,template,Vector2.right*2,Vector2.right*3,1);
+                TownshipPlanner.AppendLine(lines,template,Vector2.right*3,Vector2.right*4,2);
+                Require(lines.Count==3&&lines[0].b==Vector2.right*2&&lines[1].source==1&&lines[2].source==2,
+                    "Valid fences failed to merge or preserve the authored style/flip.");
+                foreach(var line in lines)ValidateGardenLine(template,line);
+                void Reject(int source,Vector2 end,string message){
+                    bool rejected=false;
+                    try{ValidateGardenLine(template,new TownshipPayload.GardenLine{a=Vector2.zero,b=end,source=source});}
+                    catch(InvalidOperationException ex){rejected=ex.Message.Contains(message);}
+                    Require(rejected,"Invalid garden fence was not rejected: "+message);
+                }
+                Reject(-1,Vector2.right,"index");
+                Reject(template.boundaries.Count,Vector2.right,"index");
+                Reject(3,Vector2.right,"not a fence");
+                Reject(4,Vector2.right,"not a fence");
+                Reject(5,Vector2.right,"not a fence");
+                Reject(0,Vector2.zero,"length");
+                Reject(0,Vector2.right*.0005f,"length");
+                var posts=TownshipPlanner.FenceStations(Vector2.zero,Vector2.right*.0015f,2,new List<Vector2>());
+                Require(posts.Length==2&&posts[0]==0&&posts[1]==1,"Short fence support endpoints were lost.");
+            }finally{
+                UnityEngine.Object.DestroyImmediate(template);
+                UnityEngine.Object.DestroyImmediate(style);
+                UnityEngine.Object.DestroyImmediate(alternate);
+            }
+            Debug.Log("Garden fence publication checks passed.");
         }
 
         [MenuItem("Aftermath/Checks/Greenbelt shared runs")]

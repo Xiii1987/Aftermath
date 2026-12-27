@@ -1167,13 +1167,48 @@ namespace Aftermath.Prototype.Editor
             Cross2(b.b-b.a,a.a-b.a)*Cross2(b.b-b.a,a.b-b.a)<-Eps*Eps;
         static bool Overlaps(Vector2[] a,Vector2[] b)=>b!=null&&!Separate(a,b)&&!Separate(b,a);
 
+        // Fence publication is separate from ownership geometry. Keep the
+        // existing 1 mm validation threshold, and deduplicate cuts using the
+        // same 2 mm physical tolerance as the perimeter and support splitters.
+        internal static bool HasGardenLineLength(Vector2 a,Vector2 b){
+            float square=(b-a).sqrMagnitude;
+            return square>.000001f&&!float.IsInfinity(square);
+        }
+        internal static BuildingBoundary GardenFenceSource(BuildingTemplate template,int source){
+            if(!template||template.boundaries==null||(uint)source>=template.boundaries.Count)
+                throw new InvalidOperationException("Township: Invalid garden source fence index. Refresh the building mockup.");
+            var fence=template.boundaries[source];
+            if(fence==null||fence.kind!=BoundaryKind.Fence)
+                throw new InvalidOperationException("Township: Garden source is not a fence. Refresh the building mockup.");
+            return fence;
+        }
+        internal static List<float> FenceSplitStations(List<float> stations,float length){
+            stations.Sort();
+            var result=new List<float>{0};
+            foreach(var station in stations){
+                // Preserve both original endpoints, including when an
+                // authored style station is just shy of an endpoint.
+                if((station-result[result.Count-1])*length>=.002f&&
+                    (1-station)*length>=.002f)result.Add(station);
+            }
+            result.Add(1);
+            return result;
+        }
+
         // Segments on the same line should not each restart a panel.
         // Only merge matching Workshop artwork and never join across a gap.
-        static void AppendLine(List<TownshipPayload.GardenLine> lines,BuildingTemplate template,
+        internal static void AppendLine(List<TownshipPayload.GardenLine> lines,BuildingTemplate template,
             Vector2 a,Vector2 b,int source){
+            var next=GardenFenceSource(template,source);
+            float square=(b-a).sqrMagnitude;
+            if(float.IsNaN(square)||float.IsInfinity(square))
+                throw new InvalidOperationException("Township: Non-finite garden fence length.");
+            // Projection and world-to-local conversion can collapse a tiny
+            // span even after station deduplication. Never publish it.
+            if(!HasGardenLineLength(a,b))return;
             if(lines.Count>0){
                 var last=lines[lines.Count-1];
-                var first=template.boundaries[last.source];var next=template.boundaries[source];
+                var first=GardenFenceSource(template,last.source);
                 var axis=(b-last.a).normalized;
                 if(SamePoint(last.b,a)&&first.style==next.style&&first.flipDirection==next.flipDirection&&
                     Vector2.Dot(last.b-last.a,b-a)>0&&Mathf.Abs(Cross2(axis,last.b-last.a))<.002f&&
@@ -1225,6 +1260,7 @@ namespace Aftermath.Prototype.Editor
         // Station positions are calculated once, then consumed by the renderer.
         internal static float[] FenceStations(Vector2 a,Vector2 b,int width,List<Vector2> anchors){
             float length=Vector2.Distance(a,b);
+            if(length<.002f)return new[]{0f,1f};
             var axis=(b-a)/length;
             var cuts=new List<float>{0,length};
             foreach(var point in anchors){
@@ -1358,7 +1394,7 @@ namespace Aftermath.Prototype.Editor
                     float t=(Along(authored.b)-u)/(v-u);
                     if(t>Eps&&t<1-Eps)stations.Add(t);
                 }
-                stations.Sort();
+                stations=FenceSplitStations(stations,Vector2.Distance(span.a,span.b));
                 for(int k=1;k<stations.Count;k++){
                     float t=(stations[k-1]+stations[k])*.5f;
                     float station=u+(v-u)*t;
