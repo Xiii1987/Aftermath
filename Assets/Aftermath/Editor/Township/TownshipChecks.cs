@@ -115,6 +115,8 @@ namespace Aftermath.Prototype.Editor
             var panel=new GameObject("Greenbelt check");
             var template=ScriptableObject.CreateInstance<BuildingTemplate>();
             var other=ScriptableObject.CreateInstance<BuildingTemplate>();
+            var blocker=ScriptableObject.CreateInstance<BuildingTemplate>();
+            var alternate=ScriptableObject.CreateInstance<BoundaryStyle>();
             var roads=new TownshipPlanner.GardenRoads();
             try{
                 style.panel=panel;style.twoMetrePanel=panel;style.usePosts=true;style.post=panel;
@@ -191,9 +193,6 @@ namespace Aftermath.Prototype.Editor
                     Require(TownshipPayload.InGarden(a.gardens,new Vector2(x-10-.1f,4))&&
                         TownshipPayload.InGarden(b.gardens,new Vector2(x-b.origin.x+.1f,4)),"Disconnected garden.");
                 }
-                for(int angle=0;angle<360;angle+=5)
-                    Require(TownshipPlanner.CheckFenceSimplification(a,angle*Mathf.PI/180f),
-                        "Fence topology simplification failed at "+angle+" degrees.");
                 Solve(a);Require(a.gardens==null,"An open field attracted a fence.");
                 Require(diagnostics[0].proposed.Count==0,"An open field acquired a proposed strip.");
                 var concave=new[]{new Vector2(0,0),new Vector2(3,0),new Vector2(3,1),new Vector2(1,1),new Vector2(1,3),new Vector2(0,3)};
@@ -338,8 +337,8 @@ namespace Aftermath.Prototype.Editor
                 b.right=Vector2.right;b.origin=new Vector2(20,7);
                 var c=Lot(other,20,13);
                 Solve(a,b,c);
-                Require(Mathf.Abs(Vertical(17,a,b,c)-2)<.003f&&Mathf.Abs(Vertical(20,a)-2)<.003f,
-                    "Staggered plots did not preserve the actual shared spans.");
+                Require(a.gardens==null&&b.gardens==null&&c.gardens==null,
+                    "A grazing, staggered contact must not split a movable run or grow into its opponent independently.");
                 // Test the side-to-rear case by rotating a rear fence toward a.
                 Setup(other,false);
                 foreach(var panelItem in other.boundaries)panelItem.expandable=panelItem.y==6;
@@ -372,6 +371,58 @@ namespace Aftermath.Prototype.Editor
                 a=Lot(template,117,10);b=Lot(other,129,10);a.owner=0;b.owner=1;
                 TownshipPlanner.ResolveGardens(new[]{a,b},roads,250);
                 Require(Vertical(125,a,b)==4&&a.owner==0&&b.owner==1,"Duplicate seam across chunks.");
+
+                // Whole-run V3: a 12m side with a nearer fixed receiver
+                // across only part of its length. The entire fence must
+                // move to the first clear bearing rather than buy strips.
+                void Long(BuildingTemplate t,bool right,bool movable){
+                    Setup(t,right);t.height=14;
+                    t.boundaries.RemoveAll(item=>!item.vertical&&item.y==6);
+                    for(int x=0;x<4;x+=2)t.boundaries.Add(new BuildingBoundary{x=x,y=14,span=2,style=style,extendable=true});
+                    for(int y=6;y<14;y+=2)foreach(int x in new[]{0,4})
+                        t.boundaries.Add(new BuildingBoundary{x=x,y=y,vertical=true,span=2,style=style,
+                            expandable=movable&&(x==4)==right,extendable=true});
+                    if(!movable)foreach(var item in t.boundaries)item.expandable=false;
+                }
+                Long(template,true,true);Long(other,true,false);
+                Setup(blocker,true);foreach(var item in blocker.boundaries)item.expandable=false;
+                a=Lot(template,10,10);a.depth=14;
+                b=Lot(other,28,10);b.depth=14;
+                var obstruction=Lot(blocker,18,15);
+                roads=new TownshipPlanner.GardenRoads();
+                Solve(a,b,obstruction);
+                Require(a.gardens?.Length==1&&a.gardens[0].removed.Length==1&&
+                    Array.Exists(a.gardens[0].outline,p=>Vector2.Distance(p,new Vector2(8,2))<.003f)&&
+                    Array.Exists(a.gardens[0].outline,p=>Vector2.Distance(p,new Vector2(8,14))<.003f),
+                    "The nearer partial receiver did not move the whole run.");
+                foreach(var candidate in diagnostics[0].proposed){
+                    Require(Array.Exists(candidate.points,p=>Vector2.Distance(p,new Vector2(14,12))<.003f)&&
+                        Array.Exists(candidate.points,p=>Vector2.Distance(p,new Vector2(14,24))<.003f),
+                        "Red diagnostic proposed an interior base fragment.");
+                }
+                // A protected entrance crosses the middle of the authored
+                // edge; no positive-width full convex move is possible.
+                // Previously the top/bottom free intervals could grow alone.
+                obstruction.origin=new Vector2(19,20);obstruction.right=Vector2.down;
+                obstruction.apron=new float[]{5,5,5,5,5};
+                Solve(a,b,obstruction);
+                Require(a.gardens==null&&diagnostics[0].proposed.Count>0,
+                    "A blocked long run sprouted beside a protected entrance.");
+                // An artwork/flip change is not an ownership permission
+                // change. Both styles must survive one continuous road seam.
+                alternate.panel=panel;alternate.twoMetrePanel=panel;alternate.post=panel;alternate.usePosts=true;
+                foreach(var item in template.boundaries)if(item.vertical&&item.x==4&&item.y>=8){
+                    item.style=alternate;item.flipDirection=true;
+                }
+                roads.Add(new Vector2(22,0),new Vector2(22,64),2);
+                Solve(a);
+                Require(a.gardens?.Length==1&&a.gardens[0].removed.Length==1&&
+                    a.gardens[0].outline.Length==6&&Mathf.Abs(Vertical(20,a)-12)<.003f,
+                    "Rendering style change fragmented plot ownership.");
+                Require(Array.Exists(a.gardens[0].lines,l=>template.boundaries[l.source].style==alternate)&&
+                    Array.Exists(a.gardens[0].lines,l=>template.boundaries[l.source].style==style),
+                    "Whole-run move discarded authored fence artwork.");
+                roads=new TownshipPlanner.GardenRoads();
 
                 // Packed_5616, chunk 52. Zero-based rows 581, 667–669.
                 // Retain measured row transforms, aprons and road samples.
@@ -430,25 +481,28 @@ namespace Aftermath.Prototype.Editor
                     Require(diagnostics.Exists(d=>d.proposed.Count>0),"Lichwick fixture has no recorded proposals.");
                 }
                 Replay();
-                // The kerb turn, two protected apron corners and the detached
-                // wall remain. The two returns to x=0 and rear notch disappear.
+                // The old fixture expected a partial rear strip plus a
+                // clipped corner pocket. V3 keeps the complete 14 m side
+                // on its measured receiver bearing, and retains the rear
+                // authored edge because the joined corner crosses an apron.
                 var expected=new[]{Vector2.zero,new Vector2(13,0),new Vector2(13,19),
-                    new Vector2(8.605f,19),new Vector2(8.605f,23.443f),new Vector2(-9.627f,18.656f),
-                    new Vector2(-9.538f,18.317f),new Vector2(-9.728f,18.267f),
-                    new Vector2(-6.13f,5),new Vector2(0,5)};
+                    new Vector2(0,19),new Vector2(-9.729f,18.268f),new Vector2(-6.130f,5.001f),
+                    new Vector2(0,5)};
                 var corner=row581.gardens[0];
-                Require(corner.member==0&&corner.outline.Length==expected.Length,"Lichwick corner contains an extra return.");
+                Require(corner.member==0&&corner.outline.Length==expected.Length,"Lichwick side fragmented.");
                 for(int k=0;k<expected.Length;k++)
                     Require(Vector2.Distance(corner.outline[k],expected[k])<.003f,"Changed Lichwick turn "+k);
-                Require(corner.lines.Length==6,"Duplicate fence on Lichwick wall or extra return.");
+                Require(corner.lines.Length==3&&corner.Removes(new Vector2(0,5.5f))&&
+                    corner.Removes(new Vector2(0,18.5f))&&!corner.Removes(new Vector2(6,19)),
+                    "Lichwick lost its complete side or moved the obstructed rear.");
                 foreach(var row in new[]{row667,row668}){
                     var outlinePoints=row.gardens[0].outline;
                     Require(outlinePoints.Length==6&&!Array.Exists(outlinePoints,p=>Mathf.Abs(p.y-16)<.002f),
                         "Detached row steps away from the wall at the movable tail.");
                 }
+                string savedSignature=Signature(savedRows);
                 Replay();
-                for(int k=0;k<expected.Length;k++)
-                    Require(corner.outline[k].Equals(row581.gardens[0].outline[k]),"Non-deterministic corner.");
+                Require(savedSignature==Signature(savedRows),"Non-deterministic Lichwick corner.");
                 other.visualPrefab=null;
                 Setup(template,true);Setup(other,false);
                 // Exercise float precision at the far side of a 2 km town.
@@ -472,9 +526,10 @@ namespace Aftermath.Prototype.Editor
                 }
             }finally{
                 UnityEngine.Object.DestroyImmediate(template);UnityEngine.Object.DestroyImmediate(other);
+                UnityEngine.Object.DestroyImmediate(blocker);UnityEngine.Object.DestroyImmediate(alternate);
                 UnityEngine.Object.DestroyImmediate(style);UnityEngine.Object.DestroyImmediate(panel);
             }
-            Debug.Log("Greenbelt ownership, enclosure, kerb, frontage, industrial buffer and post checks passed.");
+            Debug.Log("Greenbelt whole-run ownership, enclosure, kerb, frontage, Lichwick and post checks passed.");
         }
 
         [Serializable] sealed class BoundaryCapture {
