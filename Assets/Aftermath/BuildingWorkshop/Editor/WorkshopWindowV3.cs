@@ -415,7 +415,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 }
             }
             if(ev.type!=EventType.MouseDown||ev.button!=0)return false;
-            if(selected!=null&&!layerErase&&!ev.shift&&roofAction!=RoofAction.Cut){
+            if(selected!=null&&!layerErase&&!ev.shift&&roofAction==RoofAction.Draw){
                 var rect=selected.rect;var points=RoofHandles(rect);
                 for(int edge=0;edge<4;edge++){
                     var point=points[edge];var screen=ProjectPreview(point,r,pos,rot,aspect,ortho);
@@ -427,7 +427,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                     ev.Use();return true;
                 }
             }
-            if(roofAction!=RoofAction.Select||layerErase||ev.shift)return false;
+            if(roofAction!=RoofAction.Select||layerErase)return false;
             float best=float.PositiveInfinity;int level=-1,index=-1;
             foreach(var item in previewRoofs){
                 var mesh=item.part.mesh;var verts=mesh.vertices;var indices=mesh.triangles;
@@ -553,7 +553,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                             WorkshopGeometry.Opening(draft,w,0,draft.Span(w),out float l,out float rr,out float low,out float high);
                             OpeningOverlay(w,hover.face,l,rr,low,high,new Color(1,.35f,.3f,.95f));
                         }
-                    }else if((tool==Tool.Door||tool==Tool.Window)&&HasOpeningSelection){
+                    }else if(!Selecting&&(tool==Tool.Door||tool==Tool.Window)&&HasOpeningSelection){
                         var preset=CurrentOpening(hover.face);var target=OpeningStart(hover.wall,preset.span,preset.width,preset.alignment);
                         var error=WorkshopOpenings.CanPlace(draft,target,preset.span,preset.width,preset.alignment,preset.height+preset.sill);
                         float width=Mathf.Min(preset.span,preset.width),low=tool==Tool.Door?0:preset.sill,high=Mathf.Min(draft.OpeningCeiling,low+preset.height);
@@ -625,6 +625,10 @@ namespace Aftermath.BuildingWorkshop.Editor
             }
         }
         void ApplyRoofPlan(Vector2 p){
+            if(Selecting){
+                selectedRoofIndex=draft.ManualRoofs?draft.RoofSections.FindIndex(s=>s.rect.Contains(dragCell)):-1;
+                Repaint();return;
+            }
             var r=DragRect(p);bool cut=dragErase||roofAction==RoofAction.Cut;
             if(!draft.ManualRoofs){
                 var available=WorkshopRoof.AvailableCells(draft,draft.activeStorey,false);

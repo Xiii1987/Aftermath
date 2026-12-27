@@ -16,10 +16,12 @@ namespace Aftermath.Prototype
         {
             if (report == null) return;
             var logo = AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Logo.png");
-            if (!logo) return;
             foreach (var root in scene.GetRootGameObjects())
                 foreach (var stream in root.GetComponentsInChildren<TownshipStream>(true))
+                {
+                    stream.ResolveSignAssets();
                     if (!stream.loadingLogo && string.Equals(stream.townName,"Grimwick",System.StringComparison.OrdinalIgnoreCase)) stream.loadingLogo = logo;
+                }
         }
     }
 }

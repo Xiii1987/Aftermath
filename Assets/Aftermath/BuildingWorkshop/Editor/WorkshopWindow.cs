@@ -154,7 +154,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(draft.activeStorey==0&&draft.outdoorProps!=null)foreach(var outdoor in draft.outdoorProps){
                     if(outdoor==null)continue;
                     var rect=FloorRect(outdoor.cell.x,outdoor.cell.y);
-                    rect= new Rect(rect.x+size*.12f,rect.y+size*.12f,size*.76f,size*.76f);
+                    rect=new Rect(rect.x+size*(.33f+outdoor.offset.x),rect.y+size*(.33f-outdoor.offset.y),size*.34f,size*.34f);
                     EditorGUI.DrawRect(rect,outdoor==gardenSelection?Color.cyan:new Color(.14f,.6f,.26f));
                     if(size>22)GUI.Label(rect,outdoor.placement==OutdoorProp.Placement.Fixed?"F":"R",EditorStyles.centeredGreyMiniLabel);
                 }
@@ -168,12 +168,12 @@ namespace Aftermath.BuildingWorkshop.Editor
                     EdgeLine(new Edge{x=opening.x,y=opening.y,vertical=opening.vertical},opening.kind==WallKind.Door?new Color(.92f,.68f,.3f):new Color(.25f,.8f,.95f),Mathf.Max(3,draft.Thickness(opening)*size)+1,0,l,rr);
                 }
                 foreach(var a in draft.anchors){var w=draft.FindWall(a.x,a.y,a.vertical);if(w==null)continue;var p=WorkshopGeometry.AttachmentPosition(draft,a);Handles.color=a==SelectedAttachment?Color.yellow:Color.cyan;Handles.DrawSolidDisc(PlanPos(b,size,p.x,p.y),Vector3.forward,a==SelectedAttachment?7:4);}
-                if(b.Contains(ev.mousePosition)&&!OverlayContains(ev.mousePosition,outer)&&(tool==Tool.Props||tool==Tool.Select||tool==Tool.Erase||tool==Tool.Access)){
+                if(!Selecting&&b.Contains(ev.mousePosition)&&!OverlayContains(ev.mousePosition,outer)&&(tool==Tool.Props||tool==Tool.Select||tool==Tool.Erase||tool==Tool.Access)){
                     var gp=GridPos(b,size,ev.mousePosition);var cell=Cell(gp);var prop=FindProp(cell.x,cell.y);
                     if(tool==Tool.Props&&plotBrush!=null||prop!=null){var rr=FloorRect(cell.x,cell.y);var c=tool==Tool.Erase||ev.shift?new Color(1,.3f,.25f,.25f):new Color(.3f,.9f,.8f,.20f);EditorGUI.DrawRect(rr,c);}
                     if(tool==Tool.Access){var edge=NearestEdge(gp);if(edge.vertical&&(edge.x==0||edge.x==draft.width)||!edge.vertical&&(edge.y==0||edge.y==draft.depth))EdgeLine(edge,Color.cyan,5);}
                 }
-                if((tool==Tool.Exterior||tool==Tool.Interior||tool==Tool.Party)&&b.Contains(ev.mousePosition)&&!OverlayContains(ev.mousePosition,outer)){
+                if(!Selecting&&(tool==Tool.Exterior||tool==Tool.Interior||tool==Tool.Party)&&b.Contains(ev.mousePosition)&&!OverlayContains(ev.mousePosition,outer)){
                     var gp=GridPos(b,size,ev.mousePosition);var edge=dragging?dragEdge:NearestEdge(gp);
                     foreach(var a in Run(edge,gp)){
                         bool ok=draft.activeStorey==0||draft.SupportsEdge(draft.activeStorey,a.x,a.y,a.vertical);
@@ -186,7 +186,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                         }
                     }
                 }
-                if(dragging){var p=GridPos(b,size,ev.mousePosition);if(tool==Tool.Floor||tool==Tool.Roof||tool==Tool.Ground||tool==Tool.Props||(tool==Tool.Erase&&eraseFloor)){var c=Cell(p);var a=FloorRect(Mathf.Min(c.x,dragCell.x),Mathf.Max(c.y,dragCell.y));a.width=(Mathf.Abs(c.x-dragCell.x)+1)*size;a.height=(Mathf.Abs(c.y-dragCell.y)+1)*size;bool cutting=dragErase||tool==Tool.Roof&&roofAction==RoofAction.Cut;
+                if(dragging&&!Selecting){var p=GridPos(b,size,ev.mousePosition);if(tool==Tool.Floor||tool==Tool.Roof||tool==Tool.Ground||tool==Tool.Props||(tool==Tool.Erase&&eraseFloor)){var c=Cell(p);var a=FloorRect(Mathf.Min(c.x,dragCell.x),Mathf.Max(c.y,dragCell.y));a.width=(Mathf.Abs(c.x-dragCell.x)+1)*size;a.height=(Mathf.Abs(c.y-dragCell.y)+1)*size;bool cutting=dragErase||tool==Tool.Roof&&roofAction==RoofAction.Cut;
                     string rejection=null;
                     bool test=tool==Tool.Roof&&!cutting&&(!draft.ManualRoofs||roofAction==RoofAction.Draw);
                     if(test){
@@ -222,7 +222,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 else {status="Click the outer boundary of the plot to set its road frontage.";return;}
                 Change("Set road access and frontage");draft.roadFrontage=frontage;draft.roadAccessCell=access;status="Road access: "+frontage+" "+access;return;
             }
-            if(tool==Tool.Outdoor){ApplyOutdoor(Cell(p));return;}
+            if(tool==Tool.Outdoor){ApplyOutdoor(p);return;}
             if(tool==Tool.Boundaries){ApplyBoundaryPlan(p);return;}
             if(tool==Tool.Roof){ApplyRoofPlan(p);return;}
             if(tool==Tool.Corner){ApplyCornerPlan(p);return;}
@@ -304,7 +304,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                         if((ev.type==EventType.MouseDown||tool==Tool.Paint&&paintingStroke&&ev.type==EventType.MouseDrag)&&ev.button==0){
                             if(tool==Tool.Paint){PaintInput(pick);return;}
                             if(selectOnly&&!ObjectLayer){ReleaseMaterialInspector();Select(pick.wall);selectedFace=pick.face;}
-                            else if(tool==Tool.Anchor){ReleaseMaterialInspector();if(layerErase||ev.shift){if(pick.anchor!=null)RemoveAnchor(pick.anchor);}else if(pick.anchor!=null)SelectAnchor(pick.anchor);else if(!selectOnly)PlaceAnchor(pick,hit);}else if(tool==Tool.Select&&pick.anchor!=null)SelectAnchor(pick.anchor);else if(tool==Tool.Select&&pick.prop!=null)SelectProp(pick.prop);else if(tool==Tool.Erase&&pick.anchor!=null)RemoveAnchor(pick.anchor);else if(tool==Tool.Erase&&pick.prop!=null)RemoveProp(pick.prop);else if(tool==Tool.Door||tool==Tool.Window||tool==Tool.Erase){EditOpening(pick,layerErase||ev.shift||tool==Tool.Erase);}else if(tool==Tool.Select){ReleaseMaterialInspector();if(pick.wall!=null){Select(pick.wall);selectedFace=pick.face;
+                            else if(tool==Tool.Anchor){ReleaseMaterialInspector();if(!Selecting&&(layerErase||ev.shift)){if(pick.anchor!=null)RemoveAnchor(pick.anchor);}else if(pick.anchor!=null)SelectAnchor(pick.anchor);else if(!selectOnly)PlaceAnchor(pick,hit);}else if(tool==Tool.Select&&pick.anchor!=null)SelectAnchor(pick.anchor);else if(tool==Tool.Select&&pick.prop!=null)SelectProp(pick.prop);else if(tool==Tool.Erase&&pick.anchor!=null)RemoveAnchor(pick.anchor);else if(tool==Tool.Erase&&pick.prop!=null)RemoveProp(pick.prop);else if(tool==Tool.Door||tool==Tool.Window||tool==Tool.Erase){EditOpening(pick,layerErase||ev.shift||tool==Tool.Erase);}else if(tool==Tool.Select){ReleaseMaterialInspector();if(pick.wall!=null){Select(pick.wall);selectedFace=pick.face;
                                 FocusFrontPick(pick);}else if(pick.floor!=null)Select(pick.floor);else if(pick.ground!=null)SelectGround(new Vector2Int(pick.ground.x,pick.ground.y));else ClearSelection();}
                             ev.Use();Repaint();
                         }

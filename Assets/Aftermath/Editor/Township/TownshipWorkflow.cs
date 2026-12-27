@@ -318,6 +318,10 @@ namespace Aftermath.Prototype.Editor
 
         void Invalidate(int page)
         {
+            if(layerPreview!=0){
+                layerPreview=0;
+                if(preview)DestroyImmediate(preview);
+            }
             if(page<=3)
             {
                 settings.stage=Math.Min(settings.stage,page-1);
@@ -411,15 +415,32 @@ namespace Aftermath.Prototype.Editor
             {
                 Illustration();
                 bool ready=tab==1 || plan && settings.stage>=tab-1;
+                bool riverChanged=plan&&(plan.rules.enableRiver!=draft.enableRiver||
+                    plan.rules.riverWidth!=draft.riverWidth||plan.rules.meanderStrength!=draft.meanderStrength);
+                if(riverChanged&&settings.stage>0){Invalidate(1);ready=tab==1;}
                 bool current=settings.stage>=tab && plan && !Event.current.shift;
                 if(!ready) EditorGUILayout.HelpBox("Update "+Sections[tab-1]+" first.",MessageType.Info);
                 using(new EditorGUI.DisabledScope(!ready || current))
-                    if(GUILayout.Button(current?"Up to date • Shift to rebuild":"Update Mockup",GUILayout.Height(30)))
+                    if(GUILayout.Button(current?"Up to date • Shift to rebuild":tab==1?"Update Roads":"Update Mockup",GUILayout.Height(30)))
                     {
                         LayoutPreview();
                     }
             }
             if(tab<3) return;
+            if(tab>=4&&baked&&baked.plan==plan&&settings.stage==3){
+                if(GUILayout.Button("Preview "+Sections[tab]+(tab==5?" • selected chunk":""))){
+                    layerPreview=tab;
+                    if(tab==5){
+                        zoom=Across;
+                        focus=new Vector2(selected%Across+.5f,selected/Across+.5f)/Across;
+                    }
+                    if(preview)DestroyImmediate(preview);
+                }
+                if(layerPreview==tab&&GUILayout.Button("Return to layout")){
+                    layerPreview=0;
+                    if(preview)DestroyImmediate(preview);
+                }
+            }
             if(tab==4)
                 using(new EditorGUI.DisabledScope(!EditorUtility.IsPersistent(settings.terrain) || TownshipQueue.Busy))
                     if(GUILayout.Button("Assign Surfaces to Terrain")) AssignTerrainSurfaces();

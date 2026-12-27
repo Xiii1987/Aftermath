@@ -158,6 +158,7 @@ namespace Aftermath.Prototype
         TMPro.TextMeshProUGUI layerLabel,stageLabel;
         RectTransform progress;
         void BuildLoadingScreen(){
+            if(signBackdrop)return; // The sign uses the pixel-aligned overlay and dynamic TTFs.
             var data=episode??new Episode();
             var title=data.titleStyle??new Episode.Caption();
             var sub=data.subtitleStyle??new Episode.Caption{size=26,offset=new Vector2(0,56)};
@@ -346,6 +347,15 @@ namespace Aftermath.Prototype
 
         [Tooltip("Optional town-specific loading screen logo. Assign a Lichwick logo here, or leave blank for the active town name.")]
         public Texture2D loadingLogo;
+        public Texture2D signBackdrop;
+        public Font townFont,supportFont;
+#if UNITY_EDITOR
+        public void ResolveSignAssets(){
+            if(!signBackdrop)signBackdrop=UnityEditor.AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Logo2.png");
+            if(!townFont)townFont=UnityEditor.AssetDatabase.LoadAssetAtPath<Font>("Assets/Fonts/Cinzel/static/Cinzel-SemiBold.ttf");
+            if(!supportFont)supportFont=UnityEditor.AssetDatabase.LoadAssetAtPath<Font>("Assets/Fonts/Barlow_Condensed/BarlowCondensed-Regular.ttf");
+        }
+#endif
         internal bool Loading {get;private set;}
         float opacity=1;
         int loaded,total;
@@ -374,6 +384,31 @@ namespace Aftermath.Prototype
                 GUI.DrawTexture(rect,Texture2D.whiteTexture);
             }
             Bar(new Rect(0,0,Screen.width,Screen.height),Color.black);
+            if(signBackdrop){
+                float aspect=(float)signBackdrop.width/signBackdrop.height;
+                float h=Mathf.Min(Screen.height*.73f,Screen.width*.91f/aspect);
+                float top=(Screen.height*.84f-h)*.5f;
+                var art=new Rect((Screen.width-h*aspect)*.5f,top,h*aspect,h);
+                GUI.color=new Color(1,1,1,opacity);
+                GUI.DrawTexture(art,signBackdrop,ScaleMode.ScaleToFit,true);
+                void Caption(string value,Font font,float size,float centre,float width){
+                    var style=new GUIStyle(GUI.skin.label){font=font,alignment=TextAnchor.MiddleCenter,
+                        fontSize=Mathf.Max(1,Mathf.RoundToInt(size)),padding=new RectOffset(),richText=false};
+                    style.normal.textColor=new Color(1,.94f,.81f);
+                    float measured=style.CalcSize(new GUIContent(value)).x;
+                    if(measured>width)style.fontSize=Mathf.Max(1,(int)(style.fontSize*width/measured));
+                    GUI.Label(new Rect((Screen.width-width)*.5f,centre-size,width,size*2),value,style);
+                }
+                Caption(DisplayName.ToUpperInvariant(),townFont,h*.19f,top+h*.665f,art.width*.86f);
+                Caption("AN AFTERMATH SIMULATION",supportFont,h*.057f,top+h*.855f,art.width*.81f);
+                float baseY=art.yMax+Screen.height*.035f;
+                Bar(new Rect(x,baseY,w,5),new Color(.24f,.22f,.19f));
+                Bar(new Rect(x,baseY,w*Mathf.Clamp01((float)loaded/Mathf.Max(1,total)),5),new Color(1,.78f,.42f));
+                GUI.color=new Color(1,1,1,opacity);
+                Caption(stage+"    •    "+loaded+" / "+total+" layers",supportFont,
+                    Mathf.Clamp(Screen.height*.023f,14,32),baseY+Screen.height*.044f,Screen.width*.91f);
+                GUI.color=color;GUI.depth=depth;return;
+            }
             Bar(new Rect(x,y+12,w,5),Color.gray);
             Bar(new Rect(x,y+12,w*loaded/Mathf.Max(1,total),5),new Color(.75f,.78f,.65f));
             GUI.color=new Color(1,1,1,opacity);
@@ -469,6 +504,7 @@ namespace Aftermath.Prototype
         {
             if(Configured()!=this) yield break;
 #if UNITY_EDITOR
+            ResolveSignAssets();
             if(!loadingLogo&&string.Equals(townName,"Grimwick",System.StringComparison.OrdinalIgnoreCase))
                 loadingLogo=UnityEditor.AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Logo.png");
 #endif

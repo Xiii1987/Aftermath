@@ -18,6 +18,9 @@ namespace Aftermath.Buildings
 
     [Serializable] public sealed class OutdoorProp
     {
+        // Zero retains the original one-metre centre. Offset includes this snap for old readers.
+        public Vector2Int quadrant;
+        public Vector2 SnapOffset => (Vector2)quadrant*.25f;
         public enum Placement { Fixed, FollowRearBoundary }
         public Placement placement;
         public GameObject prefab;

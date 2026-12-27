@@ -99,7 +99,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                         if(geometry.Raycast(ray,out var occluder,out var depth)&&occluder.anchor!=a&&screen.z-preview.camera.nearClipPlane>depth+.12f)continue;
                         Marker(point,a==hover.anchor&&tool==Tool.Erase?Color.red:a==SelectedAttachment?Color.cyan:new Color(.7f,.85f,1,.85f),a==SelectedAttachment?6:4);
                     }
-                    if(tool==Tool.Anchor&&attachmentBrush!=null&&hover.wall!=null&&!hover.cap){
+                    if(!Selecting&&tool==Tool.Anchor&&attachmentBrush!=null&&hover.wall!=null&&!hover.cap){
                         var w=hover.wall;Marker(WorkshopGeometry.AnchorPosition(draft,w,hover.face,.5f,AnchorHeight),new Color(.3f,1,.7f),5);
                     }
                 }

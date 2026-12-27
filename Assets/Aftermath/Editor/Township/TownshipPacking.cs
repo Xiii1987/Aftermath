@@ -178,9 +178,20 @@ namespace Aftermath.Prototype.Editor
                     options.Add(item);total+=item.weight;
                 }
                 while(options.Count>0&&budget>0&&attempts>0){
-                    int pick=rng.Next(total),index=0;
-                    while(pick>=options[index].weight)pick-=options[index++].weight;
-                    var item=options[index];options.RemoveAt(index);total-=item.weight;
+                    // Try different shopfronts first. Keep repeats for backtracking when
+                    // every alternative fails the remaining frontage or quota checks.
+                    var pool=options;
+                    int weight=total;
+                    if(d.zone==Use.Shops&&j>0){
+                        var different=options.FindAll(o=>!SamePrefab(o.asset,mix[j-1].asset));
+                        if(different.Count>0){
+                            pool=different;weight=0;
+                            foreach(var choice in pool)weight+=choice.weight;
+                        }
+                    }
+                    int pick=rng.Next(weight),index=0;
+                    while(pick>=pool[index].weight)pick-=pool[index++].weight;
+                    var item=pool[index];options.Remove(item);total-=item.weight;
                     for(int k=0;k<step;k++)mix[j+k]=item;
                     budget--;
                     if(Complete(j+step,remaining-step*item.w))return true;
@@ -265,16 +276,18 @@ namespace Aftermath.Prototype.Editor
         {
             var opt=manifest.settings;
             var use=roads[id].use;
+            BuildingTemplate previousShop=null;
             for(float s=4;s<street.Length-4;)
             {
                 var p=street.At(s);
                 Use zone=Zone(p,use);
                 if (zone==Use.Green || Range(0,1)>=Density(p)*(zone==Use.Housing?2.2f:4) || Range(0,100)>=opt.fill)
-                { s+=6; continue; }
+                { previousShop=null;s+=6; continue; }
                 choices.Clear();
                 bool terrace=Range(0,100)<opt.terraceChance;
                 foreach(var d in library)
                     if (d.zone==zone && d.w*(d.edge==null?d.min:d.pair?2:1)+2*d.gap<=street.Length-s) choices.Add(d);
+                bool RepeatShop(Design d)=>previousShop&&d.zone==Use.Shops&&d.asset.TerracedPlacement&&SamePrefab(previousShop,d.asset);
                 float Weight(Design d) => Mathf.Max(1,d.weight)*(terrace==d.asset.TerracedPlacement?4f:1f);
                 float advance=0;
                 activeStyle=zone==Use.Housing?style:null;
@@ -282,19 +295,26 @@ namespace Aftermath.Prototype.Editor
                 {
                     // Retry the remaining catalogue only after every preferred fit failed.
                     if(activeStyle!=null&&!choices.Exists(SameStyle))activeStyle=null;
+                    bool alternate=previousShop&&choices.Exists(d=>!RepeatShop(d));
+                    bool Eligible(Design d)=>SameStyle(d)&&(!alternate||!RepeatShop(d));
                     float total=0;
-                    foreach(var d in choices)if(SameStyle(d))total+=Weight(d);
+                    foreach(var d in choices)if(Eligible(d))total+=Weight(d);
                     float pick=Range(0,total);
                     int i=0;
-                    while(i<choices.Count-1 && (!SameStyle(choices[i]) || (pick-=Weight(choices[i]))>0))i++;
-                    if(!SameStyle(choices[i]))i=choices.FindLastIndex(SameStyle);
+                    while(i<choices.Count-1 && (!Eligible(choices[i]) || (pick-=Weight(choices[i]))>0))i++;
+                    if(!Eligible(choices[i]))i=choices.FindLastIndex(Eligible);
                     var candidate=choices[i]; choices.RemoveAt(i);
                     int step=candidate.pair?2:1;
                     int extra=candidate.asset.TerracedPlacement ? (int)Range(0,4)*step : 0;
                     for(int n=candidate.min+extra;n>=candidate.min;n-=step)
                         if (Fit(street,id,s,side,candidate,n,out float used)) { advance=used+Range(.35f,1.6f); break; }
                 }
+                previousShop=null;
                 if (advance==0) { manifest.unfilled++; advance=4; }
+                else if(zone==Use.Shops){
+                    var last=placed[placed.Count-1];
+                    if(last.template.TerracedPlacement)previousShop=last.At(last.count-1);
+                }
                 s+=advance;
             }
         }

@@ -1,4 +1,5 @@
 using System;
+using Aftermath.Buildings;
 using UnityEditor;
 using Aftermath.BuildingWorkshop.Editor;
 using UnityEngine;
@@ -33,6 +34,7 @@ namespace Aftermath.Prototype.Editor
 
         void Release()
         {
+            layerPreview=0;
             if (preview) DestroyImmediate(preview);
             if (baked && !EditorUtility.IsPersistent(baked)) DestroyImmediate(baked);
             baked=null;
@@ -82,6 +84,10 @@ namespace Aftermath.Prototype.Editor
 
         void Switch(int page)
         {
+            if(layerPreview!=0&&page!=tab){
+                layerPreview=0;
+                if(preview)DestroyImmediate(preview);
+            }
             tab=page; scroll=Vector2.zero;
             if (page==9) zoom=1;
         }
@@ -143,8 +149,12 @@ namespace Aftermath.Prototype.Editor
                     draft.enableRiver=EditorGUILayout.Toggle("Enable River",draft.enableRiver);
                     draft.riverWidth=EditorGUILayout.Slider("River width (m)",draft.riverWidth,8,36);
                     draft.meanderStrength=EditorGUILayout.Slider("Meander strength",draft.meanderStrength,0,1);
-                    if(EditorGUI.EndChangeCheck())Invalidate(1);
-                    EditorGUILayout.HelpBox("Update Mockup in Roads to preview the river and crossings.",MessageType.Info);
+                    if(EditorGUI.EndChangeCheck()){
+                        Invalidate(1);
+                        settings.start=-1;
+                        notice="River layout changed. Update Roads to rebuild crossings.";
+                    }
+                    EditorGUILayout.HelpBox("Click Update Roads to preview the river and crossings.",MessageType.Info);
                     EditorGUI.BeginChangeCheck();
                     setup.bridgeParapet=(Material)EditorGUILayout.ObjectField("Bridge Wall Material",setup.bridgeParapet,typeof(Material),false);
                     if(EditorGUI.EndChangeCheck()){settings.completed&=~1;Remember();}
@@ -210,7 +220,7 @@ namespace Aftermath.Prototype.Editor
             {
                 GUILayout.Label("TOWNSHIP",EditorStyles.boldLabel);
                 GUILayout.Label($"{Across} × {Across}  •  125 m",EditorStyles.miniLabel);
-                for(int i=0;i<Sections.Length;i++)
+                foreach(int i in new[]{0,12,1,2,3,4,5,6,7,8,9,10,11})
                 {
                     if (i==8) GUILayout.Space(12);
                     if (SuiteNavigation.Button(Sections[i],tab==i,GUILayout.Height(28))) Switch(i);
@@ -300,6 +310,73 @@ namespace Aftermath.Prototype.Editor
                 }
 
             }
+        int layerPreview;
+        static Color32 SurfaceColour(UrbanSurfaceDefinition surface,Color fallback)=>
+            surface?surface.placeholder:fallback;
+
+        void SurfacePreview(Color32[] pixels){
+            var lib=setup.surfaces;
+            foreach(var row in baked.rows)
+            for(int j=0;j<row.count;j++){
+                var plot=TownshipConstruction.Member(row,j);
+                var t=plot.template;
+                void Paint(int x,int y,Color32 colour){
+                    var p=row.origin+row.right*(x+.5f)+row.Away*(y+.5f);
+                    if(p.x>=0&&p.y>=0&&p.x<Size&&p.y<Size)pixels[(int)p.y*Size+(int)p.x]=colour;
+                }
+                if(t.category==BuildingCategory.Shop||t.category==BuildingCategory.Industrial)
+                    for(int y=0;y<plot.depth;y++)for(int x=0;x<plot.width;x++)
+                        Paint(plot.front.x+x,y,SurfaceColour(lib.concrete,Color.gray));
+                foreach(var item in t.placements){
+                    if(item==null||!item.piece||item.piece.layer!=BuildingLayer.Ground)continue;
+                    var cell=UrbanSurfaceConnections.WorldCell(plot,t,item.x,item.y);
+                    var tint=SurfaceColour(lib.PlotSurface(item.piece),item.piece.placeholderColor);
+                    var mat=item.groundMaterial;
+                    if(mat&&mat.HasProperty("_BaseColor"))tint=mat.GetColor("_BaseColor");
+                    else if(mat&&mat.HasProperty("_Color"))tint=mat.GetColor("_Color");
+                    tint.a=255;
+                    Paint(cell.x,cell.y,tint);
+                }
+            }
+        }
+
+        void PlacementPreview(Color32[] pixels){
+            void Disc(Vector2 p,float radius,Color32 colour){
+                int r=Mathf.CeilToInt(radius);
+                for(int y=(int)p.y-r;y<=(int)p.y+r;y++)
+                for(int x=(int)p.x-r;x<=(int)p.x+r;x++){
+                    if((uint)x>=Size||(uint)y>=Size||(new Vector2(x+.5f,y+.5f)-p).sqrMagnitude>radius*radius)continue;
+                    int k=y*Size+x;
+                    pixels[k]=colour.a==255?colour:Color.Lerp(pixels[k],new Color(1,.59f,.12f),colour.a/255f);
+                }
+            }
+            if(layerPreview==5){
+                var origin=baked.Origin(selected);
+                var geo=new TownshipRoadGeometry(plan,baked.slices[selected].routes.ToArray(),origin);
+                var chunk=new TownshipChunk(plan.rules.seed,selected,Across);
+                geo.Rasterize(chunk);
+                foreach(var mark in TownshipRoadDecals.Plan(chunk,geo,setup.surfaces))
+                    Disc(origin+mark.center,1.1f,new Color32(255,72,170,255));
+                return;
+            }
+            // Refresh writes only to scratch slices. Reuse the resolved rows and road indices.
+            var scratch=CreateInstance<TownshipBake>();
+            try{
+                scratch.plan=plan;scratch.rows=baked.rows;scratch.settings=setup;
+                scratch.slices=Array.ConvertAll(baked.slices,s=>new TownshipBake.Slice{routes=s.routes});
+                new TownshipPlanner(plan.rules).Refresh(scratch,layerPreview-3);
+                for(int i=0;i<scratch.slices.Length;i++){
+                    var slice=scratch.slices[i];
+                    foreach(var tree in slice.trees)
+                        Disc(scratch.Origin(i)+(Vector2)tree.cell+Vector2.one*.5f,2,new Color32(116,248,96,255));
+                    foreach(var lamp in slice.lamps){
+                        if(setup.intensity>0)Disc(lamp.point+lamp.inward*1.12f,(setup.lampHeight-.22f)*Mathf.Tan(55*Mathf.Deg2Rad),new Color32(255,150,32,110));
+                        Disc(lamp.point,2,new Color32(255,251,185,255));
+                    }
+                }
+            }finally{DestroyImmediate(scratch);}
+        }
+
         void Bake()
         {
             bool legacy=plan.routes==null || plan.routes.Length==0;
@@ -311,7 +388,8 @@ namespace Aftermath.Prototype.Editor
             }
             else
             {
-                for (int i=0;i<pixels.Length;i++) pixels[i]=Palette[0];
+                var ground=layerPreview==4?SurfaceColour(setup.surfaces.grass,Palette[0]):Palette[0];
+                for (int i=0;i<pixels.Length;i++) pixels[i]=ground;
                 if(plan.river?.Active==true)
                 for(int y=0;y<n;y++)
                 {
@@ -320,7 +398,8 @@ namespace Aftermath.Prototype.Editor
                 }
                 var colours=PlotColours();
                 int lotIndex=0;
-                if (!roadsOnly)
+                if(layerPreview==4)SurfacePreview(pixels);
+                if (!roadsOnly&&layerPreview==0)
                 foreach (var lot in plan.plots)
                 {
                     var tint=lotIndex<colours.Count?colours[lotIndex++]:Palette[(int)lot.use];
@@ -347,6 +426,7 @@ namespace Aftermath.Prototype.Editor
                     float radius=TownshipPlan.Asphalt(plan.rules,road.use)*.5f+pass*plan.rules.pavement;
                     int span=Mathf.CeilToInt(radius);
                     var colour=pass==1 ? new Color32(8,18,21,255) : Palette[(int)road.use];
+                    if(layerPreview!=0)colour=SurfaceColour(pass==1?setup.surfaces.pavement:setup.surfaces.asphalt,colour);
                     for (int i=1;i<road.points.Length;i++)
                     for (int j=0;j<=4;j++)
                     {
@@ -358,6 +438,7 @@ namespace Aftermath.Prototype.Editor
                     }
                 }
             }
+            if(!legacy&&layerPreview>=5)PlacementPreview(pixels);
             preview=new Texture2D(n,n,TextureFormat.RGBA32,!legacy)
                 {filterMode=legacy ? FilterMode.Point : FilterMode.Trilinear,hideFlags=HideFlags.HideAndDontSave};
             preview.SetPixels32(pixels);
@@ -390,7 +471,12 @@ namespace Aftermath.Prototype.Editor
                 {
                     if(tab==3) InspectBuilding((focus+offset/zoom)*Size);
                     var p=(focus+offset/zoom)*Across;
+                    int oldSelection=selected;
                     selected=Mathf.Clamp((int)p.x,0,Across-1)+Across*Mathf.Clamp((int)p.y,0,Across-1);
+                    if(layerPreview==5&&oldSelection!=selected){
+                        DestroyImmediate(preview);
+                        e.Use();GUI.EndGroup();return;
+                    }
                     GUI.changed=true;
                     e.Use();
                 }

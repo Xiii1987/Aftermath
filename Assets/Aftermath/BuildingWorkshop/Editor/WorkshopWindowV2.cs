@@ -141,6 +141,12 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(draft==null){DrawLibrary();return;}
             if(roofPalette!=0&&tool==Tool.Paint)tool=Tool.Select;if(draft.activeStorey>0&&!UpperTool(tool))tool=Tool.Select;
             var e=Event.current;
+            if(e.type==EventType.KeyDown&&e.keyCode==KeyCode.Escape){
+                if(dragging||resizeRoofEdge>=0)GUIUtility.hotControl=0;
+                resizeRoofEdge=-1;
+                dragging=maskStroke=false;EndStroke();GUI.FocusControl(null);
+                ReleaseMaterialInspector();ClearSelection();e.Use();Repaint();
+            }
             if(e.rawType==EventType.MouseUp)EndStroke();
             if(e.type==EventType.KeyDown&&(e.control||e.command)&&e.keyCode==KeyCode.S){e.Use();SaveDraft();GUIUtility.ExitGUI();}
             EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);

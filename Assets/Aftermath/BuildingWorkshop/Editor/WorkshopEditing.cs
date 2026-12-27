@@ -85,7 +85,9 @@ namespace Aftermath.BuildingWorkshop.Editor
         int paintTarget;
         bool CanSelectHere=>ObjectLayer||tool==Tool.Ground||tool==Tool.Floor||tool==Tool.Exterior||tool==Tool.Interior||tool==Tool.Party||tool==Tool.Door||tool==Tool.Window;
         bool ObjectLayer=>tool==Tool.Outdoor||tool==Tool.Props||tool==Tool.Anchor;
-        bool Selecting=>tool==Tool.Select||selectOnly&&!layerErase;
+        bool Selecting=>tool==Tool.Select||!layerErase&&(selectOnly||
+            tool==Tool.Roof&&roofAction==RoofAction.Select||
+            tool==Tool.Boundaries&&boundaryAction==BoundaryAction.Select);
         void ChooseAction(Tool action){
             if(action==Tool.Erase&&LayerCanErase(tool)){
                 layerErase=!layerErase;
@@ -189,8 +191,18 @@ namespace Aftermath.BuildingWorkshop.Editor
                 foreach(var prop in draft.outdoorProps){
                     if(prop==null||!prop.prefab)continue;
                     float t=BoxDistance(ray,GardenPose(prop),ModelBox(prop.prefab));
+                    if(!threeD){
+                        var centre=(Vector2)prop.cell+Vector2.one*.5f+prop.offset;
+                        float distance=Vector2.Distance(centre,ray.origin);
+                        if(distance<.24f)t=distance;
+                        else if(!float.IsInfinity(t)&&t<float.MaxValue)t=1+distance;
+                    }
                     if(t<best){gardenHover=prop;best=t;}
                 }
+            if(tool==Tool.Outdoor&&!Selecting&&!layerErase&&!Event.current.shift&&gardenBrush.prefab&&gardenHover!=null){
+                var ground=threeD?PreviewPoint(ray):(Vector2)ray.origin;
+                if(Slot(gardenHover)!=HalfCell(ground))gardenHover=null;
+            }
             if(tool!=Tool.Props&&tool!=Tool.Select&&tool!=Tool.Erase)return;
             foreach(var item in draft.plotItems){
                 if(item==null||!item.piece||item.piece.layer!=BuildingLayer.Props)continue;
@@ -242,11 +254,19 @@ namespace Aftermath.BuildingWorkshop.Editor
                 }
                 if(selectedGround!=null)Outline(new Bounds(new Vector3(selectedGround.x+.5f,selectedGround.y+.5f),new Vector3(1,1,0)),Matrix4x4.identity,true,false);
                 if(SelectedFloor!=null)Outline(new Bounds(new Vector3(selectedX+.5f,selectedY+.5f),new Vector3(1,1,0)),Matrix4x4.identity,true,false);
+                if(Selecting)return;
+                if(inside&&dragging&&grabbedOutdoor!=null&&!dragErase){
+                    var moved=grabbedOutdoor.Copy();
+                    SnapOutdoor(moved,MoveSlot(moved,point));
+                    Outline(ModelBox(moved.prefab),GardenPose(moved),false,true);
+                    return;
+                }
                 if(inside&&tool==Tool.Outdoor&&!selectOnly&&!layerErase&&gardenBrush.prefab&&gardenHover==null&&
                     point.x>=0&&point.y>=0&&point.x<draft.width&&point.y<draft.depth){
-                    var ghost=gardenBrush.Copy();ghost.cell=Cell(point);
+                    var ghost=gardenBrush.Copy();SnapOutdoor(ghost,HalfCell(point));
                     Outline(ModelBox(ghost.prefab),GardenPose(ghost),false,true);
                 }
+                if(tool==Tool.Outdoor)return;
                 if(!inside||point.x<-.15f||point.y<-.15f||point.x>draft.width+.15f||point.y>draft.depth+.15f)return;
                 Handles.color=layerErase||tool==Tool.Erase||Event.current.shift?Color.red:Color.yellow;
                 if(tool==Tool.Interior||tool==Tool.Party||tool==Tool.Exterior||tool==Tool.Boundaries||
@@ -279,7 +299,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 GUI.FocusControl(null);
                 dragEdge=tool==Tool.Boundaries?BoundaryTarget(point):NearestEdge(point);
                 dragFace=dragEdge.face;dragCell=grabCell=Cell(point);boundaryStart=point;boundaryShift=ev.shift;
-                dragErase=layerErase||(ev.shift&&!box)||tool==Tool.Erase;
+                dragErase=!Selecting&&(layerErase||(ev.shift&&!box)||tool==Tool.Erase);
                 grabbedOutdoor=gardenHover;grabbedFurniture=furnitureHover;grabbedAnchor=null;
                 if(!threeD&&(tool==Tool.Anchor||tool==Tool.Select||tool==Tool.Erase)){
                     float best=.19f;
@@ -298,16 +318,14 @@ namespace Aftermath.BuildingWorkshop.Editor
             }
         }
         void FinishGrid(Vector2 point){
-            var delta=Cell(point)-grabCell;
+            var delta=Selecting?Vector2Int.zero:Cell(point)-grabCell;
             if(grabbedAnchor!=null){
                 if(dragErase)RemoveAnchor(grabbedAnchor);else SelectAnchor(grabbedAnchor);
                 return;
             }
             if(grabbedOutdoor!=null&&!(tool==Tool.Erase&&eraseFloor)){
                 if(tool==Tool.Select){SwitchTool(Tool.Outdoor);selectOnly=true; }
-                dragCell=grabbedOutdoor.cell;
-                var dest=dragCell+delta;
-                if(dragErase||InsidePlot(dest))ApplyOutdoor(dest);
+                ApplyOutdoor(point,grabbedOutdoor);
                 return;
             }
             if(grabbedFurniture!=null&&!(tool==Tool.Erase&&eraseFloor)){

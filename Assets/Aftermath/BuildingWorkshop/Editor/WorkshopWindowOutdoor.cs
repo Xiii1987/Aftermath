@@ -28,19 +28,24 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(draft.activeStorey!=0){GUILayout.Label("Switch to the ground floor to edit garden props.");return;}
             if(gardenSelection!=null&&draft.outdoorProps?.Contains(gardenSelection)!=true)gardenSelection=null;
             var item=gardenSelection??gardenBrush;
-            GUILayout.Label(layerErase?"ERASE • Click a prop to remove it.":selectOnly?"SELECT • Drag a selected prop to move it.":"PLACE • Choose a prop, then click a free cell.",EditorStyles.wordWrappedMiniLabel);
-            if(gardenSelection!=null)GUILayout.Label("Selected cell "+gardenSelection.cell);
+            GUILayout.Label(layerErase?"ERASE • Click a prop to remove it.":selectOnly?"SELECT • Click a prop to inspect it.":!gardenBrush.prefab&&gardenSelection!=null?"MOVE • Drag the prop to a free position.":"PLACE • Choose a prop, then click a free half-metre position.",EditorStyles.wordWrappedMiniLabel);
+            if(gardenSelection!=null){
+                GUILayout.Label("Selected cell "+gardenSelection.cell);
+                if(Selecting&&GUILayout.Button("Move • drag in view")){
+                    selectOnly=false;gardenBrush=new OutdoorProp();
+                }
+            }
             if(item.prefab){
                 GUILayout.Label(item.prefab.name,EditorStyles.boldLabel);
                 EditorGUI.BeginChangeCheck();
                 var mode=(OutdoorProp.Placement)EditorGUILayout.EnumPopup("Placement",item.placement);
-                var offset=EditorGUILayout.Vector2Field("Grid offset (m)",item.offset);
+                var offset=EditorGUILayout.Vector2Field("Fine offset (m)",item.offset-item.SnapOffset);
                 offset=Vector2.Max(-Vector2.one*.5f,Vector2.Min(Vector2.one*.5f,offset));
                 var rotation=EditorGUILayout.Vector3Field("Model rotation offset",item.rotation);
                 var random=EditorGUILayout.Toggle("Random Y rotation",item.randomYaw);
                 if(EditorGUI.EndChangeCheck()){
                     if(gardenSelection!=null)Change("Edit outdoor prop");
-                    item.placement=mode;item.offset=offset;item.rotation=rotation;item.randomYaw=random;
+                    item.placement=mode;item.offset=item.SnapOffset+offset;item.rotation=rotation;item.randomYaw=random;
                 }
                 if(gardenSelection!=null&&GUILayout.Button("Delete prop")){
                     Change("Delete outdoor prop");draft.outdoorProps.Remove(item);gardenSelection=null;
@@ -48,24 +53,45 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(GUILayout.Button("Clear selection")){gardenSelection=null;selectOnly=false;layerErase=false;}
             }
         }
-        void ApplyOutdoor(Vector2Int end){
+        static Vector2Int HalfCell(Vector2 point)=>Vector2Int.FloorToInt(point*2);
+        static Vector2Int Slot(OutdoorProp item)=>item.cell*2+new Vector2Int(
+            item.quadrant.x>0?1:0,item.quadrant.y>0?1:0);
+        static void SnapOutdoor(OutdoorProp item,Vector2Int half){
+            var fine=item.offset-item.SnapOffset;
+            item.cell=half/2;
+            item.quadrant=(half-item.cell*2)*2-Vector2Int.one;
+            item.offset=fine+item.SnapOffset;
+        }
+        Vector2Int MoveSlot(OutdoorProp item,Vector2 point){
+            var delta=point-boundaryStart;
+            return item.quadrant==Vector2Int.zero?
+                HalfCell((Vector2)item.cell+Vector2.one*.5f+delta):
+                Slot(item)+Vector2Int.RoundToInt(delta*2);
+        }
+        void ApplyOutdoor(Vector2 point,OutdoorProp found=null){
             if(draft.activeStorey!=0)return;
             var items=draft.outdoorProps??(draft.outdoorProps=new List<OutdoorProp>());
-            var found=items.Find(p=>p!=null&&p.cell==dragCell);
             if(dragErase){
-                if(found!=null){Change("Delete outdoor prop");items.Remove(found);gardenSelection=null;}
+                if(found!=null){Change("Delete outdoor prop");items.Remove(found);ClearSelection();}
                 return;
             }
-            if(found!=null)gardenSelection=found;
-            if(found!=null&&end==dragCell)return;
-            if(items.Exists(p=>p!=null&&p.cell==end)||draft.FindFloor(end.x,end.y)!=null){
-                status="Choose a free outdoor cell.";return;
+            var half=HalfCell(point);
+            if(found!=null){
+                ReleaseMaterialInspector();ClearSelection();gardenSelection=found;
+                var delta=Vector2Int.RoundToInt((point-boundaryStart)*2);
+                if(Selecting||delta==Vector2Int.zero)return;
+                half=MoveSlot(found,point);
+            }else if(Selecting||!gardenBrush.prefab)return;
+            var end=half/2;
+            if(half.x<0||half.y<0||!InsidePlot(end)||draft.FindFloor(end.x,end.y)!=null||
+                items.Exists(p=>p!=null&&p!=found&&p.quadrant!=Vector2Int.zero&&Slot(p)==half)){
+                status="Choose a free half-metre position inside the plot.";return;
             }
-            if(found!=null){Change("Move outdoor prop");found.cell=end;}
-            else if(gardenBrush.prefab){
-                Change("Place outdoor prop");var placed=gardenBrush.Copy();placed.cell=end;
-                items.Add(placed);gardenSelection=placed;
-            }else gardenSelection=null;
+            Change(found==null?"Place outdoor prop":"Move outdoor prop");
+            var placed=found??gardenBrush.Copy();
+            SnapOutdoor(placed,half);
+            if(found==null)items.Add(placed);
+            gardenSelection=placed;
         }
         void DrawOutdoorPreview(){
             if(draft.outdoorProps==null)return;

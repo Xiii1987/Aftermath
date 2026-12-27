@@ -78,8 +78,9 @@ namespace Aftermath.Prototype.Editor
                     }
                     for(int x=start;x<stop;x++){
                     int index=y*N+x;
-                    if(c.hard[index] || (!riverside && c.riverMargin?[index]==true) ||
-                       (!aquatic && c.navigation[index]==Tile.Divider) || ((k<2 || riverside) && c.reserved[index]))continue;
+                    bool bankGrass=(k==3||k==4)&&river?.Active==true&&c.riverMargin?[index]==true;
+                    if(c.hard[index] || (!bankGrass && !riverside && c.riverMargin?[index]==true) ||
+                       (!bankGrass && !aquatic && c.navigation[index]==Tile.Divider) || ((k<2 || riverside) && c.reserved[index]))continue;
 
                     int wx=unchecked(x+c.coordinate.x*N),wy=unchecked(y+c.coordinate.y*N);
                     for(int attempt=0;attempt<attempts;attempt++){
@@ -90,6 +91,7 @@ namespace Aftermath.Prototype.Editor
                     if(dense)cluster=Mathf.Lerp(1,Mathf.SmoothStep(.45f,2.4f,Mathf.InverseLerp(.2f,.8f,noise)),cfg.grassClusterStrength);
 
                     if (p.x<0 || p.y<0 || p.x>=N || p.y>=N || c.hard[(int)p.y*N+(int)p.x]) continue;
+                    if((k==3||k==4)&&river?.Active==true&&river.Clearance(origin+p)<0)continue;
                     if(riverside)
                     {
                         float bank=river.Clearance(origin+p);
