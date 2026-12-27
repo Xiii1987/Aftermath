@@ -217,8 +217,9 @@ namespace Aftermath.Prototype.Editor
             setup.vegetation=GUILayout.Toggle(setup.vegetation,"Ground vegetation");
             setup.trees=GUILayout.Toggle(setup.trees,"Trees");
             var cfg=setup.surfaces.decorations;
+            if(draft.enableRiver || category>=8) TownshipSettings.RiverPlants(cfg);
             var so=new SerializedObject(cfg);
-            category=GUILayout.SelectionGrid(category,new[]{"Global","Dirt (Surfaces)","Large bushes","Small bushes","Long grass","Short grass","Weeds","Trees"},2);
+            category=GUILayout.SelectionGrid(category,new[]{"Global","Dirt (Surfaces)","Large bushes","Small bushes","Long grass","Short grass","Weeds","Trees","Riverbank","Water"},2);
             if(category==1){ EditorGUILayout.HelpBox("Adjust dirt in Surfaces.",MessageType.Info); return; }
             if(category==7)
             {
@@ -227,7 +228,7 @@ namespace Aftermath.Prototype.Editor
                 if(!setup.useTreeCatalogue) EditorGUILayout.HelpBox("Uses *_LOD prefabs in Assets/Models/Trees/Prefab. Falls back to the manual list.",MessageType.Info);
             }
             VegetationControls(cfg);
-            string[] categories={"","dirtPatches","largeBushes","smallBushes","longGrass","shortGrass","weeds"};
+            string[] categories={"","dirtPatches","largeBushes","smallBushes","longGrass","shortGrass","weeds","","riverbank","water"};
             var field=so.GetIterator();
             bool enter=true;
             while(field.NextVisible(enter))
@@ -237,7 +238,7 @@ namespace Aftermath.Prototype.Editor
                     field.name=="blendGardenEdges" || field.name=="dirtRepeat") continue;
                 if(field.name=="treeDensity") continue;
                 bool tree=field.name.StartsWith("tree") || field.name=="enableTrees";
-                int index=Array.IndexOf(categories,field.name);
+                int index=field.name=="riverbankWidth"?8:Array.IndexOf(categories,field.name);
                 if (category!=(tree?7:Mathf.Max(0,index))) continue;
                 EditorGUILayout.PropertyField(field,true);
             }

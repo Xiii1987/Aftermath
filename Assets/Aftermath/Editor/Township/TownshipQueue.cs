@@ -69,9 +69,8 @@ namespace Aftermath.Prototype.Editor
             if(layer==0||layer==1||layer==3)keyBuilder.Append("|garden-obstacles-v9|");
             if(data.plan.river?.Active==true)
             {
-                keyBuilder.Append("|river-v1|").Append(Stable(data.plan.river));
-                if(layer==0)keyBuilder.Append(Stable(new Reference{target=opt.bridgeDeck}))
-                    .Append(Stable(new Reference{target=opt.bridgePavement})).Append(Stable(new Reference{target=opt.bridgeParapet}));
+                keyBuilder.Append(layer==0 || layer==3 ? "|river-v2|" : "|river-v1|").Append(Stable(data.plan.river));
+                if(layer==0)keyBuilder.Append(Stable(new Reference{target=opt.bridgeParapet}));
             }
             if(layer==0)keyBuilder.Append("|plot-wetness-v3|");
             if(layer==1||layer==3)keyBuilder.Append("|shared-rear-v3-industrial|")
@@ -220,6 +219,7 @@ namespace Aftermath.Prototype.Editor
             data=Object.Instantiate(town.bake);
             data.settings=town.options;
             if(layer>=3) new TownshipPlanner(data.plan.rules).Refresh(data,layer);
+            if(layer==3 && data.plan.river?.Active==true) TownshipSettings.RiverPlants(data.settings.surfaces.decorations);
             PrepareKeys();
             prepare=false;
             Message="Processing "+Names[layer];

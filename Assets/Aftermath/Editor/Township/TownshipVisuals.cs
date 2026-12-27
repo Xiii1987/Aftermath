@@ -220,6 +220,11 @@ namespace Aftermath.Prototype.Editor
                 setup.wind=EditorGUILayout.Slider("Plant wind",setup.wind,0,.4f);
                 return;
             }
+            if(category>=8)
+            {
+                EditorGUILayout.HelpBox(category==8?"Uses small bush visibility distances.":"Uses long grass visibility distances. Higher edge bias keeps more plants in the shallows.",MessageType.Info);
+                return;
+            }
             int k=category-1;
             if(k>0)
             {

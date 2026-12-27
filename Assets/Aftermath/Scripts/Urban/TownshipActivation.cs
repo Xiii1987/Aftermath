@@ -206,7 +206,7 @@ namespace Aftermath.Prototype
             {
                 var group=Node("Plants",grid,Vector3.forward*p.z).gameObject.AddComponent<TownshipPlants>();
                 group.plants=p.records; group.upright=p.upright; group.zoom=p.zoom; group.range=p.range;
-                group.quad=Card(p.upright); group.material=Art(payload.plantShader,p.texture,p.tint,payload.wind);
+                group.quad=Card(p.upright); group.material=Art(payload.plantShader,p.texture,p.tint,p.floating?0:payload.wind);
                 lease.foliage.Add(group);
                 group.Prepare();
                 budget+=p.records?.Length??0;

@@ -146,9 +146,7 @@ namespace Aftermath.Prototype.Editor
                     if(EditorGUI.EndChangeCheck())Invalidate(1);
                     EditorGUILayout.HelpBox("Update Mockup in Roads to preview the river and crossings.",MessageType.Info);
                     EditorGUI.BeginChangeCheck();
-                    setup.bridgeDeck=(Material)EditorGUILayout.ObjectField("Bridge deck",setup.bridgeDeck,typeof(Material),false);
-                    setup.bridgePavement=(Material)EditorGUILayout.ObjectField("Bridge pavement",setup.bridgePavement,typeof(Material),false);
-                    setup.bridgeParapet=(Material)EditorGUILayout.ObjectField("Bridge parapets",setup.bridgeParapet,typeof(Material),false);
+                    setup.bridgeParapet=(Material)EditorGUILayout.ObjectField("Bridge Wall Material",setup.bridgeParapet,typeof(Material),false);
                     if(EditorGUI.EndChangeCheck()){settings.completed&=~1;Remember();}
                     break;
                 case 10:

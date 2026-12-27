@@ -54,20 +54,33 @@ namespace Aftermath.Prototype.Editor
 
         // A single world-space pass covers open grass, gardens and slivers between plots.
         // Parcel reservations restrict trees, dirt patches and large bushes only.
-        void Scatter(Action<Placement> emit,int first=0,int last=5)
+        void Scatter(Action<Placement> emit,int first=0,int last=5,TownshipRiver river=null)
         {
             var c=chunk;
             var plants=new PlantIndex();
-            var categories=new[]{cfg.dirtPatches,cfg.largeBushes,cfg.smallBushes,cfg.longGrass,cfg.shortGrass,cfg.weeds};
+            var categories=new[]{cfg.dirtPatches,cfg.largeBushes,cfg.smallBushes,cfg.longGrass,cfg.shortGrass,cfg.weeds,cfg.riverbank,cfg.water};
             for(int k=first;k<=last;k++){
                 var cat=categories[k];if(cat==null||!cat.enabled||cat.density<=0||cat.textures==null)continue;
                 var textures=new List<Texture2D>();foreach(var t in cat.textures)if(t!=null&&!textures.Contains(t))textures.Add(t);if(textures.Count==0)continue;
                 var weights=new float[textures.Count];var sizes=new float[textures.Count];float totalWeight=0;bool uniform=true;
                 for(int i=0;i<textures.Count;i++){var variant=cat.variants==null?null:Array.Find(cat.variants,v=>v!=null&&v.texture==textures[i]);weights[i]=variant==null?1:Mathf.Max(0,variant.weight);sizes[i]=variant==null?1:Mathf.Max(.05f,variant.sizeMultiplier);totalWeight+=weights[i];if(weights[i]!=1)uniform=false;}if(totalWeight<=0)continue;
-                bool grass=k>=3; bool dense=grass&&cfg.denseGrass; int attempts=dense?Mathf.Clamp(cfg.grassAttempts,1,12):1;
-                for(int y=0;y<N;y++)for(int x=0;x<N;x++){
+                bool shore=k==6, aquatic=k==7, riverside=shore||aquatic;
+                bool grass=k>=3 && !riverside; bool dense=grass&&cfg.denseGrass; int attempts=dense?Mathf.Clamp(cfg.grassAttempts,1,12):1;
+                for(int y=0;y<N;y++)
+                {
+                    int start=0,stop=N;
+                    if(riverside)
+                    {
+                        var banks=river.Banks(origin.y+y+.5f);
+                        float pad=shore?cfg.riverbankWidth+1:1;
+                        start=Mathf.Max(0,Mathf.FloorToInt(banks.x-origin.x-pad));
+                        stop=Mathf.Min(N,Mathf.CeilToInt(banks.y-origin.x+pad));
+                    }
+                    for(int x=start;x<stop;x++){
                     int index=y*N+x;
-                    if (c.hard[index] || c.navigation[index]==Tile.Divider || (k<2 && c.reserved[index])) continue;
+                    if(c.hard[index] || (!riverside && c.riverMargin?[index]==true) ||
+                       (!aquatic && c.navigation[index]==Tile.Divider) || ((k<2 || riverside) && c.reserved[index]))continue;
+
                     int wx=unchecked(x+c.coordinate.x*N),wy=unchecked(y+c.coordinate.y*N);
                     for(int attempt=0;attempt<attempts;attempt++){
                     int salt=1000+k*31+attempt*1009;
@@ -77,17 +90,30 @@ namespace Aftermath.Prototype.Editor
                     if(dense)cluster=Mathf.Lerp(1,Mathf.SmoothStep(.45f,2.4f,Mathf.InverseLerp(.2f,.8f,noise)),cfg.grassClusterStrength);
 
                     if (p.x<0 || p.y<0 || p.x>=N || p.y>=N || c.hard[(int)p.y*N+(int)p.x]) continue;
+                    if(riverside)
+                    {
+                        float bank=river.Clearance(origin+p);
+                        if(shore ? bank<0 || bank>cfg.riverbankWidth : bank>=0 || bank< -5)continue;
+                        float patch=Noise(c,p,Mathf.Max(1,cfg.clusterSize),k+218);
+                        cluster=Mathf.SmoothStep(0,1.65f,Mathf.InverseLerp(.37f,.7f,patch));
+                        float fraction=shore?bank/cfg.riverbankWidth:-bank/5;
+                        cluster*=Mathf.Lerp(1,1-fraction,cat.edgeBias);
+                    }
                     int px=Mathf.RoundToInt(p.x*Sub), py=Mathf.RoundToInt(p.y*Sub);
                     float clearance=Mathf.Min(distance[py*Stride+px],roads.QuarterPavementDistance(px,py));
                     if (clearance<=0) continue;
-                    float edge=1-Mathf.Clamp01(clearance/3);float chance=Mathf.Clamp01(cat.density*cluster*Mathf.Lerp(1, .65f+edge*2.2f,Mathf.Clamp01(cat.edgeBias)));
+                    float edge=1-Mathf.Clamp01(clearance/3);float chance=Mathf.Clamp01(cat.density*cluster*(riverside?1:Mathf.Lerp(1, .65f+edge*2.2f,Mathf.Clamp01(cat.edgeBias))));
                     if(dense&&k==4)chance=Mathf.Max(chance,cfg.grassCoverageFloor);
                     if(Rand(c.seed,wx,wy,salt)>=chance)continue;
                     int chosen=(int)(Hash(c.seed,wx,wy,salt+3)%(uint)textures.Count);if(!uniform){float pick=Rand(c.seed,wx,wy,salt+3)*totalWeight;chosen=0;for(int i=0;i<weights.Length;i++){if(weights[i]<=0)continue;chosen=i;pick-=weights[i];if(pick<0)break;}}var tex=textures[chosen];float lo=Mathf.Max(.1f,Mathf.Min(cat.minScale,cat.maxScale)),hi=Mathf.Max(lo,Mathf.Max(cat.minScale,cat.maxScale));float width=Mathf.Max(.05f,cat.width)*Mathf.Lerp(lo,hi,Rand(c.seed,wx,wy,salt+4))*sizes[chosen];var size=new Vector2(width,width*tex.height/(float)tex.width);float angle=cat.randomRotation?Rand(c.seed,wx,wy,salt+5)*360:0;var ext=Extents(size,angle);
 
-                    bool billboard=k==1 || k==2 || k==5;
+                    bool billboard=k==1 || k==2 || k==5 || shore;
                     float radius=billboard ? width*.5f : ext.magnitude;
                     if (clearance<radius+.17f) continue;
+                    // Maximum bank slope is below .8. Keep the complete rotated
+                    // floating card inside the bank, even at a section join.
+                    if(aquatic && -river.Clearance(origin+p)<size.magnitude*.65f)continue;
+                    if(riverside && clearance<radius+.6f)continue;
                     if (k<2 && c.reserved[(int)p.y*N+(int)p.x]) continue;
                     if(k!=0 && (!dense || Rand(c.seed,wx,wy,salt+6)>=cfg.grassOverlap) &&
                         plants.Overlap(p,ext,Mathf.Clamp(cfg.plantClearance,0,.5f))) continue;
@@ -95,6 +121,7 @@ namespace Aftermath.Prototype.Editor
                         garden=c.reserved[index],dirt=k==0,category=k};
                     emit(item);
                     if(!dense || cfg.grassOverlap<1) plants.Add(item);
+                    }
                     }
                 }
             }
@@ -168,27 +195,28 @@ namespace Aftermath.Prototype.Editor
             batch.Render("Township dirt edges",grid,-19,material,texture,owned);
         }
 
-        public int Plants(TownshipPayload output,TownshipBake.Options opt)
+        public int Plants(TownshipPayload output,TownshipBake.Options opt,TownshipRiver river)
         {
             if(!cfg || !opt.vegetation) return 0;
             var shader=Shader.Find("Aftermath/Township Plants");
             if(!shader) throw new InvalidOperationException("Missing Township plant shader");
-            var groups=new Dictionary<(Texture2D,int),List<TownshipPlants.Plant>>();
+            var groups=new Dictionary<(Texture2D,int,bool),List<TownshipPlants.Plant>>();
             int count=0;
             Scatter(p=>{
-                var key=(p.texture,p.category);
+                var key=(p.texture,p.category,p.category>=6 && Rand(chunk.seed,(int)(p.center.x*100),(int)(p.center.y*100),923)<.4f);
                 if(!groups.TryGetValue(key,out var list)) groups[key]=list=new List<TownshipPlants.Plant>();
                 list.Add(new TownshipPlants.Plant{point=p.center,size=p.size,angle=p.angle,
                     rank=Rand(chunk.seed,(int)(p.center.x*1000),(int)(p.center.y*1000),p.category+713)});
                 count++;
-            },1);
-            var cats=new[]{cfg.dirtPatches,cfg.largeBushes,cfg.smallBushes,cfg.longGrass,cfg.shortGrass,cfg.weeds};
+            },1,river?.Active==true?7:5,river);
+            var cats=new[]{cfg.dirtPatches,cfg.largeBushes,cfg.smallBushes,cfg.longGrass,cfg.shortGrass,cfg.weeds,cfg.riverbank,cfg.water};
             foreach(var group in groups)
             {
-                var (tex,k)=group.Key;
+                var (tex,k,shade)=group.Key;
+                int lod=k==6?2:k==7?3:k;
                 output.plants.Add(new TownshipPayload.Plants{
-                    texture=tex,tint=cats[k].tint,range=opt.ranges[k],zoom=opt.zoomLimits[k],
-                    upright=k<=2 || k==5,z=k==5?-.01f:k<=2?-.015f:WorldPlane.GroundOverlayLocalZ(-11),
+                    texture=tex,tint=shade?cats[k].tint*new Color(.78f,.86f,.73f):cats[k].tint,range=opt.ranges[lod],zoom=opt.zoomLimits[lod],
+                    floating=k==7,upright=k<=2 || k==5 || k==6,z=k>=5?-.01f:k<=2?-.015f:WorldPlane.GroundOverlayLocalZ(-11),
                     records=group.Value.ToArray()});
             }
             output.wind=opt.wind;

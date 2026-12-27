@@ -74,7 +74,7 @@ namespace Aftermath.Prototype.Editor
             }
         }
 
-        public static void Mask(TownshipRiver river,Vector2 origin,TownshipChunk chunk)
+        public static void Mask(TownshipRiver river,Vector2 origin,TownshipChunk chunk,bool vegetation=false)
         {
             if(river?.Active!=true)return;
             for(int y=0;y<N;y++)
@@ -83,7 +83,12 @@ namespace Aftermath.Prototype.Editor
                 for(int x=Mathf.Max(0,(int)b.x-(int)origin.x-2);x<N && origin.x+x<=b.y+2;x++)
                 {
                     int k=y*N+x;
-                    chunk.hard[k]=chunk.reserved[k]=true;
+                    if(vegetation)
+                    {
+                        chunk.riverMargin??=new bool[N*N];
+                        chunk.riverMargin[k]=true;
+                    }
+                    else chunk.hard[k]=chunk.reserved[k]=true;
                     if(chunk.navigation[k]==Tile.Grass && origin.x+x+1>b.x && origin.x+x<b.y)
                         chunk.navigation[k]=Tile.Divider;
                 }
@@ -106,7 +111,7 @@ namespace Aftermath.Prototype.Editor
                     new Vector3(b.y,next,z),new Vector3(b.x,next,z),1,y,next);
             }
             water.Emit(output,null,Color.white,true);
-            var deck=new Batch(origin);var walk=new Batch(origin);var wall=new Batch(origin);
+            var wall=new Batch(origin);
             foreach(var road in plan.routes)
             {
                 if(!road.HasBridge)continue;
@@ -123,39 +128,21 @@ namespace Aftermath.Prototype.Editor
                     var p=a+right*x+along*s;
                     return new Vector3(p.x,p.y,-h);
                 }
-                // Extrude the cross-section, rising gently from grade on each approach.
-                void Face(Batch batch,float x,float h,float u,float k,float s,float t,float rise,float endRise)
-                {
-                    batch.Quad(P(x,h+rise,s),P(u,k+rise,s),P(u,k+endRise,t),P(x,h+endRise,t),
-                        Mathf.Abs(x-u)+Mathf.Abs(h-k),s,t);
-                }
-                void Span(float s,float t,float rise,float endRise)
-                {
-                    Face(deck,-half,0,half,0,s,t,rise,endRise);
-                    for(int sign=-1;sign<=1;sign+=2)
-                    {
-                        float l=sign>0?half:-outside, r=sign>0?outside:-half;
-                        Face(walk,l,.045f,r,.045f,s,t,rise,endRise);
-                        Face(walk,l,0,l,.045f,s,t,rise,endRise);
-                        Face(walk,r,.045f,r,0,s,t,rise,endRise);
-                    }
-                    deck.Quad(P(-outside,0,s),P(-outside,rise,s),P(-outside,endRise,t),P(-outside,0,t),.22f,s,t);
-                    deck.Quad(P(outside,rise,s),P(outside,0,s),P(outside,0,t),P(outside,endRise,t),.22f,s,t);
-                }
-                Span(0,4,0,.22f);Span(4,length-4,.22f,.22f);Span(length-4,length,.22f,0);
+                // RoadVisuals already spans the crossing at grade, including the kerbs
+                // and markings. Only the masonry needs additional geometry.
+                float start=4, end=length-4;
+                const float height=.86f, thickness=.23f;
                 for(int sign=-1;sign<=1;sign+=2)
                 {
-                    float l=sign>0?outside-.23f:-outside,r=l+.23f;
-                    float s=4,t=length-4;
-                    Face(wall,l,.26f,l,1.08f,s,t,0,0);
-                    Face(wall,l,1.08f,r,1.08f,s,t,0,0);
-                    Face(wall,r,1.08f,r,.26f,s,t,0,0);
-                    wall.Quad(P(l,.26f,s),P(r,.26f,s),P(r,1.08f,s),P(l,1.08f,s),.23f,0,.82f);
-                    wall.Quad(P(r,.26f,t),P(l,.26f,t),P(l,1.08f,t),P(r,1.08f,t),.23f,0,.82f);
+                    float l=sign>0?outside-thickness:-outside,r=l+thickness;
+                    // U follows the span in metres, V is height. Clip after UV assignment.
+                    wall.Quad(P(l,0,end),P(l,0,start),P(l,height,start),P(l,height,end),end-start,0,height);
+                    wall.Quad(P(r,0,start),P(r,0,end),P(r,height,end),P(r,height,start),end-start,0,height);
+                    wall.Quad(P(l,height,start),P(r,height,start),P(r,height,end),P(l,height,end),thickness,start,end);
+                    wall.Quad(P(l,0,start),P(r,0,start),P(r,height,start),P(l,height,start),thickness,0,height);
+                    wall.Quad(P(r,0,end),P(l,0,end),P(l,height,end),P(r,height,end),thickness,0,height);
                 }
             }
-            deck.Emit(output,bake.settings.bridgeDeck,new Color(.29f,.29f,.28f));
-            walk.Emit(output,bake.settings.bridgePavement,new Color(.54f,.52f,.48f));
             wall.Emit(output,bake.settings.bridgeParapet,new Color(.42f,.31f,.25f));
         }
     }

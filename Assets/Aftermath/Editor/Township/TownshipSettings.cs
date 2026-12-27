@@ -6,6 +6,21 @@ namespace Aftermath.Prototype.Editor
 {
     public sealed class TownshipSettings : ScriptableObject
     {
+        internal static void RiverPlants(UrbanDecorationLibrary cfg)
+        {
+            if(!cfg || cfg.riversInitialised)return;
+            void Populate(UrbanDecorationLibrary.Category cat,string[] names)
+            {
+                if(cat.textures!=null && cat.textures.Length>0)return;
+                cat.textures=System.Array.ConvertAll(names,name=>AssetDatabase.LoadAssetAtPath<Texture2D>(
+                    "Assets/Aftermath/RiverPlants/"+name+".png"));
+            }
+            Populate(cfg.riverbank,new[]{"Common Reeds","Bulrushes","Soft Rushes","Sedges","Yellow Flag Iris","Marsh Marigolds","Water Mint"});
+            Populate(cfg.water,new[]{"White Water Lilies","Duckweed","Water Crowfoot"});
+            cfg.riversInitialised=true;
+            EditorUtility.SetDirty(cfg);
+        }
+
         public bool capturePlotDiagnostics=true;
         public string boundarySettings; // Per-town editable Lab configuration.
         public TownshipStream.Episode episode=new TownshipStream.Episode();

@@ -303,7 +303,7 @@ namespace Aftermath.Prototype
             public Color tint;
             public Vector2 range;
             public float zoom,z;
-            public bool upright;
+            public bool upright,floating;
             public TownshipPlants.Plant[] records;
         }
         public Vector2 origin,treeRange;

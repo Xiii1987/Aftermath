@@ -307,7 +307,7 @@ namespace Aftermath.Prototype.Editor
             for(int y=0;y<n;y++){
                 int start=-1;
                 for(int x=0;x<=n;x++){
-                    bool hard=x<n&&!residential[y*n+x]&&!c.reserved[y*n+x]&&c.navigation[y*n+x]==Tile.Grass&&bake.plan.IndustrialAt(origin+new Vector2(x+.5f,y+.5f));
+                    bool hard=x<n&&!residential[y*n+x]&&c.riverMargin?[y*n+x]!=true&&!c.reserved[y*n+x]&&c.navigation[y*n+x]==Tile.Grass&&bake.plan.IndustrialAt(origin+new Vector2(x+.5f,y+.5f));
                     if(hard){c.hard[y*n+x]=true;if(start<0)start=x;}
                     else if(start>=0){
                         if(render)batch.Quad(new Vector2(start,y),new Vector2(x,y),new Vector2(x,y+1),new Vector2(start,y+1),repeat);
@@ -338,7 +338,7 @@ namespace Aftermath.Prototype.Editor
             var c=new TownshipChunk(bake.plan.rules.seed,index,bake.plan.rules.Across);
             var geo=new TownshipRoadGeometry(bake.plan,slice.routes.ToArray(),origin);
             geo.Rasterize(c);
-            TownshipRiverMesh.Mask(bake.plan.river,origin,c);
+            TownshipRiverMesh.Mask(bake.plan.river,origin,c,pass==3);
             var residential=pass==1||pass==3?ResidentialMask(origin):null;
             try
             {
@@ -404,7 +404,7 @@ namespace Aftermath.Prototype.Editor
                         foreach(var tree in slice.trees) c.navigation[tree.cell.y*TownshipChunk.Size+tree.cell.x]=Tile.Divider;
                         count+=slice.trees.Count;
                     }
-                    count+=details.Plants(output,bake.settings);
+                    count+=details.Plants(output,bake.settings,bake.plan.river);
                 }
                 return count;
             }

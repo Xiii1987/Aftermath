@@ -43,6 +43,11 @@ namespace Aftermath.Prototype
         public Category longGrass=Category.Default(.13f,.65f,.6f);
         public Category shortGrass=Category.Default(.20f,.43f,.2f);
         public Category weeds=Category.Default(.09f,.45f,.7f);
+        [Header("Rivers")]
+        [Range(.5f,10)] public float riverbankWidth=3;
+        public Category riverbank=Category.Default(.52f,.95f,.45f);
+        public Category water=Category.Default(.26f,1.05f,.85f,true);
+        [HideInInspector] public bool riversInitialised;
         [Header("Green Zone trees")]
         public bool enableTrees=true;
         [Range(0,.025f),Tooltip("Chance per eligible square metre. Default is roughly one tree per 200 m² before spacing checks.")]

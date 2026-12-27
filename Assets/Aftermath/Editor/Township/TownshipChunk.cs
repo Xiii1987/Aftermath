@@ -10,6 +10,7 @@ namespace Aftermath.Prototype
         public readonly UrbanSurface[] surface=new UrbanSurface[Count];
         public readonly bool[] reserved=new bool[Count];
         public readonly bool[] hard=new bool[Count];
+        public bool[] riverMargin;
         public readonly int seed;
         public readonly Vector2Int coordinate;
         public TownshipChunk(int worldSeed,int index,int across)

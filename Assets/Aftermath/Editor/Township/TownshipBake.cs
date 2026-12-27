@@ -12,7 +12,8 @@ namespace Aftermath.Prototype.Editor
         [Serializable] public sealed class Options
         {
             public UrbanSurfaceLibrary surfaces;
-            public Material bridgeDeck,bridgePavement,bridgeParapet;
+            [HideInInspector] public Material bridgeDeck,bridgePavement; // Retain V1 asset references.
+            [InspectorName("Bridge Wall Material")] public Material bridgeParapet;
             public UrbanTilePalette palette;
             public BuildingTemplate[] catalogue=Array.Empty<BuildingTemplate>();
             [Serializable] public class Weight
