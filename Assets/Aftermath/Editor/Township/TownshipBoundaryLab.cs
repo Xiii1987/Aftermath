@@ -194,16 +194,38 @@ namespace Aftermath.Prototype.Editor
                 });
                 var stations=new Dictionary<Growth,int>();
                 for(int i=0;i<active.Count;i++)stations.Add(active[i],i);
+                // Side endpoints at a resolved rear corner must continue along
+                // the actual rear bearing, even when it is angled to the grid.
+                Vector2 SideDirection(Growth r,Vector2 anchor){
+                    foreach(var prior in r.lot.runs){
+                        if(!Rear(prior)||!ends.TryGetValue(prior,out var end)||
+                            !SamePoint(anchor,end.a)&&!SamePoint(anchor,end.b))continue;
+                        foreach(var edge in Edges(output[r.lot.id].depth)){
+                            if(!SamePoint(anchor,edge.a)&&!SamePoint(anchor,edge.b))continue;
+                            var d=(edge.b-edge.a).normalized;
+                            if(Vector2.Dot(d,r.normal)<0)d=-d;
+                            if(Vector2.Dot(d,r.normal)>.5f)return d;
+                        }
+                    }
+                    return r.normal;
+                }
                 bool Cut(Growth r,Vector2 origin,Vector2 normal,out Border seam,out Vector2[] poly){
                     seam=default;poly=null;
                     float divisor=Vector2.Dot(normal,r.normal);
                     if(Mathf.Abs(divisor)<Eps)return false;
-                    Vector2 Project(Vector2 p)=>p+r.normal*(Vector2.Dot(origin-p,normal)/divisor);
+                    Vector2 Project(Vector2 p){
+                        if(rear)return p+r.normal*(Vector2.Dot(origin-p,normal)/divisor);
+                        var d=SideDirection(r,p);float dot=Vector2.Dot(normal,d);
+                        return Mathf.Abs(dot)<Eps?p:p+d*(Vector2.Dot(origin-p,normal)/dot);
+                    }
                     var a=Project(r.a);var b=Project(r.b);
                     float da=r.Distance(a),db=r.Distance(b);
                     if(Mathf.Min(da,db)<=Eps||Mathf.Max(da,db)>r.limit+Eps)return false;
+                    if(!rear&&Vector2.Dot(b-a,r.Axis)<=Eps)return false;
                     poly=Sweep(r,0);
                     poly[1]=a;poly[2]=b;
+                    if(!rear)for(int i=0;i<4;i++)
+                        if(Cross2(poly[(i+1)%4]-poly[i],poly[(i+2)%4]-poly[(i+1)%4])<-Eps*Eps)return false;
                     seam=new Border(a,b,r);
                     return HasWidth(poly);
                 }
@@ -232,8 +254,38 @@ namespace Aftermath.Prototype.Editor
                     ends[r]=seam;
                     r.lot.perimeter.Clear();Trace(r.lot);
                 }
+                // A shared side line must be supported over its entire length.
+                // Covers uses the existing 2 mm world-space seam tolerance.
+                bool FullSideContact(Border seam,Border target)=>Covers(target,seam.a)&&Covers(target,seam.b);
+                IEnumerable<Border> SideTargets(Growth r){
+                    foreach(var other in r.lot.neighbours){
+                        if(other==r.lot)continue;
+                        // Only exposed ownership edges qualify, including the
+                        // completed rear outline. Internal piece edges do not.
+                        foreach(var edge in Edges(Outline(other)))
+                            if(Vector2.Dot((edge.b-edge.a).normalized,r.Axis)<-.5f)yield return edge;
+                    }
+                    if(roads!=null)foreach(var mask in roads.Obstacles(r.shape))
+                        foreach(var edge in Edges(mask))
+                            if(Vector2.Dot((edge.b-edge.a).normalized,r.Axis)<-.5f)yield return edge;
+                }
+                var fullSideTargets=new HashSet<Growth>();
+                bool ResolveSide(Growth r,float areaLimit){
+                    if(ends.ContainsKey(r))return false;
+                    float best=float.PositiveInfinity;Border winner=default;Vector2[] chosen=null;
+                    foreach(var edge in SideTargets(r)){
+                        var normal=Normal((edge.b-edge.a).normalized);
+                        if(!Cut(r,edge.a,normal,out var seam,out var poly)||!FullSideContact(seam,edge))continue;
+                        fullSideTargets.Add(r);
+                        float area=Area2(poly)*.5f;
+                        if(area>areaLimit+Eps||area>=best||!Clear(r,poly))continue;
+                        best=area;winner=seam;chosen=poly;
+                    }
+                    if(chosen==null)return false;
+                    AcceptRun(r,winner,new List<Vector2[]>{chosen});
+                    return true;
+                }
                 var sharedLines=new List<Border>();
-                var sharedRuns=new HashSet<Growth>();
                 // One plane per competing street-group pair (or side-run pair).
                 // Its position is the mean of local midpoints in the actual overlap,
                 // while group strength only determines its bearing.
@@ -291,7 +343,9 @@ namespace Aftermath.Prototype.Editor
                     var joined=new HashSet<Growth>();
                     foreach(var contact in contacts)
                         if(cuts.TryGetValue(contact.a,out var a)&&cuts.TryGetValue(contact.b,out var b)&&
-                            TouchesEdge(a.poly,b.seam)){joined.Add(contact.a);joined.Add(contact.b);}
+                            (rear?TouchesEdge(a.poly,b.seam):FullSideContact(a.seam,b.seam)&&FullSideContact(b.seam,a.seam))){
+                            joined.Add(contact.a);joined.Add(contact.b);
+                        }
                     var batch=active.FindAll(r=>joined.Contains(r));
                     bool valid=batch.Count>1;
                     for(int i=0;i<batch.Count&&valid;i++)for(int j=0;j<i;j++)
@@ -307,7 +361,7 @@ namespace Aftermath.Prototype.Editor
                         if(!Trace(l)||NarrowLand(l)!=null)valid=false;
                     }
                     foreach(var r in batch){
-                        if(valid){ends[r]=cuts[r].seam;sharedRuns.Add(r);}
+                        if(valid){ends[r]=cuts[r].seam;}
                         else r.lot.pieces.RemoveAll(p=>p.run==r);
                     }
                     if(!valid){
@@ -325,7 +379,7 @@ namespace Aftermath.Prototype.Editor
                     float stop=float.PositiveInfinity;
                     void Target(Vector2[] polygon,bool qualifies){
                         if(polygon==null||!HasWidth(polygon))return;
-                        if(Overlaps(r.shape,polygon))
+                        if(rear&&Overlaps(r.shape,polygon))
                             foreach(var v in Intersection(r.shape,polygon))stop=Mathf.Min(stop,r.Distance(v));
                         if(!qualifies)return;
                         var support=new List<Vector2>();
@@ -340,8 +394,8 @@ namespace Aftermath.Prototype.Editor
                     }
                     if(roads!=null)foreach(var mask in roads.Obstacles(r.shape))Target(mask,true);
                     foreach(var mask in StaticLand(l,roads,r.shape))Target(mask,false);
-                    if(targets.Count==0&&!ends.ContainsKey(r)){
-                        output[l.id].reason+=rear?"No rear target. ":"No side target. ";continue;
+                    if(rear&&targets.Count==0&&!ends.ContainsKey(r)){
+                        output[l.id].reason+="No rear target. ";continue;
                     }
                     float reach=0;
                     foreach(var edge in targets)reach=Mathf.Max(reach,Mathf.Max(r.Distance(edge.a),r.Distance(edge.b)));
@@ -352,6 +406,10 @@ namespace Aftermath.Prototype.Editor
                     domains[r]=cells;
                     if(!rear)output[l.id].sides.AddRange(cells);
                     if(ends.ContainsKey(r))continue;
+                    if(!rear){
+                        ResolveSide(r,float.PositiveInfinity);
+                        continue;
+                    }
                     float best=float.NegativeInfinity;
                     Border winner=default;List<Vector2[]> chosen=null;
                     foreach(var edge in targets){
@@ -412,33 +470,22 @@ namespace Aftermath.Prototype.Editor
                     else output[l.id].reason+=rear?"Rear constrained. ":"Side constrained. ";
                 }
 
-                if(!rear)foreach(var r in active){
-                    if(!domains.TryGetValue(r,out var cells))continue;
-                    var rest=new List<Vector2[]>(cells);
-                    foreach(var piece in r.lot.pieces)SubtractLand(rest,piece.points);
-                    foreach(var n in r.lot.neighbours)foreach(var piece in n.pieces)SubtractLand(rest,piece.points);
-                    var l=r.lot;
-                    var owned=l.pieces.Find(piece=>piece.run==r);
-                    foreach(var p in rest){
-                        if(!HasWidth(p))continue;
-                        bool joined=false;
-                        if(!whole.Contains(r)&&!sharedRuns.Contains(r)&&owned!=null&&Area2(p)<=2*cfg.gap&&LandTouches(owned.points,p)){
-                            var points=new List<Vector2>(owned.points);points.AddRange(p);
-                            var hull=Hull(points);
-                            // Only merge a convex pocket with a common edge.
-                            // The hull may not bridge any unexamined space.
-                            if(hull.Length<=4&&Mathf.Abs(Area2(hull)-Area2(owned.points)-Area2(p))<.001f){
-                                bool clear=!Overlaps(hull,l.core)&&!l.pieces.Exists(q=>q!=owned&&Overlaps(hull,q.points));
-                                foreach(var mask in StaticLand(l,roads,hull))if(Overlaps(hull,mask))clear=false;
-                                foreach(var n in l.neighbours)if(n.pieces.Exists(q=>Overlaps(hull,q.points)))clear=false;
-                                if(clear){
-                                    var old=owned.points;owned.points=hull;l.perimeter.Clear();
-                                    joined=Trace(l)&&NarrowLand(l)==null;
-                                    if(!joined){owned.points=old;l.perimeter.Clear();Trace(l);}
-                                }
-                            }
-                        }
-                        if(!joined)output[l.id].gaps.Add(p);
+                if(!rear){
+                    // A later side cut may create a legitimate new target. Retry
+                    // only a complete previously rejected run within the gap
+                    // area budget. Never append a pocket to accepted ownership.
+                    if(cfg.gap>0)foreach(var r in active)
+                        if(!ends.ContainsKey(r))ResolveSide(r,cfg.gap);
+                    foreach(var r in active){
+                        if(!ends.ContainsKey(r))
+                            output[r.lot.id].reason+=fullSideTargets.Contains(r)?
+                                "Side constrained: full-run target blocked or invalid. ":
+                                "Side constrained: no continuous facing target for the full run. ";
+                        if(!domains.TryGetValue(r,out var cells))continue;
+                        var rest=new List<Vector2[]>(cells);
+                        foreach(var piece in r.lot.pieces)SubtractLand(rest,piece.points);
+                        foreach(var n in r.lot.neighbours)foreach(var piece in n.pieces)SubtractLand(rest,piece.points);
+                        foreach(var p in rest)if(HasWidth(p))output[r.lot.id].gaps.Add(p);
                     }
                 }
                 foreach(var l in lots){
