@@ -208,6 +208,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             bool inside=outer.Contains(ev.mousePosition)&&!OverlayContains(ev.mousePosition,outer);
             HitObjects(new Ray(new Vector3(point.x,point.y,-100),Vector3.forward));
             DrawEditFeedback(outer,v=>PlanPos(b,size,v.x,v.y),point,inside);
+            if(RotatingProp&&gardenSelection!=null)TurnInput(PlanPos(b,size,PropPivot.x,PropPivot.y),inside,control);
             GridInput(point,inside,control);
         }
         IEnumerable<Edge> Run(Edge e,Vector2 p){int end=e.vertical?Mathf.Clamp(Mathf.FloorToInt(p.y),0,draft.depth-1):Mathf.Clamp(Mathf.FloorToInt(p.x),0,draft.width-1);int start=e.vertical?e.y:e.x;for(int i=Mathf.Min(start,end);i<=Mathf.Max(start,end);i++)yield return new Edge{x=e.vertical?e.x:i,y=e.vertical?i:e.y,vertical=e.vertical,face=e.face};}
@@ -291,11 +292,12 @@ namespace Aftermath.BuildingWorkshop.Editor
                 bool inside=r.Contains(ev.mousePosition)&&!OverlayContains(ev.mousePosition,r);
                 int gridControl=GUIUtility.GetControlID(FocusType.Passive,r);
                 Vector2 point=default;
-                if(resizeRoofEdge>=0||dragging||maskStroke||inside){
+                if(resizeRoofEdge>=0||dragging||turningProp||maskStroke||inside){
                     float x=((ev.mousePosition.x-r.x)/r.width*2-1)*aspect*ortho,y=(1-(ev.mousePosition.y-r.y)/r.height*2)*ortho;
                     var ray=new Ray(pos+rot*new Vector3(x,y,preview.camera.nearClipPlane),rot*Vector3.forward);
                     point=PreviewPoint(ray);
                     HitObjects(ray);
+                    if(RotatingProp&&gardenSelection!=null)TurnInput(ProjectPreview(PropPivot,r,pos,rot,aspect,ortho),inside,gridControl);
                     if(RoofPreviewInput(ray,r,pos,rot,aspect,ortho))return;
                     if(GridTool||(gardenHover!=null||furnitureHover!=null)&&(tool==Tool.Select||tool==Tool.Erase)||dragging)
                         GridInput(point,inside,gridControl);

@@ -142,7 +142,8 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(roofPalette!=0&&tool==Tool.Paint)tool=Tool.Select;if(draft.activeStorey>0&&!UpperTool(tool))tool=Tool.Select;
             var e=Event.current;
             if(e.type==EventType.KeyDown&&e.keyCode==KeyCode.Escape){
-                if(dragging||resizeRoofEdge>=0)GUIUtility.hotControl=0;
+                if(dragging||turningProp||resizeRoofEdge>=0)GUIUtility.hotControl=0;
+                turningProp=turnRecorded=false;
                 resizeRoofEdge=-1;
                 dragging=maskStroke=false;EndStroke();GUI.FocusControl(null);
                 ReleaseMaterialInspector();ClearSelection();e.Use();Repaint();
@@ -209,6 +210,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         bool OverlayContains(Vector2 p,Rect r)=>LayerRect(r).Contains(p)||SaveRect(r).Contains(p)||ControlRect(r).Contains(p);
         void SwitchTool(Tool t){
             selectOnly=false;layerErase=false;
+            if(tool==t&&t==Tool.Outdoor)PropMode(propAction);
             if(tool!=t){ResetOutdoor();layerErase=false;if(resizeRoofEdge>=0){resizeRoofEdge=-1;GUIUtility.hotControl=0;}
                 openingChoice=-1;openingWidth=openingHeight=0;openingSill=-1;openingTileSpan=1;openingRotation=Vector3.zero;openingAlignment=0;openingPrefab=null;
                 attachmentBrush=null;propPrefab=null;replaceAttachment=replaceFurniture=false;ClearSelection();
@@ -248,7 +250,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             var controls=ControlRect(r);GUI.Box(controls,GUIContent.none);
             bool compact=CompactControls(r);
             float buttonWidth=compact?(controls.width-12)/3:120;
-            for(int i=0;i<2;i++){
+            if(tool!=Tool.Outdoor)for(int i=0;i<2;i++){
                 var t=i==0?Tool.Select:Tool.Erase;
                 var old=GUI.backgroundColor;bool active=t==Tool.Erase?layerErase||tool==Tool.Erase:Selecting||!layerErase&&
                     (tool==Tool.Boundaries&&boundaryAction==BoundaryAction.Select||tool==Tool.Roof&&roofAction==RoofAction.Select);
@@ -328,7 +330,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 GUILayout.Label("Shift-drag to erase.",EditorStyles.miniLabel);
             }else if(tool==Tool.SurfaceMask){
                 DrawMaskControls();
-            }else if(tool==Tool.Outdoor){DrawImportControls(GardenFolder,"Outdoor prop",ChooseOutdoor);
+            }else if(tool==Tool.Outdoor){PropStrip();DrawImportControls(GardenFolder,"Outdoor prop",ChooseOutdoor);
             }else if(tool==Tool.Props){
                 DrawFurnitureSettings();DrawImportControls(FurnitureFolder,"Furniture",ChooseFurnitureModel);
             }else if(tool==Tool.Door||tool==Tool.Window){

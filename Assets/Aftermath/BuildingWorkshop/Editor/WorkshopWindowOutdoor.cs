@@ -10,9 +10,65 @@ namespace Aftermath.BuildingWorkshop.Editor
         const string GardenFolder=WorkshopAssets.Root+"/OutdoorProps";
         GameObject[] gardenLibrary;
         OutdoorProp gardenBrush=new OutdoorProp(),gardenSelection;
-        void ResetOutdoor(){gardenSelection=null;gardenBrush=new OutdoorProp();}
+        enum PropAction { Place, Select, Move, Rotate, Erase }
+        PropAction propAction;
+        bool turningProp;
+        float turnStart,turnYaw;
+        const float TurnRadius=46;
+        bool RotatingProp=>tool==Tool.Outdoor&&propAction==PropAction.Rotate;
+        void PropMode(PropAction mode){
+            propAction=mode;
+            selectOnly=mode==PropAction.Select;
+            layerErase=mode==PropAction.Erase;
+            ReleaseMaterialInspector();Repaint();
+        }
+        void PropStrip(){
+            void Button(PropAction mode){
+                var old=GUI.backgroundColor;
+                bool active=propAction==mode;
+                if(mode==PropAction.Erase)GUI.backgroundColor=active?new Color(1,.18f,.15f):new Color(1,.55f,.5f);
+                else if(active)GUI.backgroundColor=SuiteNavigation.Selected;
+                if(GUILayout.Button((active?"● ":"")+mode,GUILayout.Height(25)))PropMode(mode);
+                GUI.backgroundColor=old;
+            }
+            using(new EditorGUILayout.HorizontalScope()){Button(PropAction.Select);Button(PropAction.Move);}
+            using(new EditorGUILayout.HorizontalScope()){Button(PropAction.Rotate);Button(PropAction.Erase);}
+        }
+        Vector3 PropPivot=>new Vector3(gardenSelection.cell.x+.5f+gardenSelection.offset.x,
+            gardenSelection.cell.y+.5f+gardenSelection.offset.y,0);
+        void TurnInput(Vector2 centre,bool inside,int control){
+            var ev=Event.current;
+            var v=ev.mousePosition-centre;
+            float angle=Mathf.Atan2(v.y,v.x)*Mathf.Rad2Deg;
+            if(!turningProp&&inside&&ev.type==EventType.MouseDown&&ev.button==0&&Mathf.Abs(v.magnitude-TurnRadius)<11){
+                turnStart=angle;turnYaw=gardenSelection.rotation.y;
+                turningProp=true;GUIUtility.hotControl=control;ev.Use();
+            }else if(turningProp&&ev.type==EventType.MouseDrag){
+                float yaw=Mathf.Repeat(turnYaw+Mathf.DeltaAngle(turnStart,angle),360);
+                if(!ev.shift)yaw=Mathf.Round(yaw/15)*15;
+                if(!Mathf.Approximately(yaw,gardenSelection.rotation.y)){
+                    if(!turnRecorded){Change("Rotate outdoor prop");turnRecorded=true;}
+                    gardenSelection.rotation.y=yaw;Repaint();
+                }
+                ev.Use();
+            }else if(turningProp&&ev.rawType==EventType.MouseUp){
+                turningProp=turnRecorded=false;GUIUtility.hotControl=0;ev.Use();Repaint();
+            }
+        }
+        bool turnRecorded;
+        void TurnRing(Vector3 centre){
+            Handles.color=Color.black;Handles.DrawWireDisc(centre,Vector3.forward,TurnRadius,6);
+            Handles.color=new Color(1,.76f,.12f);Handles.DrawWireDisc(centre,Vector3.forward,TurnRadius,3);
+            float a=gardenSelection.rotation.y*Mathf.Deg2Rad;
+            var arm=new Vector3(Mathf.Sin(a),-Mathf.Cos(a))*TurnRadius;
+            Handles.DrawAAPolyLine(3,centre,centre+arm);
+            Handles.DrawSolidDisc(centre+arm,Vector3.forward,7);
+            GUI.Label(new Rect(centre.x-28,centre.y+TurnRadius+5,56,20),
+                Mathf.RoundToInt(gardenSelection.rotation.y)+"°",EditorStyles.helpBox);
+        }
+        void ResetOutdoor(){propAction=PropAction.Place;gardenSelection=null;gardenBrush=new OutdoorProp();}
         void ChooseOutdoor(GameObject asset){
-            selectOnly=false;gardenSelection=null;gardenBrush=new OutdoorProp{prefab=asset};layerErase=false;
+            PropMode(PropAction.Place);gardenSelection=null;gardenBrush=new OutdoorProp{prefab=asset};
         }
         void DrawOutdoorCatalogue(){
             var list=new List<CatalogueTile>();
@@ -28,13 +84,14 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(draft.activeStorey!=0){GUILayout.Label("Switch to the ground floor to edit garden props.");return;}
             if(gardenSelection!=null&&draft.outdoorProps?.Contains(gardenSelection)!=true)gardenSelection=null;
             var item=gardenSelection??gardenBrush;
-            GUILayout.Label(layerErase?"ERASE • Click a prop to remove it.":selectOnly?"SELECT • Click a prop to inspect it.":!gardenBrush.prefab&&gardenSelection!=null?"MOVE • Drag the prop to a free position.":"PLACE • Choose a prop, then click a free half-metre position.",EditorStyles.wordWrappedMiniLabel);
-            if(gardenSelection!=null){
-                GUILayout.Label("Selected cell "+gardenSelection.cell);
-                if(Selecting&&GUILayout.Button("Move • drag in view")){
-                    selectOnly=false;gardenBrush=new OutdoorProp();
-                }
-            }
+            GUILayout.Label(propAction switch {
+                PropAction.Select=>"SELECT • Click a prop to inspect it.",
+                PropAction.Move=>"MOVE • Hold and drag a prop to a free position.",
+                PropAction.Rotate=>"ROTATE • Select a prop and drag the gold ring. Hold Shift for fine turns.",
+                PropAction.Erase=>"ERASE • Click a prop to remove it.",
+                _=>"PLACE • Choose a prop and click a free half-metre position."
+            },EditorStyles.wordWrappedMiniLabel);
+            if(gardenSelection!=null)GUILayout.Label("Selected cell "+gardenSelection.cell);
             if(item.prefab){
                 GUILayout.Label(item.prefab.name,EditorStyles.boldLabel);
                 EditorGUI.BeginChangeCheck();
@@ -50,7 +107,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(gardenSelection!=null&&GUILayout.Button("Delete prop")){
                     Change("Delete outdoor prop");draft.outdoorProps.Remove(item);gardenSelection=null;
                 }
-                if(GUILayout.Button("Clear selection")){gardenSelection=null;selectOnly=false;layerErase=false;}
+                if(GUILayout.Button("Clear selection")){gardenSelection=null;}
             }
         }
         static Vector2Int HalfCell(Vector2 point)=>Vector2Int.FloorToInt(point*2);
@@ -79,9 +136,9 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(found!=null){
                 ReleaseMaterialInspector();ClearSelection();gardenSelection=found;
                 var delta=Vector2Int.RoundToInt((point-boundaryStart)*2);
-                if(Selecting||delta==Vector2Int.zero)return;
+                if(propAction!=PropAction.Move||delta==Vector2Int.zero)return;
                 half=MoveSlot(found,point);
-            }else if(Selecting||!gardenBrush.prefab)return;
+            }else if(propAction!=PropAction.Place||!gardenBrush.prefab)return;
             var end=half/2;
             if(half.x<0||half.y<0||!InsidePlot(end)||draft.FindFloor(end.x,end.y)!=null||
                 items.Exists(p=>p!=null&&p!=found&&p.quadrant!=Vector2Int.zero&&Slot(p)==half)){

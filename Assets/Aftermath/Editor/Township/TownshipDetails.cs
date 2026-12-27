@@ -65,7 +65,7 @@ namespace Aftermath.Prototype.Editor
                 var weights=new float[textures.Count];var sizes=new float[textures.Count];float totalWeight=0;bool uniform=true;
                 for(int i=0;i<textures.Count;i++){var variant=cat.variants==null?null:Array.Find(cat.variants,v=>v!=null&&v.texture==textures[i]);weights[i]=variant==null?1:Mathf.Max(0,variant.weight);sizes[i]=variant==null?1:Mathf.Max(.05f,variant.sizeMultiplier);totalWeight+=weights[i];if(weights[i]!=1)uniform=false;}if(totalWeight<=0)continue;
                 bool shore=k==6, aquatic=k==7, riverside=shore||aquatic;
-                bool grass=k>=3 && !riverside; bool dense=grass&&cfg.denseGrass; int attempts=dense?Mathf.Clamp(cfg.grassAttempts,1,12):1;
+                bool grass=k>=3 && !riverside; bool dense=grass&&cfg.denseGrass; int attempts=shore?3:dense?Mathf.Clamp(cfg.grassAttempts,1,12):1;
                 for(int y=0;y<N;y++)
                 {
                     int start=0,stop=N;
@@ -78,7 +78,7 @@ namespace Aftermath.Prototype.Editor
                     }
                     for(int x=start;x<stop;x++){
                     int index=y*N+x;
-                    bool bankGrass=(k==3||k==4)&&river?.Active==true&&c.riverMargin?[index]==true;
+                    bool bankGrass=grass&&river?.Active==true&&c.riverMargin?[index]==true;
                     if(c.hard[index] || (!bankGrass && !riverside && c.riverMargin?[index]==true) ||
                        (!bankGrass && !aquatic && c.navigation[index]==Tile.Divider) || ((k<2 || riverside) && c.reserved[index]))continue;
 
@@ -91,13 +91,19 @@ namespace Aftermath.Prototype.Editor
                     if(dense)cluster=Mathf.Lerp(1,Mathf.SmoothStep(.45f,2.4f,Mathf.InverseLerp(.2f,.8f,noise)),cfg.grassClusterStrength);
 
                     if (p.x<0 || p.y<0 || p.x>=N || p.y>=N || c.hard[(int)p.y*N+(int)p.x]) continue;
-                    if((k==3||k==4)&&river?.Active==true&&river.Clearance(origin+p)<0)continue;
+                    if(grass&&river?.Active==true&&river.Clearance(origin+p)<0)continue;
                     if(riverside)
                     {
                         float bank=river.Clearance(origin+p);
                         if(shore ? bank<0 || bank>cfg.riverbankWidth : bank>=0 || bank< -5)continue;
                         float patch=Noise(c,p,Mathf.Max(1,cfg.clusterSize),k+218);
-                        cluster=Mathf.SmoothStep(0,1.65f,Mathf.InverseLerp(.37f,.7f,patch));
+                        if(shore){
+                            // Blend long runs with smaller clumps in seeded world coordinates.
+                            float runs=Noise(c,p,Mathf.Max(9,cfg.clusterSize*2),823);
+                            float cover=.6f*runs+.4f*patch;
+                            if(cover<=.43f)continue;
+                            cluster=Mathf.SmoothStep(0,3.2f,Mathf.InverseLerp(.43f,.64f,cover));
+                        }else cluster=Mathf.SmoothStep(0,1.65f,Mathf.InverseLerp(.37f,.7f,patch));
                         float fraction=shore?bank/cfg.riverbankWidth:-bank/5;
                         cluster*=Mathf.Lerp(1,1-fraction,cat.edgeBias);
                     }
@@ -118,7 +124,7 @@ namespace Aftermath.Prototype.Editor
                     if(riverside && clearance<radius+.6f)continue;
                     if (k<2 && c.reserved[(int)p.y*N+(int)p.x]) continue;
                     if(k!=0 && (!dense || Rand(c.seed,wx,wy,salt+6)>=cfg.grassOverlap) &&
-                        plants.Overlap(p,ext,Mathf.Clamp(cfg.plantClearance,0,.5f))) continue;
+                        plants.Overlap(p,ext,Mathf.Clamp(cfg.plantClearance,0,.5f),shore)) continue;
                     var item=new Placement{texture=tex,center=p,size=size,angle=angle,tint=cat.tint,
                         garden=c.reserved[index],dirt=k==0,category=k};
                     emit(item);
@@ -140,7 +146,12 @@ namespace Aftermath.Prototype.Editor
             readonly Dictionary<Vector2Int,List<Placement>> buckets=new Dictionary<Vector2Int,List<Placement>>();
             static int Cell(float v)=>Mathf.FloorToInt(v/Bucket);
             public void Add(Placement p){if(p.dirt)return;var e=Extents(p.size,p.angle);for(int y=Cell(p.center.y-e.y);y<=Cell(p.center.y+e.y);y++)for(int x=Cell(p.center.x-e.x);x<=Cell(p.center.x+e.x);x++){var key=new Vector2Int(x,y);if(!buckets.TryGetValue(key,out var list)){list=new List<Placement>();buckets.Add(key,list);}list.Add(p);}}
-            public bool Overlap(Vector2 center,Vector2 ext,float clearance){var q=ext+Vector2.one*clearance;for(int y=Cell(center.y-q.y);y<=Cell(center.y+q.y);y++)for(int x=Cell(center.x-q.x);x<=Cell(center.x+q.x);x++)if(buckets.TryGetValue(new Vector2Int(x,y),out var list))foreach(var p in list){var e=Extents(p.size,p.angle)+q;var d=p.center-center;if(Mathf.Abs(d.x)<e.x&&Mathf.Abs(d.y)<e.y)return true;}return false;}
+            public bool Overlap(Vector2 center,Vector2 ext,float clearance,bool shore){var q=ext+Vector2.one*clearance;for(int y=Cell(center.y-q.y);y<=Cell(center.y+q.y);y++)for(int x=Cell(center.x-q.x);x<=Cell(center.x+q.x);x++)if(buckets.TryGetValue(new Vector2Int(x,y),out var list))foreach(var p in list){
+                    // Reeds can grow through grass and weeds, but leave other plants intact.
+                    if(shore&&p.category>=3&&p.category<=5)continue;
+                    var e=Extents(p.size,p.angle)+q;
+                    if(shore&&p.category==6)e*=.58f;
+                    var d=p.center-center;if(Mathf.Abs(d.x)<e.x&&Mathf.Abs(d.y)<e.y)return true;}return false;}
         }
         sealed class Batch
         {

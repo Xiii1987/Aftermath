@@ -199,7 +199,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                     }
                     if(t<best){gardenHover=prop;best=t;}
                 }
-            if(tool==Tool.Outdoor&&!Selecting&&!layerErase&&!Event.current.shift&&gardenBrush.prefab&&gardenHover!=null){
+            if(tool==Tool.Outdoor&&propAction==PropAction.Place&&!Selecting&&!layerErase&&!Event.current.shift&&gardenBrush.prefab&&gardenHover!=null){
                 var ground=threeD?PreviewPoint(ray):(Vector2)ray.origin;
                 if(Slot(gardenHover)!=HalfCell(ground))gardenHover=null;
             }
@@ -254,14 +254,15 @@ namespace Aftermath.BuildingWorkshop.Editor
                 }
                 if(selectedGround!=null)Outline(new Bounds(new Vector3(selectedGround.x+.5f,selectedGround.y+.5f),new Vector3(1,1,0)),Matrix4x4.identity,true,false);
                 if(SelectedFloor!=null)Outline(new Bounds(new Vector3(selectedX+.5f,selectedY+.5f),new Vector3(1,1,0)),Matrix4x4.identity,true,false);
-                if(Selecting)return;
-                if(inside&&dragging&&grabbedOutdoor!=null&&!dragErase){
+                if(RotatingProp&&gardenSelection!=null)TurnRing(Screen(PropPivot));
+                if(Selecting||RotatingProp)return;
+                if(inside&&dragging&&propAction==PropAction.Move&&grabbedOutdoor!=null&&!dragErase){
                     var moved=grabbedOutdoor.Copy();
                     SnapOutdoor(moved,MoveSlot(moved,point));
                     Outline(ModelBox(moved.prefab),GardenPose(moved),false,true);
                     return;
                 }
-                if(inside&&tool==Tool.Outdoor&&!selectOnly&&!layerErase&&gardenBrush.prefab&&gardenHover==null&&
+                if(inside&&tool==Tool.Outdoor&&propAction==PropAction.Place&&!selectOnly&&!layerErase&&gardenBrush.prefab&&gardenHover==null&&
                     point.x>=0&&point.y>=0&&point.x<draft.width&&point.y<draft.depth){
                     var ghost=gardenBrush.Copy();SnapOutdoor(ghost,HalfCell(point));
                     Outline(ModelBox(ghost.prefab),GardenPose(ghost),false,true);
@@ -299,8 +300,12 @@ namespace Aftermath.BuildingWorkshop.Editor
                 GUI.FocusControl(null);
                 dragEdge=tool==Tool.Boundaries?BoundaryTarget(point):NearestEdge(point);
                 dragFace=dragEdge.face;dragCell=grabCell=Cell(point);boundaryStart=point;boundaryShift=ev.shift;
-                dragErase=!Selecting&&(layerErase||(ev.shift&&!box)||tool==Tool.Erase);
-                grabbedOutdoor=gardenHover;grabbedFurniture=furnitureHover;grabbedAnchor=null;
+                dragErase=!Selecting&&(layerErase||(ev.shift&&!box&&tool!=Tool.Outdoor)||tool==Tool.Erase);
+                grabbedOutdoor=gardenHover;
+                if(tool==Tool.Outdoor&&propAction==PropAction.Move&&grabbedOutdoor!=null){
+                    ClearSelection();gardenSelection=grabbedOutdoor;
+                }
+                grabbedFurniture=furnitureHover;grabbedAnchor=null;
                 if(!threeD&&(tool==Tool.Anchor||tool==Tool.Select||tool==Tool.Erase)){
                     float best=.19f;
                     foreach(var a in draft.anchors){
@@ -324,7 +329,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 return;
             }
             if(grabbedOutdoor!=null&&!(tool==Tool.Erase&&eraseFloor)){
-                if(tool==Tool.Select){SwitchTool(Tool.Outdoor);selectOnly=true; }
+                if(tool==Tool.Select){SwitchTool(Tool.Outdoor);PropMode(PropAction.Select); }
                 ApplyOutdoor(point,grabbedOutdoor);
                 return;
             }

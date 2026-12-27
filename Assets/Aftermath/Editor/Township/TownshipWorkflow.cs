@@ -319,7 +319,7 @@ namespace Aftermath.Prototype.Editor
         void Invalidate(int page)
         {
             if(layerPreview!=0){
-                layerPreview=0;
+                if(page<=3)layerPreview=0;
                 if(preview)DestroyImmediate(preview);
             }
             if(page<=3)
@@ -428,16 +428,12 @@ namespace Aftermath.Prototype.Editor
             }
             if(tab<3) return;
             if(tab>=4&&baked&&baked.plan==plan&&settings.stage==3){
-                if(GUILayout.Button("Preview "+Sections[tab]+(tab==5?" • selected chunk":""))){
-                    layerPreview=tab;
+                if(GUILayout.Button((VisibleLayer(tab)?"Refresh ":"Preview ")+Sections[tab]+(tab==5?" • selected chunk":""))){
+                    layerPreview|=1<<tab;
                     if(tab==5){
                         zoom=Across;
                         focus=new Vector2(selected%Across+.5f,selected/Across+.5f)/Across;
                     }
-                    if(preview)DestroyImmediate(preview);
-                }
-                if(layerPreview==tab&&GUILayout.Button("Return to layout")){
-                    layerPreview=0;
                     if(preview)DestroyImmediate(preview);
                 }
             }

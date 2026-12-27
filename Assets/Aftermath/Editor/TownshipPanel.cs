@@ -84,8 +84,7 @@ namespace Aftermath.Prototype.Editor
 
         void Switch(int page)
         {
-            if(layerPreview!=0&&page!=tab){
-                layerPreview=0;
+            if(layerPreview!=0&&OverlayPage(page)!=OverlayPage(tab)){
                 if(preview)DestroyImmediate(preview);
             }
             tab=page; scroll=Vector2.zero;
@@ -282,7 +281,14 @@ namespace Aftermath.Prototype.Editor
                     labels=GUILayout.Toggle(labels,"District labels");
                     EditorGUI.BeginChangeCheck();
                     boundaries=GUILayout.Toggle(boundaries,"Plot boundaries");
-                    roadsOnly=GUILayout.Toggle(roadsOnly,"Roads only");
+                    if(OverlayPage(tab)&&baked&&baked.plan==plan&&settings.stage==3){
+                        GUILayout.Label("Preview layers",EditorStyles.miniBoldLabel);
+                        roadsOnly=!GUILayout.Toggle(!roadsOnly,"Building footprints");
+                        ToggleLayer(4,"Surface colours");
+                        ToggleLayer(5,"Decals • selected chunk");
+                        ToggleLayer(6,"Trees");
+                        ToggleLayer(7,"Streetlamps and coverage");
+                    }else roadsOnly=GUILayout.Toggle(roadsOnly,"Roads only");
                     if (EditorGUI.EndChangeCheck() && preview) DestroyImmediate(preview);
                 }
                 else EditorGUILayout.HelpBox("Legacy cell plan. Generate to try the new layouts.",MessageType.Info);
@@ -311,6 +317,14 @@ namespace Aftermath.Prototype.Editor
 
             }
         int layerPreview;
+        static bool OverlayPage(int page)=>page>=3&&page<=7;
+        bool VisibleLayer(int page)=>OverlayPage(tab)&&baked&&baked.plan==plan&&settings.stage==3&&
+            (layerPreview&(1<<page))!=0;
+        void ToggleLayer(int page,string label){
+            int bit=1<<page;
+            if(GUILayout.Toggle((layerPreview&bit)!=0,label))layerPreview|=bit;
+            else layerPreview&=~bit;
+        }
         static Color32 SurfaceColour(UrbanSurfaceDefinition surface,Color fallback)=>
             surface?surface.placeholder:fallback;
 
@@ -340,7 +354,7 @@ namespace Aftermath.Prototype.Editor
             }
         }
 
-        void PlacementPreview(Color32[] pixels){
+        void PlacementPreview(Color32[] pixels,int layer){
             void Disc(Vector2 p,float radius,Color32 colour){
                 int r=Mathf.CeilToInt(radius);
                 for(int y=(int)p.y-r;y<=(int)p.y+r;y++)
@@ -350,7 +364,7 @@ namespace Aftermath.Prototype.Editor
                     pixels[k]=colour.a==255?colour:Color.Lerp(pixels[k],new Color(1,.59f,.12f),colour.a/255f);
                 }
             }
-            if(layerPreview==5){
+            if(layer==5){
                 var origin=baked.Origin(selected);
                 var geo=new TownshipRoadGeometry(plan,baked.slices[selected].routes.ToArray(),origin);
                 var chunk=new TownshipChunk(plan.rules.seed,selected,Across);
@@ -364,7 +378,7 @@ namespace Aftermath.Prototype.Editor
             try{
                 scratch.plan=plan;scratch.rows=baked.rows;scratch.settings=setup;
                 scratch.slices=Array.ConvertAll(baked.slices,s=>new TownshipBake.Slice{routes=s.routes});
-                new TownshipPlanner(plan.rules).Refresh(scratch,layerPreview-3);
+                new TownshipPlanner(plan.rules).Refresh(scratch,layer-3);
                 for(int i=0;i<scratch.slices.Length;i++){
                     var slice=scratch.slices[i];
                     foreach(var tree in slice.trees)
@@ -388,7 +402,8 @@ namespace Aftermath.Prototype.Editor
             }
             else
             {
-                var ground=layerPreview==4?SurfaceColour(setup.surfaces.grass,Palette[0]):Palette[0];
+                bool surfaces=VisibleLayer(4);
+                var ground=surfaces?SurfaceColour(setup.surfaces.grass,Palette[0]):Palette[0];
                 for (int i=0;i<pixels.Length;i++) pixels[i]=ground;
                 if(plan.river?.Active==true)
                 for(int y=0;y<n;y++)
@@ -398,8 +413,8 @@ namespace Aftermath.Prototype.Editor
                 }
                 var colours=PlotColours();
                 int lotIndex=0;
-                if(layerPreview==4)SurfacePreview(pixels);
-                if (!roadsOnly&&layerPreview==0)
+                if(surfaces)SurfacePreview(pixels);
+                if (!roadsOnly)
                 foreach (var lot in plan.plots)
                 {
                     var tint=lotIndex<colours.Count?colours[lotIndex++]:Palette[(int)lot.use];
@@ -415,8 +430,10 @@ namespace Aftermath.Prototype.Editor
                         var delta=new Vector2(x+.5f,y+.5f)-lot.centre;
                         float a=Mathf.Abs(Vector2.Dot(delta,lot.along)), b=Mathf.Abs(Vector2.Dot(delta,normal));
                         if (a>w || b>h) continue;
-                        pixels[y*Size+x]=a<w*.78f && b<h*.48f ? tint :
-                            boundaries && (a>w-.9f || b>h-.9f) ? line : garden;
+                        int pixel=y*Size+x;
+                        if(a<w*.78f && b<h*.48f) pixels[pixel]=tint;
+                        else if(boundaries && (a>w-.9f || b>h-.9f))pixels[pixel]=line;
+                        else if(!surfaces)pixels[pixel]=garden;
                     }
                 }
                 for (int pass=1;pass>=0;pass--)
@@ -426,7 +443,7 @@ namespace Aftermath.Prototype.Editor
                     float radius=TownshipPlan.Asphalt(plan.rules,road.use)*.5f+pass*plan.rules.pavement;
                     int span=Mathf.CeilToInt(radius);
                     var colour=pass==1 ? new Color32(8,18,21,255) : Palette[(int)road.use];
-                    if(layerPreview!=0)colour=SurfaceColour(pass==1?setup.surfaces.pavement:setup.surfaces.asphalt,colour);
+                    if(surfaces)colour=SurfaceColour(pass==1?setup.surfaces.pavement:setup.surfaces.asphalt,colour);
                     for (int i=1;i<road.points.Length;i++)
                     for (int j=0;j<=4;j++)
                     {
@@ -438,7 +455,9 @@ namespace Aftermath.Prototype.Editor
                     }
                 }
             }
-            if(!legacy&&layerPreview>=5)PlacementPreview(pixels);
+            // Composite translucent coverage first so points remain legible.
+            if(!legacy)for(int layer=7;layer>=5;layer--)
+                if(VisibleLayer(layer))PlacementPreview(pixels,layer);
             preview=new Texture2D(n,n,TextureFormat.RGBA32,!legacy)
                 {filterMode=legacy ? FilterMode.Point : FilterMode.Trilinear,hideFlags=HideFlags.HideAndDontSave};
             preview.SetPixels32(pixels);
@@ -473,7 +492,7 @@ namespace Aftermath.Prototype.Editor
                     var p=(focus+offset/zoom)*Across;
                     int oldSelection=selected;
                     selected=Mathf.Clamp((int)p.x,0,Across-1)+Across*Mathf.Clamp((int)p.y,0,Across-1);
-                    if(layerPreview==5&&oldSelection!=selected){
+                    if(VisibleLayer(5)&&oldSelection!=selected){
                         DestroyImmediate(preview);
                         e.Use();GUI.EndGroup();return;
                     }
