@@ -80,6 +80,7 @@ namespace Aftermath.Prototype.Editor
                 }
                 bool mixed=row.members!=null && row.members.Length>0;
                 Require(!mixed || row.members.Length==row.count,"Incomplete terrace manifest.");
+                Require(!TownshipPlanner.RepeatedTerrace(row),"Three consecutive identical terrace prefabs. Update the building mockup.");
                 Require(!row.pair || row.count%2==0,"Incomplete mirrored pair.");
                 int width=2*row.gap,depth=0;
                 for(int j=0;j<row.count;j++)
@@ -89,7 +90,7 @@ namespace Aftermath.Prototype.Editor
                     Require(!row.pair || j%2==0 || t==row.At(j-1),"Mirrored pair must share a template.");
                     Require(!mixed || t.TerracedPlacement,"Invalid terrace member.");
                     Require(!t.TerracedPlacement || row.count>=Mathf.Max(3,t.minimumTerraceLength),"Incomplete terrace.");
-                    Require(!t.uniquePerChunk || (row.count==1 && exclusive.Add((row.owner,t))),"Repeated unique template.");
+                    Require(!t.uniquePerChunk || ((row.count==1||mixed) && exclusive.Add((row.owner,t))),"Repeated unique template.");
                     amounts.TryGetValue(t,out int used);
                     amounts[t]=used+1;
                     width+=TownshipBake.Row.WidthOf(t);
@@ -199,7 +200,9 @@ namespace Aftermath.Prototype.Editor
                     foreach(var line in plan.lines){ValidateGardenLine(row.At(plot.member),line);lines++;}
                 }
                 Require(id==diagnostics.Count,"Diagnostic count differs.");
-                if(!string.IsNullOrEmpty(source.boundarySettings))
+                if(source.authoredGardens)
+                    Debug.Log("Production uses authored gardens. This check compares the expanded Lab preview with its publication path only.");
+                else if(!string.IsNullOrEmpty(source.boundarySettings))
                     for(int r=0;r<copy.rows.Length;r++)
                         Require(JsonUtility.ToJson(source.rows[r])==JsonUtility.ToJson(copy.rows[r]),
                             "Saved row differs from current Workshop inputs or Lab solution: R"+r+". Rebuild mockup.");

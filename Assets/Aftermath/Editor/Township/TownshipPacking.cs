@@ -62,7 +62,7 @@ namespace Aftermath.Prototype.Editor
             if (t.TerracedPlacement)
             {
                 d.edge=TerraceEdge(d);
-                if (d.edge==null || t.uniquePerChunk) return null;
+                if (d.edge==null || (t.uniquePerChunk && t.allowMirroredPlots)) return null;
                 d.min=Mathf.Max(3,t.minimumTerraceLength);
                 d.pair=t.allowMirroredPlots;
                 if (d.pair && d.min%2==1) d.min++;
@@ -131,34 +131,61 @@ namespace Aftermath.Prototype.Editor
             }
         }
 
+        static bool SamePrefab(BuildingTemplate a,BuildingTemplate b)=>a==b||a.visualPrefab&&a.visualPrefab==b.visualPrefab;
+
+        internal static bool RepeatedTerrace(Row row){
+            for(int i=2;i<row.count;i++){
+                var t=row.At(i);
+                if(t&&t.TerracedPlacement&&SamePrefab(t,row.At(i-1))&&SamePrefab(t,row.At(i-2)))return true;
+            }
+            return false;
+        }
+
         bool Fit(Street street,int id,float start,int side,Design d,int count,out float span)
         {
-            Design[] mix=null;
-            if (d.zone==Use.Housing && d.edge!=null)
-            {
-                // Keep a separate stream so cosmetic choices do not consume the layout RNG.
-                var rng=new System.Random(unchecked(r.seed*397+id*731+side*19+Mathf.RoundToInt(start*100)));
-                mix=new Design[count];
-                mix[0]=d;
-                int step=d.pair?2:1;
-                if (d.pair) mix[1]=d;
-                for(int j=step;j<count;j+=step)
-                {
-                    double total=0;
-                    foreach(var candidate in library)
-                    {
-                        if (candidate.zone!=d.zone || candidate.edge!=d.edge || candidate.pair!=d.pair || candidate.min>count) continue;
-                        if (j==step && candidate.asset==d.asset) continue;
-                        double weight=Math.Max(1,candidate.weight);
-                        total+=weight;
-                        if (rng.NextDouble()*total<weight) mix[j]=candidate;
-                    }
-                    if (mix[j]==null) mix[j]=d;
-                    if (d.pair) mix[j+1]=mix[j];
+            if(d.edge==null)return TryRow(street,id,start,side,d,count,null,out span);
+            span=0;
+            int step=d.pair?2:1;
+            if(count<d.min||count%step!=0)return false;
+            var mix=new Design[count];
+            float available=Mathf.Min(220,street.Length-start)-2*d.gap;
+            var rng=new System.Random(unchecked(r.seed*397+id*731+side*19+Mathf.RoundToInt(start*100)));
+            // Try weighted alternatives when a width, quota or corner prevents
+            // completion. Bound work at difficult frontages.
+            int budget=64,attempts=4;
+            float fitted=0;
+            bool Complete(int j,float remaining){
+                if(j==count){
+                    attempts--;
+                    return TryRow(street,id,start,side,d,count,mix,out fitted);
                 }
-                if (TryRow(street,id,start,side,d,count,mix,out span)) return true;
+                var options=new List<Design>();
+                int total=0;
+                foreach(var item in library){
+                    if(j==0&&item!=d)continue;
+                    if(item.edge!=d.edge||item.zone!=d.zone||item.pair!=d.pair||item.min>count||
+                        item.weight<=0||step*item.w>remaining)continue;
+                    if(j>0&&SamePrefab(item.asset,mix[j-1].asset)&&
+                        (step==2||j>1&&SamePrefab(item.asset,mix[j-2].asset)))continue;
+                    int limit=manifest.settings.weights?.Find(w=>w.template==item.asset)?.maximum??0;
+                    counts.TryGetValue(item.asset,out int used);
+                    int here=0;
+                    for(int k=0;k<j;k++)if(mix[k].asset==item.asset)here++;
+                    if(item.asset.uniquePerChunk&&here>0||limit>0&&used+here+step>limit)continue;
+                    options.Add(item);total+=item.weight;
+                }
+                while(options.Count>0&&budget>0&&attempts>0){
+                    int pick=rng.Next(total),index=0;
+                    while(pick>=options[index].weight)pick-=options[index++].weight;
+                    var item=options[index];options.RemoveAt(index);total-=item.weight;
+                    for(int k=0;k<step;k++)mix[j+k]=item;
+                    budget--;
+                    if(Complete(j+step,remaining-step*item.w))return true;
+                }
+                return false;
             }
-            return TryRow(street,id,start,side,d,count,null,out span);
+            if(!Complete(0,available))return false;
+            span=fitted;return true;
         }
 
         bool TryRow(Street street,int id,float start,int side,Design d,int count,Design[] mix,out float span)
@@ -196,7 +223,10 @@ namespace Aftermath.Prototype.Editor
             var front=(a+b)*.5f+away*offset;
             var lot=new Plot{centre=front+away*(depth*.5f),along=right,frontage=span,depth=depth,route=id,use=d.zone};
             int owner=manifest.Owner(lot.centre);
-            if (d.asset.uniquePerChunk && exclusive.Contains((owner,d.asset))) return false;
+            for(int j=0;j<count;j++){
+                var asset=mix==null?d.asset:mix[j].asset;
+                if(asset.uniquePerChunk&&exclusive.Contains((owner,asset)))return false;
+            }
             if (!Stamp(lot,false) || Overlap(lot,false)) return false;
             Overlap(lot,true); Stamp(lot,true);
             var row=new Row{owner=owner,route=id,count=count,width=d.w,depth=depth,span=span,gap=d.gap,
@@ -211,13 +241,14 @@ namespace Aftermath.Prototype.Editor
             }
             if (mix!=null) row.members=Array.ConvertAll(mix,item=>item.asset);
             placed.Add(row);
-            if (d.asset.uniquePerChunk) exclusive.Add((owner,d.asset));
+
             int cursor=d.gap;
             for(int j=0;j<count;j++)
             {
                 var item=mix==null?d:mix[j];
                 counts.TryGetValue(item.asset,out int already);
                 counts[item.asset]=already+1;
+                if(item.asset.uniquePerChunk)exclusive.Add((owner,item.asset));
                 lot.frontage=item.w;
                 lot.depth=item.h;
                 lot.centre=row.origin+right*(cursor+.5f*item.w)+away*(item.h*.5f);
@@ -240,7 +271,7 @@ namespace Aftermath.Prototype.Editor
                 choices.Clear();
                 bool terrace=Range(0,100)<opt.terraceChance;
                 foreach(var d in library)
-                    if (d.zone==zone && d.w*d.min+2*d.gap<=street.Length-s) choices.Add(d);
+                    if (d.zone==zone && d.w*(d.edge==null?d.min:d.pair?2:1)+2*d.gap<=street.Length-s) choices.Add(d);
                 float Weight(Design d) => Mathf.Max(1,d.weight)*(terrace==d.asset.TerracedPlacement?4f:1f);
                 float advance=0;
                 while(choices.Count>0 && advance==0)
@@ -1424,12 +1455,7 @@ namespace Aftermath.Prototype.Editor
             lot.row.gardens=plans.ToArray();
         }
         internal static void ResolveGardens(IList<Row> rows,GardenRoads streets,int size,float margin=0,float sideLimit=15,float rearLimit=12,List<string> issues=null,List<TownshipPayload.PlotDiagnostic> diagnostics=null,LabSettings config=null){
-            foreach(var row in rows){
-                row.gardens=null;
-                row.garden=row.rearLink=0;
-                row.rearFit=row.linkDirection=Vector2.zero;
-                row.sideJoins=null;row.sharedRear=null;
-            }
+            ResetGardens(rows,null);
             var solution=SolveBoundaries(rows,streets,size,margin,config??new LabSettings{side=sideLimit,rear=rearLimit},out var lots,diagnostics);
             // Only classify fence metadata after the Lab has finished all three
             // passes. Preserve existing authored runs that still lie on the loop.
@@ -1536,10 +1562,32 @@ namespace Aftermath.Prototype.Editor
             }
             return streets;
         }
+        // Single production switch. Boundary Lab previews always use SolveBoundaries.
+        internal static readonly bool ExpandProductionGardens=false;
+        static void ResetGardens(IList<Row> rows,List<TownshipPayload.PlotDiagnostic> diagnostics){
+            for(int i=0;i<rows.Count;i++){
+                var row=rows[i];
+                row.gardens=null;row.garden=row.rearLink=0;
+                row.rearFit=row.linkDirection=Vector2.zero;
+                row.sideJoins=null;row.sharedRear=null;
+                if(diagnostics==null)continue;
+                int offset=row.gap;
+                for(int m=0;m<row.count;m++){
+                    var t=row.At(m);
+                    var origin=row.origin+row.right*offset;
+                    var across=row.right*Row.WidthOf(t);var back=row.Away*Row.DepthOf(t);
+                    diagnostics.Add(new TownshipPayload.PlotDiagnostic{row=i,member=m,
+                        original=new[]{origin,origin+across,origin+across+back,origin+back}});
+                    offset+=Row.WidthOf(t);
+                }
+            }
+        }
         void PlanGardens(bool captureDiagnostics){
             var diagnostics=captureDiagnostics?new List<TownshipPayload.PlotDiagnostic>():null;
             if(string.IsNullOrEmpty(manifest.boundarySettings))manifest.boundarySettings=JsonUtility.ToJson(manifest.BoundaryConfig());
-            ResolveGardens(placed,BoundaryRoads(roads,r),Size,r.plotBuffer,diagnostics:diagnostics,
+            manifest.authoredGardens=!ExpandProductionGardens;
+            if(manifest.authoredGardens)ResetGardens(placed,diagnostics);
+            else ResolveGardens(placed,BoundaryRoads(roads,r),Size,r.plotBuffer,diagnostics:diagnostics,
                 config:manifest.BoundaryConfig());
             manifest.plotDiagnostics=diagnostics?.ToArray();
             for(int i=0;i<placed.Count;i++){

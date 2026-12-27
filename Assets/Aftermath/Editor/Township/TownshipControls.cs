@@ -331,7 +331,8 @@ namespace Aftermath.Prototype.Editor
             if (!setup.surfaces) { notice="Township surface library is missing."; return false; }
             if (setup.catalogue.Length==0) Discover();
             EnsureBoundarySettings();
-            bool preserve=baked&&baked.plan==plan&&settings.stage==3&&baked.rows!=null;
+            bool preserve=baked&&baked.plan==plan&&settings.stage==3&&baked.rows!=null&&
+                !Array.Exists(baked.rows,TownshipPlanner.RepeatedTerrace);
             var result=preserve?Instantiate(baked):CreateInstance<TownshipBake>();
             result.boundarySettings=settings.boundarySettings;
             result.plan=Instantiate(plan);

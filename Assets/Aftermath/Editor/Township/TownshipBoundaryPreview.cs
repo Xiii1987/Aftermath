@@ -56,7 +56,9 @@ namespace Aftermath.Prototype.Editor
             EditorPrefs.SetString(LabKey,settings.boundarySettings);
             Remember();
         }
-        bool BoundarySettingsChanged()=>baked&&baked.boundarySettings!=settings.boundarySettings;
+        bool BoundarySettingsChanged()=>baked&&(TownshipPlanner.ExpandProductionGardens
+            ?baked.authoredGardens||baked.boundarySettings!=settings.boundarySettings
+            :!baked.authoredGardens);
         void BoundaryControls(){
             EnsureBoundarySettings();
             EditorGUI.BeginChangeCheck();
@@ -75,7 +77,10 @@ namespace Aftermath.Prototype.Editor
                 EditorGUILayout.HelpBox("Open a town with a building mockup to inspect its Workshop plots.",MessageType.Info);
                 return;
             }
-            if(BoundarySettingsChanged())EditorGUILayout.HelpBox("Boundary settings differ from the baked mockup. Update Mockup in Buildings to apply them.",MessageType.Warning);
+            if(!TownshipPlanner.ExpandProductionGardens)
+                EditorGUILayout.HelpBox("Expansion is preview only. Production uses authored Workshop boundaries."+
+                    (baked.authoredGardens?"":" Update the building mockup to remove previous expansions."),MessageType.Info);
+            else if(BoundarySettingsChanged())EditorGUILayout.HelpBox("Boundary settings differ from the baked mockup. Update Mockup in Buildings to apply them.",MessageType.Warning);
             else GUILayout.Label("Boundary settings match the building mockup.",EditorStyles.miniLabel);
             if(labBake!=baked)labPlots=null;
             if(labPlots!=null&&EditorApplication.timeSinceStartup>=labCheck){
