@@ -78,7 +78,7 @@ namespace Aftermath.Prototype.Editor
 
 
         static readonly string[] Sections={"World","Roads","Estates","Buildings","Surfaces","Decals",
-            "Vegetation","Lighting","Generation","Town review","Diagnostics"};
+            "Vegetation","Lighting","Generation","Town review","Diagnostics","Boundaries"};
 
         void Switch(int page)
         {
@@ -138,6 +138,7 @@ namespace Aftermath.Prototype.Editor
                 case 7: Lighting(); break;
                 case 8: Generation(); break;
                 case 9: Review(); break;
+                case 11: BoundaryControls(); break;
                 case 10:
                     GUILayout.Label($"Workshop catalogue   {setup.catalogue.Length} templates");
                     if (baked)
@@ -225,7 +226,7 @@ namespace Aftermath.Prototype.Editor
                         }
                         else Invalidate(tab);
                     }
-                    Actions();
+                    if(tab!=11)Actions();
                 }
                 TownshipQueue.Draw(settings,tab==8);
                 if (tab!=8 && !string.IsNullOrEmpty(notice)) EditorGUILayout.HelpBox(notice,MessageType.None);
@@ -240,7 +241,7 @@ namespace Aftermath.Prototype.Editor
                 if (size>1 && preview) Map(new Rect(area.center.x-size*.5f,area.y,size,size));
             }
             else EditorGUILayout.HelpBox("Create or load a town in World, then update the road mockup.",MessageType.Info);
-            if (EditorGUI.EndChangeCheck() && tab!=0 && tab!=8) Remember();
+            if (EditorGUI.EndChangeCheck() && tab!=0 && tab!=8 && tab!=11) Remember();
         }
 
         void Inspector()
@@ -441,6 +442,7 @@ namespace Aftermath.Prototype.Editor
                     }
                 }
             }
+            if(tab==11 && e.type==EventType.Repaint)DrawBoundaryLab(bounds,p=>ScreenPoint(p.x/Size,p.y/Size));
             float metres=zoom>5 ? 25 : 100;
             EditorGUI.DrawRect(new Rect(12,size-13,size*zoom*metres/Size,2),Color.white);
             GUI.Label(new Rect(12,size-32,65,18),metres+" m",EditorStyles.whiteMiniLabel);
