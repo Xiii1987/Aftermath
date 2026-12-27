@@ -10,7 +10,7 @@ namespace Aftermath.Prototype.Editor
     {
         [Serializable] internal sealed class LabSettings
         {
-            public float rear=10,side=15,alignment=10,strength=1,snap=.5f,gap=2;
+            public float rear=10,side=15,alignment=10,strength=1,snap=.5f,gap=2,infill=1;
         }
         internal sealed class LabPlot
         {
@@ -19,6 +19,8 @@ namespace Aftermath.Prototype.Editor
             public Vector2[] original,depth,final;
             public readonly List<Vector2[]> sides=new List<Vector2[]>(),gaps=new List<Vector2[]>();
             public readonly List<(Vector2 a,Vector2 b,FenceGroup group)> fences=new List<(Vector2,Vector2,FenceGroup)>();
+            public readonly List<Vector2[]> fills=new List<Vector2[]>();
+            public readonly List<string> fillNotes=new List<string>();
             public string reason="";
         }
         // Keep ReadGarden's enclosure, wall and party-wall filters. Every assigned
@@ -493,7 +495,168 @@ namespace Aftermath.Prototype.Editor
                     if(rear)plot.depth=Outline(l);else plot.final=Outline(l);
                 }
             }
+            if(cfg.infill>0)ReconcileLab(lots,output,roads,size,margin,Mathf.Min(2,Mathf.Max(0,cfg.infill)));
             return output;
+        }
+
+        // Work from a frozen snapshot of the resolved perimeters. Every candidate
+        // is a convex strip/wedge bounded by two real, facing owner edges.
+        // No rerun of the rear or side searches, no flood into an open-ended sweep.
+        static void ReconcileLab(List<GardenLot> lots,List<LabPlot> output,GardenRoads roads,int size,float margin,float width){
+            var outlines=new List<Border>[lots.Count];
+            var eligible=new List<(Border edge,Border line,Growth run)>[lots.Count];
+            var shared=new HashSet<(int,int)>();
+            var bounds=new (Vector2 lo,Vector2 hi)[lots.Count];
+            bool Near(GardenLot a,GardenLot b){
+                var x=bounds[a.id];var y=bounds[b.id];
+                return x.lo.x<=y.hi.x+width&&y.lo.x<=x.hi.x+width&&
+                    x.lo.y<=y.hi.y+width&&y.lo.y<=x.hi.y+width;
+            }
+            foreach(var lot in lots){
+                var loop=output[lot.id].final;
+                var min=loop[0];var max=min;
+                foreach(var v in loop){min=Vector2.Min(min,v);max=Vector2.Max(max,v);}
+                bounds[lot.id]=(min,max);
+                var edges=outlines[lot.id]=new List<Border>(Edges(loop));
+                var parts=eligible[lot.id]=new List<(Border,Border,Growth)>();
+                foreach(var run in lot.runs){
+                    if(run.first<0||run.last<0||run.limit<=Eps||Mathf.Abs(Vector2.Dot(run.Axis,run.normal))>2*Eps)continue;
+                    void Include(Border support){
+                        var dir=(support.b-support.a).normalized;
+                        if(Vector2.Dot(dir,run.Axis)<.5f)return; // never move a fixed connecting return
+                        foreach(var edge in edges){
+                            var axis=(edge.b-edge.a).normalized;
+                            if(Vector2.Dot(axis,dir)<.999f||
+                                Mathf.Abs(Cross2(axis,support.a-edge.a))>2*Eps||
+                                Mathf.Abs(Cross2(axis,support.b-edge.a))>2*Eps)continue;
+                            float lo=Mathf.Max(0,Vector2.Dot(support.a-edge.a,axis));
+                            float hi=Mathf.Min(Vector2.Distance(edge.a,edge.b),Vector2.Dot(support.b-edge.a,axis));
+                            if(hi-lo>.01f)parts.Add((new Border(edge.a+axis*lo,edge.a+axis*hi),edge,run));
+                        }
+                    }
+                    Include(new Border(run.a,run.b));
+                    foreach(var piece in lot.pieces)if(piece.run==run)
+                        foreach(var e in Edges(piece.points))Include(e);
+                }
+            }
+            // A shared straight line has priority over a merely long line.
+            foreach(var lot in lots)for(int i=0;i<outlines[lot.id].Count;i++){
+                var edge=outlines[lot.id][i];
+                foreach(var n in lot.neighbours)if(Near(lot,n)&&TouchesEdge(output[n.id].final,edge)){
+                    shared.Add((lot.id,i));break;
+                }
+            }
+            bool Immutable(GardenLot lot,Vector2 a,Vector2 b){
+                foreach(var part in eligible[lot.id])if(Covers(part.edge,a)&&Covers(part.edge,b))return false;
+                return true;
+            }
+            bool Established(GardenLot lot,Border edge){
+                int index=outlines[lot.id].FindIndex(e=>SamePoint(e.a,edge.a)&&SamePoint(e.b,edge.b));
+                return shared.Contains((lot.id,index));
+            }
+            string Id(GardenLot lot)=>$"R{output[lot.id].row}/P{lot.member}";
+            var candidates=new List<(GardenLot owner,GardenLot target,Growth run,Border source,Border contact,Vector2[] points,int priority,float bearing)>();
+            foreach(var lot in lots)foreach(var part in eligible[lot.id]){
+                var source=part.edge;
+                var axis=(source.b-source.a).normalized;var outward=-Normal(axis);
+                float length=Vector2.Distance(source.a,source.b);
+                foreach(var other in lot.neighbours){
+                    if(other==lot||!Near(lot,other))continue;
+                    foreach(var target in outlines[other.id]){
+                        var tangent=(target.b-target.a).normalized;
+                        if(Vector2.Dot(axis,tangent)>-.9f)continue;
+                        float ta=Vector2.Dot(target.a-source.a,axis),tb=Vector2.Dot(target.b-source.a,axis);
+                        float lo=Mathf.Max(0,Mathf.Min(ta,tb)),hi=Mathf.Min(length,Mathf.Max(ta,tb));
+                        if(hi-lo<=.01f)continue;
+                        Vector2 OnSource(float station)=>source.a+axis*station;
+                        Vector2 OnTarget(float station)=>target.a+(target.b-target.a)*((station-ta)/(tb-ta));
+                        float Distance(float station)=>Vector2.Dot(OnTarget(station)-OnSource(station),outward);
+                        float da=Distance(lo),db=Distance(hi);
+                        // Clip at the exact line crossing, never at an arbitrary
+                        // width threshold (which would annex a slice of open land).
+                        if(Mathf.Max(da,db)<=.005f)continue;
+                        if(da<0){lo+=(hi-lo)*(-da/(db-da));da=0;}
+                        if(db<0){hi=lo+(hi-lo)*(da/(da-db));db=0;}
+                        float gap=Mathf.Max(da,db);
+                        if(gap>width+Eps||hi-lo<Mathf.Max(.05f,gap))continue;
+                        var a=OnSource(lo);var b=OnSource(hi);
+                        var x=OnTarget(lo);var y=OnTarget(hi);
+                        // Preserve real junctions when an opposing endpoint lies
+                        // on the continuation of an existing adjoining edge.
+                        void Anchor(ref Vector2 from,ref Vector2 to,Vector2 corner){
+                            if(Vector2.Distance(from,corner)>.01f)return;
+                            foreach(var e in outlines[lot.id]){
+                                if(!SamePoint(e.a,corner)&&!SamePoint(e.b,corner))continue;
+                                var d=(e.b-e.a).normalized;
+                                if(Mathf.Abs(Vector2.Dot(axis,d))>.5f)continue;
+                                float cross=Cross2(d,tangent);
+                                if(Mathf.Abs(cross)<Eps)continue;
+                                var join=corner+d*(Cross2(target.a-corner,tangent)/cross);
+                                float depth=Vector2.Dot(join-corner,outward);
+                                if(depth<-Eps||depth>width+Eps||!Covers(target,join))continue;
+                                from=corner;to=join;return;
+                            }
+                        }
+                        Anchor(ref a,ref x,source.a);Anchor(ref b,ref y,source.b);
+                        if(SamePoint(a,x))x=a;if(SamePoint(b,y))y=b;
+                        if(Mathf.Max(Vector2.Dot(x-a,outward),Vector2.Dot(y-b,outward))>width+Eps)continue;
+                        if(!Covers(source,a)||!Covers(source,b))continue;
+                        if(!Covers(target,x)||!Covers(target,y))continue;
+                        if(Mathf.Max(part.run.Distance(x),part.run.Distance(y))>part.run.limit+Eps)continue;
+                        var poly=Hull(new List<Vector2>{a,b,x,y});
+                        if(!HasWidth(poly))continue;
+                        bool fixedTarget=Immutable(other,x,y);
+                        bool sharedTarget=Established(other,target),sharedSource=Established(lot,part.line);
+                        float tl=Vector2.Distance(target.a,target.b),sl=Vector2.Distance(part.line.a,part.line.b);
+                        // When both can move, protect the fixed/shared/longest
+                        // bearing; stable spatial order breaks otherwise equal ties.
+                        if(!fixedTarget&&(sharedSource&&!sharedTarget||
+                            sharedSource==sharedTarget&&(tl<sl-Eps||Mathf.Abs(tl-sl)<=Eps&&other.id>lot.id)))continue;
+                        // Only full exposed contact segments qualify. The portion
+                        // outside the other owner's actual edge never enters poly.
+                        if(!TouchesEdge(poly,new Border(x,y))||!TouchesEdge(poly,new Border(a,b)))continue;
+                        candidates.Add((lot,other,part.run,new Border(a,b),new Border(x,y),poly,
+                            fixedTarget?2:sharedTarget?1:0,tl));
+                    }
+                }
+            }
+            candidates.Sort((a,b)=>{
+                int c=b.priority.CompareTo(a.priority);
+                if(c==0)c=b.bearing.CompareTo(a.bearing);
+                if(c==0)c=a.owner.id.CompareTo(b.owner.id);
+                if(c==0)c=a.target.id.CompareTo(b.target.id);
+                return c;
+            });
+            foreach(var c in candidates){
+                var l=c.owner;var plot=output[l.id];var poly=c.points;
+                // The overlay contains only the two-sided candidate, even if a
+                // protected mask or a previously accepted pocket later rejects it.
+                plot.fills.Add(poly);
+                bool clear=!Overlaps(poly,l.core)&&!l.pieces.Exists(p=>Overlaps(poly,p.points));
+                foreach(var v in poly)if(v.x<margin||v.y<margin||v.x>size-margin||v.y>size-margin)clear=false;
+                foreach(var mask in StaticLand(l,roads,poly))if(Overlaps(poly,mask))clear=false;
+                foreach(var n in l.neighbours)if(n.pieces.Exists(p=>Overlaps(poly,p.points)))clear=false;
+                // Verify both contact lines still exist after earlier local fills.
+                if(!TouchesEdge(plot.final,c.source)||!TouchesEdge(output[c.target.id].final,c.contact))clear=false;
+                if(!clear){
+                    plot.fillNotes.Add($"{Id(l)} infill against {Id(c.target)} rejected: protected or claimed land.");
+                    plot.reason+=$"Infill to {Id(c.target)} constrained by protected/claimed land. ";continue;
+                }
+                l.pieces.Add(new Piece{run=c.run,points=poly});l.perimeter.Clear();
+                if(!Trace(l)||NarrowLand(l)!=null){
+                    l.pieces.RemoveAt(l.pieces.Count-1);l.perimeter.Clear();
+                    if(l.pieces.Count>0)Trace(l);
+                    plot.fillNotes.Add($"{Id(l)} infill against {Id(c.target)} rejected: invalid or narrow shape.");
+                    plot.reason+=$"Infill to {Id(c.target)} constrained by shape. ";continue;
+                }
+                plot.final=LandCorners(l.perimeter).ToArray();
+                plot.fillNotes.Add($"{Id(l)} owns infill against {Id(c.target)}.");
+                plot.reason+=$"Infill owned by {Id(l)} meets {Id(c.target)}. ";
+                // Magenta remains the unclaimed portion of the original side
+                // diagnostic; red retains the complete pre-decision candidate.
+                SubtractLand(plot.gaps,poly);
+                foreach(var n in l.neighbours)SubtractLand(output[n.id].gaps,poly);
+            }
         }
     }
 }

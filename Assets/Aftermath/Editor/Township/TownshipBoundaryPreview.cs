@@ -11,7 +11,7 @@ namespace Aftermath.Prototype.Editor
         List<TownshipPlanner.LabPlot> labPlots;
         TownshipBake labBake;
         string labInputs,labError;
-        bool labFenceGroups=true,labOriginal,labGroups,labRear,labSide,labGaps,labFinal=true,labNotes=true;
+        bool labFenceGroups=true,labOriginal,labGroups,labRear,labSide,labGaps,labFills,labFinal=true,labNotes=true;
         int labRevision;
         double labCheck;
         string LabKey=>PrefKey+".BoundaryLab.V1";
@@ -40,8 +40,12 @@ namespace Aftermath.Prototype.Editor
             }
         }
         void BoundaryControls(){
-            if(lab==null)lab=JsonUtility.FromJson<TownshipPlanner.LabSettings>(
-                EditorPrefs.GetString(LabKey,JsonUtility.ToJson(new TownshipPlanner.LabSettings())));
+            if(lab==null){
+                lab=new TownshipPlanner.LabSettings();
+                // Older preferences lack infill. Start with the new field's
+                // default, while retaining an explicit zero on subsequent loads.
+                JsonUtility.FromJsonOverwrite(EditorPrefs.GetString(LabKey,"{}"),lab);
+            }
             EditorGUI.BeginChangeCheck();
             lab.rear=EditorGUILayout.Slider("Rear search (m)",lab.rear,0,40);
             lab.side=EditorGUILayout.Slider("Side search (m)",lab.side,0,40);
@@ -49,6 +53,7 @@ namespace Aftermath.Prototype.Editor
             lab.strength=EditorGUILayout.Slider("Row priority strength",lab.strength,0,4);
             lab.snap=EditorGUILayout.Slider("Junction snap (m)",lab.snap,0,2);
             lab.gap=EditorGUILayout.Slider("Gap fill limit (m²)",lab.gap,0,20);
+            lab.infill=EditorGUILayout.Slider("Final Infill Width (m)",lab.infill,0,2);
             bool changed=EditorGUI.EndChangeCheck();
             if(GUILayout.Button("Reset to Defaults")){lab=new TownshipPlanner.LabSettings();changed=true;}
             if(changed)EditorPrefs.SetString(LabKey,JsonUtility.ToJson(lab));
@@ -83,6 +88,7 @@ namespace Aftermath.Prototype.Editor
             labRear=GUILayout.Toggle(labRear,"Resolved depth (cyan)");
             labSide=GUILayout.Toggle(labSide,"Side candidates (orange)");
             labGaps=GUILayout.Toggle(labGaps,"Remaining side gaps (magenta)");
+            labFills=GUILayout.Toggle(labFills,"Fill Candidates — Red Checkerboard");
             labFinal=GUILayout.Toggle(labFinal,"Final ownership (yellow)");
             labNotes=GUILayout.Toggle(labNotes,"Plot IDs and warnings");
             GUILayout.Label("Zoom in and hover a plot for its constraints.",EditorStyles.miniLabel);
@@ -98,7 +104,47 @@ namespace Aftermath.Prototype.Editor
                     Handles.DrawAAPolyLine(1.6f,points);
                 }
             }
-            string hint=null;
+            void Hatch(Vector2[] polygon){
+                if(polygon.Length<3)return;
+                var vertices=Array.ConvertAll(polygon,p=>screen(p));
+                Handles.color=new Color(1,.08f,.08f,.12f);
+                Handles.DrawAAConvexPolygon(Array.ConvertAll(vertices,p=>(Vector3)p));
+                Handles.color=new Color(1,.12f,.12f,.65f);
+                // Screen-space crosshatching clipped to the actual convex
+                // polygon. No bounding-box texture or filled finger outside it.
+                foreach(var n in new[]{new Vector2(1,1).normalized,new Vector2(1,-1).normalized}){
+                    var d=new Vector2(-n.y,n.x);
+                    float low=float.PositiveInfinity,high=float.NegativeInfinity;
+                    foreach(var p in vertices){float t=Vector2.Dot(p,n);low=Mathf.Min(low,t);high=Mathf.Max(high,t);}
+                    float step=Mathf.Max(6,(high-low)/160);
+                    for(float station=high-low<step?(low+high)*.5f:Mathf.Ceil(low/step)*step;station<high;station+=step){
+                        float a=float.PositiveInfinity,b=float.NegativeInfinity;
+                        for(int i=0;i<vertices.Length;i++){
+                            var u=vertices[i];var v=vertices[(i+1)%vertices.Length];
+                            float du=Vector2.Dot(u,n)-station,dv=Vector2.Dot(v,n)-station;
+                            if((du<0&&dv<0)||(du>0&&dv>0)||Mathf.Abs(du-dv)<.0001f)continue;
+                            float t=Vector2.Dot(Vector2.Lerp(u,v,du/(du-dv)),d);
+                            a=Mathf.Min(a,t);b=Mathf.Max(b,t);
+                        }
+                        if(b>a){
+                            points[0]=n*station+d*a;points[1]=n*station+d*b;
+                            Handles.DrawAAPolyLine(1.4f,points);
+                        }
+                    }
+                }
+            }
+            bool OverCandidate(Vector2[] polygon,Vector2 point){
+                float sign=0;
+                for(int i=0;i<polygon.Length;i++){
+                    var a=screen(polygon[i]);var d=screen(polygon[(i+1)%polygon.Length])-a;var p=point-a;
+                    float cross=d.x*p.y-d.y*p.x;
+                    if(Mathf.Abs(cross)<.001f)continue;
+                    if(sign*cross<0)return false;
+                    sign=cross;
+                }
+                return sign!=0;
+            }
+            string hint=null,fillHint=null;
             foreach(var plot in labPlots){
                 var centre=screen((plot.original[0]+plot.original[2])*.5f);
                 float padding=110*bounds.width*zoom/Size;
@@ -107,8 +153,12 @@ namespace Aftermath.Prototype.Editor
                 if(labGroups)Loop(plot.original,Color.HSVToRGB(Mathf.Repeat(plot.group*.618034f,1),.65f,1));
                 if(labRear)Loop(plot.depth,Color.cyan);
                 if(labSide)foreach(var cell in plot.sides)Loop(cell,new Color(1,.45f,0));
-                if(labFinal)Loop(plot.final,Color.yellow);
                 if(labGaps)foreach(var cell in plot.gaps)Loop(cell,Color.magenta);
+                if(labFills)for(int i=0;i<plot.fills.Count;i++){
+                    var cell=plot.fills[i];Hatch(cell);
+                    if(OverCandidate(cell,Event.current.mousePosition))fillHint=plot.fillNotes[i];
+                }
+                if(labFinal)Loop(plot.final,Color.yellow);
                 if(labFenceGroups)foreach(var fence in plot.fences){
                     Handles.color=Aftermath.BuildingWorkshop.Editor.WorkshopWindow.FenceColour(fence.group);
                     points[0]=screen(fence.a);points[1]=screen(fence.b);
@@ -122,9 +172,10 @@ namespace Aftermath.Prototype.Editor
                         $"G{plot.group} · {plot.homes} · ×{plot.weight:0.#}":id,EditorStyles.whiteMiniLabel);
                 }
                 if(Vector2.Distance(centre,Event.current.mousePosition)<18)
-                    hint=$"{id}   {plot.reason}   {plot.gaps.Count} remaining side regions";
+                    hint=$"{id}   {plot.reason}   {plot.gaps.Count} remaining side regions, {plot.fills.Count} infill candidates";
             }
             Handles.color=old;
+            if(fillHint!=null)hint=fillHint;
             if(hint!=null){
                 var rect=new Rect(6,6,bounds.width-12,36);
                 EditorGUI.DrawRect(rect,new Color(0,0,0,.85f));GUI.Label(rect,hint,EditorStyles.whiteLabel);
