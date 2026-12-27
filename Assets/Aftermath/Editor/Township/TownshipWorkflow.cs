@@ -231,6 +231,7 @@ namespace Aftermath.Prototype.Editor
                 AssetDatabase.CreateAsset(next,folder+"/"+safe+".asset");
                 next.rules=JsonUtility.FromJson<Rules>(JsonUtility.ToJson(draft));
                 next.episode=settings.episode;
+                next.boundarySettings=settings.boundarySettings;
                 next.options=JsonUtility.FromJson<TownshipBake.Options>(JsonUtility.ToJson(setup));
                 next.options.surfaces=TownshipSettings.CopyLibrary(setup.surfaces,next);
                 var grass=next.options.surfaces.grass;
@@ -423,11 +424,14 @@ namespace Aftermath.Prototype.Editor
                 using(new EditorGUI.DisabledScope(!EditorUtility.IsPersistent(settings.terrain) || TownshipQueue.Busy))
                     if(GUILayout.Button("Assign Surfaces to Terrain")) AssignTerrainSurfaces();
             int pass=tab-3;
-            bool available=baked && settings.stage==3 && (pass==0 || (settings.completed&1)!=0);
+            EnsureBoundarySettings();
+            bool available=baked && settings.stage==3 && (pass==0 || (settings.completed&1)!=0&&!BoundarySettingsChanged());
+            if(BoundarySettingsChanged())EditorGUILayout.HelpBox("Boundary settings changed. Bake Roads and Buildings before updating further layers.",MessageType.Warning);
             if(!available) EditorGUILayout.HelpBox(pass==0?"Update building preview first.":"Bake roads and buildings first.",MessageType.Info);
             using(new EditorGUI.DisabledScope(!available))
                 if(GUILayout.Button(pass==0?"Bake Roads and Buildings":"Update "+Sections[tab],GUILayout.Height(32)))
                 {
+                    if(pass==0&&!PreviewBuildings()){GUIUtility.ExitGUI();return;}
                     KeepBuildingPreview();
                     Flush();
                     TownshipQueue.Begin(settings,pass);
@@ -611,7 +615,9 @@ namespace Aftermath.Prototype.Editor
             var homes=Homes(settings.start);
             if(!terrain) EditorGUILayout.HelpBox("Place this town’s terrain in World.",MessageType.Info);
             if(choices.Count==0) EditorGUILayout.HelpBox("Select a chunk on the map with a residential building.",MessageType.None);
-            using(new EditorGUI.DisabledScope(!terrain || settings.completed!=31 || homes.Count==0 || settings.stage!=3))
+            EnsureBoundarySettings();
+            if(BoundarySettingsChanged())EditorGUILayout.HelpBox("Boundary settings changed. Rebuild all chunk layers before enabling streaming.",MessageType.Warning);
+            using(new EditorGUI.DisabledScope(!terrain || settings.completed!=31 || homes.Count==0 || settings.stage!=3 || BoundarySettingsChanged()))
             if(GUILayout.Button("Save and enable streaming",GUILayout.Height(32)))
             {
                 var stream=terrain.GetComponent<TownshipStream>();

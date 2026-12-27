@@ -164,7 +164,52 @@ namespace Aftermath.Prototype.Editor
             Debug.Log("Garden fence publication checks passed.");
         }
 
-        [MenuItem("Aftermath/Checks/Greenbelt shared runs")]
+        [MenuItem("Aftermath/Checks/Boundary preview and bake parity")]
+        static void CheckBoundaryParity(){
+            var source=Selection.activeObject as TownshipBake;
+            Require(source&&source.plan&&source.rows!=null,"Select a saved Packed_<seed> building mockup.");
+            var copy=UnityEngine.Object.Instantiate(source);
+            try{
+                var rules=source.plan.rules;
+                var config=source.BoundaryConfig();
+                var roads=TownshipPlanner.BoundaryRoads(source.plan.routes,rules);
+                var preview=TownshipPlanner.PreviewBoundaries(copy.rows,roads,rules.Size,rules.plotBuffer,config);
+                var diagnostics=new List<TownshipPayload.PlotDiagnostic>();
+                TownshipPlanner.ResolveGardens(copy.rows,roads,rules.Size,rules.plotBuffer,diagnostics:diagnostics,config:config);
+                int id=0,lines=0;
+                foreach(var plot in preview){
+                    var row=copy.rows[plot.row];
+                    TownshipPayload.Garden? garden=null;
+                    if(row.gardens!=null)foreach(var g in row.gardens)if(g.member==plot.member){garden=g;break;}
+                    Require(diagnostics[id].row==plot.row&&diagnostics[id].member==plot.member,"Diagnostic order differs.");
+                    id++;
+                    if(!garden.HasValue){
+                        Require(plot.final.Length==plot.original.Length,"Missing changed ownership polygon.");
+                        for(int k=0;k<plot.final.Length;k++)
+                            Require(Vector2.Distance(plot.final[k],plot.original[k])<.002f,"Unpublished changed plot.");
+                        continue;
+                    }
+                    var plan=garden.Value;
+                    Require(plan.outline.Length==plot.final.Length,"Different vertex count in R"+plot.row+"/P"+plot.member);
+                    for(int k=0;k<plot.final.Length;k++){
+                        var point=plan.outline[k];
+                        var world=row.origin+row.right*(plan.offset+point.x)+row.Away*point.y;
+                        Require(Vector2.Distance(world,plot.final[k])<.002f,"Preview/bake ownership mismatch.");
+                    }
+                    foreach(var line in plan.lines){ValidateGardenLine(row.At(plot.member),line);lines++;}
+                }
+                Require(id==diagnostics.Count,"Diagnostic count differs.");
+                if(!string.IsNullOrEmpty(source.boundarySettings))
+                    for(int r=0;r<copy.rows.Length;r++)
+                        Require(JsonUtility.ToJson(source.rows[r])==JsonUtility.ToJson(copy.rows[r]),
+                            "Saved row differs from current Workshop inputs or Lab solution: R"+r+". Rebuild mockup.");
+                else Debug.LogWarning("Selected town predates Boundary Integration. Replay parity passed, but rebuild the mockup to check saved payload parity.");
+                Debug.Log($"Boundary parity passed: {id} plots, {lines} resolved fence lines, settings {JsonUtility.ToJson(config)}.");
+            }finally{UnityEngine.Object.DestroyImmediate(copy);}
+        }
+
+        // Historical V4 solver assertions are retained as a reference, not run
+        // against the deliberately different Lab ownership rules.
         static void CheckGardenRuns(){
             var style=ScriptableObject.CreateInstance<BoundaryStyle>();
             var panel=new GameObject("Greenbelt check");
@@ -591,6 +636,7 @@ namespace Aftermath.Prototype.Editor
 
         [Serializable] sealed class BoundaryCapture {
             public Rules rules;
+            public string boundarySettings;
             public Route[] routes;
             public List<BoundaryRow> rows=new List<BoundaryRow>();
             public List<TownshipPayload.PlotDiagnostic> stages=new List<TownshipPayload.PlotDiagnostic>();
@@ -615,6 +661,7 @@ namespace Aftermath.Prototype.Editor
         [Serializable] struct PanelInput {
             public Vector2Int start,end;
             public BoundaryKind kind;
+            public FenceGroup fenceGroup;
             public bool expandable,extendable,flip,model;
             public string style;
         }
@@ -626,11 +673,11 @@ namespace Aftermath.Prototype.Editor
             var rules=source.plan.rules;
             string path=EditorUtility.SaveFilePanel("Save boundary comparison","",$"Boundaries-{rules.seed}","json");
             if(string.IsNullOrEmpty(path))return;
-            var capture=new BoundaryCapture{rules=rules,routes=source.plan.routes};
+            var capture=new BoundaryCapture{rules=rules,routes=source.plan.routes,boundarySettings=JsonUtility.ToJson(source.BoundaryConfig())};
             var copy=UnityEngine.Object.Instantiate(source);
             try{
                 var roads=TownshipPlanner.BoundaryRoads(capture.routes,rules);
-                TownshipPlanner.ResolveGardens(copy.rows,roads,rules.Size,rules.plotBuffer,rules.sideSearch,rules.rearSearch,capture.issues,capture.stages);
+                TownshipPlanner.ResolveGardens(copy.rows,roads,rules.Size,rules.plotBuffer,issues:capture.issues,diagnostics:capture.stages,config:copy.BoundaryConfig());
                 int changed=0;
                 for(int i=0;i<copy.rows.Length;i++){
                     var row=source.rows[i];
@@ -649,7 +696,7 @@ namespace Aftermath.Prototype.Editor
                         if(t.placements!=null)foreach(var f in t.placements)
                             if(f!=null&&f.piece&&f.piece.layer==BuildingLayer.Floor)input.floors.Add(new Vector2Int(f.x,f.y));
                         if(t.boundaries!=null)foreach(var b in t.boundaries)if(b!=null)
-                            input.panels.Add(new PanelInput{start=b.Start,end=b.End,kind=b.kind,expandable=b.expandable,
+                            input.panels.Add(new PanelInput{start=b.Start,end=b.End,kind=b.kind,fenceGroup=b.fenceGroup,expandable=b.expandable,
                                 extendable=b.extendable,flip=b.flipDirection,style=AssetDatabase.GetAssetPath(b.style),model=b.Model!=null});
                     }
                 }

@@ -83,6 +83,12 @@ namespace Aftermath.Prototype.Editor
         }
 
         public TownshipPlan plan;
+        public string boundarySettings; // Snapshot used for this ownership bake.
+        internal TownshipPlanner.LabSettings BoundaryConfig(){
+            var cfg=new TownshipPlanner.LabSettings();
+            if(!string.IsNullOrEmpty(boundarySettings))JsonUtility.FromJsonOverwrite(boundarySettings,cfg);
+            return cfg;
+        }
         public Options settings;
         public Row[] rows;
         public TownshipPayload.PlotDiagnostic[] plotDiagnostics;

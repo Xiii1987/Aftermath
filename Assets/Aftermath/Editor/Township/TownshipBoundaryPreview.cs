@@ -10,6 +10,7 @@ namespace Aftermath.Prototype.Editor
         TownshipPlanner.LabSettings lab;
         List<TownshipPlanner.LabPlot> labPlots;
         TownshipBake labBake;
+        TownshipSettings labTown;
         string labInputs,labError;
         bool labFenceGroups=true,labOriginal,labGroups,labRear,labSide,labGaps,labFills,labFinal=true,labNotes=true;
         int labRevision;
@@ -39,13 +40,25 @@ namespace Aftermath.Prototype.Editor
                 return hash;
             }
         }
-        void BoundaryControls(){
-            if(lab==null){
-                lab=new TownshipPlanner.LabSettings();
-                // Older preferences lack infill. Start with the new field's
-                // default, while retaining an explicit zero on subsequent loads.
+        void EnsureBoundarySettings(){
+            if(lab!=null&&labTown==settings)return;
+            labTown=settings;labPlots=null;
+            lab=new TownshipPlanner.LabSettings();
+            if(string.IsNullOrEmpty(settings.boundarySettings)){
+                // Migrate the existing tuned Lab preferences once per town.
                 JsonUtility.FromJsonOverwrite(EditorPrefs.GetString(LabKey,"{}"),lab);
-            }
+                lab.rear=12;
+                StoreBoundarySettings();
+            }else JsonUtility.FromJsonOverwrite(settings.boundarySettings,lab);
+        }
+        void StoreBoundarySettings(){
+            settings.boundarySettings=JsonUtility.ToJson(lab);
+            EditorPrefs.SetString(LabKey,settings.boundarySettings);
+            Remember();
+        }
+        bool BoundarySettingsChanged()=>baked&&baked.boundarySettings!=settings.boundarySettings;
+        void BoundaryControls(){
+            EnsureBoundarySettings();
             EditorGUI.BeginChangeCheck();
             lab.rear=EditorGUILayout.Slider("Rear search (m)",lab.rear,0,40);
             lab.side=EditorGUILayout.Slider("Side search (m)",lab.side,0,40);
@@ -56,12 +69,14 @@ namespace Aftermath.Prototype.Editor
             lab.infill=EditorGUILayout.Slider("Final Infill Width (m)",lab.infill,0,2);
             bool changed=EditorGUI.EndChangeCheck();
             if(GUILayout.Button("Reset to Defaults")){lab=new TownshipPlanner.LabSettings();changed=true;}
-            if(changed)EditorPrefs.SetString(LabKey,JsonUtility.ToJson(lab));
+            if(changed)StoreBoundarySettings();
             if(!baked||!plan||baked.plan!=plan||baked.rows==null||baked.rows.Length==0||plan.routes==null){
                 labPlots=null;
                 EditorGUILayout.HelpBox("Open a town with a building mockup to inspect its Workshop plots.",MessageType.Info);
                 return;
             }
+            if(BoundarySettingsChanged())EditorGUILayout.HelpBox("Boundary settings differ from the baked mockup. Update Mockup in Buildings to apply them.",MessageType.Warning);
+            else GUILayout.Label("Boundary settings match the building mockup.",EditorStyles.miniLabel);
             if(labBake!=baked)labPlots=null;
             if(labPlots!=null&&EditorApplication.timeSinceStartup>=labCheck){
                 labCheck=EditorApplication.timeSinceStartup+1;

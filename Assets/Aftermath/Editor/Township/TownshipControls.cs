@@ -326,11 +326,14 @@ namespace Aftermath.Prototype.Editor
             return true;
         }
 
-        void PreviewBuildings()
+        bool PreviewBuildings()
         {
-            if (!setup.surfaces) { notice="Township surface library is missing."; return; }
+            if (!setup.surfaces) { notice="Township surface library is missing."; return false; }
             if (setup.catalogue.Length==0) Discover();
-            var result=CreateInstance<TownshipBake>();
+            EnsureBoundarySettings();
+            bool preserve=baked&&baked.plan==plan&&settings.stage==3&&baked.rows!=null;
+            var result=preserve?Instantiate(baked):CreateInstance<TownshipBake>();
+            result.boundarySettings=settings.boundarySettings;
             result.plan=Instantiate(plan);
             result.plan.hideFlags=HideFlags.None;
             result.plan.name="Resolved township";
@@ -338,10 +341,12 @@ namespace Aftermath.Prototype.Editor
             result.settings.surfaces=setup.surfaces;
             try
             {
-                new TownshipPlanner(result.plan.rules).Resolve(result,buildDetails:false,captureDiagnostics:settings.capturePlotDiagnostics);
+                var planner=new TownshipPlanner(result.plan.rules);
+                if(preserve)planner.RebuildBoundaries(result,settings.capturePlotDiagnostics);
+                else planner.Resolve(result,buildDetails:false,captureDiagnostics:settings.capturePlotDiagnostics);
                 TownshipChecks.Validate(result);
                 if(settings.stage==3 && baked && baked.plan==plan &&
-                    SameRows(baked,result))
+                    SameRows(baked,result)&&!BoundarySettingsChanged())
                 {
                     baked.plotDiagnostics=result.plotDiagnostics;
                     if(EditorUtility.IsPersistent(baked)){
@@ -351,8 +356,8 @@ namespace Aftermath.Prototype.Editor
                     DestroyImmediate(result);
                     if(roadsOnly && preview) DestroyImmediate(preview);
                     roadsOnly=false;
-                    notice="Building assignments are already up to date.";
-                    return;
+                    notice="Building assignments and boundaries are already up to date.";
+                    return true;
                 }
                 roadsOnly=false;
                 Show(result.plan);
@@ -362,6 +367,7 @@ namespace Aftermath.Prototype.Editor
                 Recount();
                 notice="Building preview ready. "+result.rejectedTemplates+" invalid or oversized templates skipped. "+
                     result.unfilled+" frontage attempts had no fit.";
+                return true;
             }
             catch(Exception ex)
             {
@@ -370,6 +376,7 @@ namespace Aftermath.Prototype.Editor
                 if (!EditorUtility.IsPersistent(result.plan)) DestroyImmediate(result.plan);
 
                 if (!EditorUtility.IsPersistent(result)) DestroyImmediate(result);
+                return false;
             }
         }
 

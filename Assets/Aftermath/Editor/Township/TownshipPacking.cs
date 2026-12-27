@@ -1245,6 +1245,9 @@ namespace Aftermath.Prototype.Editor
             edges.AddRange(lot.interiorEdges);
             foreach(var e in edges){
                 if(e.source<0)continue;
+                var published=Published(lot);
+                if(published.HasValue&&lot.row.At(lot.member).boundaries[e.source].kind==BoundaryKind.Fence&&
+                    published.Value.Removes(lot.Local((e.a+e.b)*.5f)))continue;
                 var style=lot.row.At(lot.member).boundaries[e.source].style;
                 if(!style||!style.usePosts||!style.post)continue;
                 bool End(Vector2 p)=>!style.twoMetrePanel||
@@ -1325,7 +1328,7 @@ namespace Aftermath.Prototype.Editor
                 }
             }
         }
-        static void Publish(GardenLot lot){
+        static void Publish(GardenLot lot,Vector2[] final){
             var lines=new List<TownshipPayload.GardenLine>();
             var cuts=new List<Vector4>();
             var splitters=new List<Border>();
@@ -1353,9 +1356,11 @@ namespace Aftermath.Prototype.Editor
             if(lot.pieces.Count==0&&cuts.Count==0)return;
             if(lot.perimeter.Count==0)lot.perimeter.AddRange(Edges(lot.core));
             foreach(var run in lot.runs){
-                Vector2 a=Vector2Int.RoundToInt(lot.Local(run.a)),b=Vector2Int.RoundToInt(lot.Local(run.b));
+                var start=run.authored[0].a;var end=run.authored[run.authored.Count-1].b;
+                Vector2 a=Vector2Int.RoundToInt(lot.Local(start)),b=Vector2Int.RoundToInt(lot.Local(end));
                 cuts.Add(new Vector4(a.x,a.y,b.x,b.y));
-                splitters.Add(new Border(run.a,run.b,run));
+                splitters.Add(new Border(start,end,run));
+                splitters.AddRange(run.authored);
             }
             foreach(var other in lot.neighbours){
                 splitters.AddRange(other.perimeter);
@@ -1364,7 +1369,7 @@ namespace Aftermath.Prototype.Editor
             }
             foreach(var edge in lot.perimeter)foreach(var span in Split(edge,splitters)){
                 var mid=(span.a+span.b)*.5f;
-                var run=span.run??lot.runs.Find(r=>Covers(new Border(r.a,r.b),mid));
+                var run=span.run??lot.runs.Find(r=>r.authored.Exists(e=>Covers(e,mid)));
                 if(run==null)continue;
                 // The retained original always owns a fixed fence. Otherwise
                 // choose one owner for just the common portion of two loops.
@@ -1374,7 +1379,7 @@ namespace Aftermath.Prototype.Editor
                         other.wallEdges.Exists(e=>Covers(e,span.a)&&Covers(e,span.b))){skip=true;break;}
                     if(other.id<lot.id&&other.perimeter.Exists(e=>Covers(e,span.a)&&Covers(e,span.b)&&
                         Vector2.Dot(e.b-e.a,span.b-span.a)<0&&(e.run!=null||
-                        other.runs.Exists(r=>Covers(new Border(r.a,r.b),mid))))){skip=true;break;}
+                        other.runs.Exists(r=>r.authored.Exists(authored=>Covers(authored,mid)))))){skip=true;break;}
                 }
                 if(skip)continue;
                 // Rendering permissions and styles remain authored per
@@ -1386,9 +1391,12 @@ namespace Aftermath.Prototype.Editor
                 }
                 // Project style stations back onto the original run. A
                 // perpendicular return inherits its authored extendable connector.
-                float Along(Vector2 p)=>Vector2.Dot(p-run.a,run.Axis);
+                var anchor=run.authored[0].a;
+                var end=run.authored[run.authored.Count-1].b;
+                var axis=(end-anchor).normalized;
+                float Along(Vector2 p)=>Vector2.Dot(p-anchor,axis);
                 float u=Along(span.a),v=Along(span.b);
-                float length=(run.b-run.a).magnitude;
+                float length=Vector2.Distance(anchor,end);
                 var stations=new List<float>{0,1};
                 if(Mathf.Abs(v-u)>Eps)foreach(var authored in run.authored){
                     float t=(Along(authored.b)-u)/(v-u);
@@ -1409,68 +1417,34 @@ namespace Aftermath.Prototype.Editor
             }
             // Split points are useful for fence ownership and post stations,
             // but collinear module boundaries are not polygon corners.
-            var vertices=LandCorners(lot.perimeter).ConvertAll(lot.Local);
-            var outline=vertices.ToArray();
+            var outline=Array.ConvertAll(final,lot.Local);
             var plans=new List<TownshipPayload.Garden>(lot.row.gardens??Array.Empty<TownshipPayload.Garden>());
             plans.Add(new TownshipPayload.Garden{member=lot.member,offset=lot.offset,outline=outline,
                 removed=cuts.ToArray(),lines=lines.ToArray()});
             lot.row.gardens=plans.ToArray();
         }
-        internal static void ResolveGardens(IList<Row> rows,GardenRoads streets,int size,float margin=0,float sideLimit=15,float rearLimit=10,List<string> issues=null,List<TownshipPayload.PlotDiagnostic> diagnostics=null){
-            diagnostics?.Clear();
-            int rowIndex=0;
-            var lots=new List<GardenLot>();
-            var bins=new Dictionary<Vector2Int,List<GardenLot>>();
+        internal static void ResolveGardens(IList<Row> rows,GardenRoads streets,int size,float margin=0,float sideLimit=15,float rearLimit=12,List<string> issues=null,List<TownshipPayload.PlotDiagnostic> diagnostics=null,LabSettings config=null){
             foreach(var row in rows){
                 row.gardens=null;
                 row.garden=row.rearLink=0;
                 row.rearFit=row.linkDirection=Vector2.zero;
                 row.sideJoins=null;row.sharedRear=null;
-                int x=row.gap;
-                for(int j=0;j<row.count;j++){
-                    var t=row.At(j);
-                    var lot=new GardenLot{row=row,member=j,offset=x,w=Row.WidthOf(t),h=Row.DepthOf(t),id=lots.Count};
-                    x+=lot.w;lots.Add(lot);
-                    lot.core=new[]{lot.World(Vector2.zero),lot.World(new Vector2(lot.w,0)),
-                        lot.World(new Vector2(lot.w,lot.h)),lot.World(new Vector2(0,lot.h))};
-                    if(diagnostics!=null)diagnostics.Add(new TownshipPayload.PlotDiagnostic{
-                        row=rowIndex,member=j,original=(Vector2[])lot.core.Clone()});
-                    lot.approach=Approach(lot);
-                    ReadGarden(lot,Mathf.Clamp(sideLimit,0,size),Mathf.Clamp(rearLimit,0,size));
-                    Vector2 low=lot.core[0],high=low;
-                    foreach(var p in lot.core){low=Vector2.Min(low,p);high=Vector2.Max(high,p);}
-                    void Include(Vector2[] points){
-                        if(points==null)return;
-                        foreach(var p in points){low=Vector2.Min(low,p);high=Vector2.Max(high,p);}
-                    }
-                    Include(lot.approach);
-                    foreach(var landing in lot.access)Include(landing);
-                    foreach(var run in lot.runs)Include(run.shape);
-                    foreach(var a in lot.runs)foreach(var b in lot.runs)
-                        if(SamePoint(a.b,b.a))Include(new[]{a.b+a.normal*a.limit+b.normal*b.limit});
-                    lot.low=low-Vector2.one*.01f;lot.high=high+Vector2.one*.01f;
-                    var lo=Vector2Int.FloorToInt(lot.low/Bin);
-                    var hi=Vector2Int.FloorToInt(lot.high/Bin);
-                    var seen=new HashSet<GardenLot>();
-                    for(int by=lo.y;by<=hi.y;by++)for(int bx=lo.x;bx<=hi.x;bx++){
-                        var key=new Vector2Int(bx,by);
-                        if(!bins.TryGetValue(key,out var bucket))bins.Add(key,bucket=new List<GardenLot>());
-                        foreach(var other in bucket){
-                            if(!seen.Add(other))continue;
-                            if(other.high.x<lot.low.x||other.high.y<lot.low.y||
-                                other.low.x>lot.high.x||other.low.y>lot.high.y)continue;
-                            lot.neighbours.Add(other);other.neighbours.Add(lot);
-                        }
-                        bucket.Add(lot);
-                    }
-                }
-                rowIndex++;
             }
-            ResolveClaims(lots,streets,size,margin,diagnostics);
-            // The collective allocation already produces the final ownership
-            // loop. Publish splits only for shared fence/post ownership and
-            // removes collinear vertices; no later pass may move this seam.
-            foreach(var lot in lots)Publish(lot);
+            var solution=SolveBoundaries(rows,streets,size,margin,config??new LabSettings{side=sideLimit,rear=rearLimit},out var lots,diagnostics);
+            // Only classify fence metadata after the Lab has finished all three
+            // passes. Preserve existing authored runs that still lie on the loop.
+            foreach(var lot in lots){
+                if(lot.perimeter.Count==0)lot.perimeter.AddRange(Edges(lot.core));
+                for(int i=lot.runs.Count-1;i>=0;i--){
+                    var run=lot.runs[i];
+                    bool exposed=run.authored.TrueForAll(e=>lot.perimeter.Exists(p=>Covers(p,e.a)&&Covers(p,e.b)));
+                    if(!exposed||lot.pieces.Exists(p=>p.run==run))continue;
+                    lot.fixedEdges.AddRange(run.authored);lot.runs.RemoveAt(i);
+                }
+            }
+            // ID order is the placement/member order; also drives shared ownership.
+            lots.Sort((a,b)=>a.id.CompareTo(b.id));
+            foreach(var lot in lots)Publish(lot,solution[lot.id].final);
             PlanPosts(lots);
             if(diagnostics!=null)CaptureOverlaps(lots,diagnostics);
             if(issues!=null)AuditGardens(lots,issues);
@@ -1480,14 +1454,19 @@ namespace Aftermath.Prototype.Editor
         static void CaptureOverlaps(List<GardenLot> lots,List<TownshipPayload.PlotDiagnostic> diagnostics){
             var loops=new Vector2[lots.Count][];
             var triangles=new int[lots.Count][];
+            var lows=new Vector2[lots.Count];var highs=new Vector2[lots.Count];
             foreach(var lot in lots){
                 var plan=Published(lot);
                 var loop=loops[lot.id]=plan.HasValue?Array.ConvertAll(plan.Value.outline,lot.World):lot.core;
                 triangles[lot.id]=TownshipPayload.DebugTriangles(loop);
+                var lo=loop[0];var hi=lo;
+                foreach(var point in loop){lo=Vector2.Min(lo,point);hi=Vector2.Max(hi,point);}
+                lows[lot.id]=lo;highs[lot.id]=hi;
             }
             foreach(var lot in lots)foreach(var other in lot.neighbours){
                 int i=lot.id,j=other.id;
-                if(i>=j)continue;
+                if(i>=j||highs[i].x<=lows[j].x||highs[j].x<=lows[i].x||
+                    highs[i].y<=lows[j].y||highs[j].y<=lows[i].y)continue;
                 var a=loops[i];var b=loops[j];var at=triangles[i];var bt=triangles[j];
                 for(int x=0;x<at.Length;x+=3)for(int y=0;y<bt.Length;y+=3){
                     var intersection=TownshipPayload.DebugIntersection(
@@ -1559,7 +1538,9 @@ namespace Aftermath.Prototype.Editor
         }
         void PlanGardens(bool captureDiagnostics){
             var diagnostics=captureDiagnostics?new List<TownshipPayload.PlotDiagnostic>():null;
-            ResolveGardens(placed,BoundaryRoads(roads,r),Size,r.plotBuffer,r.sideSearch,r.rearSearch,diagnostics:diagnostics);
+            if(string.IsNullOrEmpty(manifest.boundarySettings))manifest.boundarySettings=JsonUtility.ToJson(manifest.BoundaryConfig());
+            ResolveGardens(placed,BoundaryRoads(roads,r),Size,r.plotBuffer,diagnostics:diagnostics,
+                config:manifest.BoundaryConfig());
             manifest.plotDiagnostics=diagnostics?.ToArray();
             foreach(var row in placed)ReserveGarden(row);
         }
@@ -1660,6 +1641,40 @@ namespace Aftermath.Prototype.Editor
             }
         }
 
+        // Explicit boundary rebuild: use precisely the saved placement list,
+        // not another packing pass. Only dependent chunk indices are rebuilt.
+        public void RebuildBoundaries(TownshipBake bake,bool captureDiagnostics){
+            manifest=bake;
+            roads.AddRange(bake.plan.routes);
+            districts.AddRange(bake.plan.districts);
+            placed.AddRange(bake.rows);
+            bake.lampCount=0;
+            ReserveRoads();
+            PlanGardens(captureDiagnostics);
+            BuildBoundarySlices(bake);
+        }
+        void BuildBoundarySlices(TownshipBake bake){
+            bake.slices=new Slice[Total];
+            for(int i=0;i<Total;i++)
+            {
+                var slice=bake.slices[i]=new Slice();
+                var origin=bake.Origin(i);
+                var area=new Rect(origin.x-40,origin.y-40,ChunkSize+80,ChunkSize+80);
+                for(int j=0;j<roads.Count;j++)
+                    if (Array.Exists(roads[j].points,p=>area.Contains(p))) slice.routes.Add(j);
+            }
+            for(int i=0;i<placed.Count;i++)
+            {
+                var row=placed[i];
+                Vector2 centre=row.origin+(row.right*row.span+row.Away*row.depth)*.5f;
+                Vector2 extent=new Vector2(Mathf.Abs(row.right.x)*row.span+Mathf.Abs(row.right.y)*row.depth,
+                    Mathf.Abs(row.right.y)*row.span+Mathf.Abs(row.right.x)*row.depth)*.5f+Vector2.one*(row.GardenPadding+3);
+                int min=manifest.Owner(centre-extent),max=manifest.Owner(centre+extent);
+                for(int y=min/Across;y<=max/Across;y++)
+                for(int x=min%Across;x<=max%Across;x++) bake.slices[y*Across+x].rows.Add(i);
+            }
+        }
+
         public void Resolve(TownshipBake bake,bool buildDetails=true,bool captureDiagnostics=false)
         {
             manifest=bake;
@@ -1674,14 +1689,6 @@ namespace Aftermath.Prototype.Editor
             }
             if (library.Count==0) throw new InvalidOperationException("No eligible Workshop templates. Import the profile or refresh published templates and check maximum depth.");
             ReserveRoads();
-            for(int i=0;i<Total;i++)
-            {
-                var slice=bake.slices[i]=new Slice();
-                var origin=bake.Origin(i);
-                var area=new Rect(origin.x-40,origin.y-40,ChunkSize+80,ChunkSize+80);
-                for(int j=0;j<roads.Count;j++)
-                    if (Array.Exists(roads[j].points,p=>area.Contains(p))) slice.routes.Add(j);
-            }
             for(int i=0;i<roads.Count;i++)
             {
                 var street=new Street(roads[i].points);
@@ -1689,16 +1696,7 @@ namespace Aftermath.Prototype.Editor
             }
             bake.rows=placed.ToArray();
             PlanGardens(captureDiagnostics);
-            for(int i=0;i<placed.Count;i++)
-            {
-                var row=placed[i];
-                Vector2 centre=row.origin+(row.right*row.span+row.Away*row.depth)*.5f;
-                Vector2 extent=new Vector2(Mathf.Abs(row.right.x)*row.span+Mathf.Abs(row.right.y)*row.depth,
-                    Mathf.Abs(row.right.y)*row.span+Mathf.Abs(row.right.x)*row.depth)*.5f+Vector2.one*(row.GardenPadding+3);
-                int min=manifest.Owner(centre-extent),max=manifest.Owner(centre+extent);
-                for(int y=min/Across;y<=max/Across;y++)
-                for(int x=min%Across;x<=max%Across;x++) bake.slices[y*Across+x].rows.Add(i);
-            }
+            BuildBoundarySlices(bake);
             Export(bake.plan);
             if(buildDetails)
             {

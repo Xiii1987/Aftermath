@@ -10,7 +10,7 @@ namespace Aftermath.Prototype.Editor
     {
         [Serializable] internal sealed class LabSettings
         {
-            public float rear=10,side=15,alignment=10,strength=1,snap=.5f,gap=2,infill=1;
+            public float rear=12,side=15,alignment=10,strength=1,snap=.5f,gap=2,infill=1;
         }
         internal sealed class LabPlot
         {
@@ -70,14 +70,19 @@ namespace Aftermath.Prototype.Editor
                 if(matches.Count==1&&matches[0].authored.Count==lengths[k]&&matches[0].first>=0&&matches[0].last>=0&&
                     Vector2.Dot(matches[0].normal,direction)>.999f)whole.Add(matches[0]);
                 else{
-                    foreach(var r in matches)lot.runs.Remove(r);
+                    foreach(var r in matches){lot.fixedEdges.AddRange(r.authored);lot.runs.Remove(r);}
                     plot.reason+=$"{group} group constrained (fixed, split or incompatible). ";
                 }
             }
         }
-        // All mutations are confined to scratch lots. No Row output, posts or rendering.
-        internal static List<LabPlot> PreviewBoundaries(IList<Row> rows,GardenRoads roads,int size,float margin,LabSettings cfg)
+        // Preview and bake share this exact solve. Only the bake publishes the scratch lots.
+        internal static List<LabPlot> PreviewBoundaries(IList<Row> rows,GardenRoads roads,int size,float margin,LabSettings cfg) =>
+            SolveBoundaries(rows,roads,size,margin,cfg,out _);
+
+        static List<LabPlot> SolveBoundaries(IList<Row> rows,GardenRoads roads,int size,float margin,LabSettings cfg,
+            out List<GardenLot> resolvedLots,List<TownshipPayload.PlotDiagnostic> diagnostics=null)
         {
+            diagnostics?.Clear();
             var whole=new HashSet<Growth>();
             var lots=new List<GardenLot>();
             var output=new List<LabPlot>();
@@ -100,6 +105,7 @@ namespace Aftermath.Prototype.Editor
                     ReadGarden(lot,cfg.side,cfg.rear);
                     parent.Add(lot.id);lots.Add(lot);
                     output.Add(new LabPlot{row=i,member=m,original=lot.core});
+                    diagnostics?.Add(new TownshipPayload.PlotDiagnostic{row=i,member=m,original=lot.core});
                     LabFenceGroups(lot,output[lot.id],whole);
                     var lo=lot.core[0];var hi=lo;
                     void Include(Vector2[] points){
@@ -184,6 +190,18 @@ namespace Aftermath.Prototype.Editor
                         continue;
                     }
                     r.shape=Sweep(r,r.limit);active.Add(r);
+                }
+                // Record the actual frozen sweeps. The orange overlay
+                // records the Lab's existing constrained domains and median
+                // proposals at the points where they are evaluated.
+                if(diagnostics!=null)foreach(var run in active)
+                    if(HasWidth(run.shape))diagnostics[run.lot.id].proposed.Add(new TownshipPayload.DebugLoop{points=run.shape});
+                void CaptureDomain(Growth r,Vector2[] cell){
+                    if(diagnostics==null||!HasWidth(cell))return;
+                    var record=diagnostics[r.lot.id];
+                    record.expanded.Add(new TownshipPayload.DebugLoop{points=cell});
+                    foreach(var edge in Edges(cell))
+                        record.expandedEdges.Add(new TownshipPayload.DebugLoop{points=new[]{edge.a,edge.b}});
                 }
                 // Freeze every full-width sweep before accepting any land.
                 // All final changes are trapezoids attached to the entire authored run.
@@ -336,8 +354,10 @@ namespace Aftermath.Prototype.Editor
                     var cuts=new Dictionary<Growth,(Border seam,Vector2[] poly)>();
                     void Prepare(Growth r){
                         if(ends.ContainsKey(r)||cuts.ContainsKey(r))return;
-                        if(Cut(r,origin,normal,out var seam,out var poly)&&Clear(r,poly))
+                        if(Cut(r,origin,normal,out var seam,out var poly)&&Clear(r,poly)){
+                            CaptureDomain(r,poly);
                             cuts.Add(r,(seam,poly));
+                        }
                     }
                     foreach(var contact in contacts){Prepare(contact.a);Prepare(contact.b);}
                     // Only accept cuts that actually share a segment. Test the
@@ -406,6 +426,7 @@ namespace Aftermath.Prototype.Editor
                     var cells=DiscoverLand(r,Sweep(r,Mathf.Min(reach,r.limit)),r.normal,roads,size,margin);
                     foreach(var n in l.neighbours)foreach(var p in n.pieces)SubtractLand(cells,p.points);
                     domains[r]=cells;
+                    if(diagnostics!=null)foreach(var cell in cells)CaptureDomain(r,cell);
                     if(!rear)output[l.id].sides.AddRange(cells);
                     if(ends.ContainsKey(r))continue;
                     if(!rear){
@@ -496,6 +517,9 @@ namespace Aftermath.Prototype.Editor
                 }
             }
             if(cfg.infill>0)ReconcileLab(lots,output,roads,size,margin,Mathf.Min(2,Mathf.Max(0,cfg.infill)));
+            if(diagnostics!=null)foreach(var lot in lots)foreach(var fill in output[lot.id].fills)
+                diagnostics[lot.id].fill.Add(new TownshipPayload.DebugLoop{points=fill});
+            resolvedLots=lots;
             return output;
         }
 

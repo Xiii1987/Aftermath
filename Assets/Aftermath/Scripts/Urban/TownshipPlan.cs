@@ -25,7 +25,7 @@ namespace Aftermath.Prototype
             public int Total=>Across*Across;
             public int Size=>Across*ChunkSize;
             public float plotBuffer=5;
-            public float sideSearch=15, rearSearch=10;
+            public float sideSearch=15, rearSearch=12;
             public int seed = 11388;
             public float density = .85f, falloff = .96f;
             public int housing = 70, shops = 20, industry = 10;

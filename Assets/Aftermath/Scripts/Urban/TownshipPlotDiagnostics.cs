@@ -8,7 +8,7 @@ namespace Aftermath.Prototype
     {
         [HideInInspector] public TownshipPayload.PlotDiagnostic[] plotDiagnostics;
         internal bool HasPlotDiagnostics=>sites!=null&&sites.Length>0&&plotDiagnostics!=null&&plotDiagnostics.Length==sites.Length;
-        internal bool HasExpandedPlotDiagnostics=>HasPlotDiagnostics&&plotDiagnostics[0].expanded!=null&&plotDiagnostics[0].expanded.Count>0;
+        internal bool HasExpandedPlotDiagnostics=>HasPlotDiagnostics&&System.Array.Exists(plotDiagnostics,p=>p.expanded!=null&&p.expanded.Count>0||p.fill!=null&&p.fill.Count>0);
         internal bool ShowOriginalPlots {get;private set;}
         internal bool ShowProposedPlots {get;private set;}
         internal bool ShowExpandedPlots {get;private set;}
@@ -17,7 +17,7 @@ namespace Aftermath.Prototype
         GUIStyle plotLabel;
         // Ownership and overlap fills sit beneath the lines. Blue is wider than
         // yellow; red is dashed above both, keeping coincident stages legible.
-        static readonly string[] stageNames={"Original plots","Proposed expansion","Plot ownership","Plot overlap","Expanded candidates","Expanded outlines","Fill-added land"};
+        static readonly string[] stageNames={"Original plots","Proposed expansion","Plot ownership","Plot overlap","Expanded candidates","Expanded outlines","Final infill candidates"};
         static readonly int[] stageQueues={3999,4001,3997,3998,3995,3998,3996};
         static readonly float[] stageWidths={4.5f,1.5f,0,0,0,6.5f,0};
         void ApplyPlotStages(int id,GameObject root,TownshipPool.Lease lease){
@@ -79,7 +79,7 @@ namespace Aftermath.Prototype
                 }else if(stage==5&&record.expandedEdges!=null){
                     foreach(var edge in record.expandedEdges)Line(edge.points,new Color(1,.48f,.02f,1),0,false);
                 }else if(stage==6&&record.fill!=null){
-                    foreach(var area in record.fill)Fill(area.points,new Color(.15f,1,.85f,.28f));
+                    foreach(var area in record.fill)Fill(area.points,new Color(1,.08f,.08f,.28f));
                 }
             }
             if(vertices.Count==0)return null;
