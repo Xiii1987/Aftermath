@@ -29,7 +29,7 @@ namespace Aftermath.Prototype.Editor
                     if(row.apron!=null)foreach(float a in row.apron)hash=hash*31+a.GetHashCode();
                     for(int m=0;m<row.count;m++){
                         var t=row.At(m);
-                        hash=hash*31+(t?t.GetInstanceID():0);
+                        hash=hash*31+(t?t.GetEntityId().GetHashCode():0);
                         if(!t||!seen.Add(t))continue;
                         hash=hash*31+EditorUtility.GetDirtyCount(t);
                         if(t.visualPrefab)hash=hash*31+EditorUtility.GetDirtyCount(t.visualPrefab);
