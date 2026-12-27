@@ -26,6 +26,7 @@ namespace Aftermath.Prototype
             public Vector2[] plotLoop;
             public TownshipPayload.SideJoin[] sideJoins;
         }
+        [HideInInspector] public Vector2Int[] outdoorObstacles;
         [HideInInspector] public Site[] sites;
         [HideInInspector] public Footprint[] shapes;
         [HideInInspector] public TownshipPlan.Route[] routes;
@@ -87,6 +88,11 @@ namespace Aftermath.Prototype
             }
             if(float.IsInfinity(best)) throw new InvalidOperationException("Choose a residential colony chunk in Town review.");
             Colony.colony=Colony.revealed=true;
+            if(stream.outdoorObstacles!=null)foreach(var cell in stream.outdoorObstacles){
+                if(!Contains(cell.x,cell.y))continue;
+                int k=Offset(cell.x,cell.y);
+                if(tiles[k]==Tile.Garden||tiles[k]==Tile.Grass)tiles[k]=Tile.Divider;
+            }
             Colony.condition=1; Colony.lootPotential=0;
             int hash=unchecked(seed*397+Side+colonyId);
             for(int i=0;i<tiles.Length;i++)

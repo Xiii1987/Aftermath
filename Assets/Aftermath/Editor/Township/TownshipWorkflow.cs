@@ -551,6 +551,10 @@ namespace Aftermath.Prototype.Editor
                     offset+=shapes[shape].width;
                 }
             }
+            var blocked=new HashSet<Vector2Int>();
+            foreach(var row in baked.rows)if(row.outdoorProps!=null)foreach(var prop in row.outdoorProps)
+                if(prop.blocked!=null)blocked.UnionWith(prop.blocked);
+            stream.outdoorObstacles=new List<Vector2Int>(blocked).ToArray();
             stream.shapes=shapes.ToArray();
             stream.sites=sites.ToArray();
             stream.plotDiagnostics=baked.plotDiagnostics;

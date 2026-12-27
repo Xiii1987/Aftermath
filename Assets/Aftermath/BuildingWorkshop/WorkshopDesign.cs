@@ -410,6 +410,7 @@ namespace Aftermath.BuildingWorkshop
         [Range(0,40)] public int extraRearTiles,extraSideTiles;
         public BuildingPiece expansionGround;
         public List<BuildingSurfaceMaskCell> surfaceMask=new List<BuildingSurfaceMaskCell>();
+        public List<OutdoorProp> outdoorProps=new List<OutdoorProp>();
         public List<BuildingBoundary> boundaries=new List<BuildingBoundary>();
         [FormerlySerializedAs("roofEnabled"),SerializeField] bool groundRoofEnabled=true;
         [FormerlySerializedAs("roofMaterial"),SerializeField] Material groundRoofMaterial;

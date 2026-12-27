@@ -172,6 +172,14 @@ namespace Aftermath.Prototype
             for(int i=1;i+1<result.Count;i++)area+=DebugCross(result[0],result[i],result[i+1]);
             return area>0.0002?result.ToArray():Array.Empty<Vector2>();
         }
+        [Serializable] public struct GardenProp
+        {
+            public GameObject prefab;
+            public Vector2 position; // continuous row frame, including member offset
+            public Quaternion rotation;
+            public Vector3 scale;
+            public Vector2Int[] blocked; // world grid, non-trigger collider footprints
+        }
         [Serializable] public struct Row
         {
             public Vector2 origin,right;
@@ -180,6 +188,7 @@ namespace Aftermath.Prototype
             public Vector2 rearFit,linkDirection;
             public Vector2[] sharedRear;
             public TownshipPayload.SideJoin[] sideJoins;
+            public GardenProp[] outdoorProps;
             public TownshipPayload.Garden[] gardens;
             public int gap,phase;
             public bool pair,firstMirrored;

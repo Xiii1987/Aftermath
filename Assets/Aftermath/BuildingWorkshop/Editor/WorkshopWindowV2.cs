@@ -34,15 +34,15 @@ namespace Aftermath.BuildingWorkshop.Editor
         static readonly string[] LayerGroups={"Plot & surfaces","Structure","Openings","Interior","Detailing","Simulation"};
         static readonly Tool[][] GroupTools={
             new[]{Tool.Ground,Tool.SurfaceMask,Tool.Boundaries},new[]{Tool.Floor,Tool.Exterior,Tool.Interior,Tool.Party,Tool.Roof},
-            new[]{Tool.Door,Tool.Window},new[]{Tool.Props},new[]{Tool.Anchor,Tool.Corner},new[]{Tool.Access,Tool.Entrance}};
+            new[]{Tool.Door,Tool.Window},new[]{Tool.Props},new[]{Tool.Anchor,Tool.Corner,Tool.Outdoor},new[]{Tool.Access,Tool.Entrance}};
         [SerializeField] int expandedGroups=1;
         Vector2 layerScroll;
         static string ToolName(Tool t){
-            switch(t){case Tool.Ground:return "Surfaces";case Tool.Corner:return "Corner detailing";case Tool.SurfaceMask:return "Surface mask";case Tool.Floor:return "Floors";case Tool.Exterior:return "Exterior walls";case Tool.Interior:return "Interior walls";case Tool.Party:return "Party walls";case Tool.Props:return "Furniture";case Tool.Access:return "Road access";case Tool.Entrance:return "Entrance";case Tool.Anchor:return "Attachments";case Tool.Roof:return "Roofs";case Tool.Paint:return "Painting (3D)";default:return t.ToString();}
+            switch(t){case Tool.Ground:return "Surfaces";case Tool.Corner:return "Corner detailing";case Tool.SurfaceMask:return "Surface mask";case Tool.Floor:return "Floors";case Tool.Exterior:return "Exterior walls";case Tool.Interior:return "Interior walls";case Tool.Party:return "Party walls";case Tool.Outdoor:return "Props";case Tool.Props:return "Furniture";case Tool.Access:return "Road access";case Tool.Entrance:return "Entrance";case Tool.Anchor:return "Attachments";case Tool.Roof:return "Roofs";case Tool.Paint:return "Painting (3D)";default:return t.ToString();}
         }
         [SerializeField] float planZoom=1;
         [SerializeField] Vector2 planPan;
-        void ResetV2(){layerErase=false;maskBrush=null;showSurfaceMask=true;maskStroke=false;planZoom=1;planPan=Vector2.zero;replaceAttachment=replaceFurniture=false;ReleaseMaterialInspector();roofPalette=0;attachmentBrush=null;groundBrush=floorBrush=null;plotBrush=floorPieceBrush=null;openingChoice=-1;openingWidth=openingHeight=0;openingSill=-1;openingTileSpan=1;openingRotation=Vector3.zero;openingAlignment=0;openingPrefab=null;ReleaseV2Preview();}
+        void ResetV2(){ResetOutdoor();layerErase=false;maskBrush=null;showSurfaceMask=true;maskStroke=false;planZoom=1;planPan=Vector2.zero;replaceAttachment=replaceFurniture=false;ReleaseMaterialInspector();roofPalette=0;attachmentBrush=null;groundBrush=floorBrush=null;plotBrush=floorPieceBrush=null;openingChoice=-1;openingWidth=openingHeight=0;openingSill=-1;openingTileSpan=1;openingRotation=Vector3.zero;openingAlignment=0;openingPrefab=null;ReleaseV2Preview();}
         void ReleaseV2Preview(){ReleaseMaterialInspector();ReleaseCataloguePreviews();
             foreach(var m in groundPreviewMaterials.Values)if(m!=null)DestroyImmediate(m);groundPreviewMaterials.Clear();
             if(hoverMaterial!=null)DestroyImmediate(hoverMaterial);if(propPreviewMaterial!=null)DestroyImmediate(propPreviewMaterial);
@@ -60,6 +60,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             pieces=FindAssets<BuildingPiece>("t:BuildingPiece");
             if(draft!=null)WorkshopAssets.WallUVChecker();
             materials=FindAssets<Material>("t:Material",MaterialFolder);
+            gardenLibrary=FindAssets<GameObject>("t:Prefab",GardenFolder);
             furniture=FindAssets<GameObject>("t:Prefab",FurnitureFolder);openingModels=FindAssets<GameObject>("t:Prefab",OpeningsFolder);
             var libs=FindAssets<UrbanSurfaceLibrary>("t:UrbanSurfaceLibrary");surfaceLibrary=libs.Length>0?libs[0]:null;
             foreach(var m in groundPreviewMaterials.Values)if(m!=null)DestroyImmediate(m);groundPreviewMaterials.Clear();rebuild=true;
@@ -196,7 +197,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         Rect SaveRect(Rect r)=>new Rect(r.xMax-230,r.y+6,224,(threeD?54:28)+(ShowAlignment?42:0));
         bool OverlayContains(Vector2 p,Rect r)=>LayerRect(r).Contains(p)||SaveRect(r).Contains(p)||ControlRect(r).Contains(p);
         void SwitchTool(Tool t){
-            if(tool!=t){layerErase=false;if(resizeRoofEdge>=0){resizeRoofEdge=-1;GUIUtility.hotControl=0;}
+            if(tool!=t){ResetOutdoor();layerErase=false;if(resizeRoofEdge>=0){resizeRoofEdge=-1;GUIUtility.hotControl=0;}
                 openingChoice=-1;openingWidth=openingHeight=0;openingSill=-1;openingTileSpan=1;openingRotation=Vector3.zero;openingAlignment=0;openingPrefab=null;
                 attachmentBrush=null;propPrefab=null;replaceAttachment=replaceFurniture=false;ClearSelection();
                 if(t==Tool.Ground||t==Tool.Props)plotBrush=null;
@@ -315,6 +316,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 GUILayout.Label("Shift-drag to erase.",EditorStyles.miniLabel);
             }else if(tool==Tool.SurfaceMask){
                 DrawMaskControls();
+            }else if(tool==Tool.Outdoor){DrawImportControls(GardenFolder,"Outdoor prop",ChooseOutdoor);
             }else if(tool==Tool.Props){
                 DrawFurnitureSettings();DrawImportControls(FurnitureFolder,"Furniture",ChooseFurnitureModel);
             }else if(tool==Tool.Door||tool==Tool.Window){
@@ -361,6 +363,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 DrawOpeningCatalogue();
             }else if(tool==Tool.SurfaceMask){
                 DrawMaskCatalogue();
+            }else if(tool==Tool.Outdoor){DrawOutdoorCatalogue();
             }else if(tool==Tool.Props){
                 DrawFurnitureCatalogue();
             }else if(tool==Tool.Anchor){

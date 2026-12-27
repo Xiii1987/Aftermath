@@ -16,6 +16,20 @@ namespace Aftermath.Buildings
         public BuildingPlacement Copy() => new BuildingPlacement { x = x, y = y, piece = piece, rotation = rotation, groundMaterial=groundMaterial };
     }
 
+    [Serializable] public sealed class OutdoorProp
+    {
+        public enum Placement { Fixed, FollowRearBoundary }
+        public Placement placement;
+        public GameObject prefab;
+        public Vector2Int cell;
+        public Vector2 offset; // metres from the centre of the authored cell
+        public Vector3 rotation;
+        public bool randomYaw;
+        public OutdoorProp Copy()=>(OutdoorProp)MemberwiseClone();
+        public Quaternion Orientation(float yaw)=>Quaternion.Euler(-90,0,0)*Quaternion.Euler(0,yaw,0)*
+            Quaternion.Euler(rotation)*prefab.transform.localRotation;
+    }
+
     [Serializable] public sealed class BuildingSurfaceMaskCell
     {
         public const int Margin=2;
@@ -49,6 +63,7 @@ namespace Aftermath.Buildings
         public Vector2Int entranceCell = new Vector2Int(-1, -1);
         public List<BuildingPlacement> placements = new List<BuildingPlacement>();
         public List<BuildingSurfaceMaskCell> surfaceMask=new List<BuildingSurfaceMaskCell>();
+        public List<OutdoorProp> outdoorProps=new List<OutdoorProp>();
         public List<BuildingBoundary> boundaries=new List<BuildingBoundary>();
         public GameObject visualPrefab;
         [Min(.5f)] public float visualWallHeight=2.5f;

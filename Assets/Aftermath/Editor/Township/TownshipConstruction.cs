@@ -165,6 +165,7 @@ namespace Aftermath.Prototype.Editor
                     else blocked[k]=true;
                 }
 
+                var outline=TownshipGardenDressing.Outline(row,j);
                 var access=UrbanSurfaceConnections.WorldCell(plot,t,t.accessCell.x,t.accessCell.y);
                 var mask=new Dictionary<int,UrbanSurfaceDefinition>();
                 if(t.surfaceMask!=null)
@@ -183,6 +184,18 @@ namespace Aftermath.Prototype.Editor
                     var surface=cells[k];
                     bool grass=lib.PlotGrass(surface);
 
+                    // The terrain under the strip and any newly claimed land
+                    // already supplies grass. Keep paving and custom art fixed.
+                    if(!yard&&outline!=null&&y>=h-TownshipGardenDressing.Strip&&surface&&surface!=lib.grass&&
+                        !custom[k]&&!blocked[k]&&(grass||surface==lib.soil)){
+                        foreach(var span in TownshipGardenDressing.StripSpans(outline,u,h)){
+                            float a=span.x+x0,b=span.y+x0,ya=y+span.z,yb=y+span.w;
+                            if(!grass)details.Hard(row,x,(ya+yb)*.5f);
+                            if(basis)Batch(surface).Quad(new Vector2(a,ya),new Vector2(b,yb),new Vector2(b,yb+1),
+                                new Vector2(a,ya+1),Mathf.Max(.05f,surface.repeatWorldUnits));
+                        }
+                        continue;
+                    }
                     if (!grass || blocked[k]) details.Hard(row,x,y);
                     // The Workshop prefab already supplies material overrides.
                     if (basis && surface && !custom[k] && surface!=lib.grass)
@@ -348,11 +361,21 @@ namespace Aftermath.Prototype.Editor
                         for(int j=0;j<row.count;j++) members[j]=row.At(j);
                         output.rows.Add(new TownshipPayload.Row{origin=row.origin,right=row.right,gap=row.gap,
                             phase=unchecked(id*7919+bake.plan.rules.seed)&127,pair=row.pair,
-                            firstMirrored=row.firstMirrored,members=members,rearLink=row.rearLink,garden=row.garden,rearFit=row.rearFit,linkDirection=row.linkDirection,sharedRear=row.sharedRear,sideJoins=row.sideJoins,gardens=row.gardens});
+                            firstMirrored=row.firstMirrored,members=members,outdoorProps=row.outdoorProps,rearLink=row.rearLink,garden=row.garden,rearFit=row.rearFit,linkDirection=row.linkDirection,sharedRear=row.sharedRear,sideJoins=row.sideJoins,gardens=row.gardens});
                         count+=row.count;
                         continue;
                     }
                     Exclude(c,row,origin);
+                    if(row.outdoorProps!=null)foreach(var prop in row.outdoorProps){
+                        var point=row.origin+row.right*prop.position.x+row.Away*prop.position.y;
+                        void Reserve(Vector2 cell){
+                            var q=Vector2Int.FloorToInt(cell-origin);
+                            if((uint)q.x<TownshipChunk.Size&&(uint)q.y<TownshipChunk.Size)c.hard[q.y*TownshipChunk.Size+q.x]=true;
+                        }
+                        Reserve(point);
+                        details.Hard(row,prop.position.x-.5f,prop.position.y-.5f);
+                        if(prop.blocked!=null)foreach(var cell in prop.blocked)Reserve(cell);
+                    }
                     if(residential!=null)ProtectHomes(residential,TownshipChunk.Size,origin,row);
                     Transform basis=null;
                     if(pass==1 && row.owner==index)

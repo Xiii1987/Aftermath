@@ -1542,7 +1542,11 @@ namespace Aftermath.Prototype.Editor
             ResolveGardens(placed,BoundaryRoads(roads,r),Size,r.plotBuffer,diagnostics:diagnostics,
                 config:manifest.BoundaryConfig());
             manifest.plotDiagnostics=diagnostics?.ToArray();
-            foreach(var row in placed)ReserveGarden(row);
+            for(int i=0;i<placed.Count;i++){
+                var row=placed[i];
+                row.outdoorProps=TownshipGardenDressing.Resolve(row,r.seed,i);
+                ReserveGarden(row);
+            }
         }
 
         // Bake tree choices from the same metre mask as the frontage pass.

@@ -52,6 +52,7 @@ namespace Aftermath.Prototype.Editor
             public Vector2 rearFit,linkDirection;
             public Vector2[] sharedRear;
             public TownshipPayload.SideJoin[] sideJoins;
+            public TownshipPayload.GardenProp[] outdoorProps;
             public TownshipPayload.Garden[] gardens;
             // Include resolved strips in every intersected chunk's ground and exclusion passes.
             public float GardenPadding {

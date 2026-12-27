@@ -122,6 +122,11 @@ namespace Aftermath.BuildingWorkshop.Editor
                     t.surfaceMask.Add(cell.Copy());
                 }
                 if(d.boundaries!=null)foreach(var boundary in d.boundaries)t.boundaries.Add(boundary.Copy());
+                if(d.outdoorProps!=null)foreach(var prop in d.outdoorProps){
+                    if(prop==null||!prop.prefab||!t.Contains(prop.cell.x,prop.cell.y))
+                        throw new InvalidOperationException("Check missing or out-of-bounds outdoor props in Detailing.");
+                    t.outdoorProps.Add(prop.Copy());
+                }
                 t.entranceCell=inside;
                 var access=d.roadAccessCell;
                 if(access==new Vector2Int(-1,-1)){

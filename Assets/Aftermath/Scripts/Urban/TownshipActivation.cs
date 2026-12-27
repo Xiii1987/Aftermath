@@ -183,6 +183,13 @@ namespace Aftermath.Prototype
                     x+=w;
                 }
                 var visuals=new UrbanBuildingVisuals(chunk,Node("Workshop",basis,Vector3.down*row.phase),lease.owned,lease.Workshop,row.garden,row.sharedRear,row.rearLink,row.rearFit,row.linkDirection,row.sideJoins,payload.plotSurfaces,wetMasks,shared,row.gardens,lease.Fence);
+                if(row.outdoorProps!=null)foreach(var prop in row.outdoorProps){
+                    if(!prop.prefab)continue;
+                    var instance=lease.Rent(prop.prefab,basis).transform;
+                    instance.localPosition=new Vector3(prop.position.x,prop.position.y,WorldPlane.TerrainLocalZ);
+                    instance.localRotation=prop.rotation;
+                    instance.localScale=prop.scale;
+                }
                 visuals.SetRoofs(true);
                 BindSites(basis,row,chunk);
                 chunk.plots.Clear();

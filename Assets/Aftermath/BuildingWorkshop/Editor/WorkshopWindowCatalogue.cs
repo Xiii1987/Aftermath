@@ -234,6 +234,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             switch(tool){
                 case Tool.Door:case Tool.Window:return openingPrefab;
                 case Tool.Boundaries:return boundaryBrush==null?null:boundaryAction==BoundaryAction.Bollard?boundaryBrush.bollard:boundaryAction==BoundaryAction.Gate?boundaryBrush.gateLeaf:boundaryBrush.panel!=null?boundaryBrush.panel:boundaryBrush.twoMetrePanel;
+                case Tool.Outdoor:return gardenSelection?.prefab??gardenBrush.prefab;
                 case Tool.Props:return propPrefab;
                 case Tool.Anchor:return attachmentBrush;
                 case Tool.Roof:return RoofPaletteMaterial();
