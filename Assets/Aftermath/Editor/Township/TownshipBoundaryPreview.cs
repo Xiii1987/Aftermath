@@ -11,7 +11,7 @@ namespace Aftermath.Prototype.Editor
         List<TownshipPlanner.LabPlot> labPlots;
         TownshipBake labBake;
         string labInputs,labError;
-        bool labOriginal,labGroups,labRear,labSide,labGaps,labFinal=true,labNotes=true;
+        bool labFenceGroups=true,labOriginal,labGroups,labRear,labSide,labGaps,labFinal=true,labNotes=true;
         int labRevision;
         double labCheck;
         string LabKey=>PrefKey+".BoundaryLab.V1";
@@ -78,6 +78,7 @@ namespace Aftermath.Prototype.Editor
                 EditorGUILayout.HelpBox("Boundary preview out of date. Recalculate to refresh.",MessageType.Warning);
             else GUILayout.Label($"{labPlots.Count} properties • {labPlots.FindAll(p=>p.gaps.Count>0).Count} with side gaps");
             labOriginal=GUILayout.Toggle(labOriginal,"Workshop plots (blue)");
+            labFenceGroups=GUILayout.Toggle(labFenceGroups,"Fence groups · Rear gold / Left blue / Right purple");
             labGroups=GUILayout.Toggle(labGroups,"Street groups / homes / weight");
             labRear=GUILayout.Toggle(labRear,"Resolved depth (cyan)");
             labSide=GUILayout.Toggle(labSide,"Side candidates (orange)");
@@ -108,6 +109,11 @@ namespace Aftermath.Prototype.Editor
                 if(labSide)foreach(var cell in plot.sides)Loop(cell,new Color(1,.45f,0));
                 if(labFinal)Loop(plot.final,Color.yellow);
                 if(labGaps)foreach(var cell in plot.gaps)Loop(cell,Color.magenta);
+                if(labFenceGroups)foreach(var fence in plot.fences){
+                    Handles.color=Aftermath.BuildingWorkshop.Editor.WorkshopWindow.FenceColour(fence.group);
+                    points[0]=screen(fence.a);points[1]=screen(fence.b);
+                    Handles.DrawAAPolyLine(3,points);
+                }
                 string id=$"R{plot.row}/P{plot.member}";
                 bool warning=plot.reason.Contains("constrained")||plot.gaps.Count>0;
                 if(labNotes&&warning)EditorGUI.DrawRect(new Rect(centre.x-2,centre.y-2,4,4),new Color(1,.3f,.1f));

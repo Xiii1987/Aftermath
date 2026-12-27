@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using Aftermath.Buildings;
 using static Aftermath.Prototype.Editor.TownshipBake;
 
 namespace Aftermath.Prototype.Editor
@@ -17,11 +18,65 @@ namespace Aftermath.Prototype.Editor
             public float weight;
             public Vector2[] original,depth,final;
             public readonly List<Vector2[]> sides=new List<Vector2[]>(),gaps=new List<Vector2[]>();
+            public readonly List<(Vector2 a,Vector2 b,FenceGroup group)> fences=new List<(Vector2,Vector2,FenceGroup)>();
             public string reason="";
+        }
+        // Keep ReadGarden's enclosure, wall and party-wall filters. Every assigned
+        // metre must survive in one uninterrupted run with two legal connectors.
+        static void LabFenceGroups(GardenLot lot,LabPlot plot,HashSet<Growth> whole){
+            var row=lot.row;
+            var t=row.At(lot.member);
+            var panels=t.boundaries;
+            if(panels==null||!panels.Exists(f=>f!=null&&f.kind==BoundaryKind.Fence&&f.fenceGroup!=FenceGroup.None))return;
+            bool mirror=row.pair&&((lot.member%2==1)^row.firstMirrored);
+            Vector2 Centre(Vector2Int cell){
+                var q=UrbanSurfaceConnections.NormalCell(t,cell.x,cell.y);
+                if(mirror)q.x=lot.w-1-q.x;
+                return (Vector2)q+Vector2.one*.5f;
+            }
+            var lengths=new int[4];
+            foreach(var f in panels){
+                if(f==null||f.kind!=BoundaryKind.Fence||f.fenceGroup==FenceGroup.None)continue;
+                lengths[(int)f.fenceGroup]+=f.span;
+                f.Cells(0,out var a,out var b);
+                var x=Centre(a);var y=Centre(b);var mid=(x+y)*.5f;
+                var along=f.vertical?new Vector2(x.y-y.y,y.x-x.x):new Vector2(y.y-x.y,x.x-y.x);
+                if(mirror)along=-along;
+                plot.fences.Add((lot.World(mid-along*.5f),lot.World(mid+along*(f.span-.5f)),f.fenceGroup));
+            }
+            var original=lot.runs.ToArray();lot.runs.Clear();
+            foreach(var run in original){
+                var edges=run.authored;
+                for(int i=0;i<edges.Count;){
+                    int source=edges[i].source;
+                    var f=panels[source];
+                    int j=i+1;
+                    while(j<edges.Count&&panels[edges[j].source].fenceGroup==f.fenceGroup)j++;
+                    int continuation=f.extendable?source:-1;
+                    var part=new Growth{lot=lot,a=edges[i].a,b=edges[j-1].b,normal=run.normal,limit=run.limit,
+                        source=source,first=i==0?run.first:continuation,last=j==edges.Count?run.last:continuation};
+                    part.authored.AddRange(edges.GetRange(i,j-i));
+                    lot.runs.Add(part);
+                    i=j;
+                }
+            }
+            for(int k=1;k<lengths.Length;k++){
+                if(lengths[k]==0)continue;
+                var group=(FenceGroup)k;
+                var matches=lot.runs.FindAll(r=>panels[r.source].fenceGroup==group);
+                var direction=group==FenceGroup.Rear?row.Away:((group==FenceGroup.Left)^mirror?-row.right:row.right);
+                if(matches.Count==1&&matches[0].authored.Count==lengths[k]&&matches[0].first>=0&&matches[0].last>=0&&
+                    Vector2.Dot(matches[0].normal,direction)>.999f)whole.Add(matches[0]);
+                else{
+                    foreach(var r in matches)lot.runs.Remove(r);
+                    plot.reason+=$"{group} group constrained (fixed, split or incompatible). ";
+                }
+            }
         }
         // All mutations are confined to scratch lots. No Row output, posts or rendering.
         internal static List<LabPlot> PreviewBoundaries(IList<Row> rows,GardenRoads roads,int size,float margin,LabSettings cfg)
         {
+            var whole=new HashSet<Growth>();
             var lots=new List<GardenLot>();
             var output=new List<LabPlot>();
             var bins=new Dictionary<Vector2Int,List<GardenLot>>();
@@ -43,6 +98,7 @@ namespace Aftermath.Prototype.Editor
                     ReadGarden(lot,cfg.side,cfg.rear);
                     parent.Add(lot.id);lots.Add(lot);
                     output.Add(new LabPlot{row=i,member=m,original=lot.core});
+                    LabFenceGroups(lot,output[lot.id],whole);
                     var lo=lot.core[0];var hi=lo;
                     void Include(Vector2[] points){
                         if(points!=null)foreach(var p in points){lo=Vector2.Min(lo,p);hi=Vector2.Max(hi,p);}
@@ -114,10 +170,16 @@ namespace Aftermath.Prototype.Editor
                 foreach(var l in lots)foreach(var r in l.runs){
                     if(Rear(r)!=rear)continue;
                     if(!Eligible(r)){output[l.id].reason+="Fixed connector. ";continue;}
+                    var anchor=r.a;
                     if(!rear)foreach(var prior in l.runs){
                         if(!Rear(prior)||!ends.TryGetValue(prior,out var seam))continue;
                         if(SamePoint(r.b,prior.a))r.b=seam.a;
                         if(SamePoint(r.a,prior.b))r.a=seam.b;
+                    }
+                    if(whole.Contains(r)&&(Mathf.Abs(Vector2.Dot(r.a-anchor,r.normal))>Eps||
+                        Mathf.Abs(Vector2.Dot(r.b-anchor,r.normal))>Eps)){
+                        output[l.id].reason+="Side group constrained by rear join. ";
+                        continue;
                     }
                     r.shape=Sweep(r,r.limit);active.Add(r);
                 }
@@ -145,7 +207,7 @@ namespace Aftermath.Prototype.Editor
                     // Offer one common bearing for each opposing group. Both
                     // parties compute the same plane from frozen group data.
                     foreach(var other in lot.neighbours)foreach(var q in other.runs){
-                        if(Rear(q)!=rear||!Eligible(q)||Vector2.Dot(r.normal,q.normal)>-.5f||
+                        if(q.shape==null||Rear(q)!=rear||!Eligible(q)||Vector2.Dot(r.normal,q.normal)>-.5f||
                             !(Overlaps(r.shape,q.shape)||LandTouches(r.shape,q.shape)))continue;
                         var a=rear?groups[Root(lot.id)]:null;var b=rear?groups[Root(other.id)]:null;
                         Vector2 Centre(List<GardenLot> g,Growth run){
@@ -202,6 +264,16 @@ namespace Aftermath.Prototype.Editor
                         if(!valid)return;
                         best=score;chosen=poly;winner=new Border(a,b);
                     }
+                    bool grouped=whole.Contains(r);
+                    float stop=float.PositiveInfinity;
+                    void Limit(Vector2[] mask){
+                        if(!Overlaps(r.shape,mask))return;
+                        foreach(var p in Intersection(r.shape,mask))stop=Mathf.Min(stop,r.Distance(p));
+                    }
+                    if(grouped){
+                        foreach(var mask in StaticLand(l,roads,r.shape))Limit(mask);
+                        foreach(var n in l.neighbours)foreach(var piece in n.pieces)Limit(piece.points);
+                    }
                     foreach(var edge in list){
                         var d=edge.b-edge.a;float width=Vector2.Dot(d,r.Axis);
                         if(width<Eps)continue;
@@ -209,14 +281,22 @@ namespace Aftermath.Prototype.Editor
                         if(v<=0||u>=1)continue;
                         var x=edge.a+d*Mathf.Clamp01(u);var y=edge.a+d*Mathf.Clamp01(v);
                         if(r.Distance(x)<-Eps||r.Distance(y)<-Eps)continue;
+                        if(grouped){
+                            // A short contact limits the entire parallel translation.
+                            float depth=Mathf.Min(r.Distance(x),r.Distance(y));
+                            if(depth<=r.limit+Eps)stop=Mathf.Min(stop,depth);
+                            continue;
+                        }
                         if(u*d.magnitude>=-cfg.snap&&(v-1)*d.magnitude<=cfg.snap)
                             Offer(edge.a+d*u,edge.a+d*v,edge.run!=null);
                         if(width>=(r.b-r.a).magnitude*.4f)Offer(x,y,edge.run!=null);
                     }
+                    if(grouped&&stop>Eps&&stop<=r.limit+Eps)
+                        Offer(r.a+r.normal*stop,r.b+r.normal*stop,false);
                     // A pavement may already cover the end of the base.
                     // Keep that protected interval authored and use one
                     // connected convex contact for the remaining frontage.
-                    if(chosen==null){
+                    if(!grouped&&chosen==null){
                         var points=new List<Vector2>();
                         foreach(var cell in cells)points.AddRange(cell);
                         if(points.Count>=3){
@@ -280,7 +360,7 @@ namespace Aftermath.Prototype.Editor
                     foreach(var p in rest){
                         if(!HasWidth(p))continue;
                         bool joined=false;
-                        if(owned!=null&&Area2(p)<=2*cfg.gap&&LandTouches(owned.points,p)){
+                        if(!whole.Contains(r)&&owned!=null&&Area2(p)<=2*cfg.gap&&LandTouches(owned.points,p)){
                             var points=new List<Vector2>(owned.points);points.AddRange(p);
                             var hull=Hull(points);
                             // Only merge a convex pocket with a common edge.

@@ -41,6 +41,8 @@ namespace Aftermath.BuildingWorkshop.Editor
             foreach(int i in boundarySelection)if(i<Boundaries.Count){selectedBoundary=i;break;}
             Repaint();
         }
+        internal static Color FenceColour(FenceGroup group)=>group==FenceGroup.Rear?new Color(1,.78f,.08f):
+            group==FenceGroup.Left?new Color(.15f,.48f,1):new Color(.73f,.28f,1);
         bool DrawFencePermissions(BuildingBoundary current){
             var fences=new List<BuildingBoundary>();
             if(boundarySelection.Count==0)fences.Add(current);
@@ -62,6 +64,16 @@ namespace Aftermath.BuildingWorkshop.Editor
             }
             Permission("Expandable",true);
             Permission("Extendable",false);
+            void Assign(FenceGroup group){
+                if(!GUILayout.Button(group==FenceGroup.None?"Clear Fence Group":$"Set {group} Fence Group"))return;
+                Change("Assign fence group");
+                foreach(var fence in fences)fence.fenceGroup=group;
+                Repaint();
+            }
+            Assign(FenceGroup.Rear);
+            Assign(FenceGroup.Left);
+            Assign(FenceGroup.Right);
+            Assign(FenceGroup.None);
             EditorGUILayout.HelpBox("Mark rear fences Expandable to move them. Mark side ends Extendable to reach the new rear. Enable both on rear panels for angled joins. Set rear distance in Building Properties. Gates stay fixed.",MessageType.Info);
             return multiple;
         }
@@ -210,6 +222,10 @@ namespace Aftermath.BuildingWorkshop.Editor
                 Handles.color=tint;
                 if(item.kind==BoundaryKind.Bollard){Handles.DrawSolidDisc(PlanPos(b,size,item.x+.5f,item.y+.5f),Vector3.forward,Mathf.Max(3,size*.15f));continue;}
                 var a=PlanPos(b,size,item.x,item.y);var z=PlanPos(b,size,item.End.x,item.End.y);
+                if(item.kind==BoundaryKind.Fence&&item.fenceGroup!=FenceGroup.None){
+                    if(tint==Color.cyan)Handles.DrawAAPolyLine(8,a,z);
+                    Handles.color=FenceColour(item.fenceGroup);
+                }
                 Handles.DrawAAPolyLine(4,a,z);Handles.DrawSolidDisc(a,Vector3.forward,3);Handles.DrawSolidDisc(z,Vector3.forward,3);
                 if(item.kind==BoundaryKind.Gate&&item.open){
                     Handles.color=new Color(.2f,.9f,.3f,.9f);var direction=z-a;
@@ -238,11 +254,17 @@ namespace Aftermath.BuildingWorkshop.Editor
         void DrawBoundaryPreview(){
             var offset=Matrix4x4.Translate(Vector3.forward*draft.activeStorey*draft.wallHeight);
             foreach(var part in WorkshopBoundaryModels.Parts(draft)){
+                MaterialPropertyBlock colours=null;
+                if(tool==Tool.Boundaries&&part.group!=FenceGroup.None){
+                    colours=new MaterialPropertyBlock();
+                    colours.SetColor("_BaseColor",FenceColour(part.group));
+                    colours.SetColor("_Color",FenceColour(part.group));
+                }
                 var root=part.model.transform;var matrix=offset*part.Matrix;
                 foreach(var mf in part.model.GetComponentsInChildren<MeshFilter>(false)){
                     var renderer=mf.GetComponent<MeshRenderer>();if(renderer==null||!renderer.enabled||mf.sharedMesh==null)continue;
                     var local=root.worldToLocalMatrix*mf.transform.localToWorldMatrix;var mats=renderer.sharedMaterials;
-                    for(int i=0;i<Mathf.Min(mats.Length,mf.sharedMesh.subMeshCount);i++)if(mats[i]!=null)preview.DrawMesh(mf.sharedMesh,matrix*local,mats[i],i);
+                    for(int i=0;i<Mathf.Min(mats.Length,mf.sharedMesh.subMeshCount);i++)if(mats[i]!=null)preview.DrawMesh(mf.sharedMesh,matrix*local,mats[i],i,colours);
                 }
             }
         }
