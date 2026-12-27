@@ -238,9 +238,9 @@ namespace Aftermath.Prototype
         Material outlineMaterial;
         Terrain debugTerrain;
         bool terrainFoliage;
-        internal void SetDiagnostics(bool plots,bool fences,bool vegetation,bool original,bool proposed,bool ownership){
-            if(plots==ShowPlotBoundaries&&fences==HideFences&&vegetation==HideVegetation&&original==ShowOriginalPlots&&proposed==ShowProposedPlots&&ownership==ShowPlotOwnership)return;
-            ShowOriginalPlots=original;ShowProposedPlots=proposed;ShowPlotOwnership=ownership;
+        internal void SetDiagnostics(bool plots,bool fences,bool vegetation,bool original,bool proposed,bool ownership,bool expanded){
+            if(plots==ShowPlotBoundaries&&fences==HideFences&&vegetation==HideVegetation&&original==ShowOriginalPlots&&proposed==ShowProposedPlots&&ownership==ShowPlotOwnership&&expanded==ShowExpandedPlots)return;
+            ShowOriginalPlots=original;ShowProposedPlots=proposed;ShowPlotOwnership=ownership;ShowExpandedPlots=expanded;
             ShowPlotBoundaries=plots;HideFences=fences;
             if(vegetation!=HideVegetation){
                 if(vegetation){

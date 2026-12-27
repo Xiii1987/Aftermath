@@ -511,16 +511,18 @@ namespace Aftermath.Prototype
             GUILayout.Space(5);showRegions=GUILayout.Toggle(showRegions,"Region population overlay");showPaths=GUILayout.Toggle(showPaths,"Selected path overlay");GUILayout.Label("Debug controls",header);
             if(stream){
                 bool plots=GUILayout.Toggle(stream.ShowPlotBoundaries,"Final plots (yellow)");
-                bool original=stream.ShowOriginalPlots,proposed=stream.ShowProposedPlots,ownership=stream.ShowPlotOwnership;
+                bool original=stream.ShowOriginalPlots,proposed=stream.ShowProposedPlots,ownership=stream.ShowPlotOwnership,expanded=stream.ShowExpandedPlots;
                 bool enabled=GUI.enabled;GUI.enabled=enabled&&stream.HasPlotDiagnostics;
                 original=GUILayout.Toggle(original,"Original plots (blue)");
                 proposed=GUILayout.Toggle(proposed,"Proposed expansion (red)");
                 ownership=GUILayout.Toggle(ownership,"Plot ownership (magenta = overlap)");
+                GUI.enabled=enabled&&stream.HasExpandedPlotDiagnostics;
+                expanded=GUILayout.Toggle(expanded&&stream.HasExpandedPlotDiagnostics,"Expanded plots (orange; mint = fill)");
                 GUI.enabled=enabled;
-                if(!stream.HasPlotDiagnostics)GUILayout.Label("Capture plot diagnostics in Township, then Update Mockup and Save and enable streaming.",small);
+                if(!stream.HasExpandedPlotDiagnostics)GUILayout.Label("Capture plot diagnostics in Township, then Update Mockup and Save and enable streaming.",small);
                 bool fences=GUILayout.Toggle(stream.HideFences,"Hide Fences");
                 bool vegetation=GUILayout.Toggle(stream.HideVegetation,"Hide Vegetation");
-                stream.SetDiagnostics(plots,fences,vegetation,original,proposed,ownership);
+                stream.SetDiagnostics(plots,fences,vegetation,original,proposed,ownership,expanded);
             }
             if(GUILayout.Button("Load autosave"))DeferHud(()=>LoadFrom(AutosavePath));
             bool allowOrders=GUILayout.Toggle(manualOrders,"Enable manual survivor orders (debug)");

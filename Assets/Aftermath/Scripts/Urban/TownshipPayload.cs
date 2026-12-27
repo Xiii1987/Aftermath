@@ -108,6 +108,9 @@ namespace Aftermath.Prototype
             public int row,member;
             public Vector2[] original;
             public List<DebugLoop> proposed=new List<DebugLoop>();
+            public List<DebugLoop> expanded=new List<DebugLoop>();
+            public List<DebugLoop> expandedEdges=new List<DebugLoop>();
+            public List<DebugLoop> fill=new List<DebugLoop>();
             public List<DebugLoop> overlaps=new List<DebugLoop>();
         }
         static double DebugCross(Vector2 a,Vector2 b,Vector2 c)=>

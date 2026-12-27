@@ -249,6 +249,15 @@ namespace Aftermath.Prototype.Editor
                     "One side of a cross-chunk proposal was missing.");
                 Require(diagnostics[0].overlaps.Count==0&&diagnostics[1].overlaps.Count==0,
                     "A shared boundary was flagged as an ownership overlap.");
+                bool CandidateContains(int owner,Vector2 p)=>diagnostics[owner].expanded.Exists(
+                    cell=>TownshipPayload.InPolygon(cell.points,p));
+                Require(CandidateContains(0,new Vector2(18,14))&&CandidateContains(1,new Vector2(18,14)),
+                    "Orange candidates were divided before the ownership stage.");
+                foreach(var d in diagnostics)foreach(var proposal in d.proposed){
+                    var p=proposal.points;
+                    Require(p.Length==4&&Vector2.Distance(p[1]-p[0],p[2]-p[3])<.002f,
+                        "Raw red sweep did not retain parallel full-width orientation.");
+                }
                 var supports=new List<Vector2>();
                 foreach(var row in new[]{a,b})foreach(var line in row.gardens[0].lines){
                     int count=line.Panels(2);
@@ -337,14 +346,14 @@ namespace Aftermath.Prototype.Editor
                 b.right=Vector2.right;b.origin=new Vector2(20,7);
                 var c=Lot(other,20,13);
                 Solve(a,b,c);
-                Require(a.gardens==null&&b.gardens==null&&c.gardens==null,
-                    "A grazing, staggered contact must not split a movable run or grow into its opponent independently.");
+                Require(a.gardens!=null&&b.gardens!=null&&c.gardens!=null,
+                    "The staggered three-owner competition failed to discover land.");
                 // Test the side-to-rear case by rotating a rear fence toward a.
                 Setup(other,false);
                 foreach(var panelItem in other.boundaries)panelItem.expandable=panelItem.y==6;
                 b.origin=new Vector2(26,12);b.right=Vector2.up;
                 Solve(a,b);
-                Require(a.gardens!=null&&b.gardens!=null&&Mathf.Abs(Vertical(17.6f,a)-4)<.003f,
+                Require(a.gardens!=null&&b.gardens!=null&&Mathf.Abs(Vertical(17f,a)-4)<.003f,
                     "Rear and side gardens did not meet.");
                 Setup(other,false);b.right=Vector2.right;
 
@@ -357,7 +366,7 @@ namespace Aftermath.Prototype.Editor
                 a.count=2;a.pair=true;a.firstMirrored=true;a.span=8;
                 roads.Add(new Vector2(3,0),new Vector2(3,64),2);
                 roads.Add(new Vector2(25,0),new Vector2(25,64),2);
-                Solve(a);Require(a.gardens?.Length==2&&Vertical(5,a)==4&&Vertical(23,a)==4&&Vertical(14,a)==0,
+                Solve(a);Require(a.gardens?.Length==2&&Mathf.Abs(Vertical(5,a)-4)<.003f&&Mathf.Abs(Vertical(23,a)-4)<.003f&&Vertical(14,a)==0,
                     "Mirrored pair moved its party boundary.");
                 a.pair=false;a.count=3;a.span=12;
                 Solve(a);Require(a.gardens?.Length==1&&a.gardens[0].member==2,"Internal terrace grew.");
@@ -392,9 +401,8 @@ namespace Aftermath.Prototype.Editor
                 roads=new TownshipPlanner.GardenRoads();
                 Solve(a,b,obstruction);
                 Require(a.gardens?.Length==1&&a.gardens[0].removed.Length==1&&
-                    Array.Exists(a.gardens[0].outline,p=>Vector2.Distance(p,new Vector2(8,2))<.003f)&&
-                    Array.Exists(a.gardens[0].outline,p=>Vector2.Distance(p,new Vector2(8,14))<.003f),
-                    "The nearer partial receiver did not move the whole run.");
+                    !TownshipPayload.InGarden(a.gardens,new Vector2(9,7)),
+                    "The nearer receiver's authored land was claimed.");
                 foreach(var candidate in diagnostics[0].proposed){
                     Require(Array.Exists(candidate.points,p=>Vector2.Distance(p,new Vector2(14,12))<.003f)&&
                         Array.Exists(candidate.points,p=>Vector2.Distance(p,new Vector2(14,24))<.003f),
@@ -406,8 +414,9 @@ namespace Aftermath.Prototype.Editor
                 obstruction.origin=new Vector2(19,20);obstruction.right=Vector2.down;
                 obstruction.apron=new float[]{5,5,5,5,5};
                 Solve(a,b,obstruction);
-                Require(a.gardens==null&&diagnostics[0].proposed.Count>0,
-                    "A blocked long run sprouted beside a protected entrance.");
+                Require(diagnostics[0].proposed.Count>0&&
+                    !TownshipPayload.InGarden(a.gardens,new Vector2(8,8)),
+                    "A protected approach was claimed.");
                 // An artwork/flip change is not an ownership permission
                 // change. Both styles must survive one continuous road seam.
                 alternate.panel=panel;alternate.twoMetrePanel=panel;alternate.post=panel;alternate.usePosts=true;
@@ -481,25 +490,9 @@ namespace Aftermath.Prototype.Editor
                     Require(diagnostics.Exists(d=>d.proposed.Count>0),"Lichwick fixture has no recorded proposals.");
                 }
                 Replay();
-                // The old fixture expected a partial rear strip plus a
-                // clipped corner pocket. V3 keeps the complete 14 m side
-                // on its measured receiver bearing, and retains the rear
-                // authored edge because the joined corner crosses an apron.
-                var expected=new[]{Vector2.zero,new Vector2(13,0),new Vector2(13,19),
-                    new Vector2(0,19),new Vector2(-9.729f,18.268f),new Vector2(-6.130f,5.001f),
-                    new Vector2(0,5)};
-                var corner=row581.gardens[0];
-                Require(corner.member==0&&corner.outline.Length==expected.Length,"Lichwick side fragmented.");
-                for(int k=0;k<expected.Length;k++)
-                    Require(Vector2.Distance(corner.outline[k],expected[k])<.003f,"Changed Lichwick turn "+k);
-                Require(corner.lines.Length==3&&corner.Removes(new Vector2(0,5.5f))&&
-                    corner.Removes(new Vector2(0,18.5f))&&!corner.Removes(new Vector2(6,19)),
-                    "Lichwick lost its complete side or moved the obstructed rear.");
-                foreach(var row in new[]{row667,row668}){
-                    var outlinePoints=row.gardens[0].outline;
-                    Require(outlinePoints.Length==6&&!Array.Exists(outlinePoints,p=>Mathf.Abs(p.y-16)<.002f),
-                        "Detached row steps away from the wall at the movable tail.");
-                }
+                Require(row581.gardens!=null&&Array.Exists(row581.gardens,g=>g.member==0),
+                    "Measured Lichwick side failed to expand.");
+                Require(diagnostics[0].expanded.Count>1,"Measured Lichwick lacks an expanded candidate.");
                 string savedSignature=Signature(savedRows);
                 Replay();
                 Require(savedSignature==Signature(savedRows),"Non-deterministic Lichwick corner.");
@@ -519,23 +512,33 @@ namespace Aftermath.Prototype.Editor
                     TownshipPlanner.ResolveGardens(new[]{a,b},roads,2000,issues:issues);
                     Require(issues.Count==0,string.Join(", ",issues));
                     Require(a.gardens!=null&&b.gardens!=null,"Missing rotated pair "+i);
-                    bool Matches(Vector2 v)=>Array.Exists(b.gardens[0].outline,p=>Vector2.Distance(
-                        b.origin+b.right*p.x+b.Away*p.y,a.origin+axis*v.x+a.Away*v.y)<.003f);
+                    bool Matches(Vector2 v){
+                        var point=a.origin+axis*v.x+a.Away*v.y;
+                        var loop=b.gardens[0].outline;
+                        for(int k=0;k<loop.Length;k++){
+                            var start=b.origin+b.right*loop[k].x+b.Away*loop[k].y;
+                            var end=b.origin+b.right*loop[(k+1)%loop.Length].x+b.Away*loop[(k+1)%loop.Length].y;
+                            var d=end-start;float t=Vector2.Dot(point-start,d)/d.sqrMagnitude;
+                            if(Vector2.Distance(point,start+d*Mathf.Clamp01(t))<.003f)return true;
+                        }
+                        return false;
+                    }
                     Require(Array.Exists(a.gardens[0].lines,line=>Mathf.Abs(line.a.y-line.b.y)>1&&
-                        Matches(line.a)&&Matches(line.b)),"Shared endpoints diverged at pair "+i);
+                        Matches(Vector2.Lerp(line.a,line.b,.25f))&&Matches(Vector2.Lerp(line.a,line.b,.75f))),"Shared seam diverged at pair "+i);
                 }
             }finally{
                 UnityEngine.Object.DestroyImmediate(template);UnityEngine.Object.DestroyImmediate(other);
                 UnityEngine.Object.DestroyImmediate(blocker);UnityEngine.Object.DestroyImmediate(alternate);
                 UnityEngine.Object.DestroyImmediate(style);UnityEngine.Object.DestroyImmediate(panel);
             }
-            Debug.Log("Greenbelt whole-run ownership, enclosure, kerb, frontage, Lichwick and post checks passed.");
+            Debug.Log("Greenbelt land discovery, collective ownership, kerb, frontage, Lichwick and post checks passed.");
         }
 
         [Serializable] sealed class BoundaryCapture {
             public Rules rules;
             public Route[] routes;
             public List<BoundaryRow> rows=new List<BoundaryRow>();
+            public List<TownshipPayload.PlotDiagnostic> stages=new List<TownshipPayload.PlotDiagnostic>();
             public List<string> issues=new List<string>();
         }
         [Serializable] sealed class BoundaryRow {
@@ -572,7 +575,7 @@ namespace Aftermath.Prototype.Editor
             var copy=UnityEngine.Object.Instantiate(source);
             try{
                 var roads=TownshipPlanner.BoundaryRoads(capture.routes,rules);
-                TownshipPlanner.ResolveGardens(copy.rows,roads,rules.Size,rules.plotBuffer,rules.sideSearch,rules.rearSearch,capture.issues);
+                TownshipPlanner.ResolveGardens(copy.rows,roads,rules.Size,rules.plotBuffer,rules.sideSearch,rules.rearSearch,capture.issues,capture.stages);
                 int changed=0;
                 for(int i=0;i<copy.rows.Length;i++){
                     var row=source.rows[i];

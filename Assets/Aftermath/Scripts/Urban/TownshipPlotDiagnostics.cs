@@ -8,21 +8,23 @@ namespace Aftermath.Prototype
     {
         [HideInInspector] public TownshipPayload.PlotDiagnostic[] plotDiagnostics;
         internal bool HasPlotDiagnostics=>sites!=null&&sites.Length>0&&plotDiagnostics!=null&&plotDiagnostics.Length==sites.Length;
+        internal bool HasExpandedPlotDiagnostics=>HasPlotDiagnostics&&plotDiagnostics[0].expanded!=null&&plotDiagnostics[0].expanded.Count>0;
         internal bool ShowOriginalPlots {get;private set;}
         internal bool ShowProposedPlots {get;private set;}
+        internal bool ShowExpandedPlots {get;private set;}
         internal bool ShowPlotOwnership {get;private set;}
-        readonly Material[] stageMaterials=new Material[4];
+        readonly Material[] stageMaterials=new Material[7];
         GUIStyle plotLabel;
         // Ownership and overlap fills sit beneath the lines. Blue is wider than
         // yellow; red is dashed above both, keeping coincident stages legible.
-        static readonly string[] stageNames={"Original plots","Proposed expansion","Plot ownership","Plot overlap"};
-        static readonly int[] stageQueues={3999,4001,3997,3998};
-        static readonly float[] stageWidths={4.5f,1.5f,0,0};
+        static readonly string[] stageNames={"Original plots","Proposed expansion","Plot ownership","Plot overlap","Expanded candidates","Expanded outlines","Fill-added land"};
+        static readonly int[] stageQueues={3999,4001,3997,3998,3995,3998,3996};
+        static readonly float[] stageWidths={4.5f,1.5f,0,0,0,6.5f,0};
         void ApplyPlotStages(int id,GameObject root,TownshipPool.Lease lease){
-            if(!HasPlotDiagnostics||(!ShowOriginalPlots&&!ShowProposedPlots&&!ShowPlotOwnership&&lease.plotStages==null))return;
-            if(lease.plotStages==null)lease.plotStages=new Renderer[4];
-            for(int stage=0;stage<4;stage++){
-                bool show=stage==0?ShowOriginalPlots:stage==1?ShowProposedPlots:ShowPlotOwnership;
+            if(!HasPlotDiagnostics||(!ShowOriginalPlots&&!ShowProposedPlots&&!ShowPlotOwnership&&!ShowExpandedPlots&&lease.plotStages==null))return;
+            if(lease.plotStages==null)lease.plotStages=new Renderer[7];
+            for(int stage=0;stage<7;stage++){
+                bool show=stage==0?ShowOriginalPlots:stage==1?ShowProposedPlots:stage<4?ShowPlotOwnership:ShowExpandedPlots&&HasExpandedPlotDiagnostics;
                 if(show&&!lease.plotStages[stage])lease.plotStages[stage]=BuildPlotStage(id,root,lease,stage);
                 if(lease.plotStages[stage])lease.plotStages[stage].enabled=show;
             }
@@ -35,10 +37,10 @@ namespace Aftermath.Prototype
             var vertices=new List<Vector3>();var data=new List<Vector4>();var dash=new List<Vector2>();
             var colors=new List<Color>();var indices=new List<int>();
             Vector3 Point(Vector2 p)=>root.transform.InverseTransformPoint(WorldPlane.ToWorld(p)+Vector3.up*.05f);
-            void Line(Vector2[] loop,Color color,float phase){
+            void Line(Vector2[] loop,Color color,float phase,bool closed=true){
                 if(loop==null)return;
                 float distance=phase;
-                for(int j=0;j<loop.Length;j++){
+                for(int j=0;j<loop.Length-(closed?0:1);j++){
                     var start=Point(loop[j]);var end=Point(loop[(j+1)%loop.Length]);
                     float length=(end-start).magnitude;
                     if(length<.00001f)continue;
@@ -70,7 +72,15 @@ namespace Aftermath.Prototype
                 }else if(stage==2){
                     var color=Color.HSVToRGB(Mathf.Repeat(i*.618034f,1),.7f,.95f);color.a=.30f;
                     Fill(town.buildings[i].plotOutline,color);
-                }else foreach(var overlap in record.overlaps)Fill(overlap.points,new Color(1,0,1,.88f));
+                }else if(stage==3)foreach(var overlap in record.overlaps)Fill(overlap.points,new Color(1,0,1,.88f));
+                else if(stage==4&&record.expanded!=null){
+                    var color=Color.HSVToRGB(Mathf.Repeat(i*.618034f,1),.7f,.95f);color.a=.24f;
+                    foreach(var candidate in record.expanded)Fill(candidate.points,color);
+                }else if(stage==5&&record.expandedEdges!=null){
+                    foreach(var edge in record.expandedEdges)Line(edge.points,new Color(1,.48f,.02f,1),0,false);
+                }else if(stage==6&&record.fill!=null){
+                    foreach(var area in record.fill)Fill(area.points,new Color(.15f,1,.85f,.28f));
+                }
             }
             if(vertices.Count==0)return null;
             if(!stageMaterials[stage]){
@@ -92,7 +102,7 @@ namespace Aftermath.Prototype
             return renderer;
         }
         internal void DrawPlotLabels(Camera camera){
-            if(!ShowPlotOwnership||!HasPlotDiagnostics||!camera||!camera.orthographic||
+            if((!ShowPlotOwnership&&!ShowExpandedPlots)||!HasPlotDiagnostics||!camera||!camera.orthographic||
                 camera.pixelHeight/(2*camera.orthographicSize)<6)return;
             if(plotLabel==null){
                 plotLabel=new GUIStyle(GUI.skin.label){alignment=TextAnchor.MiddleCenter,fontSize=11,fontStyle=FontStyle.Bold};
