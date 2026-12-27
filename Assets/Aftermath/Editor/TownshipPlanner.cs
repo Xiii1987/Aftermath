@@ -16,6 +16,7 @@ namespace Aftermath.Prototype.Editor
         readonly List<Plot> plots = new List<Plot>();
         readonly List<District> districts = new List<District>();
         readonly Rules r;
+        readonly TownshipRiver river;
         readonly Vector2 core;
         readonly Use[] map;
         readonly bool[] occupied;
@@ -24,6 +25,7 @@ namespace Aftermath.Prototype.Editor
         public TownshipPlanner(Rules rules)
         {
             r = rules;
+            river=TownshipRiver.Generate(r);
             Across=r.Across;
             Total=r.Total;
             Size=r.Size;
@@ -67,15 +69,66 @@ namespace Aftermath.Prototype.Editor
             return best;
         }
 
-        void Add(List<Vector2> path, Use use)
+        // Buffer the entire street, including pavement and the rounded end of a close.
+        // With <=8m between stations, this also covers the unsampled bank between them.
+        bool CrossRiver(List<Vector2> path,Use use,Route route)
         {
-            roads.Add(new Route { use=use, points=path.ToArray() });
+            float margin=ReserveWidth(use)*1.55f+5;
+            int first=path.FindIndex(p=>river.Clearance(p)<margin);
+            if(first<0)return true;
+            if(use!=Use.Arterial && use!=Use.Secondary || first==0)return false;
+            int end=path.FindLastIndex(p=>river.Clearance(p)<margin)+1;
+            if(end>=path.Count)return false;
+            int begin=first-1;
+            var a=path[begin]; var b=path[end];
+            var dir=(b-a).normalized;
+            if((a.x<river.Banks(a.y).x)==(b.x<river.Banks(b.y).x) || Mathf.Abs(dir.x)<.8f)return false;
+            for(int i=first;i<end;i++)
+                if(river.Clearance(path[i])>=margin)return false;
+            if(begin>0 && Vector2.Dot(dir,(a-path[begin-1]).normalized)<.7f ||
+                end+1<path.Count && Vector2.Dot(dir,(path[end+1]-b).normalized)<.7f)return false;
+            int steps=Mathf.CeilToInt((b-a).magnitude/6);
+            var span=new List<Vector2>();
+            for(int i=0;i<=steps;i++)
+            {
+                var p=Vector2.Lerp(a,b,i/(float)steps);
+                if(p.y<margin || p.y>Size-margin ||
+                    (Nearest(p,margin+10)-p).sqrMagnitude<(margin+10)*(margin+10))return false;
+                if(i>0 && i<steps)span.Add(p);
+            }
+            path.RemoveRange(first,end-first);
+            path.InsertRange(first,span);
+            route.bridgeStart=a; route.bridgeEnd=b;
+            return true;
+        }
+
+        bool Add(List<Vector2> path, Use use)
+        {
+            var route=new Route{use=use};
+            if(river.Active)
+            {
+                if(path.Count<5 || !CrossRiver(path,use,route))return false;
+                foreach(var other in roads)
+                {
+                    if(!other.HasBridge)continue;
+                    var d=other.bridgeEnd-other.bridgeStart;
+                    float limit=ReserveWidth(use)+ReserveWidth(other.use)+5;
+                    foreach(var p in path)
+                    {
+                        var v=p-other.bridgeStart;
+                        if((v-d*Mathf.Clamp01(Vector2.Dot(v,d)/d.sqrMagnitude)).sqrMagnitude<limit*limit)return false;
+                    }
+                }
+            }
+            route.points=path.ToArray();
+            roads.Add(route);
             foreach (var p in path)
             {
                 int index = (int)p.y/Bin*Columns+(int)p.x/Bin;
                 if (nearby[index]==null) nearby[index]=new List<Vector2>();
                 nearby[index].Add(p);
             }
+            return true;
         }
 
         void ThroughRoads()
@@ -99,7 +152,21 @@ namespace Aftermath.Prototype.Editor
                         path.Clear();
                     }
                 }
-                Add(path,Use.Arterial);
+                if(river.Active && i==0)path.Clear(); // Guarantee a through crossing on the first trunk.
+                if(Add(path,Use.Arterial))continue;
+                for(int attempt=0;attempt<32;attempt++)
+                {
+                    path.Clear();
+                    float y=attempt==0 && i==0 ? core.y : Range(.09f,.91f)*Size;
+                    float slope=Range(-.32f,.32f);
+                    for(int x=1;x<Size;x+=6)
+                    {
+                        float t=x-Size*.5f;
+                        var p=new Vector2(x,y+slope*t+scale*r.bend*35*Mathf.Sin(t/160+phase));
+                        if(Inside(p))path.Add(p);
+                    }
+                    if(path.Count>0 && path[0].x<5 && path[path.Count-1].x>Size-8 && Add(path,Use.Arterial))break;
+                }
             }
         }
 
@@ -157,7 +224,7 @@ namespace Aftermath.Prototype.Editor
                     path.Add(p);
                 }
                 if (path.Count<(local ? 8 : 20)) continue;
-                Add(path,use);
+                if(!Add(path,use))continue;
                 starts.Add(start);
                 made++;
             }
@@ -176,6 +243,7 @@ namespace Aftermath.Prototype.Editor
                     for (int k=0;k<road.points.Length;k+=5)
                     {
                         var p = road.points[k];
+                        if(river.Active && river.Clearance(p)<12)continue;
                         if (p.x<radius || p.y<radius || p.x>Size-radius || p.y>Size-radius) continue;
                         float score = Mathf.Abs((p-core).magnitude-(shops ? (i==0 ? 0 : 405) : 645)*scale)+Range(0,150);
                         foreach (var d in districts)
@@ -276,6 +344,7 @@ namespace Aftermath.Prototype.Editor
             {
                 foreach (var settings in new[] {
                     new Rules { chunksAcross=4 }, new Rules { chunksAcross=8 },
+                    new Rules { seed=5616, chunksAcross=8, enableRiver=true },
                     new Rules(), new Rules { seed=11588, layout=Layout.Crescents },
                     new Rules { mains=1, feeders=0, streets=0, density=0 },
                     new Rules { seed=-1, mains=4, layout=Layout.ShortCloses, industry=0, shops=0 }
@@ -300,6 +369,28 @@ namespace Aftermath.Prototype.Editor
                             throw new InvalidOperationException("Estates replaced road geometry.");
                         for(int j=0;j<original.points.Length;j++)
                             if(original.points[j]!=updated.points[j]) throw new InvalidOperationException("Estates moved road points.");
+                    }
+                    if(settings.enableRiver)
+                    {
+                        if(!a.river.Active || !Array.Exists(a.routes,x=>x.HasBridge))
+                            throw new InvalidOperationException("Missing river crossing");
+                        foreach(var road in a.routes)
+                        {
+                            if(road.HasBridge && (road.use!=Use.Arterial && road.use!=Use.Secondary ||
+                                a.river.Clearance(road.bridgeStart)<5 || a.river.Clearance(road.bridgeEnd)<5))
+                                throw new InvalidOperationException("Invalid bridge approaches");
+                            float outer=Asphalt(settings,road.use)*.5f+settings.pavement;
+                            var span=road.bridgeEnd-road.bridgeStart;
+                            for(int i=1;i<road.points.Length;i++)
+                            for(int j=0;j<=8;j++)
+                            {
+                                var p=Vector2.Lerp(road.points[i-1],road.points[i],j/8f);
+                                if(a.river.Clearance(p)>outer)continue;
+                                var v=p-road.bridgeStart;
+                                if(!road.HasBridge || (v-span*Mathf.Clamp01(Vector2.Dot(v,span)/span.sqrMagnitude)).magnitude>.001f)
+                                    throw new InvalidOperationException("Unbridged water contact");
+                            }
+                        }
                     }
                     var points=new HashSet<Vector2>();
                     foreach (var route in a.routes)
@@ -329,6 +420,7 @@ namespace Aftermath.Prototype.Editor
 
         public void Build(TownshipPlan output, Route[] preserve=null, bool roadsOnly=false)
         {
+            output.river=river;
             if (preserve!=null) roads.AddRange(preserve);
             else
             {
@@ -347,6 +439,12 @@ namespace Aftermath.Prototype.Editor
 
         void ReserveRoads()
         {
+            if(river.Active)
+            for(int y=0;y<Size;y++)
+            {
+                var b=river.Banks(y+.5f);
+                for(int x=(int)b.x-4;x<=b.y+4;x++)occupied[y*Size+x]=true;
+            }
             foreach (var road in roads)
             {
                 int radius=Mathf.CeilToInt(ReserveWidth(road.use));

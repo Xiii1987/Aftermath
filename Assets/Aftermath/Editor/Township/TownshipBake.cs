@@ -12,6 +12,7 @@ namespace Aftermath.Prototype.Editor
         [Serializable] public sealed class Options
         {
             public UrbanSurfaceLibrary surfaces;
+            public Material bridgeDeck,bridgePavement,bridgeParapet;
             public UrbanTilePalette palette;
             public BuildingTemplate[] catalogue=Array.Empty<BuildingTemplate>();
             [Serializable] public class Weight

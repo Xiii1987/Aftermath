@@ -99,10 +99,16 @@ namespace Aftermath.Prototype
             mesh.colors32=s.colours;
             mesh.uv=s.uv;
             mesh.triangles=s.triangles;
+            if(s.riverShader)
+            {
+                mesh.RecalculateNormals();
+                if(s.riverMaterial)mesh.RecalculateTangents();
+            }
             mesh.UploadMeshData(true);
             t.gameObject.AddComponent<MeshFilter>().sharedMesh=mesh;
             var renderer=t.gameObject.AddComponent<MeshRenderer>();
-            renderer.sharedMaterial=Art(shader,s.texture,Color.white);
+            renderer.sharedMaterial=s.riverMaterial?s.riverMaterial:
+                s.riverShader?Art(s.riverShader,null,s.riverTint):Art(shader,s.texture,Color.white);
             // Existing road layers use -4 for asphalt and -5 for pavement. Plot surfaces carry an explicit flag.
             if(s.order==-4 || s.order==-5 || s.paved)
             {

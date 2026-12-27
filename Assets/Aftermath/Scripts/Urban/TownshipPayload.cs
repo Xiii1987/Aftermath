@@ -205,6 +205,9 @@ namespace Aftermath.Prototype
             public Vector3 position;
             public Quaternion rotation;
             public Texture texture;
+            public Shader riverShader;
+            public Material riverMaterial;
+            public Color riverTint;
             public int order;
             public bool paved;
             public Vector3[] vertices;

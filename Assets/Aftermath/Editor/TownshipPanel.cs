@@ -78,7 +78,7 @@ namespace Aftermath.Prototype.Editor
 
 
         static readonly string[] Sections={"World","Roads","Estates","Buildings","Surfaces","Decals",
-            "Vegetation","Lighting","Generation","Town review","Diagnostics","Boundaries"};
+            "Vegetation","Lighting","Generation","Town review","Diagnostics","Boundaries","Rivers"};
 
         void Switch(int page)
         {
@@ -138,6 +138,19 @@ namespace Aftermath.Prototype.Editor
                 case 8: Generation(); break;
                 case 9: Review(); break;
                 case 11: BoundaryControls(); break;
+                case 12:
+                    EditorGUI.BeginChangeCheck();
+                    draft.enableRiver=EditorGUILayout.Toggle("Enable River",draft.enableRiver);
+                    draft.riverWidth=EditorGUILayout.Slider("River width (m)",draft.riverWidth,8,36);
+                    draft.meanderStrength=EditorGUILayout.Slider("Meander strength",draft.meanderStrength,0,1);
+                    if(EditorGUI.EndChangeCheck())Invalidate(1);
+                    EditorGUILayout.HelpBox("Update Mockup in Roads to preview the river and crossings.",MessageType.Info);
+                    EditorGUI.BeginChangeCheck();
+                    setup.bridgeDeck=(Material)EditorGUILayout.ObjectField("Bridge deck",setup.bridgeDeck,typeof(Material),false);
+                    setup.bridgePavement=(Material)EditorGUILayout.ObjectField("Bridge pavement",setup.bridgePavement,typeof(Material),false);
+                    setup.bridgeParapet=(Material)EditorGUILayout.ObjectField("Bridge parapets",setup.bridgeParapet,typeof(Material),false);
+                    if(EditorGUI.EndChangeCheck()){settings.completed&=~1;Remember();}
+                    break;
                 case 10:
                     GUILayout.Label($"Workshop catalogue   {setup.catalogue.Length} templates");
                     if (baked)
@@ -301,6 +314,12 @@ namespace Aftermath.Prototype.Editor
             else
             {
                 for (int i=0;i<pixels.Length;i++) pixels[i]=Palette[0];
+                if(plan.river?.Active==true)
+                for(int y=0;y<n;y++)
+                {
+                    var banks=plan.river.Banks(y+.5f);
+                    for(int x=(int)banks.x;x<banks.y;x++)pixels[y*n+x]=new Color32(67,121,112,255);
+                }
                 var colours=PlotColours();
                 int lotIndex=0;
                 if (!roadsOnly)

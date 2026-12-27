@@ -26,6 +26,8 @@ namespace Aftermath.Prototype
             public int Size=>Across*ChunkSize;
             public float plotBuffer=5;
             public float sideSearch=15, rearSearch=12;
+            public bool enableRiver;
+            public float riverWidth=18, meanderStrength=.75f;
             public int seed = 11388;
             public float density = .85f, falloff = .96f;
             public int housing = 70, shops = 20, industry = 10;
@@ -52,6 +54,8 @@ namespace Aftermath.Prototype
         {
             public Use use;
             public Vector2[] points;
+            public Vector2 bridgeStart,bridgeEnd;
+            public bool HasBridge=>(bridgeEnd-bridgeStart).sqrMagnitude>0;
         }
 
         [Serializable]
@@ -78,6 +82,7 @@ namespace Aftermath.Prototype
             public Use At(int x, int y) => (Use)cells[y * Cells + x];
         }
 
+        public TownshipRiver river;
         public Route[] routes;
         public Plot[] plots;
         public District[] districts;

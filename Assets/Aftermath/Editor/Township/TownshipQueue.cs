@@ -67,6 +67,12 @@ namespace Aftermath.Prototype.Editor
             // local geometry. Global plot weights are already resolved into rows.
             var keyBuilder=new StringBuilder("Township-records-v2|").Append(layer).Append('|').Append(r.seed);
             if(layer==0||layer==1||layer==3)keyBuilder.Append("|garden-obstacles-v9|");
+            if(data.plan.river?.Active==true)
+            {
+                keyBuilder.Append("|river-v1|").Append(Stable(data.plan.river));
+                if(layer==0)keyBuilder.Append(Stable(new Reference{target=opt.bridgeDeck}))
+                    .Append(Stable(new Reference{target=opt.bridgePavement})).Append(Stable(new Reference{target=opt.bridgeParapet}));
+            }
             if(layer==0)keyBuilder.Append("|plot-wetness-v3|");
             if(layer==1||layer==3)keyBuilder.Append("|shared-rear-v3-industrial|")
                 .Append(ListKey(new List<TownshipPlan.District>(data.plan.districts??Array.Empty<TownshipPlan.District>())))
@@ -132,7 +138,7 @@ namespace Aftermath.Prototype.Editor
         {
             var slice=data.slices[i];
             if(layer==4 && slice.lamps.Count==0 || layer==2 && slice.routes.Count==0 ||
-                layer==0 && slice.routes.Count==0 && slice.rows.Count==0)
+                layer==0 && slice.routes.Count==0 && slice.rows.Count==0 && data.plan.river?.Active!=true)
                 return "empty-records-v2";
             var keyBuilder=new StringBuilder(global).Append('|').Append(i);
             if(layer==1||layer==3)keyBuilder.Append(Convert.ToBase64String(data.plan.GetChunk(i%across,i/across).cells));

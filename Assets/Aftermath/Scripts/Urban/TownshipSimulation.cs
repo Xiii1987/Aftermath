@@ -29,6 +29,7 @@ namespace Aftermath.Prototype
         [HideInInspector] public Vector2Int[] outdoorObstacles;
         [HideInInspector] public Site[] sites;
         [HideInInspector] public Footprint[] shapes;
+        [HideInInspector] public TownshipRiver river;
         [HideInInspector] public TownshipPlan.Route[] routes;
         [HideInInspector] public TownshipPlan.Rules rules;
         public string townName;
@@ -52,6 +53,13 @@ namespace Aftermath.Prototype
                 regions.Add(new RegionState{id=i,survivors=rng.Next(6),wildlife=rng.Next(3,14),
                     factionStock=rng.Next(8,25),vegetation=settings.initialVegetation,
                     power=settings.initialPower,water=settings.initialWater});
+            // Roads subsequently reopen the continuous deck and both footways.
+            if(stream.river?.Active==true)
+            for(int y=0;y<Side;y++)
+            {
+                var b=stream.river.Banks(y+.5f);
+                for(int x=(int)b.x;x<b.y;x++)tiles[y*Side+x]=Tile.Divider;
+            }
             foreach(var road in stream.routes)
             {
                 float half=TownshipPlan.Asphalt(stream.rules,road.use)*.5f;

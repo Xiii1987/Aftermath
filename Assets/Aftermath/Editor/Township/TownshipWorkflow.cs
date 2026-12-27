@@ -562,6 +562,7 @@ namespace Aftermath.Prototype.Editor
             ApplyEpisode(stream);
             stream.palette=setup.palette;
             stream.routes=baked.plan.routes;
+            stream.river=baked.plan.river;
             stream.rules=baked.plan.rules;
         }
 

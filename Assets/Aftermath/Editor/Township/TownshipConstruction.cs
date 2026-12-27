@@ -338,11 +338,16 @@ namespace Aftermath.Prototype.Editor
             var c=new TownshipChunk(bake.plan.rules.seed,index,bake.plan.rules.Across);
             var geo=new TownshipRoadGeometry(bake.plan,slice.routes.ToArray(),origin);
             geo.Rasterize(c);
+            TownshipRiverMesh.Mask(bake.plan.river,origin,c);
             var residential=pass==1||pass==3?ResidentialMask(origin):null;
             try
             {
                 if(pass!=3) output.groundShader=ground.shader;
-                if(pass==0)output.plotSurfaces=lib;
+                if(pass==0)
+                {
+                    output.plotSurfaces=lib;
+                    TownshipRiverMesh.Build(bake,origin,output);
+                }
                 if(pass==2)
                 {
                     var marks=TownshipRoadDecals.Plan(c,geo,lib);
@@ -437,6 +442,7 @@ namespace Aftermath.Prototype.Editor
             }
             var geo=new TownshipRoadGeometry(bake.plan,slice.routes.ToArray(),origin);
             geo.Rasterize(c);
+            TownshipRiverMesh.Mask(bake.plan.river,origin,c);
             var residential=ResidentialMask(origin);
             var details=new TownshipDetails(c,geo,lib,bake.settings.vegetation);
             foreach(int id in slice.rows)
