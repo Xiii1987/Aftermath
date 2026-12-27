@@ -136,18 +136,27 @@ namespace Aftermath.BuildingWorkshop.Editor
                 records?.Add(new WorkshopBuilding.Attachment{label=a.label,type=a.type,point=point});
             }
         }
-        static void BakeCustomOpening(Scene scene,Transform parent,WorkshopGeometry.Custom p){
+        static void BakeCustomOpening(Scene scene,Transform parent,WorkshopGeometry.Custom p,WorkshopDesign design,WorkshopBuilding meta){
             var point=Child(scene,parent,p.name).transform;
             point.localPosition=p.position;point.localRotation=p.rotation;point.localScale=new Vector3(1,1,p.depthScale);
             var obj=PrefabUtility.InstantiatePrefab(p.prefab,scene) as GameObject;
             if(obj==null)throw new InvalidOperationException("Unable to instantiate "+p.prefab.name);
             obj.transform.SetParent(point,false);obj.transform.localPosition=Vector3.zero;
             obj.transform.localRotation=Quaternion.Euler(p.wall.openingRotation);obj.transform.localScale=p.prefab.transform.localScale;
+            var lead=WorkshopShopfront.Leader(design,p.wall);
             var renderers=obj.GetComponentsInChildren<MeshRenderer>(true);
             for(int i=0;i<renderers.Length;i++){
                 var mats=renderers[i].sharedMaterials;
                 for(int slot=0;slot<mats.Length;slot++)mats[slot]=WorkshopGeometry.OpeningPaintMaterial(p.wall,i,slot,mats[slot]);
                 renderers[i].sharedMaterials=mats;
+                if(lead?.shop?.palettes?.Count>0){
+                    int bay=p.wall.vertical?p.wall.y-lead.y:p.wall.x-lead.x;
+                    for(int slot=0;slot<mats.Length;slot++){
+                        int index=slot,renderer=i;
+                        meta.Bind(renderers[i],slot,mats[slot],lead.shop,
+                            palette=>palette.Opening(bay,renderer,index,mats[index]));
+                    }
+                }
             }
         }
         static GameObject BakeGround(WorkshopDesign d,string destination,Action<GameObject> publish){
@@ -162,13 +171,20 @@ namespace Aftermath.BuildingWorkshop.Editor
                 void Stage(Transform parent,WorkshopGeometry.Part part,string name){
                     var mesh=Object.Instantiate(part.mesh);mesh.name=name;temporaryMeshes.Add(mesh);
                     var child=Child(scene,parent,name);SetPart(child,part,mesh);
+                    if(part.slots!=null)for(int i=0;i<part.slots.Length;i++){
+                        var key=part.slots[i];
+                        if(key.lead==null)continue;
+                        var original=part.materials[i];
+                        meta.Bind(child.GetComponent<MeshRenderer>(),i,original,key.lead.shop,
+                            palette=>key.Resolve(palette,original));
+                    }
                     generated.Add(child.GetComponent<MeshFilter>());
                 }
                 Stage(root.transform,geo.shell,"Static shell");
                 if(geo.ground!=null&&geo.ground.mesh.vertexCount>0)Stage(root.transform,geo.ground,"Authored ground");
                 var inserts=Child(scene,root.transform,"Doors and windows");
                 foreach(var part in geo.inserts)Stage(inserts.transform,part,part.name);
-                foreach(var p in geo.customs)BakeCustomOpening(scene,inserts.transform,p);
+                foreach(var p in geo.customs)BakeCustomOpening(scene,inserts.transform,p,d,meta);
                 var propCells=new List<Vector2Int>();
                 if(d.plotItems!=null)foreach(var p in d.plotItems){
                     if(p.piece.layer!=Aftermath.Buildings.BuildingLayer.Props||p.prefab==null)continue;
@@ -201,7 +217,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                             using(var upper=WorkshopGeometry.Build(d,d.plaster)){
                                 PersistPart(storey.transform,upper.shell);
                                 foreach(var part in upper.inserts)PersistPart(storey.transform,part);
-                                foreach(var custom in upper.customs)BakeCustomOpening(scene,storey.transform,custom);
+                                foreach(var custom in upper.customs)BakeCustomOpening(scene,storey.transform,custom,d,meta);
                             }
                         }
                         WorkshopGeometry.BakeSigns(d,level==0?root.transform:storey.transform);

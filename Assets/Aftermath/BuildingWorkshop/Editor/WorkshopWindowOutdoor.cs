@@ -12,7 +12,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         OutdoorProp gardenBrush=new OutdoorProp(),gardenSelection;
         void ResetOutdoor(){gardenSelection=null;gardenBrush=new OutdoorProp();}
         void ChooseOutdoor(GameObject asset){
-            gardenSelection=null;gardenBrush=new OutdoorProp{prefab=asset};layerErase=false;
+            selectOnly=false;gardenSelection=null;gardenBrush=new OutdoorProp{prefab=asset};layerErase=false;
         }
         void DrawOutdoorCatalogue(){
             var list=new List<CatalogueTile>();
@@ -28,7 +28,8 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(draft.activeStorey!=0){GUILayout.Label("Switch to the ground floor to edit garden props.");return;}
             if(gardenSelection!=null&&draft.outdoorProps?.Contains(gardenSelection)!=true)gardenSelection=null;
             var item=gardenSelection??gardenBrush;
-            GUILayout.Label("Click to place or select. Drag to move. Shift-click to delete.",EditorStyles.wordWrappedMiniLabel);
+            GUILayout.Label(layerErase?"ERASE • Click a prop to remove it.":selectOnly?"SELECT • Drag a selected prop to move it.":"PLACE • Choose a prop, then click a free cell.",EditorStyles.wordWrappedMiniLabel);
+            if(gardenSelection!=null)GUILayout.Label("Selected cell "+gardenSelection.cell);
             if(item.prefab){
                 GUILayout.Label(item.prefab.name,EditorStyles.boldLabel);
                 EditorGUI.BeginChangeCheck();
@@ -44,7 +45,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(gardenSelection!=null&&GUILayout.Button("Delete prop")){
                     Change("Delete outdoor prop");draft.outdoorProps.Remove(item);gardenSelection=null;
                 }
-                if(GUILayout.Button("Clear selection"))ResetOutdoor();
+                if(GUILayout.Button("Clear selection")){gardenSelection=null;selectOnly=false;layerErase=false;}
             }
         }
         void ApplyOutdoor(Vector2Int end){
@@ -71,7 +72,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             foreach(var item in draft.outdoorProps){
                 if(item==null||!item.prefab)continue;
                 var root=item.prefab.transform;
-                var matrix=Matrix4x4.TRS(new Vector3(item.cell.x+.5f+item.offset.x,item.cell.y+.5f+item.offset.y,0),item.Orientation(0),root.localScale);
+                var matrix=GardenPose(item);
                 var hidden=new HashSet<Renderer>();
                 foreach(var group in root.GetComponentsInChildren<LODGroup>()){
                     var levels=group.GetLODs();

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using UnityEngine;
 using Aftermath.Buildings;
 using Aftermath.BuildingWorkshop;
+using Aftermath.BuildingWorkshop.Editor;
 using static Aftermath.Prototype.TownshipPlan;
 using static Aftermath.Prototype.Editor.TownshipBake;
 
@@ -141,6 +142,8 @@ namespace Aftermath.Prototype.Editor
             return false;
         }
 
+        WorkshopGroups.Group activeStyle;
+        bool SameStyle(Design item) => activeStyle==null || activeStyle.Includes(item.asset);
         bool Fit(Street street,int id,float start,int side,Design d,int count,out float span)
         {
             if(d.edge==null)return TryRow(street,id,start,side,d,count,null,out span);
@@ -162,7 +165,7 @@ namespace Aftermath.Prototype.Editor
                 var options=new List<Design>();
                 int total=0;
                 foreach(var item in library){
-                    if(j==0&&item!=d)continue;
+                    if(j==0&&item!=d||!SameStyle(item))continue;
                     if(item.edge!=d.edge||item.zone!=d.zone||item.pair!=d.pair||item.min>count||
                         item.weight<=0||step*item.w>remaining)continue;
                     if(j>0&&SamePrefab(item.asset,mix[j-1].asset)&&
@@ -258,7 +261,7 @@ namespace Aftermath.Prototype.Editor
             return true;
         }
 
-        void Pack(int id,int side,Street street)
+        void Pack(int id,int side,Street street,WorkshopGroups.Group style=null)
         {
             var opt=manifest.settings;
             var use=roads[id].use;
@@ -274,13 +277,17 @@ namespace Aftermath.Prototype.Editor
                     if (d.zone==zone && d.w*(d.edge==null?d.min:d.pair?2:1)+2*d.gap<=street.Length-s) choices.Add(d);
                 float Weight(Design d) => Mathf.Max(1,d.weight)*(terrace==d.asset.TerracedPlacement?4f:1f);
                 float advance=0;
+                activeStyle=zone==Use.Housing?style:null;
                 while(choices.Count>0 && advance==0)
                 {
+                    // Retry the remaining catalogue only after every preferred fit failed.
+                    if(activeStyle!=null&&!choices.Exists(SameStyle))activeStyle=null;
                     float total=0;
-                    foreach(var d in choices) total+=Weight(d);
+                    foreach(var d in choices)if(SameStyle(d))total+=Weight(d);
                     float pick=Range(0,total);
                     int i=0;
-                    while(i<choices.Count-1 && (pick-=Weight(choices[i]))>0) i++;
+                    while(i<choices.Count-1 && (!SameStyle(choices[i]) || (pick-=Weight(choices[i]))>0))i++;
+                    if(!SameStyle(choices[i]))i=choices.FindLastIndex(SameStyle);
                     var candidate=choices[i]; choices.RemoveAt(i);
                     int step=candidate.pair?2:1;
                     int extra=candidate.asset.TerracedPlacement ? (int)Range(0,4)*step : 0;
@@ -1740,11 +1747,15 @@ namespace Aftermath.Prototype.Editor
                 else if ((d.weight=bake.settings.WeightOf(t))>0) library.Add(d);
             }
             if (library.Count==0) throw new InvalidOperationException("No eligible Workshop templates. Import the profile or refresh published templates and check maximum depth.");
+            var groups=WorkshopGroups.Load();
             ReserveRoads();
             for(int i=0;i<roads.Count;i++)
             {
                 var street=new Street(roads[i].points);
-                Pack(i,1,street); Pack(i,-1,street);
+                var style=groups?groups.Choose(unchecked(r.seed*486187739+i*7919),
+                    g=>library.Exists(d=>d.zone==Use.Housing&&g.Includes(d.asset)&&
+                        d.w*d.min+2*d.gap<=street.Length-4)):null;
+                Pack(i,1,street,style); Pack(i,-1,street,style);
             }
             bake.rows=placed.ToArray();
             PlanGardens(captureDiagnostics);

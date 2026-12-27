@@ -139,10 +139,12 @@ namespace Aftermath.BuildingWorkshop.Editor
         [SerializeField] Vector3 openingRotation;
         WorkshopOpenings.Preset[] OpeningPresets=>tool==Tool.Door?WorkshopOpenings.Doors:WorkshopOpenings.Windows;
         void ChooseOpeningPreset(int index){
+            selectOnly=layerErase=false;
             openingChoice=index;openingPrefab=null;var p=OpeningPresets[index];openingWidth=p.width;openingHeight=p.height;openingSill=p.sill;openingTileSpan=p.span;openingRotation=Vector3.zero;
             status="Selected "+OpeningPresets[index].name;Repaint();
         }
         void ChooseOpeningModel(GameObject asset){
+            selectOnly=layerErase=false;
             if(asset==null)return;
             openingChoice=-1;openingPrefab=asset;
             var saved=WorkshopOpeningAssetSettings.Load(asset);var p=OpeningPresets[0];
@@ -173,7 +175,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(GUILayout.Button("Clear selection")){openingChoice=-1;openingPrefab=null;}
         }
         void ChooseFurnitureModel(GameObject asset){
-            if(asset==null)return;propPrefab=asset;
+            if(asset==null)return;selectOnly=layerErase=false;propPrefab=asset;
             if(replaceFurniture&&SelectedProp!=null){Change("Replace furniture model");SelectedProp.prefab=asset;
                 var link=asset.GetComponent<PropInstance>();
                 if(link&&link.definition&&link.definition.logicalPiece)SelectedProp.piece=link.definition.logicalPiece;

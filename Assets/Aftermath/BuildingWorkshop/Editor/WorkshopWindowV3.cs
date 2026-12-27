@@ -80,10 +80,10 @@ namespace Aftermath.BuildingWorkshop.Editor
             EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);
             GUILayout.Label("Storeys",EditorStyles.miniLabel,GUILayout.Width(48));
             for(int i=0;i<draft.StoreyCount;i++){if(SuiteNavigation.Button(i==0?"Ground":i==1?"First":i==2?"Second":"Level "+i,draft.activeStorey==i,GUILayout.Height(22))&&draft.activeStorey!=i){
-                draft.activeStorey=i;ClearSelection();ReleaseMaterialInspector();roofPalette=tool==Tool.Roof?1:0;showExterior=tool==Tool.Roof&&threeD;previewCut=0;previewPan=Vector3.zero;rebuild=true;if(!UpperTool(tool)&&i>0)tool=Tool.Select;Repaint();
+                draft.activeStorey=i;ClearSelection();ReleaseMaterialInspector();roofPalette=tool==Tool.Roof?1:0;showExterior=tool==Tool.Roof&&threeD;previewCut=0;previewPan=Vector3.zero;rebuild=true;if(!UpperTool(tool)&&i>0){tool=Tool.Select;selectOnly=layerErase=false;}Repaint();
             }}
             using(new EditorGUI.DisabledScope(draft.StoreyCount>=4||draft.FloorsAt(draft.StoreyCount-1).Count==0)){
-                if(GUILayout.Button("+ Storey",EditorStyles.toolbarButton)){Change("Add upper storey");draft.AddStorey().renderFloor=true;draft.activeStorey=draft.StoreyCount-1;ClearSelection();showExterior=false;previewCut=0;tool=Tool.Exterior;layerErase=false;threeD=false;GUIUtility.ExitGUI();}
+                if(GUILayout.Button("+ Storey",EditorStyles.toolbarButton)){Change("Add upper storey");draft.AddStorey().renderFloor=true;draft.activeStorey=draft.StoreyCount-1;ClearSelection();showExterior=false;previewCut=0;tool=Tool.Exterior;selectOnly=layerErase=false;GUIUtility.ExitGUI();}
             }
             using(new EditorGUI.DisabledScope(draft.activeStorey==0||draft.activeStorey!=draft.StoreyCount-1)){
                 if(GUILayout.Button("Remove top",EditorStyles.toolbarButton)&&EditorUtility.DisplayDialog("Remove upper storey","Remove the top storey and its exterior?","Remove","Cancel")){
@@ -359,6 +359,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                         var random=new System.Random(37);
                         if(string.IsNullOrWhiteSpace(text))text=ShopSign.Choose(sign.settings,random,new System.Collections.Generic.HashSet<string>());
                         if(string.IsNullOrWhiteSpace(text))text="SHOP NAME";
+                        sign.paletteRoll=VariantFor(sign.previewSource);
                         sign.settings.inkOptions.Clear();
                         sign.Letter(text,false,random,materials,signPreviewMaterials);
                     }
@@ -414,7 +415,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 }
             }
             if(ev.type!=EventType.MouseDown||ev.button!=0)return false;
-            if(selected!=null){
+            if(selected!=null&&!layerErase&&!ev.shift&&roofAction!=RoofAction.Cut){
                 var rect=selected.rect;var points=RoofHandles(rect);
                 for(int edge=0;edge<4;edge++){
                     var point=points[edge];var screen=ProjectPreview(point,r,pos,rot,aspect,ortho);
@@ -426,6 +427,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                     ev.Use();return true;
                 }
             }
+            if(roofAction!=RoofAction.Select||layerErase||ev.shift)return false;
             float best=float.PositiveInfinity;int level=-1,index=-1;
             foreach(var item in previewRoofs){
                 var mesh=item.part.mesh;var verts=mesh.vertices;var indices=mesh.triangles;
@@ -487,19 +489,25 @@ namespace Aftermath.BuildingWorkshop.Editor
                 float s=Mathf.Abs(i-(span-1)*.5f);if(s<score){best=w;score=s;}
             }return best??clicked;
         }
-        void EditOpening3D(WorkshopGeometry.Pick pick,bool remove)
+        void EditOpening(WorkshopGeometry.Pick pick,bool remove)
         {
             var w=remove?draft.OpeningLeader(pick.wall):pick.wall;
             if(w==null){status="Choose a wall section.";return;}
             if(remove){
-                if(w.kind==WallKind.Solid){status="Walls are erased in floor plan only.";return;}if(tool==Tool.Door&&w.kind!=WallKind.Door||tool==Tool.Window&&w.kind!=WallKind.Window)return;
+                if(w.kind==WallKind.Solid){
+                    if(tool==Tool.Erase){
+                        var edge=new Edge{x=w.x,y=w.y,vertical=w.vertical,face=pick.face};
+                        EraseWallRun(edge,new Vector2(w.x+.5f,w.y+.5f));
+                    }
+                    return;
+                }if(tool==Tool.Door&&w.kind!=WallKind.Door||tool==Tool.Window&&w.kind!=WallKind.Window)return;
                 Change("Remove opening");WorkshopOpenings.Clear(draft,w);Select(w);selectedFace=pick.face;return;
             }
             if(!HasOpeningSelection){status="Select an opening from the catalogue first.";return;}
             var preset=CurrentOpening(pick.face);
             w=OpeningStart(w,preset.span,preset.width,preset.alignment);var error=WorkshopOpenings.CanPlace(draft,w,preset.span,preset.width,preset.alignment,preset.height+preset.sill);
             if(error!=null){status=error;return;}
-            Change("Place 3D opening");
+            Change("Place opening");
             var leader=WorkshopOpenings.Apply(draft,w,tool==Tool.Door?WallKind.Door:WallKind.Window,preset);
             if(leader.insertPrefab!=openingPrefab)leader.openingPaint?.Clear();leader.insertPrefab=openingPrefab;Select(leader);selectedFace=pick.face;
         }
@@ -518,7 +526,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 var old=Handles.color;Handles.color=color;
                 for(int i=0;i<4;i++){
                     var a=points[i];if(!r.Contains(new Vector2(a.x,a.y)))continue;var b=points[(i+3)%4]-a;var c=points[(i+1)%4]-a;
-                    Handles.DrawAAPolyLine(1.5f,a+b.normalized*Mathf.Min(12,b.magnitude*.23f),a,a+c.normalized*Mathf.Min(12,c.magnitude*.23f));
+                    Handles.DrawAAPolyLine(3.5f,a+b.normalized*Mathf.Min(12,b.magnitude*.23f),a,a+c.normalized*Mathf.Min(12,c.magnitude*.23f));
                 }
                 Handles.color=old;
             }
@@ -762,7 +770,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             var walls=new System.Collections.Generic.List<WorkshopWall>();
             foreach(var e in Run(edge,p)){
                 var w=draft.FindWall(e.x,e.y,e.vertical);
-                if(w!=null&&(tool==Tool.Party?w.partyWall:tool==Tool.Exterior?w.exterior&&!w.partyWall:!w.exterior))walls.Add(w);
+                if(w!=null&&(tool==Tool.Erase|| (tool==Tool.Party?w.partyWall:tool==Tool.Exterior?w.exterior&&!w.partyWall:!w.exterior)))walls.Add(w);
             }
             if(walls.Count==0)return;
             var leaders=new System.Collections.Generic.HashSet<WorkshopWall>();

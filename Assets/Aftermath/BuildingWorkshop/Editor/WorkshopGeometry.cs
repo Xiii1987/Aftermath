@@ -10,8 +10,14 @@ namespace Aftermath.BuildingWorkshop.Editor
     {
         internal enum Surface { Shell, Frame, Insert, Facade, ShopFascia, ShopCornice, ShopPilaster, ShopStallriser, ShopFrame, ShopShutter, ShopHousing, ShopPanel, ShopBorder }
         internal struct Pick { public Surface surface; public WorkshopWall wall; public WorkshopFloor floor; public WorkshopPlotItem ground,prop; public WorkshopAnchor anchor; public WallFace face; public bool cap; public FrontPiece piece; public bool imported; public int renderer,slot; }
+        internal struct PaletteKey {
+            internal WorkshopWall lead;
+            internal int role,piece;
+            internal Material Resolve(ShopPalette palette,Material original)=>palette.Resolve(role,piece,original);
+        }
         internal sealed class Part : IDisposable
         {
+            internal PaletteKey[] slots;
             internal string name; internal Mesh mesh; internal Material[] materials; internal Matrix4x4 matrix=Matrix4x4.identity;
             public void Dispose(){if(mesh!=null)Object.DestroyImmediate(mesh);mesh=null;}
         }
@@ -34,6 +40,21 @@ namespace Aftermath.BuildingWorkshop.Editor
         }
         sealed class Builder
         {
+            internal WorkshopDesign design;
+            readonly List<PaletteKey> slots=new List<PaletteKey>();
+            readonly Dictionary<WorkshopWall,WorkshopWall> fronts=new Dictionary<WorkshopWall,WorkshopWall>();
+            PaletteKey Key(Pick pick){
+                if(!design||pick.wall==null||pick.surface==Surface.Shell||pick.surface==Surface.Facade)return default;
+                var lead=pick.wall;
+                if(pick.surface==Surface.Frame||pick.surface==Surface.Insert){
+                    if(!fronts.TryGetValue(pick.wall,out lead))
+                        fronts[pick.wall]=lead=WorkshopShopfront.Leader(design,pick.wall);
+                }
+                if(!(lead?.shop?.palettes?.Count>0))return default;
+                return new PaletteKey{lead=lead,role=pick.surface==Surface.Insert?9:
+                    pick.surface==Surface.Frame?(int)FrontPart.Frame:(int)pick.surface-(int)Surface.ShopFascia,
+                    piece=pick.piece==null?-1:lead.shop.pieces.IndexOf(pick.piece)};
+            }
             readonly List<Color32> shades=new();
             readonly List<Vector3> vertices=new List<Vector3>(),normals=new List<Vector3>(); readonly List<Vector2> uv=new List<Vector2>(),cutawayMask=new List<Vector2>();
             readonly List<Material> materials=new List<Material>(); readonly List<List<int>> indices=new List<List<int>>();
@@ -47,12 +68,20 @@ namespace Aftermath.BuildingWorkshop.Editor
                 }
                 if(Vector3.Cross(b-a,c-a).sqrMagnitude<1e-12f)return;
                 if(Vector3.Dot(Vector3.Cross(b-a,c-a),normal)<0){var t=b;b=d;d=t;}
-                material=material!=null?material:fallback;int sub=materials.IndexOf(material);if(sub<0){sub=materials.Count;materials.Add(material);indices.Add(new List<int>());}
+                material=material!=null?material:fallback;var key=Key(pick);
+                int sub=materials.IndexOf(material);
+                // Two roles can share today's material but diverge in a different palette.
+                while(sub>=0){
+                    var old=slots[sub];
+                    if(old.lead==key.lead&&old.role==key.role&&old.piece==key.piece)break;
+                    sub=materials.IndexOf(material,sub+1);
+                }
+                if(sub<0){sub=materials.Count;slots.Add(key);materials.Add(material);indices.Add(new List<int>());}
                 int i=vertices.Count;foreach(var p in new[]{a,b,c,d}){vertices.Add(p);normals.Add(normal);shades.Add(shade==null?(Color32)Color.white:shade(p));var tex=map(p);if(pick.wall!=null&&(pick.surface==Surface.Shell||pick.surface==Surface.Facade)&&!pick.cap){var scale=pick.wall.uvScale==Vector2.zero?Vector2.one:pick.wall.uvScale;tex=Vector2.Scale(tex,scale)+pick.wall.uvOffset;}uv.Add(tex);cutawayMask.Add(new Vector2(pick.floor!=null||pick.ground!=null? -1:1,0));}
                 indices[sub].AddRange(new[]{i,i+1,i+2,i,i+2,i+3});
                 if(picks!=null&&pickable){picks.Add(new Triangle{a=a,b=b,c=c,pick=pick});picks.Add(new Triangle{a=a,b=c,c=d,pick=pick});}
             }
-            internal Part Finish(string name){var m=new Mesh{name=name,indexFormat=vertices.Count>65535?IndexFormat.UInt32:IndexFormat.UInt16};m.SetVertices(vertices);if(shades.Exists(c=>c.a==57))m.SetColors(shades);m.SetNormals(normals);m.SetUVs(0,uv);m.SetUVs(1,cutawayMask);m.subMeshCount=indices.Count;for(int i=0;i<indices.Count;i++)m.SetTriangles(indices[i],i,false);m.RecalculateBounds();if(vertices.Count>0)m.RecalculateTangents();return new Part{name=name,mesh=m,materials=materials.ToArray()};}
+            internal Part Finish(string name){var m=new Mesh{name=name,indexFormat=vertices.Count>65535?IndexFormat.UInt32:IndexFormat.UInt16};m.SetVertices(vertices);if(shades.Exists(c=>c.a==57))m.SetColors(shades);m.SetNormals(normals);m.SetUVs(0,uv);m.SetUVs(1,cutawayMask);m.subMeshCount=indices.Count;for(int i=0;i<indices.Count;i++)m.SetTriangles(indices[i],i,false);m.RecalculateBounds();if(vertices.Count>0)m.RecalculateTangents();return new Part{name=name,mesh=m,slots=slots.ToArray(),materials=materials.ToArray()};}
         }
         internal static Vector3 Direction(WorkshopWall w)=>w.vertical?Vector3.up:Vector3.right;
         internal static Vector3 Normal(WorkshopWall w)=>w.vertical?Vector3.left:Vector3.up;
@@ -299,7 +328,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         internal static Result Build(WorkshopDesign d,Material fallback,Func<WorkshopPlotItem,Material> groundPreview=null)
         {
             var result=new Result();try{
-            var b=new Builder(fallback,result.picks){project=ExteriorMap(d)};var nodes=new Dictionary<Vector2Int,Node>();
+            var b=new Builder(fallback,result.picks){design=d,project=ExteriorMap(d)};var nodes=new Dictionary<Vector2Int,Node>();
             void Add(Vector2Int p,WorkshopWall w){if(!nodes.TryGetValue(p,out var n)){n=new Node();nodes.Add(p,n);}n.edges.Add(w);n.half=Mathf.Max(n.half,d.Thickness(w)*.5f);}
             Vector2Int End(WorkshopWall w)=>w.Start+(w.vertical?Vector2Int.up:Vector2Int.right)*d.Span(w);
             foreach(var w in d.walls){if(w.openingOffset>0)continue;Add(w.Start,w);Add(End(w),w);}
@@ -365,7 +394,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 var rot=Orientation(w,WallFace.A);var pick=new Pick{wall=w,surface=Surface.Insert};
                 void Leaf(float a0,float a1,float pivotT,string suffix){
                     if(a1-a0<.015f||hi-lo<.015f)return;
-                    var triangles=new List<Triangle>();var leaf=new Builder(fallback,triangles);
+                    var triangles=new List<Triangle>();var leaf=new Builder(fallback,triangles){design=d};
                     float thickness=glass?.004f:.018f;
                     BoxLocal(leaf,new Vector3(a0-pivotT,0,-thickness),new Vector3(a1-pivotT,hi-lo,thickness),material,pick);
                     if(w.openingStyle==WorkshopOpeningStyle.Shutter){
@@ -630,7 +659,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 go.transform.localPosition=fit.Map(centre)+n*.0015f;
                 go.transform.localRotation=Quaternion.LookRotation(-n,Vector3.back);
                 var sign=go.AddComponent<ShopSign>();
-                sign.settings=s.Copy();if(!editorPreview)sign.settings.previewText=null;
+                sign.settings=s.Copy();sign.previewSource=editorPreview?lead:null;if(!editorPreview)sign.settings.previewText=null;
                 if(s.signMode!=ShopSignMode.Legacy){sign.size=new Vector2(width,top-head);continue;}
                 sign.size=new Vector2(Mathf.Max(.01f,width-.24f),Mathf.Max(s.surroundOnly?.01f:.04f,(top-head)*.8f))*Mathf.Clamp(s.letteringScale<=0?1:s.letteringScale,.1f,1);
                 go.transform.localPosition+=go.transform.right*s.letteringOffset.x+go.transform.up*s.letteringOffset.y;

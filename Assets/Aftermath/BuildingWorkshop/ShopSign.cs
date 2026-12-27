@@ -23,6 +23,14 @@ namespace Aftermath.BuildingWorkshop
             r.SetPropertyBlock(properties);
         }
         public ShopFront settings;
+        [NonSerialized] public WorkshopWall previewSource;
+        [NonSerialized] public int paletteRoll;
+        public Color LetterColour(int legacyIndex){
+            int count=settings.palettes?.Count??0;
+            if(count==0)return legacyIndex==0?settings.ink:settings.inkOptions[legacyIndex-1];
+            int choice=paletteRoll%(count+1);
+            return choice==0?settings.ink:settings.palettes[choice-1].ink;
+        }
         static readonly string[] Prefixes={"Dave's","Whitehouse","Harris","Bennett's","Wilson","Clarke's","Midland","Taylor's","Oakley","Smith's","Brookfield","Evans","Turner's","Morris","Patel's","Edwards","Cooper's","Jones","Baker's","Davies","Robinson","Hughes","Shaw","Weston","Harrison","Dunn's","Walters","Hill","Fletcher's","Powell","Wood","Green's"};
         public static string Choose(ShopFront s,System.Random rng,HashSet<string> used){
             // Pick between the two available pools, keeping authored complete names unique.
@@ -91,7 +99,7 @@ namespace Aftermath.BuildingWorkshop
             var tmp=label.AddComponent<TMPro.TextMeshPro>();
             tmp.font=font;tmp.richText=true;tmp.alignment=s.alignment;
             int colour=rng.Next((s.inkOptions?.Count??0)+1);
-            tmp.color=colour==0?s.ink:s.inkOptions[colour-1];
+            tmp.color=LetterColour(colour);
             tmp.characterSpacing=s.spacing;tmp.wordSpacing=s.wordGap;tmp.lineSpacing=s.lineGap;
             tmp.enableWordWrapping=s.wrap;
             tmp.fontSize=s.fontSize;tmp.enableAutoSizing=s.autoFit;
@@ -130,7 +138,7 @@ namespace Aftermath.BuildingWorkshop
             text.font=font;text.fontSize=96;text.characterSize=1;
             text.anchor=TextAnchor.MiddleCenter;text.alignment=TextAlignment.Center;
             int colour=rng.Next((settings.inkOptions?.Count??0)+1);
-            text.richText=false;text.color=colour==0?settings.ink:settings.inkOptions[colour-1];text.text=value;
+            text.richText=false;text.color=LetterColour(colour);text.text=value;
             var renderer=label.GetComponent<MeshRenderer>();
             if(!materials.TryGetValue(font,out var mat)){
                 var shader=Shader.Find("Aftermath/Stylise/Shop lettering");

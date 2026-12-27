@@ -130,18 +130,20 @@ namespace Aftermath.BuildingWorkshop.Editor
                     rebuild=true;Repaint();
                 }
             }
-            if(b==null){EditorGUILayout.HelpBox("Select a boundary from the floor plan to edit it.",MessageType.None);return;}
+            if(b==null){EditorGUILayout.HelpBox("Select a boundary to edit it.",MessageType.None);return;}
             EditorGUILayout.LabelField(b.kind+" at "+b.Start);
             EditorGUILayout.LabelField("Length",b.kind==BoundaryKind.Bollard?"Standalone":b.span+" m");
             if(b.UsesShortenedPanel)EditorGUILayout.HelpBox("Using the 2 m model at half width. Assign a native 1 m model to the style to replace it.",MessageType.Info);
             EditorGUI.BeginChangeCheck();
+            var start=EditorGUILayout.Vector2IntField("Start",b.Start);
+            bool vertical=b.kind==BoundaryKind.Bollard?b.vertical:EditorGUILayout.Toggle("North–south",b.vertical);
             var style=(BoundaryStyle)EditorGUILayout.ObjectField("Style",b.style,typeof(BoundaryStyle),false);
             bool open=b.open,reverse=b.reverseSwing,flip=b.flipDirection;
             if(b.kind==BoundaryKind.Fence)
                 flip=EditorGUILayout.Toggle(new GUIContent("Flip Direction","Turn this panel 180° without moving its posts."),flip);
             if(b.kind==BoundaryKind.Gate){open=EditorGUILayout.Toggle("Open",open);reverse=EditorGUILayout.Toggle("Reverse swing",reverse);}
             if(EditorGUI.EndChangeCheck()){
-                var copy=b.Copy();copy.style=style;copy.open=open;copy.reverseSwing=reverse;copy.flipDirection=flip;
+                var copy=b.Copy();copy.x=start.x;copy.y=start.y;copy.vertical=vertical;copy.style=style;copy.open=open;copy.reverseSwing=reverse;copy.flipDirection=flip;
                 var candidate=new List<BuildingBoundary>(Boundaries);candidate[selectedBoundary]=copy;
                 if(AcceptBoundaries(candidate,"Edit boundary"))selectedBoundary=candidate.IndexOf(copy);
             }

@@ -55,6 +55,32 @@ namespace Aftermath.BuildingWorkshop
             return p;
         }
     }
+    [Serializable] public sealed class ShopPalette
+    {
+        public string title="Variation";
+        public Color ink;
+        // Slots 0..8 follow FrontPart, 9 is the generated insert. Null inherits the authored slot.
+        public Material[] parts=new Material[10];
+        public List<Material> pieces=new List<Material>();
+        [Serializable] public struct CustomSlot { public int bay,renderer,slot; public Material material; }
+        public List<CustomSlot> openings=new List<CustomSlot>();
+        public ShopPalette Copy(){
+            var copy=(ShopPalette)MemberwiseClone();
+            copy.parts=(Material[])parts.Clone();
+            copy.pieces=new List<Material>(pieces);
+            copy.openings=new List<CustomSlot>(openings);
+            return copy;
+        }
+        public Material Resolve(int role,int piece,Material original){
+            if(piece>=0&&piece<pieces.Count&&pieces[piece])return pieces[piece];
+            return role>=0&&role<parts.Length&&parts[role]?parts[role]:original;
+        }
+        public Material Opening(int bay,int renderer,int slot,Material original){
+            foreach(var item in openings)
+                if(item.bay==bay&&item.renderer==renderer&&item.slot==slot&&item.material)return item.material;
+            return original;
+        }
+    }
     [Serializable] public sealed class ShopFront
     {
         public bool manual;
@@ -106,8 +132,10 @@ namespace Aftermath.BuildingWorkshop
         public List<Color> inkOptions=new List<Color>();
         public List<string> endings=new List<string>();
         public List<Font> fonts=new List<Font>();
+        public List<ShopPalette> palettes=new List<ShopPalette>();
         public ShopFront Copy(){
             var copy=(ShopFront)MemberwiseClone();
+            copy.palettes=palettes?.ConvertAll(p=>p.Copy())??new List<ShopPalette>();
             copy.pieces=pieces?.ConvertAll(p=>p.Copy())??new List<FrontPiece>();
             copy.faces=faces?.ConvertAll(f=>f.Copy())??new List<FrontUV>();
             copy.fixedNames=fixedNames==null?new List<string>():new List<string>(fixedNames);

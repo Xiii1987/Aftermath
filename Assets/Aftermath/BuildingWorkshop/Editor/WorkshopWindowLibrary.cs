@@ -168,7 +168,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             }
         }
         void AssignAttachment(GameObject asset){
-            attachmentBrush=asset;
+            selectOnly=layerErase=false;attachmentBrush=asset;
             if(asset!=null&&replaceAttachment&&SelectedAttachment!=null){Change("Assign attachment model");SelectedAttachment.prefab=asset;replaceAttachment=false;}
         }
         void InspectMaterial(Material m){

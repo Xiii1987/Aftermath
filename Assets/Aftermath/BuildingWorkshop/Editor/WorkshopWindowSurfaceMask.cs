@@ -68,18 +68,18 @@ namespace Aftermath.BuildingWorkshop.Editor
             Handles.color=new Color(.89f,.76f,.42f,.8f);Handles.DrawAAPolyLine(2,new Vector3(b.x,b.y),new Vector3(b.xMax,b.y),new Vector3(b.xMax,b.yMax),new Vector3(b.x,b.yMax),new Vector3(b.x,b.y));
             Handles.color=previous;Handles.EndGUI();
         }
-        void HandleMaskInput(Rect b,float size,Rect outer,int control){
-            var ev=Event.current;var gp=GridPos(b,size,ev.mousePosition);var q=new Vector2Int(Mathf.FloorToInt(gp.x),Mathf.FloorToInt(gp.y));
+        void MaskInput(Vector2 gp,bool inside,int control){
+            var ev=Event.current;var q=new Vector2Int(Mathf.FloorToInt(gp.x),Mathf.FloorToInt(gp.y));
             void Paint(Vector2Int p){
                 if(!MaskCell(p))return;
                 if(draft.surfaceMask==null)draft.surfaceMask=new List<BuildingSurfaceMaskCell>();
                 draft.surfaceMask.RemoveAll(cell=>cell!=null&&cell.x==p.x&&cell.y==p.y);
                 if(!dragErase&&maskBrush!=null)draft.surfaceMask.Add(new BuildingSurfaceMaskCell{x=p.x,y=p.y,surface=maskBrush});
             }
-            if(ev.type==EventType.MouseDown&&ev.button==0&&outer.Contains(ev.mousePosition)&&!OverlayContains(ev.mousePosition,outer)&&MaskCell(q)){
+            if(ev.type==EventType.MouseDown&&ev.button==0&&inside&&MaskCell(q)){
                 GUI.FocusControl(null);dragErase=layerErase||ev.shift;Change(dragErase?"Erase external surface mask":"Paint external surface mask");maskStroke=true;lastMaskCell=q;GUIUtility.hotControl=control;Paint(q);ev.Use();Repaint();
             }else if(maskStroke&&GUIUtility.hotControl==control&&ev.type==EventType.MouseDrag&&ev.button==0){
-                if(outer.Contains(ev.mousePosition)&&!OverlayContains(ev.mousePosition,outer)){
+                if(inside){
                     // Interpolate fast drags to avoid skipped cells.
                     int steps=Mathf.Min(200,Mathf.Max(Mathf.Abs(q.x-lastMaskCell.x),Mathf.Abs(q.y-lastMaskCell.y)));
                     for(int i=1;i<=steps;i++){var pos=Vector2.Lerp(lastMaskCell,q,i/(float)steps);Paint(new Vector2Int(Mathf.RoundToInt(pos.x),Mathf.RoundToInt(pos.y)));}

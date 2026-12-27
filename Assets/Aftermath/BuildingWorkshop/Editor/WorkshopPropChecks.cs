@@ -10,6 +10,58 @@ namespace Aftermath.BuildingWorkshop.Editor
         static void Require(bool ok,string reason){
             if(!ok)throw new InvalidOperationException(reason);
         }
+        static void CheckVariation(){
+            var groups=ScriptableObject.CreateInstance<WorkshopGroups>();
+            var root=new GameObject("Workshop variation test"){hideFlags=HideFlags.HideAndDontSave};
+            var shader=Shader.Find("Hidden/InternalErrorShader");
+            var light=new Material(shader);
+            var dark=new Material(shader);
+            try{
+                var terrace=new WorkshopGroups.Group{weight=1};
+                var semis=new WorkshopGroups.Group{weight=3};
+                groups.groups.Add(terrace);groups.groups.Add(semis);
+                int preferred=0;
+                for(int seed=0;seed<1000;seed++){
+                    var choice=groups.Choose(seed,_=>true);
+                    Require(choice==groups.Choose(seed,_=>true),"Group changed between street sides");
+                    Require(groups.Choose(seed,g=>g==terrace)==terrace,"Ineligible group chosen");
+                    if(choice==semis)preferred++;
+                }
+                Require(preferred>700&&preferred<800,"Relative group weights lost");
+                var front=new ShopFront{ink=Color.black};
+                var alternate=new ShopPalette{title="Dark fascia",ink=Color.white};
+                alternate.parts[(int)FrontPart.Fascia]=dark;
+                alternate.parts[(int)FrontPart.Pilaster]=light;
+                front.palettes.Add(alternate);
+                var building=root.AddComponent<WorkshopBuilding>();
+                var renderer=root.AddComponent<MeshRenderer>();
+                renderer.sharedMaterials=new[]{light,dark,light};
+                building.Bind(renderer,0,light,front,p=>p.Resolve((int)FrontPart.Fascia,-1,light));
+                building.Bind(renderer,1,dark,front,p=>p.Resolve((int)FrontPart.Pilaster,-1,dark));
+                var sign=root.AddComponent<ShopSign>();sign.settings=front.Copy();
+                for(int i=0;i<4;i++){
+                    building.Dress(i);sign.paletteRoll=i;
+                    var slots=renderer.sharedMaterials;
+                    Require(slots[0]==(i%2==0?light:dark)&&slots[1]==(i%2==0?dark:light)&&slots[2]==light,
+                        "Mixed roles or pooled palette leak");
+                    Require(sign.LetterColour(0)==(i%2==0?Color.black:Color.white),"Ink and fascia separated");
+                }
+                sign.settings.palettes[0].parts[0]=light;
+                Require(alternate.parts[0]==dark,"Shared source palette mutated");
+                var pose=Matrix4x4.TRS(new Vector3(2,3,0),Quaternion.Euler(0,0,90),Vector3.one);
+                var box=new Bounds(Vector3.zero,new Vector3(3,.5f,1));
+                var target=new Vector3(2,4,0);
+                foreach(var direction in new[]{Vector3.forward,new Vector3(-.4f,.6f,.5f).normalized}){
+                    var ray=new Ray(target-direction*10,direction);
+                    Require(WorkshopWindow.BoxDistance(ray,pose,box)<10,"Rotated prop footprint missed");
+                    ray.origin+=Vector3.right*3;
+                    Require(float.IsPositiveInfinity(WorkshopWindow.BoxDistance(ray,pose,box)),"False prop selection");
+                }
+            }finally{
+                UnityEngine.Object.DestroyImmediate(root);UnityEngine.Object.DestroyImmediate(groups);
+                UnityEngine.Object.DestroyImmediate(light);UnityEngine.Object.DestroyImmediate(dark);
+            }
+        }
         [MenuItem("Window/Aftermath Utilities/Diagnostics/Check props and shop signs")]
         internal static void Run(){
             var a=ScriptableObject.CreateInstance<PropDefinition>();
@@ -46,7 +98,8 @@ namespace Aftermath.BuildingWorkshop.Editor
                 Require(shop.endings.Count==1&&ShopSign.Choose(copy,rng,used)==null,"Sign list alias or unrelated fallback");
                 copy.fixedName="Dave's News";
                 Require(ShopSign.Choose(copy,rng,used)==copy.fixedName,"Fixed name changed");
-                Debug.Log("Aftermath prop and shop sign checks passed.");
+                CheckVariation();
+                Debug.Log("Aftermath prop, group and shop sign checks passed.");
             }finally{
                 UnityEngine.Object.DestroyImmediate(root);UnityEngine.Object.DestroyImmediate(model);
                 UnityEngine.Object.DestroyImmediate(a);UnityEngine.Object.DestroyImmediate(b);

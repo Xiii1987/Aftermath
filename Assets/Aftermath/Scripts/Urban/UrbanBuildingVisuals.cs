@@ -373,10 +373,13 @@ namespace Aftermath.Prototype
                 // Independent per-plot visual streams leave town layout and simulation RNG untouched.
                 int seed=unchecked(chunk.seed*486187739+p.id*16777619+p.front.x*397+p.front.y);
                 var rng=new System.Random(seed);
+                int paletteRoll=WorkshopBuilding.PaletteRoll(seed);
+                go.GetComponent<WorkshopBuilding>().Dress(paletteRoll);
                 p.businessName=null;
                 foreach(var sign in go.GetComponentsInChildren<ShopSign>(true)){
                     if(sign.settings==null||!sign.settings.lettering)continue;
                     if(sign.settings.UsesName&&string.IsNullOrEmpty(p.businessName))p.businessName=ShopSign.Choose(sign.settings,rng,usedNames);
+                    sign.paletteRoll=paletteRoll;
                     sign.Letter(p.businessName,p.mirrored,rng,fonts,owned);
                 }
                 int index=0;

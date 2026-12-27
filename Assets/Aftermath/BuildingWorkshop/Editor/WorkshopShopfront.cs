@@ -201,6 +201,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(shopInspectorTab==0)return false;
             EditorGUILayout.LabelField("SHOPFRONT",EditorStyles.boldLabel);
             if(first.hasShop&&first.shop!=null){
+                if(DrawVariants(first))return true;
                 var old=first.shop;
                 if(!old.surroundOnly&&GUILayout.Button("Convert to independent openings")){
                     Change("Convert shopfront");old.surroundOnly=true;
