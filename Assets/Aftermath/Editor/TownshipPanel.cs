@@ -222,9 +222,11 @@ namespace Aftermath.Prototype.Editor
                 foreach(int i in new[]{0,12,1,2,3,4,5,6,7,8,9,10,11})
                 {
                     if (i==8) GUILayout.Space(12);
-                    if (SuiteNavigation.Button(Sections[i],tab==i,GUILayout.Height(28))) Switch(i);
+                    if (SuiteNavigation.Button(Sections[i],!experimentOpen && tab==i,GUILayout.Height(28))) { experimentOpen=false; Switch(i); }
                 }
+                if(SuiteNavigation.Button("Experimental",experimentOpen,GUILayout.Height(28))) experimentOpen=true;
             }
+            if(experimentOpen){ DrawExperiment(); return; }
             EditorGUI.BeginChangeCheck();
             using (var controls=new EditorGUILayout.ScrollViewScope(scroll,GUILayout.Width(panelWidth)))
             {
