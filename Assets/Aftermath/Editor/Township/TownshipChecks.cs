@@ -155,6 +155,53 @@ namespace Aftermath.Prototype.Editor
             }finally{UnityEngine.Object.DestroyImmediate(t);UnityEngine.Object.DestroyImmediate(style);UnityEngine.Object.DestroyImmediate(model);}
         }
 
+        [MenuItem("Aftermath/Checks/Party side merge")]
+        static void CheckPartySideMerge(){
+            var model=new GameObject("Side merge check");
+            var style=ScriptableObject.CreateInstance<BoundaryStyle>();
+            var t=ScriptableObject.CreateInstance<BuildingTemplate>();
+            try{
+                style.panel=model;t.width=8;t.height=8;t.category=BuildingCategory.Detached;
+                for(int y=0;y<8;y++)foreach(int x in new[]{0,8})
+                    t.boundaries.Add(new BuildingBoundary{x=x,y=y,vertical=true,style=style});
+                for(int x=0;x<8;x++)foreach(int y in new[]{0,8})
+                    t.boundaries.Add(new BuildingBoundary{x=x,y=y,style=style});
+                TownshipBake.Row Make(Vector2 origin,Vector2 right)=>new TownshipBake.Row{
+                    template=t,origin=origin,right=right,count=1,depth=8,width=8,span=8,route=1};
+                var a=Make(new Vector2(10,10),Vector2.right);
+                var b=Make(new Vector2(18,10),Vector2.right);
+                void Shared(TownshipBake.Row left,TownshipBake.Row right){
+                    // Reverse input order to prove the anchor is not chosen by ID.
+                    TownshipPlanner.ResolvePartyGardens(new[]{right,left});
+                    Require(left.gardens!=null&&right.gardens!=null,"Missing side merge.");
+                    Require(left.gardens[0].Removes(new Vector2(8,4)),"Left side was not removed.");
+                    Require(right.gardens[0].Removes(new Vector2(0,4)),"Anchor was not published.");
+                    float seam=0;
+                    foreach(var line in right.gardens[0].lines)
+                        if(Mathf.Abs(line.a.x)<.002f&&Mathf.Abs(line.b.x)<.002f)
+                            seam+=Vector2.Distance(line.a,line.b);
+                    Require(Mathf.Abs(seam-8)<.002f,"Expected exactly one anchor fence.");
+                }
+                Shared(a,b);
+                Require(a.gardens[0].outline.Length==4&&b.gardens[0].outline.Length==4,"Touching plots changed shape.");
+                var tilt=new Vector2(Mathf.Cos(4*Mathf.Deg2Rad),-Mathf.Sin(4*Mathf.Deg2Rad));
+                b=Make(new Vector2(18.3f,10),tilt);
+                Shared(a,b);
+                Require(b.gardens[0].outline.Length==4&&TownshipPayload.InGarden(a.gardens,new Vector2(8.25f,4)),
+                    "Anchor moved or the narrow sliver was not claimed.");
+                int joins=0;
+                foreach(var line in a.gardens[0].lines)
+                    if(Mathf.Max(line.a.x,line.b.x)>8.002f)joins++;
+                Require(joins==2,"Missing front/rear connecting fence extensions.");
+                b=Make(new Vector2(19.3f,10),tilt);
+                TownshipPlanner.ResolvePartyGardens(new[]{a,b});
+                Require(a.gardens==null&&b.gardens==null,"Wide gap should stay open.");
+                b=Make(new Vector2(18.3f,10),tilt);b.route=2;
+                TownshipPlanner.ResolvePartyGardens(new[]{a,b});
+                Require(a.gardens==null&&b.gardens==null,"Merged across different streets.");
+                Debug.Log("Party side merge checks passed.");
+            }finally{UnityEngine.Object.DestroyImmediate(t);UnityEngine.Object.DestroyImmediate(style);UnityEngine.Object.DestroyImmediate(model);}
+        }
         [MenuItem("Aftermath/Checks/Garden fence publication")]
         static void CheckGardenFencePublication(){
             var template=ScriptableObject.CreateInstance<BuildingTemplate>();

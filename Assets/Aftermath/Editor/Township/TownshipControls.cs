@@ -332,7 +332,7 @@ namespace Aftermath.Prototype.Editor
             if (!setup.surfaces) { notice="Township surface library is missing."; return false; }
             if (setup.catalogue.Length==0) Discover();
             EnsureBoundarySettings();
-            bool preserve=baked&&baked.partyFenceVersion==1&&baked.plan==plan&&settings.stage==3&&baked.rows!=null&&
+            bool preserve=baked&&baked.partyFenceVersion==2&&baked.plan==plan&&settings.stage==3&&baked.rows!=null&&
                 !Array.Exists(baked.rows,TownshipPlanner.RepeatedTerrace)&&!Array.Exists(baked.rows,row=>{
                     for(int j=0;j<row.count;j++)if(row.At(j).rearGardenMask!=(TownshipGardenDressing.Outline(row,j)!=null&&Array.Exists(TownshipGardenDressing.Outline(row,j),v=>v.y>TownshipBake.Row.DepthOf(row.At(j))+.001f)))return true;
                     return false;
@@ -351,7 +351,7 @@ namespace Aftermath.Prototype.Editor
                 else planner.Resolve(result,buildDetails:false,captureDiagnostics:settings.capturePlotDiagnostics);
                 TownshipChecks.Validate(result);
                 if(settings.stage==3 && baked && baked.plan==plan &&
-                    baked.partyFenceVersion==1&&SameRows(baked,result)&&!BoundarySettingsChanged())
+                    baked.partyFenceVersion==2&&SameRows(baked,result)&&!BoundarySettingsChanged())
                 {
                     baked.plotDiagnostics=result.plotDiagnostics;
                     if(EditorUtility.IsPersistent(baked)){

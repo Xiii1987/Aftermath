@@ -56,7 +56,7 @@ namespace Aftermath.Prototype.Editor
             EditorPrefs.SetString(LabKey,settings.boundarySettings);
             Remember();
         }
-        bool BoundarySettingsChanged()=>baked&&(baked.partyFenceVersion!=1||(TownshipPlanner.ExpandProductionGardens
+        bool BoundarySettingsChanged()=>baked&&(baked.partyFenceVersion!=2||(TownshipPlanner.ExpandProductionGardens
             ?baked.authoredGardens||baked.boundarySettings!=settings.boundarySettings
             :!baked.authoredGardens));
         void BoundaryControls(){
