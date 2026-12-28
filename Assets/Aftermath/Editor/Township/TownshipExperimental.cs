@@ -17,6 +17,12 @@ namespace Aftermath.Prototype.Editor
                 public Vector2 front,right,door,gate;
                 public float width,back,depth;
                 public bool housing;
+                public int id;
+                public Vector2[] pocket;
+                public string rejection;
+                public readonly List<Home> matches=new List<Home>();
+                public float Proposed=>pocket==null?0:Area2(pocket)*.5f;
+                public float Final=>land==null?0:Area2(land)*.5f;
                 public Vector2 Away=>Normal(right);
                 public Vector2 Rear=>front+Away*back;
                 public Vector2 L=>Rear-right*(width*.5f);
@@ -30,7 +36,13 @@ namespace Aftermath.Prototype.Editor
             }
             internal readonly List<Home> homes=new List<Home>();
             internal readonly List<(Vector2 a,Vector2 b)> shared=new List<(Vector2,Vector2)>();
-            internal int added,opposed,empty;
+            internal int added,opposed,empty,resolved;
+            internal float unclaimed;
+            internal readonly List<Vector2[]> gaps=new List<Vector2[]>();
+            internal sealed class Tuning {
+                public float rear=55,side=8,angle=63.26f,depth=40;
+            }
+            internal Tuning limits=new Tuning();
             readonly Dictionary<Vector2Int,List<Home>> bins=new Dictionary<Vector2Int,List<Home>>();
             readonly GardenRoads roads;
             readonly TownshipPlan plan;
@@ -47,7 +59,7 @@ namespace Aftermath.Prototype.Editor
                         foreach(var h in bucket)if(seen.Add(h))yield return h;
             }
             internal void Add(Home h){
-                homes.Add(h);
+                h.id=homes.Count+1;homes.Add(h);
                 var pad=Vector2.one*(h.width*.5f+1);
                 var lo=BinAt(Vector2.Min(h.front,h.Rear)-pad);var hi=BinAt(Vector2.Max(h.front,h.Rear)+pad);
                 for(int y=lo.y;y<=hi.y;y++)for(int x=lo.x;x<=hi.x;x++){
@@ -203,29 +215,46 @@ namespace Aftermath.Prototype.Editor
                     h.land=ClipLand(h.land,n*limit,-n);
                 else h.land=Array.Empty<Vector2>();
             }
-            static bool Facing(Home h,Home other,out float gap){
+            // Use the same decision path for inspection and generation.
+            string Reject(Home h,Home other,List<Home> near,out float gap){
                 var d=other.Rear-h.Rear;gap=Vector2.Dot(d,h.Away);
-                if(!other.housing||Vector2.Dot(h.Away,other.Away)>-.45f||gap<1||
-                    Vector2.Dot(-d,other.Away)<1)return false;
-                float reach=(h.depth-h.back)+(other.depth-other.back);
-                return d.magnitude<=Mathf.Min(55,reach+15)&&
-                    Mathf.Abs(Vector2.Dot(d,h.right))<=(h.width+other.width)*.5f+.35f*gap;
+                if(d.sqrMagnitude>limits.rear*limits.rear)return "Beyond rear search";
+                if(Vector2.Dot(h.Away,-other.Away)<Mathf.Cos(limits.angle*Mathf.Deg2Rad))return "Outside facing tolerance";
+                if(gap<1||Vector2.Dot(-d,other.Away)<1)return "Behind a rear wall";
+                if(Mathf.Abs(Vector2.Dot(d,h.right))>(h.width+other.width)*.5f+.35f*gap)return "Too far sideways";
+                var side=Normal(d.normalized)*.15f;
+                var link=new[]{h.Rear-side,other.Rear-side,other.Rear+side,h.Rear+side};
+                foreach(var b in near)if(b!=h&&b!=other&&PartyOverlap(link,b.protectedLand))return $"Blocked by #{b.id}";
+                foreach(var mask in Obstacles(link))if(PartyOverlap(link,mask))return "Road or river";
+                return null;
+            }
+            internal string Inspect(Home h){
+                var near=new List<Home>(Near(h.Rear,100));
+                near.Sort((a,b)=>(a.Rear-h.Rear).sqrMagnitude.CompareTo((b.Rear-h.Rear).sqrMagnitude));
+                var text=new System.Text.StringBuilder();
+                foreach(var b in near){
+                    if(b==h||!b.housing)continue;
+                    var d=b.Rear-h.Rear;
+                    if(d.sqrMagnitude>10000||Vector2.Dot(d,h.Away)<0)continue;
+                    var reason=Reject(h,b,near,out _);
+                    text.AppendLine($"#{b.id}   {d.magnitude:F1} m   {Vector2.Angle(h.Away,-b.Away):F1}°");
+                    text.AppendLine(reason??"Detected");
+                }
+                return text.Length==0?"No rear candidates within 100 m":text.ToString();
             }
             internal void Divide(){
+                shared.Clear();gaps.Clear();opposed=empty=resolved=0;unclaimed=0;
                 var active=new List<Home>();
                 foreach(var h in homes){
-                    if(!h.housing||h.depth<=h.back)continue;
+                    h.land=h.pocket=null;h.matches.Clear();h.rejection=null;
+                    if(!h.housing)continue;
+                    if(h.depth<=h.back){h.rejection="No authored rear space";empty++;continue;}
                     float distance=float.PositiveInfinity;
-                    var near=new List<Home>(Near(h.Rear,Mathf.Max(65,h.depth-h.back+h.width)));
+                    var near=new List<Home>(Near(h.Rear,Mathf.Max(limits.rear,Mathf.Max(65,h.depth-h.back+h.width))));
                     foreach(var other in near){
-                        if(!Facing(h,other,out float gap)||gap>=distance)continue;
-                        var delta=other.Rear-h.Rear;
-                        var side=Normal(delta.normalized)*.15f;
-                        var link=new[]{h.Rear-side,other.Rear-side,other.Rear+side,h.Rear+side};
-                        if(near.Exists(b=>b!=h&&b!=other&&PartyOverlap(link,b.protectedLand)))continue;
-                        bool blocked=false;
-                        foreach(var mask in Obstacles(link))if(PartyOverlap(link,mask)){blocked=true;break;}
-                        if(!blocked)distance=gap;
+                        if(other==h||!other.housing||Reject(h,other,near,out float gap)!=null)continue;
+                        h.matches.Add(other);
+                        distance=Mathf.Min(distance,gap);
                     }
                     bool pocket=!float.IsInfinity(distance);
                     if(pocket)opposed++;
@@ -236,7 +265,7 @@ namespace Aftermath.Prototype.Editor
                         if(other==h||!other.housing||Vector2.Dot(h.right,other.right)<.35f)continue;
                         bool right=Vector2.Dot(other.Rear-h.Rear,h.right)>0;
                         var corner=right?h.R:h.L;var adjacent=right?other.L:other.R;
-                        if(Vector2.Distance(corner,adjacent)>Mathf.Min(8,h.width))continue;
+                        if(Vector2.Distance(corner,adjacent)>limits.side)continue;
                         float flare=Mathf.Min(h.width*.6f,length*.55f);
                         h.land[right?2:3]=corner+h.Away*length+h.right*(right?flare:-flare);
                     }
@@ -246,6 +275,9 @@ namespace Aftermath.Prototype.Editor
                         h.land=ClipLand(h.land,Vector2.zero,n);
                         h.land=ClipLand(h.land,n*plan.rules.Size,-n);
                     }
+                    h.pocket=h.land;
+                    if(!HasWidth(h.land))h.rejection="Blocked by protected land, road, river or map edge";
+                    if(length>limits.depth)h.land=ClipLand(h.land,h.Rear+h.Away*limits.depth,-h.Away);
                     active.Add(h);
                 }
                 var done=new HashSet<Home>();
@@ -265,6 +297,7 @@ namespace Aftermath.Prototype.Editor
                                 if(Vector2.Dot(direction,delta)<0)direction=-direction;
                             }
                             if(!Axis(h,new[]{b.L,b.R},direction,out var n,out float lo,out float hi)){
+                                h.rejection=$"Cannot separate rear edge from #{b.id}";
                                 h.land=Array.Empty<Vector2>();break;
                             }
                             var mid=n*((lo+hi)*.5f);
@@ -275,7 +308,9 @@ namespace Aftermath.Prototype.Editor
                 }
                 done.Clear();
                 foreach(var h in active){
-                    if(!HasWidth(h.land)||Area2(h.land)<h.width*2){empty++;h.land=null;continue;}
+                    if(!HasWidth(h.land)||Area2(h.land)<h.width*2){empty++;h.land=null;
+                        h.rejection??="Too little connected land after clipping and division";continue;}
+                    resolved++;
                     foreach(var b in Near(h.Rear,110))if(done.Contains(b)){
                         foreach(var a in Edges(h.land))foreach(var e in Edges(b.land)){
                             var dir=(a.b-a.a).normalized;
@@ -286,6 +321,21 @@ namespace Aftermath.Prototype.Editor
                         }
                     }
                     done.Add(h);
+                }
+                // Subtract all final owners and earlier candidates so overlapping
+                // search polygons contribute just once to both red fill and area.
+                foreach(var h in active){
+                    if(!HasWidth(h.pocket))continue;
+                    var cells=new List<Vector2[]>{h.pocket};
+                    if(h.land!=null)SubtractLand(cells,h.land);
+                    if(cells.Count==0)continue;
+                    foreach(var b in Near(h.Rear,140)){
+                        if(b!=h&&b.land!=null)SubtractLand(cells,b.land);
+                        if(cells.Count==0)break;
+                        if(b.id<h.id&&b.pocket!=null)SubtractLand(cells,b.pocket);
+                        if(cells.Count==0)break;
+                    }
+                    foreach(var cell in cells){gaps.Add(cell);unclaimed+=Area2(cell)*.5f;}
                 }
             }
         }
@@ -300,28 +350,71 @@ namespace Aftermath.Prototype.Editor
         TownshipBake parcelSource;
         TownshipPlanner.ParcelStudy parcels;
         int packing=1;
+        bool showAnchors=true,showLinks,showPockets,showRejected=true,parcelDrag;
+        Vector2 parcelScroll,parcelDown;
+        TownshipPlanner.ParcelStudy.Tuning tuning=new TownshipPlanner.ParcelStudy.Tuning();
+        TownshipPlanner.ParcelStudy.Home selectedHome;
+        string parcelDetails;
+        void PickParcel(Vector2 point){
+            selectedHome=parcels.homes.Find(h=>TownshipPayload.InPolygon(h.body,point))
+                ??parcels.homes.Find(h=>h.land!=null&&TownshipPayload.InPolygon(h.land,point))
+                ??parcels.homes.Find(h=>h.pocket!=null&&TownshipPayload.InPolygon(h.pocket,point))
+                ??parcels.homes.Find(h=>h.housing&&TownshipPayload.InPolygon(h.proposal,point));
+            parcelDetails=null;
+        }
         void DrawExperiment(){
             if(!plan||!baked||baked.plan!=plan||baked.rows==null||baked.settings==null||baked.settings.catalogue==null){
                 EditorGUILayout.HelpBox("Open a building mockup with published Workshop rows.",MessageType.Info);return;
             }
-            using(new EditorGUILayout.VerticalScope(GUILayout.Width(230))){
-                GUILayout.Label("Garden Parcel V1",EditorStyles.boldLabel);
+            using(var controls=new EditorGUILayout.ScrollViewScope(parcelScroll,GUILayout.Width(274))){
+                parcelScroll=controls.scrollPosition;
+                GUILayout.Label("Garden Parcel V1.1",EditorStyles.boldLabel);
                 int mode=GUILayout.Toolbar(packing,new[]{"Original","Experimental"});
                 if(mode!=packing||parcelSource!=baked){packing=mode;parcels=null;parcelSource=baked;}
-                showRoads=GUILayout.Toggle(showRoads,"Roads");
-                showBodies=GUILayout.Toggle(showBodies,"Buildings, frontage and entrance");
-                showProposals=GUILayout.Toggle(showProposals,"Original garden outlines");
-                showParcels=GUILayout.Toggle(showParcels,"Final garden parcels");
-                showShared=GUILayout.Toggle(showShared,"Shared fences");
-                if(GUILayout.Button("Fit map")){parcelZoom=1;parcelFocus=Vector2.one*.5f;}
-                if(GUILayout.Button("Refresh preview"))parcels=null;
-                if(parcels==null){
-                    var study=new TownshipPlanner.ParcelStudy(plan);
-                    study.Pack(baked,packing==1);study.Divide();parcels=study;
+                if(GUILayout.Button("Repack buildings"))parcels=null;
+                float Adjust(string label,float value,float min,float max){
+                    GUILayout.Label(label,EditorStyles.miniLabel);
+                    return EditorGUILayout.Slider(value,min,max);
                 }
-                GUILayout.Label($"{parcels.added} infill homes   /   {parcels.opposed} facing gardens");
-                GUILayout.Label($"{parcels.empty} unresolved gardens");
-                GUILayout.Label("Wheel to zoom · Drag to pan",EditorStyles.miniLabel);
+                EditorGUI.BeginChangeCheck();
+                tuning.rear=Adjust("Rear search (m)",tuning.rear,1,100);
+                tuning.side=Adjust("Side search (m)",tuning.side,0,30);
+                tuning.angle=Adjust("Opposing wall tolerance (°)",tuning.angle,0,90);
+                tuning.depth=Adjust("Maximum garden depth (m)",tuning.depth,1,60);
+                bool update=EditorGUI.EndChangeCheck();
+                if(GUILayout.Button("Reset to defaults")){tuning=new TownshipPlanner.ParcelStudy.Tuning();update=true;}
+                if(parcels==null){
+                    parcels=new TownshipPlanner.ParcelStudy(plan);
+                    parcels.Pack(baked,packing==1);selectedHome=null;update=true;
+                }
+                if(update){parcels.limits=tuning;parcels.Divide();parcelDetails=null;}
+                GUILayout.Label($"{parcels.added} infill homes   /   {parcels.opposed} opposing");
+                GUILayout.Label($"{parcels.resolved} resolved   /   {parcels.empty} unresolved");
+                GUILayout.Label($"Unclaimed in pockets   {parcels.unclaimed:N1} m²",EditorStyles.boldLabel);
+                showRoads=GUILayout.Toggle(showRoads,"Roads");
+                showBodies=GUILayout.Toggle(showBodies,"Protected buildings and entrances");
+                showAnchors=GUILayout.Toggle(showAnchors,"Rear anchors");
+                showLinks=GUILayout.Toggle(showLinks,"Detected rear neighbours");
+                showPockets=GUILayout.Toggle(showPockets,"Candidate pockets");
+                showProposals=GUILayout.Toggle(showProposals,"Workshop gardens");
+                showParcels=GUILayout.Toggle(showParcels,"Final ownership");
+                showShared=GUILayout.Toggle(showShared,"Shared boundaries");
+                showRejected=GUILayout.Toggle(showRejected,"Unresolved and unclaimed");
+                if(GUILayout.Button("Fit map")){parcelZoom=1;parcelFocus=Vector2.one*.5f;}
+                GUILayout.Label("Click to inspect · Wheel to zoom · Drag to pan",EditorStyles.miniLabel);
+                var home=selectedHome;
+                if(home!=null){
+                    GUILayout.Label($"Building #{home.id}",EditorStyles.boldLabel);
+                    if(home.housing){
+                        GUILayout.Label($"Proposed {home.Proposed:F1} m²   /   Final {home.Final:F1} m²");
+                        GUILayout.Label($"{home.matches.Count} neighbours · {tuning.rear:F1} m search");
+                        if(home.rejection!=null)EditorGUILayout.HelpBox(home.rejection,MessageType.Warning);
+                        else if(home.matches.Count==0)GUILayout.Label("No opposition · authored fallback");
+                        GUILayout.Label("Rear distance · deviation from opposite",EditorStyles.miniBoldLabel);
+                        parcelDetails??=parcels.Inspect(home);
+                        GUILayout.Label(parcelDetails,EditorStyles.wordWrappedMiniLabel);
+                    }else GUILayout.Label("Non-residential obstacle");
+                }
             }
             var area=GUILayoutUtility.GetRect(1,10000,1,10000,GUILayout.ExpandWidth(true),GUILayout.ExpandHeight(true));
             float size=Mathf.Min(area.width,area.height);
@@ -329,7 +422,15 @@ namespace Aftermath.Prototype.Editor
             var box=new Rect(area.center-Vector2.one*size*.5f,Vector2.one*size);
             var e=Event.current;
             if(box.Contains(e.mousePosition)){
-                if(e.type==EventType.ScrollWheel){
+                if(e.type==EventType.MouseDown&&e.button==0){parcelDown=e.mousePosition;parcelDrag=true;e.Use();}
+                else if(e.type==EventType.MouseUp&&e.button==0&&parcelDrag){
+                    parcelDrag=false;
+                    if(Vector2.Distance(parcelDown,e.mousePosition)<3){
+                        var delta=(e.mousePosition-box.center)/(size*parcelZoom);
+                        PickParcel((parcelFocus+new Vector2(delta.x,-delta.y))*plan.rules.Size);
+                    }
+                    e.Use();
+                }else if(e.type==EventType.ScrollWheel){
                     float old=parcelZoom;
                     parcelZoom=Mathf.Clamp(old*Mathf.Pow(1.15f,-e.delta.y),1,32);
                     var mouse=(e.mousePosition-box.center)/size;
@@ -382,6 +483,25 @@ namespace Aftermath.Prototype.Editor
                     }
                 }
                 if(showProposals)foreach(var h in parcels.homes)if(h.housing)Outline(h.proposal,new Color(1,.55f,.2f));
+                if(showRejected){
+                    Handles.color=new Color(1,.12f,.09f,.8f);
+                    foreach(var gap in parcels.gaps)Handles.DrawAAConvexPolygon(Array.ConvertAll(gap,XY));
+                }
+                foreach(var h in parcels.homes){
+                    if(!h.housing)continue;
+                    if(showPockets&&h.pocket!=null&&h.pocket.Length>=3)Outline(h.pocket,new Color(.75f,.55f,1));
+                    if(showRejected&&h.rejection!=null)Outline(h.proposal,Color.red);
+                    if(showAnchors){Handles.color=Color.cyan;Handles.DrawAAPolyLine(3,XY(h.L),XY(h.R));}
+                    if(showLinks)foreach(var other in h.matches){
+                        if(h.id>other.id&&other.matches.Contains(h))continue;
+                        Handles.color=h==selectedHome||other==selectedHome?Color.white:new Color(.45f,.85f,1,.8f);
+                        Handles.DrawAAPolyLine(2,XY(h.Rear),XY(other.Rear));
+                    }
+                }
+                if(selectedHome!=null){
+                    Outline(selectedHome.body,Color.white);
+                    if(selectedHome.land!=null)Outline(selectedHome.land,Color.white);
+                }
                 if(showShared){
                     Handles.color=Color.yellow;
                     foreach(var edge in parcels.shared)Handles.DrawAAPolyLine(3,XY(edge.a),XY(edge.b));
