@@ -73,7 +73,7 @@ namespace Aftermath.Prototype.Editor
                 int side=PartySide(d);
                 if (t.uniquePerChunk || (side==0 && t.category==BuildingCategory.SemiDetached)) return null;
                 d.min=2; d.pair=true; d.mirror=side<0;
-                if (t.category==BuildingCategory.SemiDetached) d.gap=Mathf.Clamp(t.semiDetachedGap,1,8);
+                if (t.category==BuildingCategory.SemiDetached&&!t.rearGardenMask) d.gap=Mathf.Clamp(t.semiDetachedGap,1,8);
             }
             return d;
         }
@@ -90,7 +90,7 @@ namespace Aftermath.Prototype.Editor
         {
             float Extent(Plot p) => .5f*(Mathf.Abs(Vector2.Dot(axis,p.along))*p.frontage+
                 Mathf.Abs(Vector2.Dot(axis,Normal(p.along)))*p.depth);
-            return Mathf.Abs(Vector2.Dot(a.centre-b.centre,axis))>=Extent(a)+Extent(b)+.05f;
+            return Mathf.Abs(Vector2.Dot(a.centre-b.centre,axis))>=Extent(a)+Extent(b)-.0005f;
         }
 
         bool Overlap(Plot lot,bool insert)
@@ -235,6 +235,16 @@ namespace Aftermath.Prototype.Editor
             float apron=hi+Mathf.Max(opt.setback,Mathf.Ceil(reserve)-reserve+.25f)+r.rounding*.25f;
             float offset=Asphalt(r,roads[id].use)*.5f+r.pavement+apron;
             var front=(a+b)*.5f+away*offset;
+            // On a gentle bend use the previous frontage frame, if still close
+            // enough to the road-derived candidate. Stamp still validates road clearance.
+            if(d.zone==Use.Housing&&partyPrevious!=null&&Vector2.Angle(right,partyPrevious.right)<=2f){
+                var prior=partyPrevious;
+                var seam=prior.origin+prior.right*(side>0?prior.span:0);
+                var aligned=seam+prior.right*(side*span*.5f);
+                if(Vector2.Distance(aligned,front)<=.8f){
+                    front=aligned;right=prior.right;away=prior.Away;
+                }
+            }
             var lot=new Plot{centre=front+away*(depth*.5f),along=right,frontage=span,depth=depth,route=id,use=d.zone};
             int owner=manifest.Owner(lot.centre);
             for(int j=0;j<count;j++){
@@ -242,7 +252,6 @@ namespace Aftermath.Prototype.Editor
                 if(asset.uniquePerChunk&&exclusive.Contains((owner,asset)))return false;
             }
             if (!Stamp(lot,false) || Overlap(lot,false)) return false;
-            Overlap(lot,true); Stamp(lot,true);
             var row=new Row{owner=owner,route=id,count=count,width=d.w,depth=depth,span=span,gap=d.gap,
                 origin=front-right*(span*.5f),right=right,pair=d.pair,firstMirrored=d.mirror,template=d.asset,
                 apron=new float[(int)span+1]};
@@ -254,6 +263,8 @@ namespace Aftermath.Prototype.Editor
                 row.apron[x]=Mathf.Max(.2f,apron-delta+.4f);
             }
             if (mix!=null) row.members=Array.ConvertAll(mix,item=>item.asset);
+            if(!AcceptPartyPlots(row))return false;
+            Overlap(lot,true); Stamp(lot,true);
             placed.Add(row);
 
             int cursor=d.gap;
@@ -277,12 +288,13 @@ namespace Aftermath.Prototype.Editor
             var opt=manifest.settings;
             var use=roads[id].use;
             BuildingTemplate previousShop=null;
+            partyPrevious=null;
             for(float s=4;s<street.Length-4;)
             {
                 var p=street.At(s);
                 Use zone=Zone(p,use);
                 if (zone==Use.Green || Range(0,1)>=Density(p)*(zone==Use.Housing?2.2f:4) || Range(0,100)>=opt.fill)
-                { previousShop=null;s+=6; continue; }
+                { previousShop=null;partyPrevious=null;s+=6; continue; }
                 choices.Clear();
                 bool terrace=Range(0,100)<opt.terraceChance;
                 foreach(var d in library)
@@ -307,11 +319,13 @@ namespace Aftermath.Prototype.Editor
                     int step=candidate.pair?2:1;
                     int extra=candidate.asset.TerracedPlacement ? (int)Range(0,4)*step : 0;
                     for(int n=candidate.min+extra;n>=candidate.min;n-=step)
-                        if (Fit(street,id,s,side,candidate,n,out float used)) { advance=used+Range(.35f,1.6f); break; }
+                        if (Fit(street,id,s,side,candidate,n,out float used)) { advance=used+(zone==Use.Housing?0:Range(.35f,1.6f)); break; }
                 }
                 previousShop=null;
-                if (advance==0) { manifest.unfilled++; advance=4; }
+                if (advance==0) { partyPrevious=null;manifest.unfilled++; advance=4; }
+                else if(zone==Use.Housing)partyPrevious=placed[placed.Count-1];
                 else if(zone==Use.Shops){
+                    partyPrevious=null;
                     var last=placed[placed.Count-1];
                     if(last.template.TerracedPlacement)previousShop=last.At(last.count-1);
                 }
@@ -1609,11 +1623,228 @@ namespace Aftermath.Prototype.Editor
                 }
             }
         }
+
+        Row partyPrevious;
+        GardenRoads partyRoads;
+        readonly Dictionary<Vector2Int,List<PartyLot>> partyBins=new Dictionary<Vector2Int,List<PartyLot>>();
+        sealed class PartyLot {
+            public GardenLot lot;
+            public bool soft,trim;
+            public UrbanSurfaceLibrary surfaces;
+            public float left,right;
+            public PartyLot(Row row,int member,int offset,int id){
+                var t=row.At(member);
+                lot=new GardenLot{row=row,member=member,offset=offset,id=id,w=Row.WidthOf(t),h=Row.DepthOf(t)};
+                soft=t.rearGardenMask;
+                left=right=lot.h+(soft?2:0);
+                lot.core=Loop(lot.h,lot.h);
+            }
+            public Vector2[] Loop(float l,float r)=>new[]{lot.World(Vector2.zero),lot.World(new Vector2(lot.w,0)),
+                lot.World(new Vector2(lot.w,r)),lot.World(new Vector2(0,l))};
+            public Vector2[] Full=>Loop(lot.h+(soft?2:0),lot.h+(soft?2:0));
+            public Vector2[] Final=>Loop(left,right);
+            public IEnumerable<Vector2Int> Keys(){
+                var poly=Full;var lo=poly[0];var hi=lo;
+                foreach(var p in poly){lo=Vector2.Min(lo,p);hi=Vector2.Max(hi,p);}
+                var a=Vector2Int.FloorToInt((lo-Vector2.one*.01f)/Bin);
+                var b=Vector2Int.FloorToInt((hi+Vector2.one*.01f)/Bin);
+                for(int y=a.y;y<=b.y;y++)for(int x=a.x;x<=b.x;x++)yield return new Vector2Int(x,y);
+            }
+            public float Rear(float x)=>Mathf.Lerp(left,right,x/lot.w);
+            public Vector2Int NormalCell(Vector2Int p){
+                var t=lot.row.At(lot.member);
+                var q=UrbanSurfaceConnections.NormalCell(t,p.x,p.y);
+                if(lot.row.pair&&((lot.member%2==1)^lot.row.firstMirrored))q.x=lot.w-1-q.x;
+                return q;
+            }
+            public Border Edge(Vector2Int a,Vector2Int b,int source){
+                var direction=a.x!=b.x?Vector2Int.up:Vector2Int.right;
+                Vector2 tangent=(Vector2)(NormalCell(b+direction)-NormalCell(b))*.5f;
+                a=NormalCell(a);b=NormalCell(b);
+                var centre=((Vector2)a+b+Vector2.one)*.5f;
+                return new Border(lot.World(centre-tangent),lot.World(centre+tangent),null,source);
+            }
+            // Fixed hardstanding, furniture, gates and internal fences are never
+            // displaced to make a shared rear line possible.
+            public bool Trimmable(){
+                if(!soft)return false;
+                var t=lot.row.At(lot.member);
+                if(t.outdoorProps!=null&&t.outdoorProps.Exists(p=>p!=null&&p.placement==OutdoorProp.Placement.Fixed&&NormalCell(p.cell).y>=lot.h-1))return false;
+                if(t.surfaceMask!=null&&t.surfaceMask.Exists(p=>p!=null&&p.surface&&NormalCell(new Vector2Int(p.x,p.y)).y>=lot.h&&
+                    NormalCell(new Vector2Int(p.x,p.y)).x>=0&&NormalCell(new Vector2Int(p.x,p.y)).x<lot.w&&!(surfaces&&(p.surface==surfaces.grass||p.surface==surfaces.soil||surfaces.AllowsVegetation(p.surface)))&&!p.surface.allowVegetation))return false;
+                int rear=0;
+                if(t.boundaries!=null)foreach(var b in t.boundaries){
+                    if(b==null)continue;
+                    if(b.kind==BoundaryKind.Bollard){if(NormalCell(b.Start).y>=lot.h)return false;continue;}
+                    for(int k=0;k<b.span;k++){
+                        b.Cells(k,out var a,out var z);a=NormalCell(a);z=NormalCell(z);
+                        if(Mathf.Max(a.y,z.y)<=lot.h)continue;
+                        if(b.kind!=BoundaryKind.Fence)return false;
+                        if(Mathf.Max(a.y,z.y)==lot.h+2&&a.x==z.x){rear++;continue;}
+                        if(a.y==z.y&&(Mathf.Max(a.x,z.x)==0||Mathf.Max(a.x,z.x)==lot.w))continue;
+                        return false;
+                    }
+                }
+                return rear==lot.w;
+            }
+        }
+        static bool PartyOverlap(Vector2[] a,Vector2[] b)=>!Separate(a,b)&&!Separate(b,a);
+        static bool SharedRear(PartyLot a,PartyLot b,out float al,out float ar,out float bl,out float br){
+            al=ar=bl=br=0;
+            if(!a.Trimmable()||!b.Trimmable()||a.trim||b.trim||Vector2.Angle(a.lot.row.right,-b.lot.row.right)>.05f)return false;
+            var aa=a.lot.World(new Vector2(0,a.lot.h+2));var ab=a.lot.World(new Vector2(a.lot.w,a.lot.h+2));
+            var ba=b.lot.World(new Vector2(b.lot.w,b.lot.h+2));var bb=b.lot.World(new Vector2(0,b.lot.h+2));
+            // Full-width aligned opposing strips admit a single continuous line.
+            // Staggered and incompatible strips are left apart during packing.
+            if(Mathf.Abs(Vector2.Dot(aa-ba,a.lot.row.right))>.002f||Mathf.Abs(Vector2.Dot(ab-bb,a.lot.row.right))>.002f)return false;
+            var l=(aa+ba)*.5f;var r=(ab+bb)*.5f;
+            al=a.lot.Local(l).y;ar=a.lot.Local(r).y;bl=b.lot.Local(r).y;br=b.lot.Local(l).y;
+            return al>=a.lot.h&&ar>=a.lot.h&&bl>=b.lot.h&&br>=b.lot.h&&
+                al<=a.lot.h+2&&ar<=a.lot.h+2&&bl<=b.lot.h+2&&br<=b.lot.h+2;
+        }
+        static List<PartyLot> PartyMembers(Row row,int id){
+            var result=new List<PartyLot>();int x=row.gap;
+            for(int j=0;j<row.count;j++){var p=new PartyLot(row,j,x,id+j);result.Add(p);x+=p.lot.w;}
+            return result;
+        }
+        static IEnumerable<PartyLot> Nearby(PartyLot p,Dictionary<Vector2Int,List<PartyLot>> bins){
+            var seen=new HashSet<PartyLot>();
+            foreach(var key in p.Keys())if(bins.TryGetValue(key,out var bucket))
+                foreach(var other in bucket)if(seen.Add(other))yield return other;
+        }
+        static void Index(PartyLot p,Dictionary<Vector2Int,List<PartyLot>> bins){
+            foreach(var key in p.Keys()){
+                if(!bins.TryGetValue(key,out var bucket))bins[key]=bucket=new List<PartyLot>();
+                bucket.Add(p);
+            }
+        }
+        bool AcceptPartyPlots(Row row){
+            var members=PartyMembers(row,0);
+            foreach(var p in members)p.surfaces=manifest.settings.surfaces;
+            var pending=new List<(PartyLot a,PartyLot b,float al,float ar,float bl,float br)>();
+            var claimed=new HashSet<PartyLot>();
+            foreach(var p in members){
+                if(p.soft){
+                    var full=new Plot{centre=p.lot.World(new Vector2(p.lot.w*.5f,(p.lot.h+2)*.5f)),
+                        frontage=p.lot.w,depth=p.lot.h+2,along=row.right,route=row.route,use=Use.Housing};
+                    if(!Stamp(full,false))return false;
+                    partyRoads??=BoundaryRoads(roads,r);
+                    foreach(var road in partyRoads.Obstacles(p.Full))
+                        if(PartyOverlap(p.Full,road))return false;
+                }
+                foreach(var other in Nearby(p,partyBins)){
+                    if(!p.soft&&!other.soft)continue;
+                    if(!PartyOverlap(p.Full,other.Full))continue;
+                    if(PartyOverlap(p.Full,other.lot.core)||PartyOverlap(other.Full,p.lot.core))return false;
+                    if(claimed.Contains(p)||claimed.Contains(other)||!SharedRear(p,other,out float al,out float ar,out float bl,out float br))return false;
+                    claimed.Add(p);claimed.Add(other);pending.Add((p,other,al,ar,bl,br));
+                }
+            }
+            foreach(var c in pending){c.a.trim=c.b.trim=true;c.a.left=c.al;c.a.right=c.ar;c.b.left=c.bl;c.b.right=c.br;}
+            foreach(var p in members)Index(p,partyBins);
+            return true;
+        }
+
+        // Reuse the baked Garden payload and its existing mesh/nav/post consumers.
+        // Every replacement edge is local to its member; matching world edges
+        // are split at wall ends and attributed to one deterministic owner.
+        internal static void ResolvePartyGardens(IList<Row> rows,List<TownshipPayload.PlotDiagnostic> diagnostics=null,UrbanSurfaceLibrary surfaces=null){
+            ResetGardens(rows,diagnostics);
+            var bins=new Dictionary<Vector2Int,List<PartyLot>>();
+            var lots=new List<PartyLot>();
+            foreach(var row in rows)foreach(var p in PartyMembers(row,lots.Count)){p.surfaces=surfaces;lots.Add(p);Index(p,bins);}
+            foreach(var p in lots)foreach(var other in Nearby(p,bins)){
+                if(other.lot.id>=p.lot.id)continue;
+                p.lot.neighbours.Add(other.lot);other.lot.neighbours.Add(p.lot);
+                if(!PartyOverlap(p.Full,other.Full))continue;
+                if(PartyOverlap(p.Full,other.lot.core)||PartyOverlap(other.Full,p.lot.core)||
+                    !SharedRear(p,other,out float al,out float ar,out float bl,out float br)){
+                    // An old layout may have been authored before opting in.
+                    // Do not claim overlapping land. Require a fresh placement pass.
+                    if(p.soft||other.soft)throw new InvalidOperationException("Rear garden masks conflict with an existing plot. Rebuild the building mockup.");
+                    continue;
+                }
+                p.trim=other.trim=true;p.left=al;p.right=ar;other.left=bl;other.right=br;
+            }
+            foreach(var p in lots)p.lot.perimeter.AddRange(Edges(p.Final));
+            var replacements=new Dictionary<GardenLot,List<Border>>();
+            var removals=new Dictionary<GardenLot,List<Vector4>>();
+            foreach(var p in lots){
+                var lot=p.lot;var t=lot.row.At(lot.member);
+                var replace=replacements[lot]=new List<Border>();
+                var cuts=removals[lot]=new List<Vector4>();
+                var meta=t.visualPrefab?t.visualPrefab.GetComponent<WorkshopBuilding>():null;
+                if(meta&&meta.storeys!=null&&meta.storeys.Length>0&&meta.storeys[0]?.walls!=null)
+                    foreach(var wall in meta.storeys[0].walls)if(wall!=null){
+                        var a=wall.Start;lot.wallEdges.Add(p.Edge(a,a-(wall.vertical?Vector2Int.right:Vector2Int.up),-1));
+                    }
+                if(t.boundaries!=null)for(int i=0;i<t.boundaries.Count;i++){
+                    var panel=t.boundaries[i];if(panel==null||panel.kind==BoundaryKind.Bollard||!panel.Model)continue;
+                    for(int k=0;k<panel.span;k++){
+                        panel.Cells(k,out var a,out var b);
+                        var edge=p.Edge(a,b,i);
+                        var u=lot.Local(edge.a);var v=lot.Local(edge.b);
+                        bool side=Mathf.Abs(u.x-v.x)<.002f&&(Mathf.Abs(u.x)<.002f||Mathf.Abs(u.x-lot.w)<.002f);
+                        bool rear=p.soft&&Mathf.Abs(u.y-lot.h-2)<.002f&&Mathf.Abs(v.y-lot.h-2)<.002f;
+                        bool shared=side&&lot.neighbours.Exists(other=>other.perimeter.Exists(b=>
+                            Mathf.Abs(Cross2((edge.b-edge.a).normalized,(b.b-b.a).normalized))<Eps&&
+                            (Covers(b,edge.a)||Covers(b,edge.b)||Covers(edge,b.a)||Covers(edge,b.b))));
+                        if(panel.kind!=BoundaryKind.Fence||!(shared||p.trim&&(side||rear))){
+                            lot.fixedEdges.Add(edge);continue;
+                        }
+                        cuts.Add(new Vector4(u.x,u.y,v.x,v.y));
+                        if(p.trim){u.y=Mathf.Min(u.y,p.Rear(u.x));v.y=Mathf.Min(v.y,p.Rear(v.x));}
+                        if(HasGardenLineLength(u,v))replace.Add(new Border(lot.World(u),lot.World(v),null,i));
+                    }
+                }
+            }
+            foreach(var p in lots){
+                var lot=p.lot;var t=lot.row.At(lot.member);
+                var candidates=replacements[lot];var cuts=removals[lot];
+                var blockers=new List<Border>(lot.wallEdges);blockers.AddRange(lot.fixedEdges);
+                foreach(var other in lot.neighbours){
+                    blockers.AddRange(other.wallEdges);blockers.AddRange(other.fixedEdges);
+                    if(other.id<lot.id)blockers.AddRange(replacements[other]);
+                }
+                var lines=new List<TownshipPayload.GardenLine>();
+                foreach(var edge in candidates)foreach(var part in Split(edge,blockers)){
+                    if(blockers.Exists(b=>Covers(b,part.a)&&Covers(b,part.b)))continue;
+                    AppendLine(lines,t,lot.Local(part.a),lot.Local(part.b),part.source);
+                }
+                if(p.soft||cuts.Count>0){
+                    var plans=new List<TownshipPayload.Garden>(lot.row.gardens??Array.Empty<TownshipPayload.Garden>());
+                    plans.Add(new TownshipPayload.Garden{member=lot.member,offset=lot.offset,
+                        outline=Array.ConvertAll(p.Final,lot.Local),removed=cuts.ToArray(),lines=lines.ToArray()});
+                    lot.row.gardens=plans.ToArray();
+                }
+                if(diagnostics!=null){
+                    var d=diagnostics[lot.id];
+                    if(p.soft)d.proposed.Add(new TownshipPayload.DebugLoop{points=p.Full});
+                    d.expanded.Add(new TownshipPayload.DebugLoop{points=p.Final});
+                }
+            }
+            PlanPosts(lots.ConvertAll(p=>p.lot));
+            if(diagnostics!=null)CaptureOverlaps(lots.ConvertAll(p=>p.lot),diagnostics);
+        }
+
+        internal static List<LabPlot> PreviewPartyGardens(IList<Row> rows){
+            var result=new List<LabPlot>();
+            for(int i=0;i<rows.Count;i++)foreach(var p in PartyMembers(rows[i],0)){
+                var lot=p.lot;var plan=Published(lot);
+                var preview=new LabPlot{row=i,member=lot.member,original=lot.core,depth=p.Full,
+                    final=plan.HasValue?Array.ConvertAll(plan.Value.outline,lot.World):lot.core};
+                if(plan.HasValue)foreach(var line in plan.Value.lines)
+                    preview.fences.Add((lot.World(line.a),lot.World(line.b),FenceGroup.Rear));
+                result.Add(preview);
+            }
+            return result;
+        }
         void PlanGardens(bool captureDiagnostics){
             var diagnostics=captureDiagnostics?new List<TownshipPayload.PlotDiagnostic>():null;
             if(string.IsNullOrEmpty(manifest.boundarySettings))manifest.boundarySettings=JsonUtility.ToJson(manifest.BoundaryConfig());
             manifest.authoredGardens=!ExpandProductionGardens;
-            if(manifest.authoredGardens)ResetGardens(placed,diagnostics);
+            manifest.partyFenceVersion=1;
+            if(manifest.authoredGardens)ResolvePartyGardens(placed,diagnostics,manifest.settings.surfaces);
             else ResolveGardens(placed,BoundaryRoads(roads,r),Size,r.plotBuffer,diagnostics:diagnostics,
                 config:manifest.BoundaryConfig());
             manifest.plotDiagnostics=diagnostics?.ToArray();

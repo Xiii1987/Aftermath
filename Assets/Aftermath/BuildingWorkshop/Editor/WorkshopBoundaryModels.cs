@@ -25,7 +25,13 @@ namespace Aftermath.BuildingWorkshop.Editor
         static Quaternion Basis(bool vertical)=>Quaternion.AngleAxis(vertical?90:0,Vector3.forward)*Quaternion.Euler(-90,0,0);
         static Vector3 Position(Vector2 p)=>new Vector3(p.x,p.y,WorldPlane.TerrainLocalZ);
         internal static string Validate(WorkshopDesign d,IList<BuildingBoundary> list,int width,int depth){
-            var error=BuildingBoundary.Validate(list,width,depth);if(error!=null||list==null)return error;
+            var rect=BuildingSurfaceMaskCell.GardenRect(width,depth,d.roadFrontage,d.rearGardenMask);
+            var shifted=list==null?null:new List<BuildingBoundary>();
+            if(list!=null)foreach(var b in list){
+                if(b==null){shifted.Add(null);continue;}
+                var copy=b.Copy();copy.x-=rect.xMin;copy.y-=rect.yMin;shifted.Add(copy);
+            }
+            var error=BuildingBoundary.Validate(shifted,rect.width,rect.height);if(error!=null||list==null)return error;
             var ground=d.Snapshot(0);
             foreach(var b in list){
                 if(!AssetDatabase.Contains(b.style)||!PrefabUtility.IsPartOfPrefabAsset(b.Model)||

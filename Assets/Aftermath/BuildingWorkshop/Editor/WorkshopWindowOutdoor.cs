@@ -115,7 +115,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             item.quadrant.x>0?1:0,item.quadrant.y>0?1:0);
         static void SnapOutdoor(OutdoorProp item,Vector2Int half){
             var fine=item.offset-item.SnapOffset;
-            item.cell=half/2;
+            item.cell=Vector2Int.FloorToInt((Vector2)half*.5f);
             item.quadrant=(half-item.cell*2)*2-Vector2Int.one;
             item.offset=fine+item.SnapOffset;
         }
@@ -139,8 +139,8 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(propAction!=PropAction.Move||delta==Vector2Int.zero)return;
                 half=MoveSlot(found,point);
             }else if(propAction!=PropAction.Place||!gardenBrush.prefab)return;
-            var end=half/2;
-            if(half.x<0||half.y<0||!InsidePlot(end)||draft.FindFloor(end.x,end.y)!=null||
+            var end=Vector2Int.FloorToInt((Vector2)half*.5f);
+            if(!draft.GardenRect.Contains(end)||draft.FindFloor(end.x,end.y)!=null||
                 items.Exists(p=>p!=null&&p!=found&&p.quadrant!=Vector2Int.zero&&Slot(p)==half)){
                 status="Choose a free half-metre position inside the plot.";return;
             }

@@ -136,12 +136,12 @@ namespace Aftermath.Prototype.Editor
                 // Fixed objects get first use of their authored positions.
                 for(int pass=0;pass<2;pass++)for(int i=0;i<t.outdoorProps.Count;i++){
                     var p=t.outdoorProps[i];
-                    if(p==null||!p.prefab||!t.Contains(p.cell.x,p.cell.y))continue;
+                    if(p==null||!p.prefab||!t.ContainsGarden(p.cell.x,p.cell.y))continue;
                     bool follow=p.placement==OutdoorProp.Placement.FollowRearBoundary;
                     if(follow!=(pass==1))continue;
                     var original=(Vector2)Cell(p.cell.x,p.cell.y)+Vector2.one*.5f;
                     original+=(Vector2)(frame*Vector3.Scale(reflection,new Vector3(p.offset.x,p.offset.y,0)));
-                    var point=follow?Follow(original,depth,loop):original;
+                    var point=follow?Follow(original,depth,loop)-Vector2.up*(t.rearGardenMask?2:0):original;
                     int key=unchecked(((seed*397^rowId)*397^m)*397^i);
                     float yaw=p.randomYaw?(float)(new System.Random(key).NextDouble()*360):0;
                     var rot=p.Orientation(yaw);
@@ -159,8 +159,10 @@ namespace Aftermath.Prototype.Editor
                         foreach(var shape in shapes){
                             var target=new Rect(at+shape.min,shape.size);
                             if(occupied.Exists(o=>o.Overlaps(target)))return false;
-                            var path=new Rect(original+shape.min,shape.size+Vector2.up*(at.y-original.y));
-                            if(!Inside(path,loop,width,depth)||obstacles.Exists(o=>o.Overlaps(path)))return false;
+                            var from=original+shape.min;
+                            var path=Rect.MinMaxRect(Mathf.Min(from.x,target.xMin),Mathf.Min(from.y,target.yMin),
+                                Mathf.Max(from.x+shape.width,target.xMax),Mathf.Max(from.y+shape.height,target.yMax));
+                            if(!Inside(target,loop,width,depth)||obstacles.Exists(o=>o.Overlaps(path)))return false;
                         }
                         return true;
                     }

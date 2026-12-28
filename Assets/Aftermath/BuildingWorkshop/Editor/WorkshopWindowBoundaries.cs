@@ -21,7 +21,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         void SelectBoundaryRange(Vector2 end){
             if(!boundaryShift)ClearBoundarySelection();
             if((end-boundaryStart).sqrMagnitude<.01f){
-                if(end.x<-.15f||end.y<-.15f||end.x>draft.width+.15f||end.y>draft.depth+.15f)return;
+                if(end.x<EditRect.xMin-.15f||end.y<EditRect.yMin-.15f||end.x>EditRect.xMax+.15f||end.y>EditRect.yMax+.15f)return;
                 var item=BoundaryAt(dragEdge);var prop=BollardAt(dragCell);
                 float dist=dragEdge.vertical?Mathf.Abs(end.x-dragEdge.x):Mathf.Abs(end.y-dragEdge.y);
                 if(prop!=null&&(item==null||dist>.25f))item=prop;

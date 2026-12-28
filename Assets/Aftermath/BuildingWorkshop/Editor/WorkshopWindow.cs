@@ -94,8 +94,9 @@ namespace Aftermath.BuildingWorkshop.Editor
         static Color ColorOf(Material m,Color fallback){if(m==null)return fallback;if(m.HasProperty("_BaseColor"))return m.GetColor("_BaseColor");if(m.HasProperty("_Color"))return m.GetColor("_Color");return fallback;}
         Vector2 PlanPos(Rect b,float size,float x,float y)=>new Vector2(b.x+x*size,b.yMax-y*size);
         Vector2 GridPos(Rect b,float size,Vector2 p)=>new Vector2((p.x-b.x)/size,(b.yMax-p.y)/size);
-        Edge NearestEdge(Vector2 p){float dx=Mathf.Abs(p.x-Mathf.Round(p.x)),dy=Mathf.Abs(p.y-Mathf.Round(p.y));bool vertical=dx<dy;int x=vertical?Mathf.Clamp(Mathf.RoundToInt(p.x),0,draft.width):Mathf.Clamp(Mathf.FloorToInt(p.x),0,draft.width-1);int y=vertical?Mathf.Clamp(Mathf.FloorToInt(p.y),0,draft.depth-1):Mathf.Clamp(Mathf.RoundToInt(p.y),0,draft.depth);return new Edge{x=x,y=y,vertical=vertical,face=(vertical?p.x<=x:p.y>=y)?WallFace.A:WallFace.B};}
-        Vector2Int Cell(Vector2 p)=>new Vector2Int(Mathf.Clamp(Mathf.FloorToInt(p.x),0,draft.width-1),Mathf.Clamp(Mathf.FloorToInt(p.y),0,draft.depth-1));
+        RectInt EditRect=>tool==Tool.Boundaries||tool==Tool.Outdoor?draft.GardenRect:new RectInt(0,0,draft.width,draft.depth);
+        Edge NearestEdge(Vector2 p){var rect=EditRect;float dx=Mathf.Abs(p.x-Mathf.Round(p.x)),dy=Mathf.Abs(p.y-Mathf.Round(p.y));bool vertical=dx<dy;int x=vertical?Mathf.Clamp(Mathf.RoundToInt(p.x),rect.xMin,rect.xMax):Mathf.Clamp(Mathf.FloorToInt(p.x),rect.xMin,rect.xMax-1);int y=vertical?Mathf.Clamp(Mathf.FloorToInt(p.y),rect.yMin,rect.yMax-1):Mathf.Clamp(Mathf.RoundToInt(p.y),rect.yMin,rect.yMax);return new Edge{x=x,y=y,vertical=vertical,face=(vertical?p.x<=x:p.y>=y)?WallFace.A:WallFace.B};}
+        Vector2Int Cell(Vector2 p)=>new Vector2Int(Mathf.Clamp(Mathf.FloorToInt(p.x),EditRect.xMin,EditRect.xMax-1),Mathf.Clamp(Mathf.FloorToInt(p.y),EditRect.yMin,EditRect.yMax-1));
         WorkshopWall SelectedWall=>draft==null||selectedFloor?null:draft.FindWall(selectedX,selectedY,selectedVertical);
         WorkshopFloor SelectedFloor=>draft==null||!selectedFloor?null:draft.FindFloor(selectedX,selectedY);
         void Select(WorkshopWall w){selectedGround=null;ClearDetailMaterialPicker();if(previewFront!=null&&previewFront!=w)PreviewVariant(null,0);selectedPropX=selectedPropY=-1;w=draft.OpeningLeader(w);selectedFloor=false;selectedAnchor=-1;if(w==null){ClearSelection();return;}selectedX=w.x;selectedY=w.y;selectedVertical=w.vertical;}
@@ -211,7 +212,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(RotatingProp&&gardenSelection!=null)TurnInput(PlanPos(b,size,PropPivot.x,PropPivot.y),inside,control);
             GridInput(point,inside,control);
         }
-        IEnumerable<Edge> Run(Edge e,Vector2 p){int end=e.vertical?Mathf.Clamp(Mathf.FloorToInt(p.y),0,draft.depth-1):Mathf.Clamp(Mathf.FloorToInt(p.x),0,draft.width-1);int start=e.vertical?e.y:e.x;for(int i=Mathf.Min(start,end);i<=Mathf.Max(start,end);i++)yield return new Edge{x=e.vertical?e.x:i,y=e.vertical?i:e.y,vertical=e.vertical,face=e.face};}
+        IEnumerable<Edge> Run(Edge e,Vector2 p){int end=e.vertical?Mathf.Clamp(Mathf.FloorToInt(p.y),EditRect.yMin,EditRect.yMax-1):Mathf.Clamp(Mathf.FloorToInt(p.x),EditRect.xMin,EditRect.xMax-1);int start=e.vertical?e.y:e.x;for(int i=Mathf.Min(start,end);i<=Mathf.Max(start,end);i++)yield return new Edge{x=e.vertical?e.x:i,y=e.vertical?i:e.y,vertical=e.vertical,face=e.face};}
         void ApplyPlan(Vector2 p){var e=dragEdge;var w=draft.FindWall(e.x,e.y,e.vertical);var f=draft.FindFloor(dragCell.x,dragCell.y);float dist=e.vertical?Mathf.Abs(p.x-e.x):Mathf.Abs(p.y-e.y);bool onWall=w!=null&&dist<=.32f;
             if(tool==Tool.Access){
                 var edge=NearestEdge(p);var access=Cell(p);
@@ -329,7 +330,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             int depth=Mathf.Clamp(EditorGUILayout.DelayedIntField("Plot depth",draft.depth),1,40);
             if(width!=draft.width||depth!=draft.depth){
                 bool CellFits(int x,int y)=>x>=0&&y>=0&&x<width&&y<depth;
-                bool clips=BuildingBoundary.Validate(draft.boundaries,width,depth)!=null||draft.floors.Exists(f=>f==null||!CellFits(f.x,f.y))||
+                bool clips=WorkshopBoundaryModels.Validate(draft,draft.boundaries,width,depth)!=null||draft.floors.Exists(f=>f==null||!CellFits(f.x,f.y))||
                     draft.plotItems.Exists(item=>item==null||!CellFits(item.x,item.y))||
                     (draft.surfaceMask!=null&&draft.surfaceMask.Exists(cell=>cell==null||!BuildingSurfaceMaskCell.Contains(cell.x,cell.y,width,depth)))||
                     draft.walls.Exists(w=>w==null||w.x<0||w.y<0||(w.vertical?w.x>width||w.y>=depth:w.x>=width||w.y>depth));

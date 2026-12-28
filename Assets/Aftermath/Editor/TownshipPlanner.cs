@@ -300,7 +300,7 @@ namespace Aftermath.Prototype.Editor
             for (int x=(int)lot.centre.x-span;x<=(int)lot.centre.x+span;x++)
             {
                 var delta = new Vector2(x+.5f,y+.5f)-lot.centre;
-                if (Mathf.Abs(Vector2.Dot(delta,lot.along))>w || Mathf.Abs(Vector2.Dot(delta,normal))>h) continue;
+                if (Mathf.Abs(Vector2.Dot(delta,lot.along))>=w-.0005f || Mathf.Abs(Vector2.Dot(delta,normal))>=h-.0005f) continue;
                 if ((uint)x>=Size || (uint)y>=Size || occupied[y*Size+x]) return false;
                 if (write) Paint(x,y,lot.use);
             }

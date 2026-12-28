@@ -37,7 +37,13 @@ namespace Aftermath.Prototype
                 if(p.piece.layer!=BuildingLayer.Roof&&p.piece.blocksMovement)d.blocked[i]=true;
                 if(p.piece.layer==BuildingLayer.Structure&&p.piece.isDoor&&q==d.door)door=true;
             }
-            if(BuildingBoundary.Validate(t.boundaries,t.width,t.height)!=null)return null;
+            var gardenRect=BuildingSurfaceMaskCell.GardenRect(t.width,t.height,t.frontage,t.rearGardenMask);
+            var validated=t.boundaries==null?null:new List<BuildingBoundary>();
+            if(t.boundaries!=null)foreach(var panel in t.boundaries){
+                if(panel==null){validated.Add(null);continue;}
+                var copy=panel.Copy();copy.x-=gardenRect.xMin;copy.y-=gardenRect.yMin;validated.Add(copy);
+            }
+            if(BuildingBoundary.Validate(validated,gardenRect.width,gardenRect.height)!=null)return null;
             d.boundary=new byte[d.floor.Length];
             if(t.boundaries!=null)foreach(var b in t.boundaries)if(b.Blocks)for(int offset=0;offset<b.span;offset++){
                 b.Cells(offset,out var a,out var z);

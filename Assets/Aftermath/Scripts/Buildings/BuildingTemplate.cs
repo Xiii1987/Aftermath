@@ -36,6 +36,19 @@ namespace Aftermath.Buildings
     [Serializable] public sealed class BuildingSurfaceMaskCell
     {
         public const int Margin=2;
+        // The protected grid stays unchanged. The rear strip is expressed in authored coordinates.
+        public static RectInt GardenRect(int w,int h,Frontage f,bool enabled){
+            if(!enabled)return new RectInt(0,0,w,h);
+            switch(f){
+                case Frontage.North:return new RectInt(0,-Margin,w,h+Margin);
+                case Frontage.East:return new RectInt(-Margin,0,w+Margin,h);
+                case Frontage.West:return new RectInt(0,0,w+Margin,h);
+                default:return new RectInt(0,0,w,h+Margin);
+            }
+        }
+        public static bool RearCell(int x,int y,int w,int h,Frontage f)=>
+            GardenRect(w,h,f,true).Contains(new Vector2Int(x,y))&&
+            !new RectInt(0,0,w,h).Contains(new Vector2Int(x,y));
         public int x,y;
         public Aftermath.Prototype.UrbanSurfaceDefinition surface; // null = no override
         public BuildingSurfaceMaskCell Copy()=>new BuildingSurfaceMaskCell{x=x,y=y,surface=surface};
@@ -65,6 +78,8 @@ namespace Aftermath.Buildings
         public Vector2Int accessCell = new Vector2Int(4, 0);
         public Vector2Int entranceCell = new Vector2Int(-1, -1);
         public List<BuildingPlacement> placements = new List<BuildingPlacement>();
+        public bool rearGardenMask;
+        public bool ContainsGarden(int x,int y)=>BuildingSurfaceMaskCell.GardenRect(width,height,frontage,rearGardenMask).Contains(new Vector2Int(x,y));
         public List<BuildingSurfaceMaskCell> surfaceMask=new List<BuildingSurfaceMaskCell>();
         public List<OutdoorProp> outdoorProps=new List<OutdoorProp>();
         public List<BuildingBoundary> boundaries=new List<BuildingBoundary>();

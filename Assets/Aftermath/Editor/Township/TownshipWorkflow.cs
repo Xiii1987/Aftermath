@@ -4,6 +4,7 @@ using System.IO;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
+using Aftermath.Buildings;
 using static Aftermath.Prototype.TownshipPlan;
 
 namespace Aftermath.Prototype.Editor
@@ -505,6 +506,18 @@ namespace Aftermath.Prototype.Editor
             if(row.gardens!=null)foreach(var plan in row.gardens)if(plan.member==member){
                 Vector2 WorldPoint(Vector2 p)=>row.origin+row.right*(offset+p.x)+row.Away*p.y;
                 foreach(var line in plan.lines)Add(WorldPoint(line.a),WorldPoint(line.b));
+                if(template.rearGardenMask&&template.boundaries!=null)foreach(var panel in template.boundaries){
+                    if(panel==null||!panel.Blocks||panel.kind==BoundaryKind.Bollard)continue;
+                    for(int k=0;k<panel.span;k++){
+                        panel.Cells(k,out var a,out var b);
+                        a=UrbanSurfaceConnections.NormalCell(template,a.x,a.y);b=UrbanSurfaceConnections.NormalCell(template,b.x,b.y);
+                        if(mirror){a.x=w-1-a.x;b.x=w-1-b.x;}
+                        var mid=((Vector2)a+b+Vector2.one)*.5f;
+                        if(mid.y<=h||panel.kind==BoundaryKind.Fence&&plan.Removes(mid))continue;
+                        var tangent=new Vector2(a.y-b.y,b.x-a.x)*.5f;
+                        Add(WorldPoint(mid-tangent),WorldPoint(mid+tangent));
+                    }
+                }
             }
             if(row.garden<=0)return lines.ToArray();
             foreach(var panel in template.boundaries){

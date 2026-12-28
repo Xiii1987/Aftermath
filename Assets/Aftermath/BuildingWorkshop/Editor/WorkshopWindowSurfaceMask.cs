@@ -16,6 +16,14 @@ namespace Aftermath.BuildingWorkshop.Editor
         bool MaskCell(Vector2Int p)=>BuildingSurfaceMaskCell.Contains(p.x,p.y,draft.width,draft.depth);
         void DrawMaskControls(){
             GUILayout.Label("External surface mask",EditorStyles.boldLabel);
+            bool rear=EditorGUILayout.Toggle("2 m rear garden strip",draft.rearGardenMask);
+            if(rear!=draft.rearGardenMask){
+                if(!rear&&(draft.boundaries.Exists(b=>b!=null&&(!new RectInt(0,0,draft.width+1,draft.depth+1).Contains(b.Start)||!new RectInt(0,0,draft.width+1,draft.depth+1).Contains(b.End)))||
+                    draft.outdoorProps.Exists(p=>p!=null&&!new RectInt(0,0,draft.width,draft.depth).Contains(p.cell)))){
+                    status="Remove rear-strip boundaries and props before disabling the strip.";
+                }else{Change("Toggle rear garden strip");draft.rearGardenMask=rear;}
+            }
+            if(draft.rearGardenMask)EditorGUILayout.HelpBox("The green hatched rear strip belongs to the authored garden. Paint grass or planting surfaces and place fences and props there.",MessageType.Info);
             EditorGUILayout.HelpBox("Paint the striped two-tile margin. Left-drag paints; Shift-drag erases. Painted exterior cells fill with the chosen surface when connected to existing road pavement. Disconnected or unpainted ground, neighbouring plots and asphalt stay unchanged.",MessageType.Info);
             GUILayout.Label("Brush: "+(maskBrush==null?"No override":maskBrush.name));
             GUILayout.Label("Painted cells: "+(draft.surfaceMask==null?0:draft.surfaceMask.FindAll(c=>c!=null&&c.surface!=null).Count));
@@ -28,8 +36,8 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(GUILayout.Button("No override"))maskBrush=null;
             var lib=surfaceLibrary;if(lib==null)return;
             var items=new List<UrbanSurfaceDefinition>();
-            void Add(UrbanSurfaceDefinition item){if(item!=null&&item!=lib.grass&&item!=lib.soil&&item!=lib.asphalt&&item!=lib.kerb&&!lib.AllowsVegetation(item)&&!items.Contains(item))items.Add(item);}
-            Add(lib.pavement);Add(lib.concrete);
+            void Add(UrbanSurfaceDefinition item){if(item!=null&&item!=lib.asphalt&&item!=lib.kerb&&(draft.rearGardenMask||!lib.AllowsVegetation(item)&&item!=lib.grass&&item!=lib.soil)&&!items.Contains(item))items.Add(item);}
+            Add(lib.pavement);Add(lib.concrete);if(draft.rearGardenMask){Add(lib.grass);Add(lib.soil);}
             if(lib.additionalSurfaces!=null)foreach(var item in lib.additionalSurfaces)Add(item);
             int columns=Mathf.Max(1,Mathf.FloorToInt((position.width-inspectorWidth)*.55f/92f));
             for(int i=0;i<items.Count;){GUILayout.BeginHorizontal();for(int j=0;j<columns&&i<items.Count;j++,i++){
@@ -50,7 +58,8 @@ namespace Aftermath.BuildingWorkshop.Editor
                 var p=new Vector2Int(x,y);if(!MaskCell(p))continue;
                 var rect=new Rect(b.x+x*size,b.yMax-(y+1)*size,size,size);if(!rect.Overlaps(outer))continue;
                 bool painted=cells.TryGetValue(p,out var cell);var style=painted?cell.surface:null;
-                var color=painted?(style==null?new Color(.56f,.55f,.51f):style.placeholder):new Color(.22f,.24f,.24f);
+                bool rear=draft.rearGardenMask&&BuildingSurfaceMaskCell.RearCell(x,y,draft.width,draft.depth,draft.roadFrontage);
+                var color=painted?(style==null?new Color(.56f,.55f,.51f):style.placeholder):rear?new Color(.25f,.38f,.22f):new Color(.22f,.24f,.24f);
                 EditorGUI.DrawRect(rect,color);
                 if(painted&&style!=null&&style.texture!=null)GUI.DrawTexture(rect,style.texture,ScaleMode.StretchToFill);
                 // Clipped diagonal hatch strokes; the building grid stays plain.
@@ -72,6 +81,8 @@ namespace Aftermath.BuildingWorkshop.Editor
             var ev=Event.current;var q=new Vector2Int(Mathf.FloorToInt(gp.x),Mathf.FloorToInt(gp.y));
             void Paint(Vector2Int p){
                 if(!MaskCell(p))return;
+                bool rear=draft.rearGardenMask&&draft.GardenRect.Contains(p);
+                if(!dragErase&&!rear&&maskBrush&&surfaceLibrary&&surfaceLibrary.AllowsVegetation(maskBrush))return;
                 if(draft.surfaceMask==null)draft.surfaceMask=new List<BuildingSurfaceMaskCell>();
                 draft.surfaceMask.RemoveAll(cell=>cell!=null&&cell.x==p.x&&cell.y==p.y);
                 if(!dragErase&&maskBrush!=null)draft.surfaceMask.Add(new BuildingSurfaceMaskCell{x=p.x,y=p.y,surface=maskBrush});

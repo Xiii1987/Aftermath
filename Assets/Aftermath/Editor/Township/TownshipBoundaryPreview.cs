@@ -56,9 +56,9 @@ namespace Aftermath.Prototype.Editor
             EditorPrefs.SetString(LabKey,settings.boundarySettings);
             Remember();
         }
-        bool BoundarySettingsChanged()=>baked&&(TownshipPlanner.ExpandProductionGardens
+        bool BoundarySettingsChanged()=>baked&&(baked.partyFenceVersion!=1||(TownshipPlanner.ExpandProductionGardens
             ?baked.authoredGardens||baked.boundarySettings!=settings.boundarySettings
-            :!baked.authoredGardens);
+            :!baked.authoredGardens));
         void BoundaryControls(){
             EnsureBoundarySettings();
             EditorGUI.BeginChangeCheck();
@@ -78,7 +78,7 @@ namespace Aftermath.Prototype.Editor
                 return;
             }
             if(!TownshipPlanner.ExpandProductionGardens)
-                EditorGUILayout.HelpBox("Expansion is preview only. Production uses authored Workshop boundaries."+
+                EditorGUILayout.HelpBox("Production uses protected plots and authored rear strips. Recalculate displays the baked shared boundaries."+
                     (baked.authoredGardens?"":" Update the building mockup to remove previous expansions."),MessageType.Info);
             else if(BoundarySettingsChanged())EditorGUILayout.HelpBox("Boundary settings differ from the baked mockup. Update Mockup in Buildings to apply them.",MessageType.Warning);
             else GUILayout.Label("Boundary settings match the building mockup.",EditorStyles.miniLabel);
@@ -92,8 +92,7 @@ namespace Aftermath.Prototype.Editor
                 try{
                     var rules=plan.rules;
                     labRevision=LabRevision();
-                    labPlots=TownshipPlanner.PreviewBoundaries(baked.rows,TownshipPlanner.BoundaryRoads(plan.routes,rules),
-                        rules.Size,rules.plotBuffer,lab);
+                    labPlots=TownshipPlanner.PreviewPartyGardens(baked.rows);
                     labInputs=JsonUtility.ToJson(lab);labBake=baked;
                     EditorWindow.focusedWindow?.Repaint();
                 }catch(Exception ex){labError=ex.Message;Debug.LogException(ex);}
@@ -105,7 +104,7 @@ namespace Aftermath.Prototype.Editor
             labOriginal=GUILayout.Toggle(labOriginal,"Workshop plots (blue)");
             labFenceGroups=GUILayout.Toggle(labFenceGroups,"Fence groups · Rear gold / Left blue / Right purple");
             labGroups=GUILayout.Toggle(labGroups,"Street groups / homes / weight");
-            labRear=GUILayout.Toggle(labRear,"Resolved depth (cyan)");
+            labRear=GUILayout.Toggle(labRear,"Authored rear masks (cyan)");
             labSide=GUILayout.Toggle(labSide,"Side candidates (orange)");
             labGaps=GUILayout.Toggle(labGaps,"Remaining side gaps (magenta)");
             labFills=GUILayout.Toggle(labFills,"Fill Candidates — Red Checkerboard");

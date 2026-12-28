@@ -243,10 +243,10 @@ namespace Aftermath.BuildingWorkshop.Editor
                     else Line(new Vector3(b.x,b.y),new Vector3(b.End.x,b.End.y),Handles.color==Color.cyan?5:2);
                 }
                 float z=tool==Tool.Roof?-draft.wallHeight:0;
-                if(threeD&&tool==Tool.SurfaceMask){
+                if(threeD&&(tool==Tool.SurfaceMask||draft.rearGardenMask&&(tool==Tool.Outdoor||tool==Tool.Boundaries))){
                     int m=BuildingSurfaceMaskCell.Margin;
                     for(int x=-m;x<draft.width+m;x++)for(int y=-m;y<draft.depth+m;y++){
-                        if(!MaskCell(new Vector2Int(x,y)))continue;
+                        if(!MaskCell(new Vector2Int(x,y))||tool!=Tool.SurfaceMask&&!BuildingSurfaceMaskCell.RearCell(x,y,draft.width,draft.depth,draft.roadFrontage))continue;
                         var tile=draft.surfaceMask?.Find(t=>t!=null&&t.x==x&&t.y==y);
                         var tint=tile?.surface?tile.surface.placeholder:Color.gray;tint.a=.65f;
                         Handles.DrawSolidRectangleWithOutline(new[]{Screen(new Vector3(x,y)),Screen(new Vector3(x+1,y)),Screen(new Vector3(x+1,y+1)),Screen(new Vector3(x,y+1))},tint,Color.white);
@@ -263,12 +263,12 @@ namespace Aftermath.BuildingWorkshop.Editor
                     return;
                 }
                 if(inside&&tool==Tool.Outdoor&&propAction==PropAction.Place&&!selectOnly&&!layerErase&&gardenBrush.prefab&&gardenHover==null&&
-                    point.x>=0&&point.y>=0&&point.x<draft.width&&point.y<draft.depth){
+                    draft.GardenRect.Contains(Vector2Int.FloorToInt(point))){
                     var ghost=gardenBrush.Copy();SnapOutdoor(ghost,HalfCell(point));
                     Outline(ModelBox(ghost.prefab),GardenPose(ghost),false,true);
                 }
                 if(tool==Tool.Outdoor)return;
-                if(!inside||point.x<-.15f||point.y<-.15f||point.x>draft.width+.15f||point.y>draft.depth+.15f)return;
+                if(!inside||point.x<EditRect.xMin-.15f||point.y<EditRect.yMin-.15f||point.x>EditRect.xMax+.15f||point.y>EditRect.yMax+.15f)return;
                 Handles.color=layerErase||tool==Tool.Erase||Event.current.shift?Color.red:Color.yellow;
                 if(tool==Tool.Interior||tool==Tool.Party||tool==Tool.Exterior||tool==Tool.Boundaries||
                     tool==Tool.Door||tool==Tool.Window||tool==Tool.Anchor||tool==Tool.Entrance||tool==Tool.Access){
@@ -296,7 +296,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(ev.type==EventType.MouseDown&&ev.button==0&&inside){
                 bool box=tool==Tool.Boundaries&&boundaryAction==BoundaryAction.Select&&!layerErase;
                 if(!box&&gardenHover==null&&furnitureHover==null&&
-                    (point.x<-.15f||point.y<-.15f||point.x>draft.width+.15f||point.y>draft.depth+.15f))return;
+                    (point.x<EditRect.xMin-.15f||point.y<EditRect.yMin-.15f||point.x>EditRect.xMax+.15f||point.y>EditRect.yMax+.15f))return;
                 GUI.FocusControl(null);
                 dragEdge=tool==Tool.Boundaries?BoundaryTarget(point):NearestEdge(point);
                 dragFace=dragEdge.face;dragCell=grabCell=Cell(point);boundaryStart=point;boundaryShift=ev.shift;

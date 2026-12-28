@@ -177,6 +177,29 @@ namespace Aftermath.Prototype.Editor
                         mask[q.x]=cell.surface;
                 }
 
+                if(t.rearGardenMask&&outline!=null&&t.surfaceMask!=null)
+                foreach(var cell in t.surfaceMask){
+                    if(cell==null||!cell.surface)continue;
+                    var q=UrbanSurfaceConnections.WorldCell(plot,t,cell.x,cell.y);
+                    if(q.x<x0||q.x>=x0+w||q.y<h||q.y>=h+2)continue;
+                    int u=q.x-x0;
+                    bool follow=cell.surface==lib.soil||lib.PlotGrass(cell.surface);
+                    foreach(var span in TownshipGardenDressing.StripSpans(outline,u,h)){
+                        float l=span.x+x0,r=span.y+x0;
+                        float rearL=h+span.z,rearR=h+span.w;
+                        float yL=follow?q.y+span.z-2:q.y;
+                        float yR=follow?q.y+span.w-2:q.y;
+                        bool safe=true;
+                        for(int y=Mathf.Max(0,Mathf.FloorToInt(Mathf.Min(yL,yR)));y<Mathf.Min(h,Mathf.CeilToInt(Mathf.Max(yL,yR)+1));y++)
+                            if(blocked[y*w+u]||custom[y*w+u]||!lib.PlotGrass(cells[y*w+u]))safe=false;
+                        if(!safe)continue;
+                        if(!follow&&(yL+1>rearL+.001f||yR+1>rearR+.001f))continue;
+                        if(!lib.PlotGrass(cell.surface))details.Hard(row,q.x,(yL+yR)*.5f);
+                        if(basis&&cell.surface!=lib.grass)Batch(cell.surface).Quad(new Vector2(l,yL),new Vector2(r,yR),
+                            new Vector2(r,yR+1),new Vector2(l,yL+1),Mathf.Max(.05f,cell.surface.repeatWorldUnits));
+                    }
+                }
+
                 for(int y=0;y<h;y++)
                 for(int u=0;u<w;u++)
                 {
@@ -186,7 +209,7 @@ namespace Aftermath.Prototype.Editor
 
                     // The terrain under the strip and any newly claimed land
                     // already supplies grass. Keep paving and custom art fixed.
-                    if(!yard&&outline!=null&&y>=h-TownshipGardenDressing.Strip&&surface&&surface!=lib.grass&&
+                    if(!t.rearGardenMask&&!yard&&outline!=null&&y>=h-TownshipGardenDressing.Strip&&surface&&surface!=lib.grass&&
                         !custom[k]&&!blocked[k]&&(grass||surface==lib.soil)){
                         foreach(var span in TownshipGardenDressing.StripSpans(outline,u,h)){
                             float a=span.x+x0,b=span.y+x0,ya=y+span.z,yb=y+span.w;

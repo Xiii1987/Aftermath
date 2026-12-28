@@ -77,6 +77,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             d.worldTemplate=t;d.category=t.category;d.roadFrontage=t.frontage;d.roadAccessCell=t.accessCell;
             d.semiDetachedGap=Mathf.Clamp(t.semiDetachedGap,1,8);d.allowMirroredPlots=t.allowMirroredPlots;d.terracedPlacement=t.TerracedPlacement;d.terraceConfigured=true;d.minimumTerraceLength=t.minimumTerraceLength;d.placementWeight=t.placementWeight;d.uniquePerChunk=t.uniquePerChunk;d.colonyEligible=t.colonyEligible;d.allowRearExpansion=t.allowRearExpansion;d.allowSideExpansion=t.allowSideExpansion;
             d.extraRearTiles=t.extraRearTiles;d.extraSideTiles=t.extraSideTiles;d.expansionGround=t.expansionGround;
+            d.rearGardenMask=t.rearGardenMask;
             d.surfaceMask=t.surfaceMask==null?new List<BuildingSurfaceMaskCell>():t.surfaceMask.ConvertAll(cell=>cell.Copy());
             d.plotItems=new List<WorkshopPlotItem>();d.roofExcluded=new List<Vector2Int>();
             var roofs=new HashSet<Vector2Int>();
@@ -114,7 +115,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             var t=ScriptableObject.CreateInstance<BuildingTemplate>();
             try{
                 t.formatVersion=200;t.displayName=string.IsNullOrWhiteSpace(d.buildingName)?"Building":d.buildingName.Trim();
-                t.category=d.category;t.width=d.width;t.height=d.depth;t.frontage=d.roadFrontage;
+                t.category=d.category;t.width=d.width;t.height=d.depth;t.frontage=d.roadFrontage;t.rearGardenMask=d.rearGardenMask;
                 t.semiDetachedGap=Mathf.Clamp(d.semiDetachedGap,1,8);t.allowMirroredPlots=d.allowMirroredPlots;t.terracedPlacement=d.TerracedPlacement;t.terraceConfigured=true;t.minimumTerraceLength=Mathf.Clamp(d.minimumTerraceLength,3,12);t.placementWeight=Mathf.Max(0,d.placementWeight);t.uniquePerChunk=d.uniquePerChunk;t.colonyEligible=d.colonyEligible;t.allowRearExpansion=d.allowRearExpansion;t.allowSideExpansion=d.allowSideExpansion;
                 t.extraRearTiles=Mathf.Clamp(d.extraRearTiles,0,40);t.extraSideTiles=Mathf.Clamp(d.extraSideTiles,0,40);t.expansionGround=d.expansionGround;
                 if(d.surfaceMask!=null)foreach(var cell in d.surfaceMask){
@@ -123,7 +124,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 }
                 if(d.boundaries!=null)foreach(var boundary in d.boundaries)t.boundaries.Add(boundary.Copy());
                 if(d.outdoorProps!=null)foreach(var prop in d.outdoorProps){
-                    if(prop==null||!prop.prefab||!t.Contains(prop.cell.x,prop.cell.y))
+                    if(prop==null||!prop.prefab||!t.ContainsGarden(prop.cell.x,prop.cell.y))
                         throw new InvalidOperationException("Check missing or out-of-bounds outdoor props in Detailing.");
                     t.outdoorProps.Add(prop.Copy());
                 }

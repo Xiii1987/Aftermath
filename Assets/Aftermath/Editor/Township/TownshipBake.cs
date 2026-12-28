@@ -87,6 +87,7 @@ namespace Aftermath.Prototype.Editor
 
         public TownshipPlan plan;
         public bool authoredGardens;
+        public int partyFenceVersion;
         public string boundarySettings; // Snapshot used for this ownership bake.
         internal TownshipPlanner.LabSettings BoundaryConfig(){
             var cfg=new TownshipPlanner.LabSettings();

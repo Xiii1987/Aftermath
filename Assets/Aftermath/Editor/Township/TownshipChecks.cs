@@ -113,6 +113,48 @@ namespace Aftermath.Prototype.Editor
                 "Invalid garden fence length. Refresh the building mockup.");
         }
 
+        [MenuItem("Aftermath/Checks/Party fence masks")]
+        static void CheckPartyFenceMasks(){
+            var model=new GameObject("Party fence check");
+            var style=ScriptableObject.CreateInstance<BoundaryStyle>();
+            var t=ScriptableObject.CreateInstance<BuildingTemplate>();
+            try{
+                style.panel=model;t.width=8;t.height=23;t.category=BuildingCategory.Detached;t.rearGardenMask=true;
+                for(int y=0;y<25;y++)foreach(int x in new[]{0,8})
+                    t.boundaries.Add(new BuildingBoundary{x=x,y=y,vertical=true,style=style});
+                for(int x=0;x<8;x++)t.boundaries.Add(new BuildingBoundary{x=x,y=25,style=style});
+                Require(t.ContainsGarden(0,24)&&!t.Contains(0,24)&&!t.ContainsGarden(0,25),"Protected versus soft grid.");
+                foreach(var f in new[]{Frontage.South,Frontage.North,Frontage.East,Frontage.West}){
+                    var r=BuildingSurfaceMaskCell.GardenRect(8,23,f,true);
+                    Require(r.width*r.height==8*23+2*(f==Frontage.South||f==Frontage.North?8:23),"Wrong mask orientation.");
+                }
+                TownshipBake.Row Make(Vector2 origin,Vector2 right)=>new TownshipBake.Row{template=t,origin=origin,right=right,count=1,depth=23,width=8,span=8};
+                var a=Make(new Vector2(10,10),Vector2.right);
+                var b=Make(new Vector2(18,59),Vector2.left); // 3 m between protected rears, 1 m overlap
+                TownshipPlanner.ResolvePartyGardens(new[]{a,b});
+                Require(Mathf.Abs(a.gardens[0].outline[2].y-24.5f)<.002f&&
+                    Mathf.Abs(b.gardens[0].outline[2].y-24.5f)<.002f,"Rear split moved outside overlap.");
+                float RearLength(TownshipBake.Row row){
+                    float length=0;
+                    foreach(var line in row.gardens[0].lines)
+                        if(Mathf.Abs(line.a.y-line.b.y)<.001f&&line.a.y>23)length+=Vector2.Distance(line.a,line.b);
+                    return length;
+                }
+                Require(Mathf.Abs(RearLength(a)+RearLength(b)-8)<.001f,"Duplicate shared rear fence.");
+                b=Make(new Vector2(18,10),Vector2.right);
+                TownshipPlanner.ResolvePartyGardens(new[]{a,b});
+                float seam=0;
+                foreach(var row in new[]{a,b})foreach(var line in row.gardens[0].lines){
+                    float x=row.origin.x+line.a.x;
+                    if(Mathf.Abs(x-18)<.002f&&Mathf.Abs(line.a.x-line.b.x)<.002f)seam+=Vector2.Distance(line.a,line.b);
+                }
+                Require(Mathf.Abs(seam-25)<.001f,"Duplicate side fence.");
+                TownshipPlanner.ResolvePartyGardens(new[]{a});
+                Require(Mathf.Abs(a.gardens[0].outline[2].y-25)<.002f,"Isolated authored garden changed.");
+                Debug.Log("Party fence mask geometry checks passed.");
+            }finally{UnityEngine.Object.DestroyImmediate(t);UnityEngine.Object.DestroyImmediate(style);UnityEngine.Object.DestroyImmediate(model);}
+        }
+
         [MenuItem("Aftermath/Checks/Garden fence publication")]
         static void CheckGardenFencePublication(){
             var template=ScriptableObject.CreateInstance<BuildingTemplate>();

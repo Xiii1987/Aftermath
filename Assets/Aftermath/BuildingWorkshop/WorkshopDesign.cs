@@ -437,6 +437,8 @@ namespace Aftermath.BuildingWorkshop
         [Range(1,8)] public int semiDetachedGap=1;
         [Range(0,40)] public int extraRearTiles,extraSideTiles;
         public BuildingPiece expansionGround;
+        public bool rearGardenMask;
+        public RectInt GardenRect=>BuildingSurfaceMaskCell.GardenRect(width,depth,roadFrontage,rearGardenMask);
         public List<BuildingSurfaceMaskCell> surfaceMask=new List<BuildingSurfaceMaskCell>();
         public List<OutdoorProp> outdoorProps=new List<OutdoorProp>();
         public List<BuildingBoundary> boundaries=new List<BuildingBoundary>();
