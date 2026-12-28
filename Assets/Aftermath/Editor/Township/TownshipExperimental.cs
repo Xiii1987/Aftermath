@@ -17,7 +17,9 @@ namespace Aftermath.Prototype.Editor
                 public Vector2 front,right,door,gate;
                 public float width,back,depth;
                 public bool housing;
-                public int id;
+                public int id,route;
+                public Pocket block;
+                public readonly List<Vector2[]> fill=new List<Vector2[]>();
                 public Vector2[] pocket;
                 public string rejection;
                 public readonly List<Home> matches=new List<Home>();
@@ -37,8 +39,6 @@ namespace Aftermath.Prototype.Editor
             internal readonly List<Home> homes=new List<Home>();
             internal readonly List<(Vector2 a,Vector2 b)> shared=new List<(Vector2,Vector2)>();
             internal int added,opposed,empty,resolved;
-            internal float unclaimed;
-            internal readonly List<Vector2[]> gaps=new List<Vector2[]>();
             internal sealed class Tuning {
                 public float rear=55,side=8,angle=63.26f,depth=40;
             }
@@ -85,7 +85,7 @@ namespace Aftermath.Prototype.Editor
                 var box=Envelope(t);
                 if(lot.row.pair&&((lot.member%2==1)^lot.row.firstMirrored))box.x=lot.w-box.xMax;
                 var gate=m.NormalCell(t.accessCell);var door=m.NormalCell(t.entranceCell);
-                var h=new Home{right=lot.row.right,front=lot.World(new Vector2(lot.w*.5f,0)),width=lot.w,
+                var h=new Home{route=lot.row.route,right=lot.row.right,front=lot.World(new Vector2(lot.w*.5f,0)),width=lot.w,
                     depth=lot.h+(m.soft?2:0),housing=Housing(m),door=lot.World((Vector2)door+Vector2.one*.5f),
                     gate=lot.World(new Vector2(gate.x+.5f,0))};
                 h.back=h.housing?Mathf.Max(box.yMax,door.y+1):h.depth;
@@ -188,33 +188,6 @@ namespace Aftermath.Prototype.Editor
                 }
             }
 
-            // Choose a separating line that leaves the rear frontage intact.
-            // Every cut retains the seed side, keeping the remaining cell convex.
-            static bool Axis(Home h,Vector2[] other,Vector2 preferred,out Vector2 normal,out float low,out float high){
-                Vector2 best=default;float score=-1,l=0,r=0;
-                void Test(Vector2 n){
-                    if(n.sqrMagnitude<.5f)return;
-                    float a=Mathf.Max(Vector2.Dot(h.L,n),Vector2.Dot(h.R,n)),b=float.PositiveInfinity;
-                    foreach(var p in other)b=Mathf.Min(b,Vector2.Dot(p,n));
-                    if(b<a-.001f)return;
-                    float quality=Vector2.Dot(n,preferred);
-                    if(quality<=score)return;
-                    score=quality;best=n;l=a;r=b;
-                }
-                Test(preferred);Test(h.Away);Test(h.right);Test(-h.right);Test(-h.Away);
-                for(int i=0;i<other.Length;i++){
-                    var n=Normal((other[(i+1)%other.Length]-other[i]).normalized);
-                    Test(n);Test(-n);
-                }
-                normal=best;low=l;high=r;return score>-.5f;
-            }
-            static void Exclude(Home h,Vector2[] block){
-                if(h.land.Length<3||!PartyOverlap(h.land,block))return;
-                var centre=Vector2.zero;foreach(var p in block)centre+=p;
-                if(Axis(h,block,(centre/block.Length-h.Rear).normalized,out var n,out _,out float limit))
-                    h.land=ClipLand(h.land,n*limit,-n);
-                else h.land=Array.Empty<Vector2>();
-            }
             // Use the same decision path for inspection and generation.
             string Reject(Home h,Home other,List<Home> near,out float gap){
                 var d=other.Rear-h.Rear;gap=Vector2.Dot(d,h.Away);
@@ -242,100 +215,257 @@ namespace Aftermath.Prototype.Editor
                 }
                 return text.Length==0?"No rear candidates within 100 m":text.ToString();
             }
-            internal void Divide(){
-                shared.Clear();gaps.Clear();opposed=empty=resolved=0;unclaimed=0;
-                var active=new List<Home>();
+            internal sealed class Pocket {
+                internal List<Home> a,b;
+                internal Vector2[] outline;
+                internal readonly List<Vector2[]> triangles=new List<Vector2[]>();
+                internal readonly List<(Vector2 a,Vector2 b,int first,int second)> links=new List<(Vector2,Vector2,int,int)>();
+                internal Vector2[] spine;
+                internal string error;
+            }
+            internal readonly List<Pocket> blocks=new List<Pocket>();
+            internal readonly Dictionary<string,int> failures=new Dictionary<string,int>();
+            internal int stage,fallback;
+            static void Push(List<Vector2> points,Vector2 p){
+                if(points.Count==0||!SamePoint(points[points.Count-1],p))points.Add(p);
+            }
+            static Vector2[] Loop(List<Vector2> points){
+                if(points.Count>1&&SamePoint(points[0],points[points.Count-1]))points.RemoveAt(points.Count-1);
+                var loop=points.ToArray();
+                if(Area2(loop)<0)Array.Reverse(loop);
+                return loop;
+            }
+            static List<Vector2[]> Triangles(Vector2[] loop){
+                var output=new List<Vector2[]>();
+                var ids=TownshipPayload.DebugTriangles(loop);
+                for(int i=0;i<ids.Length;i+=3)output.Add(new[]{loop[ids[i]],loop[ids[i+1]],loop[ids[i+2]]});
+                return output;
+            }
+            static bool Hits(List<Vector2[]> pieces,Vector2[] other){
+                foreach(var t in pieces)if(PartyOverlap(t,other))return true;
+                return false;
+            }
+            void Fail(Pocket p,string why){
+                p.error=why;failures.TryGetValue(why,out int n);failures[why]=n+1;
+                foreach(var side in new[]{p.a,p.b})foreach(var h in side)h.rejection=why;
+            }
+            // Follow adjacent rear edges along a single street. Opposite rows
+            // run in reverse order in their own frontage frames.
+            bool Adjacent(Home a,Home b){
+                if(a.route!=b.route||Vector2.Dot(a.right,b.right)<.75f)return false;
+                var d=b.Rear-a.Rear;
+                return Vector2.Dot(d,a.right)>0&&Vector2.Distance(a.R,b.L)<=limits.side+.002f;
+            }
+            List<Home> Chain(Home seed,HashSet<Home> available){
+                var row=new List<Home>{seed};available.Remove(seed);
+                foreach(bool forward in new[]{true,false}){
+                    var at=seed;
+                    while(true){
+                        Home best=null;float min=float.PositiveInfinity;
+                        foreach(var h in Near(forward?at.R:at.L,limits.side+2)){
+                            if(!available.Contains(h)||!(forward?Adjacent(at,h):Adjacent(h,at)))continue;
+                            float gap=forward?Vector2.Distance(at.R,h.L):Vector2.Distance(h.R,at.L);
+                            if(gap<min){min=gap;best=h;}
+                        }
+                        if(best==null)break;
+                        if(forward)row.Add(best);else row.Insert(0,best);
+                        available.Remove(best);at=best;
+                    }
+                }
+                return row;
+            }
+            string Validate(Pocket p){
+                var points=new List<Vector2>();
+                foreach(var h in p.a){Push(points,h.L);Push(points,h.R);}
+                foreach(var h in p.b){Push(points,h.L);Push(points,h.R);}
+                p.outline=Loop(points);
+                if(!HasWidth(p.outline)||!Simple(new List<Border>(Edges(p.outline))))return "Folded or pinched pocket";
+                if(!p.a[0].matches.Contains(p.b[p.b.Count-1])||!p.a[p.a.Count-1].matches.Contains(p.b[0]))return "Open or unmatched row end";
+                p.triangles.AddRange(Triangles(p.outline));
+                if(p.triangles.Count==0)return "Invalid pocket triangulation";
+                foreach(var v in p.outline)if(v.x<0||v.y<0||v.x>plan.rules.Size||v.y>plan.rules.Size)return "Outside map";
+                foreach(var t in p.triangles){
+                    var mid=(t[0]+t[1]+t[2])/3;
+                    float radius=Mathf.Max((t[0]-mid).magnitude,Mathf.Max((t[1]-mid).magnitude,(t[2]-mid).magnitude));
+                    foreach(var h in Near(mid,radius+1)){
+                        if(PartyOverlap(t,h.protectedLand))return "Intersects protected frontage";
+                        if(h.block!=null&&Hits(h.block.triangles,t))return "Overlaps another pocket";
+                    }
+                }
+                foreach(var mask in Obstacles(p.outline))if(Hits(p.triangles,mask))return "Road or river crossing";
+                return null;
+            }
+            internal void FindPockets(){
+                stage=1;blocks.Clear();failures.Clear();shared.Clear();opposed=resolved=empty=fallback=0;
+                var available=new HashSet<Home>();
                 foreach(var h in homes){
-                    h.land=h.pocket=null;h.matches.Clear();h.rejection=null;
+                    h.block=null;h.rejection=null;h.land=h.pocket=null;h.matches.Clear();h.fill.Clear();
                     if(!h.housing)continue;
+                    var near=new List<Home>(Near(h.Rear,limits.rear));
+                    foreach(var b in near)if(b!=h&&b.housing&&Reject(h,b,near,out _)==null)h.matches.Add(b);
+                    if(h.matches.Count>0){available.Add(h);opposed++;}
+                }
+                var rows=new List<List<Home>>();
+                var owner=new Dictionary<Home,List<Home>>();
+                foreach(var h in homes)if(available.Contains(h)){
+                    var chain=Chain(h,available);rows.Add(chain);foreach(var item in chain)owner[item]=chain;
+                }
+                // Split a long row only where the opposite street changes.
+                var used=new HashSet<Home>();
+                foreach(var row in rows)foreach(var h in row){
+                    if(used.Contains(h))continue;
+                    List<Home> opposite=null;float best=float.PositiveInfinity;
+                    foreach(var b in h.matches){
+                        if(used.Contains(b)||!owner.TryGetValue(b,out var other)||row==other)continue;
+                        float distance=(b.Rear-h.Rear).sqrMagnitude;
+                        if(distance<best){best=distance;opposite=other;}
+                    }
+                    if(opposite==null){h.rejection="No free opposing row";continue;}
+                    var p=new Pocket{a=new List<Home>(),b=new List<Home>()};
+                    for(int i=row.IndexOf(h);i<row.Count;i++){
+                        var item=row[i];
+                        if(used.Contains(item)||!item.matches.Exists(x=>!used.Contains(x)&&owner.TryGetValue(x,out var r)&&r==opposite))break;
+                        p.a.Add(item);
+                    }
+                    foreach(var b in opposite){
+                        if(used.Contains(b)||!b.matches.Exists(p.a.Contains)){if(p.b.Count>0)break;continue;}
+                        p.b.Add(b);
+                    }
+                    if(p.b.Count==0){h.rejection="No reciprocal rear match";continue;}
+                    string error=Validate(p);
+                    if(error!=null){Fail(p,error);foreach(var item in p.a)used.Add(item);foreach(var item in p.b)used.Add(item);continue;}
+                    p.b.Reverse();blocks.Add(p);
+                    foreach(var side in new[]{p.a,p.b})foreach(var item in side){
+                        used.Add(item);item.block=p;item.pocket=p.outline;item.rejection=null;
+                    }
+                }
+                foreach(var h in homes)if(h.housing&&h.block==null){
+                    if(h.matches.Count>0){empty++;continue;}
                     if(h.depth<=h.back){h.rejection="No authored rear space";empty++;continue;}
-                    float distance=float.PositiveInfinity;
-                    var near=new List<Home>(Near(h.Rear,Mathf.Max(limits.rear,Mathf.Max(65,h.depth-h.back+h.width))));
-                    foreach(var other in near){
-                        if(other==h||!other.housing||Reject(h,other,near,out float gap)!=null)continue;
-                        h.matches.Add(other);
-                        distance=Mathf.Min(distance,gap);
+                    bool safe=true;
+                    foreach(var b in Near(h.Rear,h.depth+h.width+limits.rear)){
+                        if(b==h)continue;
+                        if(PartyOverlap(h.proposal,b.protectedLand)||b.block!=null&&Hits(b.block.triangles,h.proposal)||
+                           b.land!=null&&PartyOverlap(h.proposal,b.land)){safe=false;break;}
                     }
-                    bool pocket=!float.IsInfinity(distance);
-                    if(pocket)opposed++;
-                    float length=pocket?Mathf.Max(h.depth-h.back,distance*.65f):h.depth-h.back;
-                    h.land=h.Strip(h.back,h.back+length);
-                    // Only widen into a gap bounded by a neighbouring rear edge.
-                    if(pocket)foreach(var other in near){
-                        if(other==h||!other.housing||Vector2.Dot(h.right,other.right)<.35f)continue;
-                        bool right=Vector2.Dot(other.Rear-h.Rear,h.right)>0;
-                        var corner=right?h.R:h.L;var adjacent=right?other.L:other.R;
-                        if(Vector2.Distance(corner,adjacent)>limits.side)continue;
-                        float flare=Mathf.Min(h.width*.6f,length*.55f);
-                        h.land[right?2:3]=corner+h.Away*length+h.right*(right?flare:-flare);
-                    }
-                    foreach(var other in near)if(other!=h)Exclude(h,other.protectedLand);
-                    foreach(var mask in Obstacles(h.land.Length>=3?h.land:h.proposal))Exclude(h,mask);
-                    foreach(var n in new[]{Vector2.right,Vector2.up}){
-                        h.land=ClipLand(h.land,Vector2.zero,n);
-                        h.land=ClipLand(h.land,n*plan.rules.Size,-n);
-                    }
-                    h.pocket=h.land;
-                    if(!HasWidth(h.land))h.rejection="Blocked by protected land, road, river or map edge";
-                    if(length>limits.depth)h.land=ClipLand(h.land,h.Rear+h.Away*limits.depth,-h.Away);
-                    active.Add(h);
+                    foreach(var mask in Obstacles(h.proposal))if(PartyOverlap(h.proposal,mask))safe=false;
+                    if(!safe){h.rejection="Authored fallback obstructed";empty++;continue;}
+                    fallback++;h.land=h.proposal;h.fill.AddRange(Triangles(h.land));
                 }
-                var done=new HashSet<Home>();
-                // Establish side ownership before splitting opposing gardens.
-                for(int pass=0;pass<3;pass++){
-                    done.Clear();
-                    foreach(var h in active){
-                        foreach(var b in Near(h.Rear,110)){
-                            if(!done.Contains(b)||h.land.Length<3||b.land.Length<3)continue;
-                            var delta=b.Rear-h.Rear;
-                            int priority=Vector2.Dot(h.Away,b.Away)>.5f?0:
-                                Mathf.Abs(Vector2.Dot(delta,h.right-b.right))<(h.width+b.width)*.5f?1:2;
-                            if(priority!=pass||!PartyOverlap(h.land,b.land))continue;
-                            var direction=(h.Away-b.Away).normalized;
-                            if(Vector2.Dot(h.Away,b.Away)>.5f){
-                                direction=(h.right+b.right).normalized;
-                                if(Vector2.Dot(direction,delta)<0)direction=-direction;
-                            }
-                            if(!Axis(h,new[]{b.L,b.R},direction,out var n,out float lo,out float hi)){
-                                h.rejection=$"Cannot separate rear edge from #{b.id}";
-                                h.land=Array.Empty<Vector2>();break;
-                            }
-                            var mid=n*((lo+hi)*.5f);
-                            h.land=ClipLand(h.land,mid,-n);b.land=ClipLand(b.land,mid,n);
+                initialEmpty=empty;initialFailures=new Dictionary<string,int>(failures);
+            }
+            int initialEmpty;
+            Dictionary<string,int> initialFailures;
+            // Parameterise each side by cumulative frontage. A station may
+            // belong to either or both sides. The other end is interpolated.
+            sealed class Rail {
+                public readonly List<Home> row;
+                public readonly List<float> stations=new List<float>{0};
+                readonly bool reverse;
+                public Rail(List<Home> homes,bool flip){
+                    row=homes;reverse=flip;float total=0;
+                    foreach(var h in row){total+=h.width;stations.Add(total);}
+                    for(int i=1;i<stations.Count;i++)stations[i]/=total;
+                }
+                public Vector2 Start(int i)=>reverse?row[i].R:row[i].L;
+                public Vector2 End(int i)=>reverse?row[i].L:row[i].R;
+                public Vector2 At(float t,out int anchor){
+                    anchor=stations.FindIndex(s=>Mathf.Abs(s-t)<.00001f);
+                    if(anchor==0)return Start(0);
+                    if(anchor==row.Count)return End(anchor-1);
+                    if(anchor>0){
+                        var left=End(anchor-1);var right=Start(anchor);
+                        // A stepped rear wall already forms part of the side.
+                        // Start at its garden-facing tip to avoid doubling back.
+                        if(Mathf.Abs(Vector2.Dot(left-right,row[anchor].right))<.002f)
+                            return Vector2.Dot(left-right,row[anchor].Away)>0?left:right;
+                        return (left+right)*.5f;
+                    }
+                    int j=stations.FindIndex(s=>s>t)-1;
+                    return Vector2.Lerp(Start(j),End(j),Mathf.InverseLerp(stations[j],stations[j+1],t));
+                }
+            }
+            internal void Connect(){
+                if(stage<1)return;
+                stage=2;shared.Clear();resolved=0;empty=initialEmpty;failures.Clear();
+                foreach(var item in initialFailures)failures.Add(item.Key,item.Value);
+                foreach(var p in blocks){
+                    p.error=null;p.links.Clear();p.spine=null;
+                    foreach(var side in new[]{p.a,p.b})foreach(var h in side){h.land=null;h.fill.Clear();h.rejection=null;}
+                    var a=new Rail(p.a,false);var b=new Rail(p.b,true);
+                    var stations=new List<float>(a.stations);stations.AddRange(b.stations);stations.Sort();
+                    float last=-1;
+                    foreach(float t in stations){
+                        if(t-last<.00001f)continue;
+                        last=t;
+                        var x=a.At(t,out int i);var y=b.At(t,out int j);
+                        var link=new Border(x,y);
+                        if(t>0&&t<1&&(p.links.Exists(l=>ProperCross(link,new Border(l.a,l.b)))||
+                            !TownshipPayload.InPolygon(p.outline,(x+y)*.5f)||CrossesOutline(link,p.outline))){
+                            Fail(p,"Crossing or exterior anchor link");empty+=p.a.Count+p.b.Count;break;
                         }
-                        done.Add(h);
+                        p.links.Add((x,y,i,j));
                     }
                 }
-                done.Clear();
-                foreach(var h in active){
-                    if(!HasWidth(h.land)||Area2(h.land)<h.width*2){empty++;h.land=null;
-                        h.rejection??="Too little connected land after clipping and division";continue;}
-                    resolved++;
-                    foreach(var b in Near(h.Rear,110))if(done.Contains(b)){
-                        foreach(var a in Edges(h.land))foreach(var e in Edges(b.land)){
-                            var dir=(a.b-a.a).normalized;
-                            if(Mathf.Abs(Cross2(dir,e.a-a.a))>.005f||Mathf.Abs(Cross2(dir,e.b-a.a))>.005f)continue;
-                            float x=Vector2.Dot(e.a-a.a,dir),y=Vector2.Dot(e.b-a.a,dir);
-                            float l=Mathf.Max(0,Mathf.Min(x,y)),r=Mathf.Min((a.b-a.a).magnitude,Mathf.Max(x,y));
-                            if(r-l>.05f)shared.Add((a.a+dir*l,a.a+dir*r));
+            }
+            static bool CrossesOutline(Border line,Vector2[] loop){
+                foreach(var edge in Edges(loop))if(!Covers(edge,line.a)&&!Covers(edge,line.b)&&ProperCross(line,edge))return true;
+                return false;
+            }
+            string SplitBlock(Pocket p){
+                var spine=new Vector2[p.links.Count];
+                for(int i=0;i<spine.Length;i++){
+                    var l=p.links[i];
+                    if(Vector2.Distance(l.a,l.b)>2*limits.depth+.001f)return "Maximum depth leaves a central gap";
+                    spine[i]=(l.a+l.b)*.5f;
+                }
+                var pieces=new List<Vector2[]>();
+                float area=0;
+                foreach(bool flip in new[]{false,true}){
+                    var rail=new Rail(flip?p.b:p.a,flip);
+                    int start=0;
+                    for(int i=0;i<rail.row.Count;i++){
+                        int end=p.links.FindIndex(start+1,l=>(flip?l.second:l.first)==i+1);
+                        if(end<0)return "Missing side anchor";
+                        var points=new List<Vector2>();
+                        Push(points,flip?p.links[start].b:p.links[start].a);
+                        Push(points,rail.Start(i));Push(points,rail.End(i));
+                        Push(points,flip?p.links[end].b:p.links[end].a);
+                        for(int j=end;j>=start;j--)Push(points,spine[j]);
+                        var loop=Loop(points);var h=rail.row[i];
+                        if(!HasWidth(loop)||Area2(loop)<2*h.width||Vector2.Distance(spine[start],spine[end])<1||
+                            !Simple(new List<Border>(Edges(loop))))return "Pinched or undersized garden";
+                        for(int j=start;j<=end;j++){
+                            float depth=Vector2.Dot(spine[j]-h.Rear,h.Away);
+                            if(depth<1||depth>limits.depth+.01f)return "Depth outside permitted range";
                         }
+                        var fill=Triangles(loop);
+                        if(fill.Count==0)return "Invalid garden polygon";
+                        foreach(var tri in fill){
+                            if(!TownshipPayload.InPolygon(p.outline,(tri[0]+tri[1]+tri[2])/3)||Hits(pieces,tri))return "Overlapping or exterior parcel";
+                            area+=Area2(tri)*.5f;
+                        }
+                        pieces.AddRange(fill);h.fill.AddRange(fill);h.land=loop;start=end;
                     }
-                    done.Add(h);
                 }
-                // Subtract all final owners and earlier candidates so overlapping
-                // search polygons contribute just once to both red fill and area.
-                foreach(var h in active){
-                    if(!HasWidth(h.pocket))continue;
-                    var cells=new List<Vector2[]>{h.pocket};
-                    if(h.land!=null)SubtractLand(cells,h.land);
-                    if(cells.Count==0)continue;
-                    foreach(var b in Near(h.Rear,140)){
-                        if(b!=h&&b.land!=null)SubtractLand(cells,b.land);
-                        if(cells.Count==0)break;
-                        if(b.id<h.id&&b.pocket!=null)SubtractLand(cells,b.pocket);
-                        if(cells.Count==0)break;
-                    }
-                    foreach(var cell in cells){gaps.Add(cell);unclaimed+=Area2(cell)*.5f;}
+                if(Mathf.Abs(area-Area2(p.outline)*.5f)>Mathf.Max(.01f,area*.00001f))return "Incomplete pocket coverage";
+                p.spine=spine;
+                for(int i=1;i<spine.Length-1;i++){
+                    var l=p.links[i];
+                    if(l.first>=0)shared.Add((l.a,spine[i]));
+                    if(l.second>=0)shared.Add((l.b,spine[i]));
+                }
+                return null;
+            }
+            internal void Divide(){
+                if(stage!=2)return;
+                stage=3;
+                foreach(var p in blocks){
+                    if(p.error!=null)continue;
+                    string error=SplitBlock(p);
+                    if(error==null){resolved+=p.a.Count+p.b.Count;continue;}
+                    Fail(p,error);empty+=p.a.Count+p.b.Count;
+                    foreach(var side in new[]{p.a,p.b})foreach(var h in side){h.land=null;h.fill.Clear();}
                 }
             }
         }
@@ -368,7 +498,7 @@ namespace Aftermath.Prototype.Editor
             }
             using(var controls=new EditorGUILayout.ScrollViewScope(parcelScroll,GUILayout.Width(274))){
                 parcelScroll=controls.scrollPosition;
-                GUILayout.Label("Garden Parcel V1.1",EditorStyles.boldLabel);
+                GUILayout.Label("Garden Parcel V1.2",EditorStyles.boldLabel);
                 int mode=GUILayout.Toolbar(packing,new[]{"Original","Experimental"});
                 if(mode!=packing||parcelSource!=baked){packing=mode;parcels=null;parcelSource=baked;}
                 if(GUILayout.Button("Repack buildings"))parcels=null;
@@ -387,26 +517,35 @@ namespace Aftermath.Prototype.Editor
                     parcels=new TownshipPlanner.ParcelStudy(plan);
                     parcels.Pack(baked,packing==1);selectedHome=null;update=true;
                 }
-                if(update){parcels.limits=tuning;parcels.Divide();parcelDetails=null;}
-                GUILayout.Label($"{parcels.added} infill homes   /   {parcels.opposed} opposing");
-                GUILayout.Label($"{parcels.resolved} resolved   /   {parcels.empty} unresolved");
-                GUILayout.Label($"Unclaimed in pockets   {parcels.unclaimed:N1} m²",EditorStyles.boldLabel);
+                void Restart(){
+                    parcels.limits=tuning;parcels.FindPockets();parcelDetails=null;
+                }
+                if(update&&parcels.stage>0)Restart();
+                if(GUILayout.Button("1   Find garden pockets")){Restart();showPockets=true;}
+                using(new EditorGUI.DisabledScope(parcels.stage<1))
+                    if(GUILayout.Button("2   Connect side anchors")){parcels.Connect();showLinks=true;}
+                using(new EditorGUI.DisabledScope(parcels.stage!=2))
+                    if(GUILayout.Button("3   Divide gardens")){parcels.Divide();showShared=showParcels=true;}
+                GUILayout.Label($"Stage {parcels.stage}   ·   {parcels.blocks.Count} pockets   ·   {parcels.added} infill");
+                GUILayout.Label($"{parcels.resolved} divided   /   {parcels.fallback} authored");
+                GUILayout.Label($"{parcels.empty} unresolved homes");
+                foreach(var f in parcels.failures)GUILayout.Label($"{f.Value} × {f.Key}",EditorStyles.wordWrappedMiniLabel);
                 showRoads=GUILayout.Toggle(showRoads,"Roads");
                 showBodies=GUILayout.Toggle(showBodies,"Protected buildings and entrances");
                 showAnchors=GUILayout.Toggle(showAnchors,"Rear anchors");
-                showLinks=GUILayout.Toggle(showLinks,"Detected rear neighbours");
-                showPockets=GUILayout.Toggle(showPockets,"Candidate pockets");
+                showLinks=GUILayout.Toggle(showLinks,"Yellow · side links");
+                showPockets=GUILayout.Toggle(showPockets,"Red · pocket outlines");
                 showProposals=GUILayout.Toggle(showProposals,"Workshop gardens");
                 showParcels=GUILayout.Toggle(showParcels,"Final ownership");
-                showShared=GUILayout.Toggle(showShared,"Shared boundaries");
-                showRejected=GUILayout.Toggle(showRejected,"Unresolved and unclaimed");
+                showShared=GUILayout.Toggle(showShared,"Green · shared rear");
+                showRejected=GUILayout.Toggle(showRejected,"Rejected gardens");
                 if(GUILayout.Button("Fit map")){parcelZoom=1;parcelFocus=Vector2.one*.5f;}
                 GUILayout.Label("Click to inspect · Wheel to zoom · Drag to pan",EditorStyles.miniLabel);
                 var home=selectedHome;
                 if(home!=null){
                     GUILayout.Label($"Building #{home.id}",EditorStyles.boldLabel);
-                    if(home.housing){
-                        GUILayout.Label($"Proposed {home.Proposed:F1} m²   /   Final {home.Final:F1} m²");
+                    if(home.housing&&parcels.stage>0){
+                        GUILayout.Label($"Pocket {home.Proposed:F1} m²   /   Final {home.Final:F1} m²");
                         GUILayout.Label($"{home.matches.Count} neighbours · {tuning.rear:F1} m search");
                         if(home.rejection!=null)EditorGUILayout.HelpBox(home.rejection,MessageType.Warning);
                         else if(home.matches.Count==0)GUILayout.Label("No opposition · authored fallback");
@@ -471,7 +610,7 @@ namespace Aftermath.Prototype.Editor
                     index++;
                     if(showParcels&&h.land!=null){
                         Handles.color=Color.HSVToRGB((index*.618034f)%1,.5f,.74f);
-                        Handles.DrawAAConvexPolygon(Array.ConvertAll(h.land,XY));
+                        foreach(var triangle in h.fill)Handles.DrawAAConvexPolygon(Array.ConvertAll(triangle,XY));
                     }
                     if(showBodies){
                         Handles.DrawSolidRectangleWithOutline(Array.ConvertAll(h.body,XY),new Color(.74f,.64f,.55f),Color.black);
@@ -483,26 +622,31 @@ namespace Aftermath.Prototype.Editor
                     }
                 }
                 if(showProposals)foreach(var h in parcels.homes)if(h.housing)Outline(h.proposal,new Color(1,.55f,.2f));
-                if(showRejected){
-                    Handles.color=new Color(1,.12f,.09f,.8f);
-                    foreach(var gap in parcels.gaps)Handles.DrawAAConvexPolygon(Array.ConvertAll(gap,XY));
-                }
                 foreach(var h in parcels.homes){
                     if(!h.housing)continue;
-                    if(showPockets&&h.pocket!=null&&h.pocket.Length>=3)Outline(h.pocket,new Color(.75f,.55f,1));
-                    if(showRejected&&h.rejection!=null)Outline(h.proposal,Color.red);
-                    if(showAnchors){Handles.color=Color.cyan;Handles.DrawAAPolyLine(3,XY(h.L),XY(h.R));}
-                    if(showLinks)foreach(var other in h.matches){
-                        if(h.id>other.id&&other.matches.Contains(h))continue;
-                        Handles.color=h==selectedHome||other==selectedHome?Color.white:new Color(.45f,.85f,1,.8f);
-                        Handles.DrawAAPolyLine(2,XY(h.Rear),XY(other.Rear));
+                    if(showRejected&&h.rejection!=null)Outline(h.proposal,new Color(1,.45f,.65f));
+                    if(showAnchors){Handles.color=Color.cyan;Handles.DrawAAPolyLine(2,XY(h.L),XY(h.R));}
+                }
+                foreach(var p in parcels.blocks){
+                    if(showPockets)Outline(p.outline,Color.red);
+                    if(showLinks&&p.spine==null){
+                        Handles.color=Color.yellow;
+                        for(int i=1;i<p.links.Count;i++){
+                            var l=p.links[i];
+                            if(l.first==p.a.Count)continue;
+                            Handles.DrawAAPolyLine(2.5f,XY(l.a),XY(l.b));
+                        }
+                    }
+                    if(showShared&&p.spine!=null){
+                        Handles.color=Color.green;
+                        Handles.DrawAAPolyLine(4,Array.ConvertAll(p.spine,XY));
                     }
                 }
                 if(selectedHome!=null){
                     Outline(selectedHome.body,Color.white);
                     if(selectedHome.land!=null)Outline(selectedHome.land,Color.white);
                 }
-                if(showShared){
+                if(showLinks){
                     Handles.color=Color.yellow;
                     foreach(var edge in parcels.shared)Handles.DrawAAPolyLine(3,XY(edge.a),XY(edge.b));
                 }
@@ -510,4 +654,5 @@ namespace Aftermath.Prototype.Editor
         }
     }
 }
+
 
