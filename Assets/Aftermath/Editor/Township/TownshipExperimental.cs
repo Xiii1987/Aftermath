@@ -11,6 +11,14 @@ namespace Aftermath.Prototype.Editor
 {
     internal sealed partial class TownshipPlanner
     {
+        // Isolated preview planner. CrossRiver operates in Township's positive map coordinates.
+        internal TownshipRiver PreviewBanks=>river;
+        internal bool PreviewSpan(List<Vector2> line,Use kind,out Route bridge)
+        {
+            bridge=new Route{use=kind};
+            return CrossRiver(line,kind,bridge);
+        }
+
         // Preview-only dimensions. No template or bake is resized.
         internal sealed class EstateStudy
         {
@@ -1087,6 +1095,45 @@ namespace Aftermath.Prototype.Editor
             }
         }
 
+        int tileMains=1;
+        float tileMainCurve=1,tileYellowCurve=1,tileBlueCurve=1;
+        bool tileWater;
+        float tileWidth=18,tileMeander=.75f;
+        TownshipRiver tileRiver;
+        Vector2 tileOrigin;
+        readonly List<EstateBox> tileBridges=new();
+        readonly List<(Vector2 left,Vector2 right)> tileBanks=new();
+        readonly List<(Vector2 first,Vector2 last)> tileNormals=new();
+
+        void BuildStripJoins()
+        {
+            tileNormals.Clear();
+            var ends=new Dictionary<(Vector2,int),List<int>>();
+            void End(Vector2 p,int kind,int index){
+                if(!ends.TryGetValue((p,kind),out var list))ends[(p,kind)]=list=new List<int>();
+                list.Add(index);
+            }
+            for(int i=0;i<localLinks.Count;i++){
+                var l=localLinks[i];
+                End(l.a,l.kind,i);End(l.b,l.kind,i);
+            }
+            for(int i=0;i<localLinks.Count;i++){
+                var l=localLinks[i];
+                var d=(l.b-l.a).normalized;
+                var n=new Vector2(-d.y,d.x);
+                Vector2 Join(Vector2 p){
+                    var list=ends[(p,l.kind)];
+                    if(list.Count!=2)return n;
+                    var other=localLinks[list[0]==i?list[1]:list[0]];
+                    var next=(other.b-other.a).normalized;
+                    if((l.a.Equals(p))==(other.a.Equals(p)))next=-next;
+                    float denom=1+Vector2.Dot(d,next);
+                    return denom<.35f?n:(n+new Vector2(-next.y,next.x))/denom;
+                }
+                tileNormals.Add((Join(l.a),Join(l.b)));
+            }
+        }
+
         int tileSeed=11388,tileCount=9,tileSpacing=345,tileReach=420,tileAngleMin=58,tileAngleMax=116;
         int tileDensity=86,tileConnect=75,tileMin=200,tileMax=320,tileTilt=16,tileSetback=1,tileSeparation=5;
         int tileLength=111,tileArms=7,tileDepth=2,tileHeads=12,tileMix=58,tileFrontage=83,tileBelt=26,tileTrees=82;
@@ -1116,7 +1163,7 @@ namespace Aftermath.Prototype.Editor
             }
             // Pin the secondary junctions to actual A-road vertices.
             float phase=Range(0,6),wave=Range(110,175);
-            Vector2 Main(float x)=>new Vector2(x,43*Mathf.Sin(x/wave+phase)+18*Mathf.Sin(x/83)-x*.08f);
+            Vector2 Main(float x)=>new Vector2(x,tileMainCurve*(43*Mathf.Sin(x/wave+phase)+18*Mathf.Sin(x/83))-x*.08f);
             var junctions=new List<float>();
             float cursor=0;
             for(int i=0;i<tileCount;i++){
@@ -1126,13 +1173,96 @@ namespace Aftermath.Prototype.Editor
             float mid=junctions[junctions.Count-1]*.5f;
             mapHalf=mid+tileSpacing*.75f;
             mapHeight=tileReach*1.12f+130+mid*.08f;
-            var prev=Main(-mapHalf);
-            for(int j=0;j<=junctions.Count;j++){
-                float target=j==junctions.Count?mapHalf:junctions[j]-mid;
-                while(target-prev.x>.001f){
-                    var next=Main(Mathf.Min(prev.x+17,target));
-                    Link(prev,next,3);prev=next;
+            tileBanks.Clear();tileBridges.Clear();tileRiver=null;
+            TownshipPlanner crossing=null;
+            var waterSpace=new EstateSpace();
+            if(tileWater){
+                // Match bridge reserve widths to the wider synthetic road strips.
+                var settings=new Rules{enableRiver=true,seed=tileSeed,riverWidth=tileWidth,
+                    meanderStrength=tileMeander,arterialWidth=20,secondaryWidth=14,pavement=0,rounding=0};
+                crossing=new TownshipPlanner(settings);
+                tileOrigin=Vector2.one*(settings.Size*.5f);
+                tileRiver=crossing.PreviewBanks;
+                for(float y=-Mathf.Ceil(mapHeight/5)*5;y<=mapHeight+5;y+=TownshipRiver.Step){
+                    var banks=tileRiver.Banks(y+tileOrigin.y);
+                    var l=new Vector2(banks.x-tileOrigin.x,y);
+                    var r=new Vector2(banks.y-tileOrigin.x,y);
+                    if(tileBanks.Count>0){
+                        var prev=tileBanks[tileBanks.Count-1];
+                        float lo=Mathf.Min(l.x,prev.left.x),hi=Mathf.Max(r.x,prev.right.x);
+                        var strip=new EstateBox(new Vector2((lo+hi)*.5f,y-2.5f),Vector2.right,(hi-lo)*.5f+4,6.5f);
+                        tileSpace.Add(strip);waterSpace.Add(strip);
+                    }
+                    tileBanks.Add((l,r));
                 }
+            }
+            bool Blocked(Vector2 a,Vector2 b,float half){
+                var box=new EstateBox((a+b)*.5f,(b-a).normalized,(b-a).magnitude*.5f+half,half);
+                if(waterSpace.Check(box))return true;
+                foreach(var bridge in tileBridges)if(bridge.Hits(box))return true;
+                return false;
+            }
+            bool Cross(List<Vector2> path,Use use){
+                if(!tileWater)return true;
+                var dense=new List<Vector2>{path[0]+tileOrigin};
+                for(int k=1;k<path.Count;k++){
+                    var a=path[k-1];var b=path[k];
+                    int steps=Mathf.CeilToInt((b-a).magnitude/6);
+                    for(int j=1;j<=steps;j++)
+                        dense.Add((j==steps?b:Vector2.Lerp(a,b,j/(float)steps))+tileOrigin);
+                }
+                if(!crossing.PreviewSpan(dense,use,out var route))return false;
+                if(!route.HasBridge)return true;
+                var from=route.bridgeStart-tileOrigin;var to=route.bridgeEnd-tileOrigin;
+                float half=use==Use.Arterial?10:7;
+                var deck=new EstateBox((from+to)*.5f,(to-from).normalized,(to-from).magnitude*.5f+4,half+5);
+                foreach(var other in tileBridges)if(other.Hits(deck))return false;
+                tileBridges.Add(deck);
+                tileSpace.Add(deck);
+                // Keep the original junction coordinates outside the deck.
+                var axis=(path[path.Count-1]-path[0]).normalized;
+                path.RemoveAll(p=>Vector2.Dot(p-from,axis)>=0&&Vector2.Dot(p-to,axis)<=0);
+                int index=path.FindIndex(p=>Vector2.Dot(p-to,axis)>0);
+                if(index<0)index=path.Count;
+                path.Insert(index,from);path.Insert(index+1,to);
+                return true;
+            }
+
+            var trunks=new List<List<Vector2>>();
+            for(int m=0;m<tileMains;m++){
+                float offset=m==0?0:(m==1?-1:1)*tileReach*.87f;
+                var path=new List<Vector2>{Main(-mapHalf)+Vector2.up*offset};
+                for(int j=0;j<=junctions.Count;j++){
+                    float target=j==junctions.Count?mapHalf:junctions[j]-mid;
+                    float x=path[path.Count-1].x;
+                    while(target-x>.001f){
+                        x=Mathf.Min(x+17,target);
+                        path.Add(Main(x)+Vector2.up*offset);
+                    }
+                }
+                if(!Cross(path,Use.Arterial)){
+                    // A shallow bank approach can fail the normal crossing test.
+                    // Flatten only the central approach and revalidate before accepting.
+                    for(int i=0;i<path.Count;i++){
+                        var p=path[i];p.y=Mathf.Lerp(offset,p.y,Mathf.InverseLerp(190,390,Mathf.Abs(p.x)));
+                        path[i]=p;
+                    }
+                    if(!Cross(path,Use.Arterial))continue;
+                }
+                trunks.Add(path);
+                for(int i=1;i<path.Count;i++)Link(path[i-1],path[i],3);
+            }
+            foreach(var trunk in trunks){
+                if(trunk==trunks[0])continue;
+                // A distributor links each outlying trunk even if the first branch falls short.
+                Link(trunks[0][4],trunk[4],2);
+            }
+            // Interpolate against the accepted geometry, including any straightened approaches.
+            float Height(List<Vector2> trunk,float x){
+                int k=trunk.FindIndex(p=>p.x>=x);
+                if(k<=0)return trunk[k==0?0:trunk.Count-1].y;
+                var a=trunk[k-1];var b=trunk[k];
+                return Mathf.Lerp(a.y,b.y,Mathf.InverseLerp(a.x,b.x,x));
             }
 
             // Sample each secondary by outward distance. Bend the initial bearing back
@@ -1150,16 +1280,44 @@ namespace Aftermath.Prototype.Editor
                 slope=Mathf.Clamp((slope-sign*tangent)/Mathf.Max(.55f,1+sign*tangent*slope),-1.35f,1.35f);
                 float bend=Range(-42,42),freq=Range(65,115);
                 int n=Mathf.RoundToInt(tileReach*Range(.82f,1.12f)/20);
+                if(trunks.Count==0)continue;
+                if(tileWater){
+                    start.y=Height(trunks[0],start.x);
+                    if(Blocked(start,start+Vector2.up,12))continue;
+                }
+                float Offset(float d){
+                    float offset=slope*d/(1+(d-20)/105)+bend*(1-Mathf.Cos((d-20)/freq));
+                    return offset/(1+Mathf.Max(0,Mathf.Abs(offset)-30)/(tileSpacing*.52f));
+                }
+                float chord=Offset(n*20);
                 var points=new List<Vector2>{start};
                 for(int i=1;i<=n;i++){
                     float d=i*20;
-                    float offset=slope*d/(1+(d-20)/105)+bend*(1-Mathf.Cos((d-20)/freq));
-                    var p=start+new Vector2(offset/(1+Mathf.Max(0,Mathf.Abs(offset)-30)/(tileSpacing*.52f)),sign*d);
+                    float x=tileYellowCurve==1?Offset(d):Mathf.Lerp(chord*i/n,Offset(d),tileYellowCurve);
+                    var p=start+new Vector2(x,sign*d);
+                    var last=points[i-1];
+                    if(tileWater&&Blocked(last,p,7))break;
+                    // Finish exactly on a second A-road when the branch reaches it.
+                    int outer=bank+1;
+                    if(outer<trunks.Count){
+                        var trunk=trunks[outer];
+                        float remaining=sign*(Height(trunk,p.x)-p.y);
+                        if(remaining<26){
+                            var q=p;
+                            for(int k=0;k<5;k++){
+                                float y=Height(trunk,q.x);
+                                q=last+(p-last)*((y-last.y)/(p.y-last.y));
+                            }
+                            q.y=Height(trunk,q.x);
+                            if(!tileWater||!Blocked(last,q,7)){Link(last,q,2);points.Add(q);}
+                            break;
+                        }
+                    }
                     if(i>2&&tileSpace.Check(new EstateBox(p,Vector2.right,8,8)))break;
                     Link(points[i-1],p,2);
                     points.Add(p);
                 }
-                routes[bank].Add(points.ToArray());
+                if(points.Count>1)routes[bank].Add(points.ToArray());
             }
 
             // Finish yellow connections before any feeder choices consume random numbers.
@@ -1169,16 +1327,19 @@ namespace Aftermath.Prototype.Editor
                 var left=bank[i-1];var right=bank[i];
                 int limit=Math.Min(left.Length,right.Length)-1;
                 if(limit<6)continue;
-                if(rng.Next(100)<28&&limit>=15){
+                if(rng.Next(100)<28&&limit>=15&&trunks.Count<2){
                     var a=left[left.Length-1];var b=right[right.Length-1];
-                    Vector2 last=a;
-                    float bow=Range(-32,32);
+                    var tie=new List<Vector2>{a};
+                    float bow=Range(-32,32)*tileYellowCurve;
                     for(int k=1;k<=12;k++){
                         float t=k/12f;
                         var q=Vector2.Lerp(a,b,t)+Vector2.up*(bow*Mathf.Sin(t*Mathf.PI));
-                        Link(last,q,2);last=q;
+                        tie.Add(k==12?b:q);
                     }
-                    limit-=4;
+                    if(Cross(tie,Use.Secondary)){
+                        for(int k=1;k<tie.Count;k++)Link(tie[k-1],tie[k],2);
+                        limit-=4;
+                    }
                 }
                 spans.Add((left,right,limit));
             }
@@ -1204,21 +1365,27 @@ namespace Aftermath.Prototype.Editor
                         (finish-start).magnitude*.5f,10)))continue;
                     // Round the approaches before reserving the straight grid frontage.
                     Vector2 dir=(finish-start).normalized;
+                    var approaches=new List<(Vector2 a,Vector2 b)>();
                     void Approach(Vector2 p,Vector2 q,Vector2 heading){
                         Vector2 control=q-heading*Mathf.Min(21,(q-p).magnitude*.38f);
                         var last=p;
                         for(int k=1;k<=4;k++){
                             float t=k*.25f;
                             var next=Vector2.Lerp(Vector2.Lerp(p,control,t),Vector2.Lerp(control,q,t),t);
-                            Link(last,next,1);last=next;
+                            if(tileBlueCurve!=1)next=Vector2.Lerp(Vector2.Lerp(p,q,t),next,tileBlueCurve);
+                            approaches.Add((last,next));last=next;
                         }
                     }
                     Approach(a,start,dir);
-                    Link(start,finish,1,true);
                     if(through)Approach(b,finish,-dir);
+                    if(tileWater&&(Blocked(start,finish,6)||approaches.Exists(l=>Blocked(l.a,l.b,6))))continue;
+                    for(int k=0;k<4;k++)Link(approaches[k].a,approaches[k].b,1);
+                    Link(start,finish,1,true);
+                    for(int k=4;k<approaches.Count;k++)Link(approaches[k].a,approaches[k].b,1);
                 }
             }
 
+            BuildStripJoins();
             int firstEstate=tileSpace.all.Count;
             var plots=new System.Random(unchecked(tileSeed+137));
             foreach(var spine in spines){
@@ -1274,7 +1441,7 @@ namespace Aftermath.Prototype.Editor
         {
             using(var panel=new EditorGUILayout.ScrollViewScope(tileScroll,GUILayout.Width(270))){
                 tileScroll=panel.scrollPosition;
-                GUILayout.Label("Local Estates V2",EditorStyles.boldLabel);
+                GUILayout.Label("Local Estates V2.1",EditorStyles.boldLabel);
                 tileSeed=EditorGUILayout.IntField("Seed",tileSeed);
                 int Slide(string name,int value,int lo,int hi)=>EditorGUILayout.IntSlider(name,value,lo,hi);
                 if(GUILayout.Button("Regenerate estates",GUILayout.Height(27))||tileSpace==null)GenerateLocalEstates();
@@ -1291,13 +1458,23 @@ namespace Aftermath.Prototype.Editor
                 GUILayout.Label($"{roadside.Count} roadside homes · {heads} heads");
                 GUILayout.Label("Wheel to zoom · drag to pan");
                 if(GUILayout.Button("Fit map")){tileZoom=1;tilePan=Vector2.zero;}
+                GUILayout.Label("River",EditorStyles.boldLabel);
+                tileWater=EditorGUILayout.Toggle("Enable River",tileWater);
+                tileWidth=EditorGUILayout.Slider("River width (m)",tileWidth,8,36);
+                tileMeander=EditorGUILayout.Slider("Meander strength",tileMeander,0,1);
+                if(tileRiver!=null)GUILayout.Label($"{tileBridges.Count} bridges");
+                GUILayout.Label("Main A-roads",EditorStyles.boldLabel);
+                tileMains=Slide("Count",tileMains,1,3);
+                tileMainCurve=EditorGUILayout.Slider("A-road curvature",tileMainCurve,0,1);
                 GUILayout.Label("Secondary routes",EditorStyles.boldLabel);
+                tileYellowCurve=EditorGUILayout.Slider("Yellow curvature",tileYellowCurve,0,1);
                 tileCount=Slide("Count",tileCount,5,16);
                 tileAngleMin=Slide("Min bearing (°)",tileAngleMin,40,125);
                 tileAngleMax=Slide("Max bearing (°)",Math.Max(tileAngleMin,tileAngleMax),tileAngleMin,140);
                 tileSpacing=Slide("Spacing (m)",tileSpacing,240,490);
                 tileReach=Slide("Length (m)",tileReach,300,640);
                 GUILayout.Label("Blue spines and estates",EditorStyles.boldLabel);
+                tileBlueCurve=EditorGUILayout.Slider("Blue curvature",tileBlueCurve,0,1);
                 tileDensity=Slide("Feeder density",tileDensity,0,100);
                 tileConnect=Slide("Connect (%)",tileConnect,0,100);
                 tileMin=Slide("Min size (m)",tileMin,140,340);
@@ -1348,6 +1525,11 @@ namespace Aftermath.Prototype.Editor
                     Handles.color=color;Handles.DrawSolidDisc(v,Vector3.forward,s);
                 }
                 var points=new Vector3[4];
+                void Strip(Vector2 a,Vector2 b,Vector2 c,Vector2 d,Color color){
+                    points[0]=Screen(a);points[1]=Screen(b);points[2]=Screen(c);points[3]=Screen(d);
+                    Handles.color=color;
+                    Handles.DrawAAConvexPolygon(points);
+                }
                 void Box(Vector2 p,Vector2 u,Vector2 v,Color c){
                     points[0]=Screen(p);points[1]=Screen(p+u);points[2]=Screen(p+u+v);points[3]=Screen(p+v);
                     Handles.DrawSolidRectangleWithOutline(points,c,ink);
@@ -1367,12 +1549,19 @@ namespace Aftermath.Prototype.Editor
                 var saved=Handles.color;
                 Handles.BeginGUI();
                 try{
+                    for(int i=1;i<tileBanks.Count;i++){
+                        var a=tileBanks[i-1];var b=tileBanks[i];
+                        Strip(a.left,a.right,b.right,b.left,new Color(.09f,.48f,.55f));
+                    }
                     foreach(var tree in woods)
                         Disc(tree.p,tree.size,new Color(.09f,.19f+.024f*tree.size,.1f));
-                    foreach(var l in localLinks){
+                    for(int i=0;i<localLinks.Count;i++){
+                        var l=localLinks[i];
+                        var join=tileNormals[i];
                         float w=l.kind==3?20:l.kind==2?14:12;
                         Color c=!tileHierarchy?asphalt:l.kind==3?new Color(1,.52f,.09f):l.kind==1?new Color(.47f,.67f,.88f):new Color(1,.8f,.33f);
-                        Line(l.a,l.b,w,c);Disc(l.a,w/2,c);Disc(l.b,w/2,c);
+                        var a=join.first*(w*.5f);var b=join.last*(w*.5f);
+                        Strip(l.a-a,l.a+a,l.b+b,l.b-b,c);
                     }
                     int id=0;
                     foreach(var lot in roadside)House(lot.p,lot.along,lot.rear,lot.width,0,++id,lot.style);
@@ -1383,9 +1572,11 @@ namespace Aftermath.Prototype.Editor
                             float half=pass==0?5:3;
                             Color c=pass==0?new Color(.79f,.79f,.73f):asphalt;
                             foreach(var road in e.roads){
-                                Line(W(road.a),W(road.b),2*half,c);
-                                Disc(W(road.a),half,c);
-                                Disc(W(road.b),half+(road.turn?3:0),c);
+                                var along=(road.b-road.a).normalized*half;
+                                var side=new Vector2(-along.y,along.x);
+                                var a=road.a-along;var b=road.b+along;
+                                Strip(W(a-side),W(a+side),W(b+side),W(b-side),c);
+                                if(road.turn)Disc(W(road.b),half+3,c);
                             }
                         }
                         foreach(var h in e.homes)
