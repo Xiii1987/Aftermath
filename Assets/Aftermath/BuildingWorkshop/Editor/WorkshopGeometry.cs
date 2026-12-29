@@ -63,17 +63,33 @@ namespace Aftermath.BuildingWorkshop.Editor
             readonly List<Material> materials=new List<Material>(); readonly List<List<int>> indices=new List<List<int>>();
             readonly List<Triangle> picks; readonly Material fallback;
             internal Func<Vector3,Vector3> project;
+            // Only decorative quads supply attachment points. Keep their authored
+            // offsets while the anchors follow the same fit as the structural shell.
+            internal Func<Vector3,Vector3> detailAnchor;
+            readonly List<(int index,Vector3 anchor,Vector3 offset)> detailVertices=new();
+            internal void FitShell(Vector3[] points,BoundaryFit fit){
+                for(int i=0;i<points.Length;i++)points[i]=fit.Map(points[i]);
+                foreach(var v in detailVertices)points[v.index]=fit.Map(v.anchor)+v.offset;
+            }
             internal Builder(Material fallback,List<Triangle> picks=null){this.fallback=fallback;this.picks=picks;}
             internal Func<Pick,bool> visible;
             internal bool corners=true;
             internal void Quad(Vector3 a,Vector3 b,Vector3 c,Vector3 d,Vector3 normal,Material material,Pick pick,Func<Vector3,Vector2> map,bool pickable=true,Func<Vector3,Color32> shade=null)
             {
                 if(visible!=null&&!visible(pick))return;
+                var authored=detailAnchor==null?null:new[]{a,b,c,d};
                 if(project!=null&&pick.floor==null&&pick.surface!=Surface.Frame&&pick.surface!=Surface.Insert){
                     a=project(a);b=project(b);c=project(c);d=project(d);
                 }
                 if(Vector3.Cross(b-a,c-a).sqrMagnitude<1e-12f)return;
-                if(Vector3.Dot(Vector3.Cross(b-a,c-a),normal)<0){var t=b;b=d;d=t;}
+                if(Vector3.Dot(Vector3.Cross(b-a,c-a),normal)<0){
+                    var t=b;b=d;d=t;
+                    if(authored!=null){t=authored[1];authored[1]=authored[3];authored[3]=t;}
+                }
+                if(authored!=null)for(int j=0;j<4;j++){
+                    var anchor=detailAnchor(authored[j]);
+                    detailVertices.Add((vertices.Count+j,project==null?anchor:project(anchor),authored[j]-anchor));
+                }
                 material=material!=null?material:fallback;var key=Key(pick);
                 int sub=materials.IndexOf(material);
                 // Two roles can share today's material but diverge in a different palette.
@@ -413,6 +429,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 else Leaf(left,right,w.kind==WallKind.Door?left:(left+right)*.5f,glass?"_Glass":"_Leaf");
             }
             BuildWallDetails(d,b,holesByLine);
+            b.detailAnchor=null; // Shopfronts and their inserts retain the original fit.
             foreach(var lead in d.walls)if(lead!=null&&lead.hasShop&&lead.shop!=null)BuildShop(d,b,lead);
             result.shell=b.Finish("Combined shell");
             // Only explicitly painted ground is baked; unpainted ground uses the
@@ -431,7 +448,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             // Shell vertices are in root space, so retain an identity transform
             // for the shell (including its floor and original mesh origin).
             var shellVertices=result.shell.mesh.vertices;
-            for(int i=0;i<shellVertices.Length;i++)shellVertices[i]=fit.Map(shellVertices[i]);
+            b.FitShell(shellVertices,fit);
             result.shell.mesh.vertices=shellVertices;result.shell.mesh.RecalculateBounds();
             if(shellVertices.Length>0){result.shell.mesh.RecalculateNormals();result.shell.mesh.RecalculateTangents();}
             foreach(var part in result.inserts)FitPart(part,fit);
@@ -939,13 +956,23 @@ namespace Aftermath.BuildingWorkshop.Editor
             }
             Display(0,s.door);Display(s.door+s.doorSpan,s.span);
         }
+        // Anchor the normal coordinate to the unprojected wall face, and any
+        // projecting end/mitre to the corresponding unadorned run endpoint.
+        // Along-wall coordinates within the run still fit with the wall/opening.
+        static Func<Vector3,Vector3> DetailAnchor(WorkshopWall w,Vector3 n,float depth,float start,float end){
+            var origin=new Vector3(w.x,w.y,0);var dir=Direction(w);
+            return p=>{
+                float along=Vector3.Dot(p-origin,dir),side=Vector3.Dot(p-origin,n);
+                return p+dir*(Mathf.Clamp(along,start,end)-along)+n*(depth-side);
+            };
+        }
         static void BuildWallDetails(WorkshopDesign d,Builder b,Dictionary<(bool vertical,int line),List<(float l,float r,float low,float high)>> holes){
             var settings=d.WallDetail;
             if(settings.topBand?.enabled!=true&&settings.bottomBand?.enabled!=true&&!settings.corners&&!settings.plinth&&!d.walls.Exists(w=>w!=null&&w.overridePlinth)&&!settings.stringCourse&&d.CornerOverrides.Count==0){BuildOpeningDetails(d,b,new ExteriorTopology(d,d.activeStorey));return;}
             var topology=new ExteriorTopology(d,d.activeStorey);
             bool Outside(WorkshopWall w,out Vector3 normal)=>topology.Outside(w,out normal);
             bool Corner(Vector2Int p,out WorkshopWall h,out WorkshopWall v)=>topology.Corner(p,out h,out v);
-            // Fit preserves a tiny physical gap even at plot edges.
+            // The trim depth is authored independently of the structural boundary fit.
             float Projection(WorkshopWall w,Vector3 n,float requested){
                 return Mathf.Clamp(requested,.003f,.12f);
             }
@@ -1026,6 +1053,8 @@ namespace Aftermath.BuildingWorkshop.Editor
                                 span.y+(joinR?right.turn*side:span.y>.9999f?extendEnd:0);
                             return new Vector3(w.x,w.y,-z)+dir*t+n*side;
                         }
+                        b.detailAnchor=DetailAnchor(w,n,half,
+                            span.x+(joinL?left.turn*half:0),span.y+(joinR?right.turn*half:0));
                         float dl=DepthAt(lo),dh=DepthAt(hi);
                         var a=At(true,dl,lo);var c=At(false,dl,lo);var e=At(false,dh,hi);var g=At(true,dh,hi);
                         b.Quad(a,c,e,g,n,mat,default,UV,false);
@@ -1065,6 +1094,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                     else u=Vector3.Dot(p,dir);
                     return new Vector2(u,-p.z/WorkshopDesign.StandardStoreyHeight);
                 }
+                b.detailAnchor=DetailAnchor(w,n,half,ai,ci);
                 float da=bevel&&joinEnd?depth*.40f:depth,dc=bevel&&joinStart?depth*.40f:depth;
                 var a0=P(a,half+da,low);var a1=P(a,half+da,high);var c0=P(c,half+dc,low);var c1=P(c,half+dc,high);
                 var ia0=P(ai,half,low);var ia1=P(ai,half,high);var ic0=P(ci,half,low);var ic1=P(ci,half,high);
@@ -1117,6 +1147,9 @@ namespace Aftermath.BuildingWorkshop.Editor
                                     extra=Projection(other,normal,adjacent.projection)*fraction;
                                 return d.Thickness(other)*.5f+extra;
                             }
+                            b.detailAnchor=DetailAnchor(w,n,half,
+                                span.x-(span.x<.0001f?Join(w.Start,0):0),
+                                span.y+(span.y>.9999f?Join(w.End,0):0));
                             Vector3 At(bool end,float fraction,float height){
                                 float t=end?span.y:span.x;
                                 if(end&&t>.9999f)t+=Join(w.End,fraction);
@@ -1227,6 +1260,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                     var front=new Vector3[4];var back=new Vector3[4];
                     float baseDepth=half;
                     if(facade!=null){bool covered=true;foreach(var point in quad)if(!facade.Contains(origin+point.x,point.y))covered=false;if(covered)baseDepth-=facade.recess-facade.lip;}
+                    b.detailAnchor=DetailAnchor(w,n,baseDepth,min,max);
                     for(int i=0;i<4;i++){float amount=bevel&&(i==0||i==1)?depth*.55f:depth;front[i]=P(quad[i],baseDepth+amount);back[i]=P(quad[i],baseDepth);}
                     // Point is in canonical along/up space so winding is fixed by desired normal.
                     b.Quad(front[0],front[1],front[2],front[3],n,mat,default,UV,false);

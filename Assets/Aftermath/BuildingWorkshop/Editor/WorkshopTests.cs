@@ -1177,27 +1177,74 @@ namespace Aftermath.BuildingWorkshop.Editor
                     d.walls.Add(new WorkshopWall{x=4,y=y,vertical=true,partyWall=true});
                 }
                 var opening=d.FindWall(1,0,false);opening.kind=WallKind.Window;
-                opening.architecturalDetail=new WorkshopOpeningDetail{
-                    sill=new WorkshopOpeningTrim{profile=WorkshopOpeningTrimProfile.Square,projection=.12f,material=trim}
-                };
                 int floors=d.floors.Count,walls=d.walls.Count;
+                using(var baseline=WorkshopGeometry.Build(d,wallMaterial)){
+                    var structural=baseline.shell.mesh.vertices;
+                    var baseUV=baseline.shell.mesh.uv;
+                    float face=baseline.shell.mesh.bounds.min.y;
+                    Near(face,WorkshopGeometry.BoundaryClearance,"Structural face not fitted");
+                    void Verify(float projection,string label){
+                        using(var result=WorkshopGeometry.Build(d,wallMaterial)){
+                            MeshCheck(result.shell.mesh);
+                            int slot=Array.IndexOf(result.shell.materials,trim);
+                            Check(slot>=0,label+" missing");
+                            var vertices=result.shell.mesh.vertices;var uv=result.shell.mesh.uv;
+                            float outer=float.PositiveInfinity,inner=float.NegativeInfinity;
+                            foreach(int i in result.shell.mesh.GetTriangles(slot))if(vertices[i].y<.5f){
+                                outer=Mathf.Min(outer,vertices[i].y);inner=Mathf.Max(inner,vertices[i].y);
+                            }
+                            Near(face-outer,projection,label+" projection from fitted face");
+                            Near(inner,face,label+" detached from fitted wall");
+                            for(int i=0;i<structural.Length;i++){
+                                Check(vertices[i]==structural[i],label+" changed structural mesh");
+                                Check(uv[i]==baseUV[i],label+" changed structural UV");
+                            }
+                            Check(result.picks.Count==baseline.picks.Count,label+" changed logical picking");
+                            Check(d.floors.Count==floors&&d.walls.Count==walls,label+" changed ownership inputs");
+                        }
+                    }
+                    foreach(float projection in new[]{.03f,.15f}){
+                        foreach(string type in new[]{"sill","lintel","surround"}){
+                            opening.architecturalDetail=new WorkshopOpeningDetail();
+                            var detail=type=="sill"?opening.architecturalDetail.sill:type=="lintel"?opening.architecturalDetail.lintel:opening.architecturalDetail.surround;
+                            detail.profile=WorkshopOpeningTrimProfile.Square;detail.projection=projection;detail.material=trim;
+                            Verify(projection,type);
+                        }
+                        opening.architecturalDetail=null;
+                        foreach(WallBandProfile profile in Enum.GetValues(typeof(WallBandProfile))){
+                            d.WallDetail=new WorkshopWallDetail{topBand=new WorkshopWallBand{enabled=true,projection=projection,material=trim,profile=profile}};
+                            Verify(projection,"Storey edge band "+profile);
+                        }
+                        d.WallDetail=new WorkshopWallDetail();
+                    }
+                    d.WallDetail=new WorkshopWallDetail{plinth=true,plinthProjection=.08f,plinthMaterial=trim};
+                    Verify(.08f,"Plinth");
+                }
+                d.WallDetail=new WorkshopWallDetail();
+                d.AddStorey();d.activeStorey=0;
+                foreach(WorkshopWallDetail.CourseProfile profile in Enum.GetValues(typeof(WorkshopWallDetail.CourseProfile))){
+                    d.WallDetail=new WorkshopWallDetail{stringCourse=true,courseProfile=profile,courseMaterial=trim,projection=.12f,courseStart=.10f,courseEnd=.10f};
+                    using(var result=WorkshopGeometry.Build(d,wallMaterial)){
+                        MeshCheck(result.shell.mesh);
+                        int slot=Array.IndexOf(result.shell.materials,trim);
+                        Check(slot>=0,"Storey band profile missing");
+                        float outer=float.PositiveInfinity;var vertices=result.shell.mesh.vertices;
+                        foreach(int i in result.shell.mesh.GetTriangles(slot))outer=Mathf.Min(outer,vertices[i].y);
+                        Near(WorkshopGeometry.BoundaryClearance-outer,.12f,"Storey band profile projection");
+                    }
+                }
+                // Convex mitre: both perpendicular exterior faces must still
+                // meet at the same projected corner after fitting.
+                foreach(var wall in d.walls)wall.partyWall=false;
+                d.WallDetail=new WorkshopWallDetail{topBand=new WorkshopWallBand{enabled=true,projection=.15f,material=trim}};
                 using(var result=WorkshopGeometry.Build(d,wallMaterial)){
                     MeshCheck(result.shell.mesh);
                     int slot=Array.IndexOf(result.shell.materials,trim);
-                    Check(slot>=0,"Projected sill missing");
-                    var vertices=result.shell.mesh.vertices;
-                    bool outside=false;
-                    foreach(int i in result.shell.mesh.GetTriangles(slot))if(vertices[i].y<-.01f)outside=true;
-                    Check(outside,"Sill was clamped to plot");
-                    Check(d.floors.Count==floors&&d.walls.Count==walls,"Decoration changed ownership inputs");
-                }
-                d.AddStorey();d.activeStorey=0;
-                foreach(WorkshopWallDetail.CourseProfile profile in Enum.GetValues(typeof(WorkshopWallDetail.CourseProfile))){
-                    d.WallDetail=new WorkshopWallDetail{stringCourse=true,courseProfile=profile,courseMaterial=trim,courseStart=.10f,courseEnd=.10f};
-                    using(var result=WorkshopGeometry.Build(d,wallMaterial)){
-                        MeshCheck(result.shell.mesh);
-                        Check(Array.IndexOf(result.shell.materials,trim)>=0,"Storey band profile missing");
-                    }
+                    float corner=WorkshopGeometry.BoundaryClearance-.15f;
+                    int matches=0;var vertices=result.shell.mesh.vertices;
+                    foreach(int i in result.shell.mesh.GetTriangles(slot))
+                        if(Mathf.Abs(vertices[i].x-corner)<.0001f&&Mathf.Abs(vertices[i].y-corner)<.0001f)matches++;
+                    Check(matches>=4,"Projected band mitre no longer joins");
                 }
             }finally{Object.DestroyImmediate(d);}
         }

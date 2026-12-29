@@ -150,6 +150,40 @@ namespace Aftermath.BuildingWorkshop.Editor
                 catch(InvalidOperationException ex){failed=ex.Message=="Simulated publication failure";}
                 Check(failed,"Publication failure test did not run");
                 Check(System.Linq.Enumerable.SequenceEqual(bytes,System.IO.File.ReadAllBytes(path))&&System.Linq.Enumerable.SequenceEqual(meshBytes,System.IO.File.ReadAllBytes(meshPath)),"Failed bake did not restore published files");
+                // Move the facade to the frontage itself and verify the actual
+                // published mesh, not just an editor-only geometry helper.
+                foreach(var wall in d.walls)if(!wall.vertical&&wall.y==1)wall.y=0;
+                d.walls.Add(new WorkshopWall{x=1,y=0,vertical=true});
+                d.walls.Add(new WorkshopWall{x=5,y=0,vertical=true});
+                for(int x=1;x<5;x++)d.floors.Add(new WorkshopFloor{x=x,y=0});
+                d.entranceY=0;
+                var window=d.FindWall(3,0,false);window.kind=WallKind.Window;
+                var trim=new Material(d.brick){name="Projection check trim"};
+                AssetDatabase.CreateAsset(trim,folder+"/Trim.mat");
+                window.architecturalDetail=new WorkshopOpeningDetail{
+                    sill=new WorkshopOpeningTrim{profile=WorkshopOpeningTrimProfile.Square,projection=.15f,material=trim},
+                    lintel=new WorkshopOpeningTrim{profile=WorkshopOpeningTrimProfile.Square,projection=.15f,material=trim}
+                };
+                d.WallDetail=new WorkshopWallDetail{topBand=new WorkshopWallBand{enabled=true,projection=.15f,material=trim}};
+                updated=WorkshopAssets.Bake(d,false,folder,p=>WorkshopWorldLibrary.Publish(d,p));
+                VerifyShell(updated);
+                Check(t.width==d.width&&t.height==d.depth&&t.visualPrefab==updated,"Projected trim changed the published plot");
+                var shell=Shell(updated);
+                int trimSlot=Array.IndexOf(updated.transform.Find("Static shell").GetComponent<MeshRenderer>().sharedMaterials,trim);
+                Check(trimSlot>=0,"Published projection material missing");
+                var vertex=shell.vertices;
+                foreach(bool mirrored in new[]{false,true}){
+                    var plot=new UrbanPlot{front=new Vector2Int(40,40),away=Vector2Int.up,right=Vector2Int.right,mirrored=mirrored};
+                    UrbanBuildingVisuals.Pose(plot,t,out var position,out var rotation,out var scale);
+                    Vector3 World(Vector3 p)=>position+rotation*Vector3.Scale(p,scale);
+                    var outward=rotation*Vector3.Scale(Vector3.down,scale);
+                    var face=World(new Vector3(3,WorkshopGeometry.BoundaryClearance,0));
+                    float furthest=float.NegativeInfinity;
+                    foreach(int i in shell.GetTriangles(trimSlot))
+                        furthest=Mathf.Max(furthest,Vector3.Dot(World(vertex[i])-face,outward));
+                    Check(Mathf.Abs(furthest-.15f)<.002f,"Published projection changed after mirror/pose");
+                }
+
             }finally{AssetDatabase.DeleteAsset(folder);if(d&&!AssetDatabase.Contains(d))Object.DestroyImmediate(d);if(t&&!AssetDatabase.Contains(t))Object.DestroyImmediate(t);}
         }
 
