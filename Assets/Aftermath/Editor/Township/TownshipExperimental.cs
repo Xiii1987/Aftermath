@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
 using Aftermath.Buildings;
+using Aftermath.BuildingWorkshop.Editor;
 using static Aftermath.Prototype.TownshipPlan;
 using static Aftermath.Prototype.Editor.TownshipBake;
 
@@ -10,6 +11,207 @@ namespace Aftermath.Prototype.Editor
 {
     internal sealed partial class TownshipPlanner
     {
+        // Preview-only dimensions. No template or bake is resized.
+        internal sealed class EstateStudy
+        {
+            internal const float Core=23,Mask=2,Buffer=12;
+            internal sealed class Lot {
+                public Rect body,soft;
+                public readonly List<Rect> garden=new List<Rect>();
+                public void Trim(Rect overlap){
+                    // Only split at endpoints of a real overlap. Unopposed
+                    // portions keep the full two metres.
+                    for(int i=garden.Count-1;i>=0;i--){
+                        var r=garden[i];
+                        if(!r.Overlaps(overlap))continue;
+                        garden.RemoveAt(i);
+                        float a=Mathf.Max(r.yMin,overlap.yMin),b=Mathf.Min(r.yMax,overlap.yMax);
+                        if(a>r.yMin)garden.Add(Rect.MinMaxRect(r.xMin,r.yMin,r.xMax,a));
+                        if(b<r.yMax)garden.Add(Rect.MinMaxRect(r.xMin,b,r.xMax,r.yMax));
+                        float mid=overlap.center.x;
+                        garden.Add(Rect.MinMaxRect(side>0?r.xMin:mid,a,side>0?mid:r.xMax,b));
+                    }
+                }
+                public float face;
+                public int side;
+                public bool mirror;
+                public BuildingTemplate template;
+            }
+            internal readonly List<Lot> lots=new List<Lot>();
+            internal readonly List<Rect> overlaps=new List<Rect>();
+            internal readonly List<(Vector2 a,Vector2 b)> seams=new List<(Vector2,Vector2)>();
+            internal readonly List<(Vector2 a,Vector2 b)> measures=new List<(Vector2,Vector2)>();
+            internal readonly List<(Vector2 p,string reason)> rejects=new List<(Vector2,string)>();
+            internal readonly List<Route> streets=new List<Route>();
+            internal readonly float size,road,paving,setback,distributor;
+            internal float Min=float.PositiveInfinity,Max;
+            internal int pairs;
+            internal string style;
+            readonly List<Design> designs=new List<Design>();
+            readonly Dictionary<BuildingTemplate,int> counts=new Dictionary<BuildingTemplate,int>();
+            readonly System.Random rng;
+            readonly Options options;
+            readonly Rules rules;
+            readonly WorkshopGroups.Group group;
+            GardenRoads obstacles;
+            readonly float gap;
+            sealed class Arm { public int side,dir; public float junction,begin,end; }
+            float Edge=>road*.5f+paving+setback;
+            internal EstateStudy(Rules r,Options opt,int seed,float metres,float spacing,int count,float length,float curve,float plotGap){
+                size=metres;rules=r;options=opt;gap=plotGap;rng=new System.Random(seed);
+                road=Asphalt(r,Use.Local);distributor=Asphalt(r,Use.Secondary);
+                paving=r.pavement;setback=Mathf.Max(.5f,opt.setback);
+                foreach(var t in opt.catalogue){
+                    var d=Read(t);
+                    if(d!=null&&d.zone==Use.Housing&&d.w>0&&(d.weight=opt.WeightOf(t))>0)designs.Add(d);
+                }
+                if(designs.Count==0)throw new InvalidOperationException("No eligible residential templates in the active catalogue.");
+                var groups=WorkshopGroups.Load();
+                group=groups?groups.Choose(seed,g=>designs.Exists(d=>g.Includes(d.asset))):null;
+                style=group?.title??"Open catalogue";
+                float centre=size*.5f;
+                float baseY=Buffer+distributor*.5f+paving;
+                float top=size-Buffer-Edge-3;
+                if(centre<Buffer+3*Edge+spacing+Core+Mask+2||top-baseY<130)
+                    throw new InvalidOperationException("Increase estate size for these road widths and setbacks.");
+                streets.Add(new Route{use=Use.Secondary,points=new[]{new Vector2(0,baseY),new Vector2(centre,baseY),new Vector2(size,baseY)}});
+                var spine=new List<Vector2>{new Vector2(centre,baseY)};
+                var arms=new List<Arm>();
+                float turn=curve*14;
+                for(int i=0;i<count;i++){
+                    int sign=i%2==0?-1:1;
+                    int dir=i<2?1:-1;
+                    float j=dir>0?baseY+18+(i%2)*10:top-10-(i%2)*10;
+                    float begin=j+dir*(turn+Edge+2);
+                    bool split=sign<0?count>=3:count>=4;
+                    float limit=split?(baseY+top)*.5f-dir*(Edge+5):top-2;
+                    float end=begin+dir*Mathf.Min(length,dir*(limit-begin));
+                    if(dir*(end-begin)<12){rejects.Add((new Vector2(centre,j),"Short arm"));continue;}
+                    spine.Add(new Vector2(centre,j));
+                    arms.Add(new Arm{side=sign,dir=dir,junction=j,begin=begin,end=end});
+                }
+                spine.Add(new Vector2(centre,top));spine.Sort((a,b)=>a.y.CompareTo(b.y));
+                streets.Add(new Route{use=Use.Local,points=spine.ToArray()});
+                obstacles=BoundaryRoads(streets,r);
+                foreach(int sign in new[]{-1,1}){
+                    float start=baseY+distributor*.5f+paving+2;
+                    var exits=arms.FindAll(a=>a.side==sign);
+                    exits.Sort((a,b)=>a.junction.CompareTo(b.junction));
+                    foreach(var arm in exits){
+                        Pack(start,arm.junction-Edge-1,sign,(a,b)=>centre+sign*Edge);
+                        start=arm.junction+Edge+1;
+                    }
+                    Pack(start,top-2,sign,(a,b)=>centre+sign*Edge);
+                }
+                int spineLots=lots.Count;
+                foreach(var arm in arms){
+                    int sign=arm.side,dir=arm.dir;
+                    float lo=Mathf.Min(arm.begin,arm.end),hi=Mathf.Max(arm.begin,arm.end);
+                    var anchor=lots.Find(h=>h.side==sign&&h.body.yMax>lo&&h.body.yMin<hi&&Mathf.Abs(h.face-centre)<Edge+.01f);
+                    if(anchor==null){rejects.Add((new Vector2(centre,arm.junction),"No spine frontage"));continue;}
+                    float rear=sign>0?anchor.soft.xMax:anchor.soft.xMin;
+                    float axis=rear+sign*(spacing-Core-Mask+Edge);
+                    float Bow(float y)=>curve*Mathf.Min(.85f,Mathf.Max(0,50-spacing))*Mathf.Sin(Mathf.PI*Mathf.Clamp01((y-lo)/(hi-lo)));
+                    var path=new List<Vector2>{new Vector2(centre,arm.junction),new Vector2(axis-sign*turn,arm.junction)};
+                    if(turn>0)for(int k=1;k<=8;k++){
+                        float angle=k*Mathf.PI/16;
+                        path.Add(new Vector2(axis+sign*turn*(Mathf.Sin(angle)-1),arm.junction+dir*turn*(1-Mathf.Cos(angle))));
+                    }
+                    for(int k=0;k<=24;k++){
+                        float y=Mathf.Lerp(arm.begin,arm.end,k/24f);
+                        path.Add(new Vector2(axis+sign*Bow(y),y));
+                    }
+                    var route=new Route{use=Use.Local,points=path.ToArray()};
+                    var test=BoundaryRoads(new[]{route},r);
+                    if(lots.Exists(h=>Blocked(test,h.body)||Blocked(test,h.soft))){
+                        rejects.Add((path[0],"Junction clearance"));continue;
+                    }
+                    streets.Add(route);obstacles=BoundaryRoads(streets,r);
+                    // One straight frontage per unit, tangent to the nearest pavement.
+                    Pack(lo,hi,-sign,(a,b)=>axis+sign*(Mathf.Min(Bow(a),Bow(b))-Edge));
+                    Pack(lo,hi,sign,(a,b)=>axis+sign*(Bow(Mathf.Clamp((lo+hi)*.5f,a,b))+Edge));
+                }
+                for(int i=0;i<spineLots;i++)for(int k=spineLots;k<lots.Count;k++){
+                    var a=lots[i];var b=lots[k];
+                    if(a.side==b.side||(b.face-a.face)*a.side<=0)continue;
+                    float l=Mathf.Max(a.body.yMin,b.body.yMin),u=Mathf.Min(a.body.yMax,b.body.yMax);
+                    if(u-l<.001f)continue;
+                    float distance=Mathf.Abs(a.face-b.face);
+                    Min=Mathf.Min(Min,distance);Max=Mathf.Max(Max,distance);
+                    if(u-l>4)measures.Add((new Vector2(a.face,(u+l)*.5f),new Vector2(b.face,(u+l)*.5f)));
+                }
+            }
+            static bool Blocked(GardenRoads map,Rect box){
+                var loop=new[]{box.min,new Vector2(box.xMax,box.yMin),box.max,new Vector2(box.xMin,box.yMax)};
+                foreach(var mask in map.Obstacles(loop))if(PartyOverlap(loop,mask))return true;
+                return false;
+            }
+            static bool Cross(Rect a,Rect b)=>Mathf.Min(a.xMax,b.xMax)-Mathf.Max(a.xMin,b.xMin)>.0001f&&
+                Mathf.Min(a.yMax,b.yMax)-Mathf.Max(a.yMin,b.yMin)>.0001f;
+
+            void Pack(float start,float end,int sign,Func<float,float,float> face){
+                for(float y=start;y<end-.01f;){
+                    var pool=designs.FindAll(d=>d.w*d.min<=end-y+.001f);
+                    bool placed=false;string reason="Frontage too short";
+                    while(pool.Count>0){
+                        bool themed=group!=null&&pool.Exists(d=>group.Includes(d.asset));
+                        int total=0;
+                        foreach(var d in pool)if(!themed||group.Includes(d.asset))total+=d.weight;
+                        int pick=rng.Next(total);
+                        var choice=pool.Find(d=>(!themed||group.Includes(d.asset))&&(pick-=d.weight)<0);
+                        pool.Remove(choice);
+                        var unit=new List<Design>();float span=0;
+                        for(int j=0;j<choice.min;){
+                            var item=choice;
+                            if(choice.edge!=null&&j>0){
+                                var compatible=designs.FindAll(d=>d.edge==choice.edge&&d.pair==choice.pair&&d.min<=choice.min&&
+                                    (!themed||group.Includes(d.asset))&&(!SamePrefab(d.asset,unit[j-1].asset)||
+                                    !choice.pair&&(j<2||!SamePrefab(d.asset,unit[j-2].asset))));
+                                if(compatible.Count==0)break;
+                                item=compatible[rng.Next(compatible.Count)];
+                            }
+                            int step=choice.pair?2:1;
+                            for(int k=0;k<step;k++){unit.Add(item);span+=item.w;}
+                            j+=step;
+                        }
+                        if(unit.Count!=choice.min||y+span>end+.001f){reason="Terrace fit";continue;}
+                        float x=face(y,y+span),at=y;
+                        var batch=new List<Lot>();
+                        foreach(var item in unit){
+                            var t=item.asset;
+                            int limit=t.uniquePerChunk?1:options.weights?.Find(w=>w.template==t)?.maximum??0;
+                            counts.TryGetValue(t,out int n);
+                            if(limit>0&&n+batch.FindAll(h=>h.template==t).Count>=limit){reason="Template limit";break;}
+                            var lot=new Lot{face=x,side=sign,template=t,mirror=choice.pair&&((batch.Count%2==1)^choice.mirror^(sign>0)),
+                                body=new Rect(sign>0?x:x-Core,at,Core,item.w),
+                                soft=new Rect(sign>0?x+Core:x-Core-Mask,at,Mask,item.w)};
+                            if(lot.soft.xMin<Buffer||lot.soft.xMax>size-Buffer||at<Buffer||at+item.w>size-Buffer){reason="Green buffer";break;}
+                            if(Blocked(obstacles,lot.body)||Blocked(obstacles,lot.soft)){reason="Road reserve";break;}
+                            if(lots.Exists(h=>Cross(h.body,lot.body)||Cross(h.body,lot.soft)||Cross(h.soft,lot.body)||
+                                h.side==sign&&Cross(h.soft,lot.soft))){reason="Protected plot";break;}
+                            lot.garden.Add(lot.soft);batch.Add(lot);at+=item.w;
+                        }
+                        if(batch.Count!=unit.Count)continue;
+                        foreach(var lot in batch){
+                            foreach(var h in lots)if(Cross(h.soft,lot.soft)){
+                                var overlap=Rect.MinMaxRect(Mathf.Max(h.soft.xMin,lot.soft.xMin),Mathf.Max(h.soft.yMin,lot.soft.yMin),
+                                    Mathf.Min(h.soft.xMax,lot.soft.xMax),Mathf.Min(h.soft.yMax,lot.soft.yMax));
+                                overlaps.Add(overlap);h.Trim(overlap);lot.Trim(overlap);
+                                seams.Add((new Vector2(overlap.center.x,overlap.yMin),new Vector2(overlap.center.x,overlap.yMax)));
+                            }
+                            lots.Add(lot);counts.TryGetValue(lot.template,out int n);counts[lot.template]=n+1;
+                        }
+                        if(choice.pair)pairs+=batch.Count/2;
+                        y=at+gap;placed=true;break;
+                    }
+                    if(placed)continue;
+                    rejects.Add((new Vector2(face(y,y),y),reason));
+                    if(reason=="Frontage too short"||end-y<12)break;
+                    y+=2;
+                }
+            }
+        }
+
         internal sealed class ParcelStudy
         {
             internal sealed class Home
@@ -659,7 +861,110 @@ namespace Aftermath.Prototype.Editor
                 ??parcels.homes.Find(h=>h.housing&&TownshipPayload.InPolygon(h.proposal,point));
             parcelDetails=null;
         }
+        int labMode=1,estateSeed=11388,armCount=3;
+        float estateSize=260,rowSpacing=49,armLength=130,estateBend=.5f,estateGap;
+        bool hierarchy=true,protectedPlots=true,softMasks=true,overlapAreas=true,dimensions=true,refused=true;
+        Vector2 estateScroll;
+        TownshipPlanner.EstateStudy estate;
+        string estateError;
         void DrawExperiment(){
+            using var lab=new EditorGUILayout.VerticalScope();
+            labMode=GUILayout.Toolbar(labMode,new[]{"Garden Parcel","Estate Spine"});
+            using var content=new EditorGUILayout.HorizontalScope();
+            if(labMode==0)DrawParcelLab();else DrawEstate();
+        }
+        void DrawEstate(){
+            using(var controls=new EditorGUILayout.ScrollViewScope(estateScroll,GUILayout.Width(284))){
+                estateScroll=controls.scrollPosition;
+                GUILayout.Label("Estate Spine V1",EditorStyles.boldLabel);
+                estateSeed=EditorGUILayout.IntField("Seed",estateSeed);
+                float Slider(string title,float value,float lo,float hi){
+                    GUILayout.Label(title,EditorStyles.miniLabel);
+                    return Mathf.Round(EditorGUILayout.Slider(value,lo,hi)*10)/10;
+                }
+                estateSize=Slider("Estate size (m)",estateSize,230,420);
+                rowSpacing=Slider("Opposing buildable edges (m)",rowSpacing,48,50);
+                armCount=EditorGUILayout.IntSlider("Offshoots",armCount,2,4);
+                armLength=Slider("Offshoot parallel length (m)",armLength,40,300);
+                estateBend=Slider("Curvature",estateBend,0,1);
+                estateGap=Slider("Plot gap (m)",estateGap,0,5);
+                if(GUILayout.Button("Regenerate experiment",GUILayout.Height(28))){
+                    estate=null;estateError=null;
+                    try{
+                        var opt=setup?.catalogue!=null&&setup.catalogue.Length>0?setup:baked?baked.settings:null;
+                        if(opt?.catalogue==null)throw new InvalidOperationException("Load a Workshop catalogue in Township.");
+                        estate=new TownshipPlanner.EstateStudy(draft,opt,estateSeed,estateSize,rowSpacing,armCount,armLength,estateBend,estateGap);
+                    }catch(Exception ex){estateError=ex.Message;}
+                }
+                if(estateError!=null)EditorGUILayout.HelpBox(estateError,MessageType.Warning);
+                if(estate==null)return;
+                hierarchy=GUILayout.Toggle(hierarchy,"Road hierarchy");
+                protectedPlots=GUILayout.Toggle(protectedPlots,"Protected plots · 23 m");
+                softMasks=GUILayout.Toggle(softMasks,"Soft rear masks · 2 m");
+                overlapAreas=GUILayout.Toggle(overlapAreas,"Mask overlap and midpoint");
+                dimensions=GUILayout.Toggle(dimensions,"Frontage measurements");
+                refused=GUILayout.Toggle(refused,"Rejected positions");
+                GUILayout.Label($"{estate.lots.Count} homes · {estate.pairs} pairs · {estate.streets.Count-2} arms");
+                GUILayout.Label(estate.style);
+                GUILayout.Label(float.IsInfinity(estate.Min)?"No opposing rows":$"Measured {estate.Min:F2} – {estate.Max:F2} m");
+                GUILayout.Label($"Road {estate.road:F2} m · pavement {estate.paving:F2} m");
+                GUILayout.Label($"Setback {estate.setback:F2} m · buffer 12 m");
+                GUILayout.Label($"{estate.overlaps.Count} overlaps · {estate.rejects.Count} rejected");
+                var reasons=new Dictionary<string,int>();
+                foreach(var item in estate.rejects){reasons.TryGetValue(item.reason,out int n);reasons[item.reason]=n+1;}
+                foreach(var pair in reasons)GUILayout.Label($"{pair.Key}   {pair.Value}",EditorStyles.miniLabel);
+            }
+            var area=GUILayoutUtility.GetRect(1,10000,1,10000,GUILayout.ExpandWidth(true),GUILayout.ExpandHeight(true));
+            if(Event.current.type!=EventType.Repaint)return;
+            float size=Mathf.Min(area.width,area.height);
+            var box=new Rect(area.center-Vector2.one*size*.5f,Vector2.one*size);
+            float scale=size/estate.size;
+            Vector2 XY(Vector2 v)=>new Vector2(box.x+v.x*scale,box.yMax-v.y*scale);
+            Rect Screen(Rect r)=>new Rect(XY(new Vector2(r.xMin,r.yMax)),r.size*scale);
+            EditorGUI.DrawRect(box,new Color(.16f,.34f,.21f));
+            EditorGUI.DrawRect(Screen(new Rect(12,12,estate.size-24,estate.size-24)),new Color(.12f,.21f,.17f));
+            var old=Handles.color;
+            Handles.BeginGUI();
+            try{
+                if(hierarchy)for(int i=0;i<estate.streets.Count;i++){
+                    var route=estate.streets[i];var points=Array.ConvertAll(route.points,v=>(Vector3)XY(v));
+                    float width=i==0?estate.distributor:estate.road;
+                    Handles.color=Color.gray;Handles.DrawAAPolyLine((width+2*estate.paving)*scale,points);
+                    Handles.color=i==0?new Color(1,.72f,.26f):i==1?new Color(.35f,.72f,.95f):new Color(.68f,.72f,.77f);
+                    Handles.DrawAAPolyLine(width*scale,points);
+                }
+                foreach(var h in estate.lots){
+                    if(protectedPlots){
+                        var rect=Screen(h.body);
+                        Handles.DrawSolidRectangleWithOutline(rect,h.mirror?new Color(.65f,.54f,.41f):new Color(.72f,.65f,.5f),Color.black);
+                    }
+                    if(softMasks)foreach(var strip in h.garden)EditorGUI.DrawRect(Screen(strip),h.side>0?new Color(.44f,.84f,.43f):new Color(.25f,.66f,.45f));
+                }
+                if(overlapAreas){
+                    foreach(var r in estate.overlaps)EditorGUI.DrawRect(Screen(r),new Color(1,.32f,.12f));
+                    Handles.color=Color.yellow;
+                    foreach(var edge in estate.seams)Handles.DrawAAPolyLine(1.8f,XY(edge.a),XY(edge.b));
+                }
+                if(dimensions){
+                    var labels=new List<Vector2>();
+                    foreach(var m in estate.measures){
+                        Vector2 a=XY(m.a),b=XY(m.b),mid=(a+b)*.5f;
+                        if(labels.Exists(p=>Vector2.Distance(p,mid)<52))continue;
+                        labels.Add(mid);Handles.color=Color.white;Handles.DrawAAPolyLine(1.5f,a,b);
+                        var rect=new Rect(mid.x-27,mid.y-9,54,18);
+                        EditorGUI.DrawRect(rect,new Color(.08f,.12f,.15f));
+                        GUI.Label(rect,$" {Vector2.Distance(m.a,m.b):F2} m",EditorStyles.whiteMiniLabel);
+                    }
+                }
+                if(refused)foreach(var item in estate.rejects){
+                    var p=XY(item.p);var rect=new Rect(p-Vector2.one*3,Vector2.one*6);
+                    EditorGUI.DrawRect(rect,Color.red);
+                    if(rect.Contains(Event.current.mousePosition))GUI.Label(new Rect(p.x+5,p.y-12,150,24),item.reason,EditorStyles.helpBox);
+                }
+            }finally{Handles.color=old;Handles.EndGUI();}
+        }
+
+        void DrawParcelLab(){
             if(!plan||!baked||baked.plan!=plan||baked.rows==null||baked.settings==null||baked.settings.catalogue==null){
                 EditorGUILayout.HelpBox("Open a building mockup with published Workshop rows.",MessageType.Info);return;
             }
