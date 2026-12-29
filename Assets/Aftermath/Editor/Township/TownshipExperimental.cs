@@ -873,6 +873,41 @@ namespace Aftermath.Prototype.Editor
             using var content=new EditorGUILayout.HorizontalScope();
             if(labMode==0)DrawParcelLab();else if(labMode==1)DrawEstate();else DrawLocalEstates();
         }
+        // World-space clearance for independently rotated grids and the freeform roads.
+        readonly struct EstateBox
+        {
+            internal readonly Vector2 p,u,v;
+            internal readonly float x,y;
+            internal EstateBox(Vector2 centre,Vector2 along,float halfWidth,float halfDepth){
+                p=centre;u=along;v=new Vector2(-u.y,u.x);x=halfWidth;y=halfDepth;
+            }
+            internal float Span(Vector2 dir)=>Mathf.Abs(Vector2.Dot(dir,u))*x+Mathf.Abs(Vector2.Dot(dir,v))*y;
+            bool Clear(EstateBox b,Vector2 dir,float size)=>Mathf.Abs(Vector2.Dot(p-b.p,dir))>=size+b.Span(dir)-.0001f;
+            internal bool Hits(EstateBox b)=>!Clear(b,u,x)&&!Clear(b,v,y)&&!b.Clear(this,b.u,b.x)&&!b.Clear(this,b.v,b.y);
+        }
+
+        sealed class EstateSpace
+        {
+            readonly Dictionary<Vector2Int,List<EstateBox>> cells=new();
+            internal readonly List<EstateBox> all=new();
+            internal bool Check(EstateBox b,bool insert=false){
+                float dx=b.Span(Vector2.right),dy=b.Span(Vector2.up);
+                if(insert)all.Add(b);
+                for(int i=Mathf.FloorToInt((b.p.x-dx)/40);i<=Mathf.FloorToInt((b.p.x+dx)/40);i++)
+                for(int j=Mathf.FloorToInt((b.p.y-dy)/40);j<=Mathf.FloorToInt((b.p.y+dy)/40);j++){
+                    var key=new Vector2Int(i,j);
+                    if(!cells.TryGetValue(key,out var list)){
+                        if(!insert)continue;
+                        cells[key]=list=new List<EstateBox>();
+                    }
+                    if(insert)list.Add(b);
+                    else foreach(var other in list)if(other.Hits(b))return true;
+                }
+                return false;
+            }
+            internal void Add(EstateBox b)=>Check(b,true);
+        }
+
         // Synthetic, editor-only study. Positive Y points down the preview.
         sealed class LocalEstate
         {
@@ -889,88 +924,109 @@ namespace Aftermath.Prototype.Editor
             internal Vector2 World(Vector2 p) => centre + axis*p.x + down*p.y;
             internal Vector2 Local(Vector2 p) => new Vector2(Vector2.Dot(p-centre,axis),Vector2.Dot(p-centre,down));
 
-            internal LocalEstate(int r, Vector2 origin, float degrees, int side, int length,
-                int branches, int depth, bool through, int semiPercent, int seed)
+            internal readonly int style;
+            internal LocalEstate(TownshipPanel cfg,Vector2 a,Vector2 b,int host,int size,int seed,int firstEstate)
             {
-                radius=r;
-                centre=origin;
-                float angle=degrees*Mathf.Deg2Rad;
-                axis=new Vector2(Mathf.Cos(angle),Mathf.Sin(angle));
+                centre=(a+b)*.5f;
+                axis=(b-a).normalized;
                 down=new Vector2(-axis.y,axis.x);
-                tiles=new int[2*r,2*r];
                 rng=new System.Random(seed);
-                mix=semiPercent;
-
-                int entry=side*18;
-                int end=r-Depth-9;
-                Street(0,-end,0,through?r:end,!through);
-                Street(0,entry,side*r,entry,false);
-                // Continue the entrance with staggered arms on both sides.
-                for(int i=0;i<branches;i++){
-                    int dir=i%2==0?-side:side;
+                style=rng.Next(3);
+                mix=Mathf.Clamp(cfg.tileMix+(style-1)*24,1,99);
+                radius=size/2;
+                tiles=new int[2*radius,2*radius];
+                int r=radius;
+                // Reserve conservative projections of other roads and earlier neighbourhoods.
+                var obstacles=cfg.tileSpace.all;
+                for(int k=0;k<obstacles.Count;k++){
+                    if(k==host)continue;
+                    var box=obstacles[k];
+                    var p=Local(box.p);
+                    float pad=k>=firstEstate?cfg.tileSeparation:0;
+                    float x=box.Span(axis)+pad,y=box.Span(down)+pad;
+                    if(Mathf.Abs(p.x)>r+x||Mathf.Abs(p.y)>r+y)continue;
+                    Reserve(Mathf.FloorToInt(p.x-x),Mathf.FloorToInt(p.y-y),
+                        Mathf.CeilToInt(p.x+x),Mathf.CeilToInt(p.y+y),-2);
+                }
+                int half=Math.Min(r,Mathf.FloorToInt((b-a).magnitude*.5f)-6);
+                int verge=6+cfg.tileSetback;
+                Reserve(-half,-verge,half,verge,-1);
+                int phase=rng.Next(-22,23);
+                int stagger=rng.Next(9,22);
+                int first=rng.Next(2)*2-1;
+                for(int i=0;i<cfg.tileArms && roads.Count<cfg.tileArms;i++){
+                    int side=i%2==0?first:-first;
                     int rank=i/2;
-                    int row=dir==side?(rank%2==0?-1:1)*(1+rank/2):
-                        rank==0?0:(rank%2==1?1:-1)*((rank+1)/2);
-                    int y=entry+row*Pitch+(dir==side?0:-side*30);
-                    if(Math.Abs(y)>end)continue;
-                    int reach=Math.Min(end,length)-rng.Next(0,14);
-                    if(depth>1 && rank==0)reach=Math.Min(reach,r-44);
-                    int x=dir*reach;
-                    bool bend=depth>1 && rank==0;
-                    Street(0,y,x,y,!bend);
-                    if(depth<2 || rank!=0)continue;
-                    // A right-angle spur, then a short return where space permits.
-                    int dy=dir==side?-1:-side;
-                    int fork=x;
-                    int run=rng.Next(30,35);
-                    if(Math.Abs(y+dy*run)>r-12)dy=-dy;
-                    int tip=y+dy*run;
-                    if(Math.Abs(tip)>r-10 || Math.Abs(fork)<26)continue;
-                    bool returns=depth>=3 && Math.Abs(fork)+36<r;
-                    Street(fork,y,fork,tip,!returns);
-                    if(returns)
-                        Street(fork,tip,fork+dir*27,tip,true);
+                    if(rank>0 && rng.Next(100)<27)continue;
+                    int x=phase+(side==first?-stagger:stagger)+(rank%2==0?1:-1)*((rank+1)/2)*Pitch;
+                    if(Math.Abs(x)+10>half)continue;
+                    bool blocked=false;
+                    for(int dx=x-5;dx<x+5;dx++)
+                    for(int dy=-5;dy<=verge;dy++)
+                        if(tiles[dx+r,side*dy+r]==-2)blocked=true;
+                    if(blocked)continue;
+                    int length=Math.Min(r-9,cfg.tileLength-rng.Next(0,cfg.tileLength/2));
+                    int reach=0;
+                    for(int j=verge+1;j<=length+5;j++){
+                        if(!Open(x,side*j,5,1))break;
+                        reach=j-5;
+                    }
+                    if(reach<verge+26||!Open(x,side*(verge+6),5,5))continue;
+                    int end=side*reach;
+                    int at=end,run=0;
+                    int dir=rank==0?rng.Next(2)*2-1:Math.Sign(x);
+                    if(dir==0)dir=1;
+                    if(cfg.tileDepth==2&&reach>=verge+35&&roads.Count+1<cfg.tileArms&&rng.Next(100)<68){
+                        if(reach>74&&rng.Next(2)==0)at-=side*rng.Next(22,35);
+                        int target=Math.Min(reach-10,rng.Next(32,65));
+                        for(int j=6;j<=target+5;j++){
+                            if(!Open(x+dir*j,at,1,5))break;
+                            run=j-5;
+                        }
+                    }
+                    bool spur=run>=24;
+                    bool head=(!spur||at!=end)&&rng.Next(100)<cfg.tileHeads&&Open(x,end,8,8);
+                    Street(x,0,x,end,head);
+                    if(spur)Street(x,at,x+dir*run,at,rng.Next(100)<cfg.tileHeads&&Open(x+dir*run,at,8,8));
                 }
                 foreach(var road in roads){
                     Pack(road.a,road.b,1);
                     Pack(road.a,road.b,-1);
                 }
-                // Merge collinear unit edges by owner pair. Each edge is visited once.
+                for(int side=-1;side<=1;side+=2)
+                    Pack(new Vector2(-half,0),new Vector2(half,0),side,verge);
                 for(int i=1;i<2*r;i++){
                     Trace(i,false);
                     Trace(i,true);
                 }
             }
 
-            internal bool ClearForTree(Vector2 point,float size)
-            {
-                var p=Local(point);
-                int x=radius+Mathf.FloorToInt(p.x), y=radius+Mathf.FloorToInt(p.y);
-                int margin=(int)size+2;
-                for(int i=Math.Max(0,x-margin);i<=Math.Min(2*radius-1,x+margin);i++)
-                for(int j=Math.Max(0,y-margin);j<=Math.Min(2*radius-1,y+margin);j++)
-                    if(tiles[i,j]!=0)return false;
+            bool Open(int x,int y,int w,int h){
+                for(int i=x-w;i<x+w;i++)
+                for(int j=y-h;j<y+h;j++)
+                    if(i< -radius||i>=radius||j< -radius||j>=radius||tiles[i+radius,j+radius]!=0)return false;
                 return true;
+            }
+
+            void Reserve(int a,int b,int c,int d,int value=-1){
+                for(int i=Math.Max(-radius,a);i<Math.Min(radius,c);i++)
+                for(int j=Math.Max(-radius,b);j<Math.Min(radius,d);j++)
+                    if(tiles[i+radius,j+radius]==0)tiles[i+radius,j+radius]=value;
             }
 
             void Street(int x,int y,int u,int v,bool turn)
             {
                 roads.Add((new Vector2(x,y),new Vector2(u,v),turn));
-                void Reserve(int a,int b,int c,int d){
-                    for(int i=Math.Max(-radius,a);i<Math.Min(radius,c);i++)
-                    for(int j=Math.Max(-radius,b);j<Math.Min(radius,d);j++)
-                        tiles[i+radius,j+radius]=-1;
-                }
                 Reserve(Math.Min(x,u)-Half,Math.Min(y,v)-Half,Math.Max(x,u)+Half,Math.Max(y,v)+Half);
                 if(turn)Reserve(u-8,v-8,u+8,v+8);
             }
 
-            void Pack(Vector2 a,Vector2 b,int side)
+            void Pack(Vector2 a,Vector2 b,int side,int offset=Half)
             {
                 int count=Mathf.RoundToInt((b-a).magnitude);
                 var along=(b-a)/count;
                 var rear=new Vector2(-along.y,along.x)*side;
-                var start=a+rear*Half;
+                var start=a+rear*offset;
                 // Sample tile centres so reverse-facing rows own the correct half-open interval.
                 var first=start+(along+rear)*.5f;
                 int X(int i,int j)=>radius+Mathf.FloorToInt(first.x+i*along.x+j*rear.x);
@@ -1031,87 +1087,186 @@ namespace Aftermath.Prototype.Editor
             }
         }
 
-        int tileSize=280,tileLength=106,tileArms=5,tileDepth=3,tileMix=58,tileSeed=11388;
-        float tileA=-10,tileB=20,tileZoom=1;
-        bool tileThrough,tileGrid,tileHierarchy=true,tileOwners,tileEdges=false;
+        int tileSeed=11388,tileCount=9,tileSpacing=345,tileReach=420,tileAngleMin=58,tileAngleMax=116;
+        int tileDensity=86,tileConnect=75,tileMin=200,tileMax=320,tileTilt=16,tileSetback=1,tileSeparation=5;
+        int tileLength=111,tileArms=7,tileDepth=2,tileHeads=12,tileMix=58,tileFrontage=83,tileBelt=26,tileTrees=82;
+        float tileZoom=1,mapHalf,mapHeight;
+        bool tileGrid,tileHierarchy=true,tileOwners,tileEdges;
         Vector2 tilePan,tileScroll;
-        LocalEstate[] districts;
+        readonly List<LocalEstate> districts=new();
         readonly List<(Vector2 a,Vector2 b,int kind)> localLinks=new();
-        readonly List<(Vector2 p,Vector2 rear)> roadside=new();
+        readonly List<(Vector2 p,Vector2 along,Vector2 rear,int width,int style)> roadside=new();
         readonly List<(Vector2 p,float size)> woods=new();
-        float mapHalf,mapHeight;
+        EstateSpace tileSpace;
 
         void GenerateLocalEstates()
         {
-            localLinks.Clear();roadside.Clear();woods.Clear();
-            tilePan=Vector2.zero;tileZoom=1;
-            int r=tileSize/2;
-            float Extent(float degrees){
-                float a=degrees*Mathf.Deg2Rad;
-                return r*(Mathf.Abs(Mathf.Cos(a))+Mathf.Abs(Mathf.Sin(a)));
+            localLinks.Clear();roadside.Clear();woods.Clear();districts.Clear();
+            tileSpace=new EstateSpace();
+            var rng=new System.Random(tileSeed);
+            float Range(float a,float b)=>a+(b-a)*(float)rng.NextDouble();
+            var spines=new List<(Vector2 a,Vector2 b,int index)>();
+            void Link(Vector2 a,Vector2 b,int kind,bool host=false){
+                float len=(b-a).magnitude;
+                if(len<.01f)return;
+                float half=kind==3?10:kind==2?7:6;
+                if(host)spines.Add((a,b,tileSpace.all.Count));
+                tileSpace.Add(new EstateBox((a+b)*.5f,(b-a)/len,len*.5f+half,half));
+                localLinks.Add((a,b,kind));
             }
-            float extent=Mathf.Max(Extent(tileA),Extent(tileB));
-            float centreX=extent+55;
-            mapHalf=centreX+extent+24;
-            mapHeight=extent+72;
-            districts=new LocalEstate[2];
-            float Feeder(float y)=>14*Mathf.Sin(y/65);
-            float Main(float x)=>mapHeight-29+8*Mathf.Sin(x/86);
-            for(int i=0;i<2;i++){
-                int side=i==0?1:-1;
-                var e=districts[i]=new LocalEstate(r,new Vector2(-side*centreX,0),i==0?tileA:tileB,
-                    side,tileLength,tileArms,tileDepth,tileThrough,tileMix,unchecked(tileSeed+i*997));
-                var gate=e.World(new Vector2(side*r,side*18));
-                var elbow=gate+e.axis*(side*22);
-                localLinks.Add((gate,elbow,0));
-                localLinks.Add((elbow,new Vector2(Feeder(elbow.y),elbow.y),0));
-                if(tileThrough){
-                    var exit=e.World(new Vector2(0,r));
-                    var end=exit+e.down*22;
-                    localLinks.Add((exit,end,0));
-                    localLinks.Add((end,new Vector2(end.x,Main(end.x)),0));
+            // Pin the secondary junctions to actual A-road vertices.
+            float phase=Range(0,6),wave=Range(110,175);
+            Vector2 Main(float x)=>new Vector2(x,43*Mathf.Sin(x/wave+phase)+18*Mathf.Sin(x/83)-x*.08f);
+            var junctions=new List<float>();
+            float cursor=0;
+            for(int i=0;i<tileCount;i++){
+                junctions.Add(cursor);
+                cursor+=tileSpacing*Range(.39f,.61f);
+            }
+            float mid=junctions[junctions.Count-1]*.5f;
+            mapHalf=mid+tileSpacing*.75f;
+            mapHeight=tileReach*1.12f+130+mid*.08f;
+            var prev=Main(-mapHalf);
+            for(int j=0;j<=junctions.Count;j++){
+                float target=j==junctions.Count?mapHalf:junctions[j]-mid;
+                while(target-prev.x>.001f){
+                    var next=Main(Mathf.Min(prev.x+17,target));
+                    Link(prev,next,3);prev=next;
                 }
-            }
-            // Sample the freeform roads independently of both grids.
-            for(float x=-mapHalf;x<mapHalf;x+=6)
-                localLinks.Add((new Vector2(x,Main(x)),new Vector2(x+6,Main(x+6)),2));
-            float join=mapHeight-29;
-            for(int j=0;j<4;j++)join=Main(Feeder(join));
-            for(float y=-mapHeight;y<join;y+=6){
-                float next=Mathf.Min(join,y+6);
-                localLinks.Add((new Vector2(Feeder(y),y),new Vector2(Feeder(next),next),1));
             }
 
-            bool NearRoad(Vector2 p,float clearance){
-                foreach(var line in localLinks){
-                    var d=line.b-line.a;
-                    var q=line.a+d*Mathf.Clamp01(Vector2.Dot(p-line.a,d)/Mathf.Max(.001f,d.sqrMagnitude));
-                    if((p-q).sqrMagnitude<clearance*clearance)return true;
+            // Sample each secondary by outward distance. Bend the initial bearing back
+            // gradually to leave space for the next route without imposing parallel rays.
+            var routes=new List<Vector2[]>[2]{new(),new()};
+            int parity=rng.Next(2);
+            for(int j=0;j<junctions.Count;j++){
+                int bank=(j+parity)%2;
+                float sign=bank*2-1;
+                var start=Main(junctions[j]-mid);
+                float angle=Range(tileAngleMin,tileAngleMax)*Mathf.Deg2Rad;
+                float slope=Mathf.Cos(angle)/Mathf.Sin(angle);
+                // Bearings are measured from the local A-road tangent.
+                float tangent=(Main(start.x+1).y-Main(start.x-1).y)*.5f;
+                slope=Mathf.Clamp((slope-sign*tangent)/Mathf.Max(.55f,1+sign*tangent*slope),-1.35f,1.35f);
+                float bend=Range(-42,42),freq=Range(65,115);
+                int n=Mathf.RoundToInt(tileReach*Range(.82f,1.12f)/20);
+                var points=new List<Vector2>{start};
+                for(int i=1;i<=n;i++){
+                    float d=i*20;
+                    float offset=slope*d/(1+(d-20)/105)+bend*(1-Mathf.Cos((d-20)/freq));
+                    var p=start+new Vector2(offset/(1+Mathf.Max(0,Mathf.Abs(offset)-30)/(tileSpacing*.52f)),sign*d);
+                    if(i>2&&tileSpace.Check(new EstateBox(p,Vector2.right,8,8)))break;
+                    Link(points[i-1],p,2);
+                    points.Add(p);
                 }
-                return false;
+                routes[bank].Add(points.ToArray());
             }
-            bool InEstate(Vector2 p,float pad){
-                foreach(var e in districts){
-                    var v=e.Local(p);
-                    if(Mathf.Max(Mathf.Abs(v.x),Mathf.Abs(v.y))<r+pad)return true;
+
+            // Finish yellow connections before any feeder choices consume random numbers.
+            var spans=new List<(Vector2[] left,Vector2[] right,int limit)>();
+            foreach(var bank in routes)
+            for(int i=1;i<bank.Count;i++){
+                var left=bank[i-1];var right=bank[i];
+                int limit=Math.Min(left.Length,right.Length)-1;
+                if(limit<6)continue;
+                if(rng.Next(100)<28&&limit>=15){
+                    var a=left[left.Length-1];var b=right[right.Length-1];
+                    Vector2 last=a;
+                    float bow=Range(-32,32);
+                    for(int k=1;k<=12;k++){
+                        float t=k/12f;
+                        var q=Vector2.Lerp(a,b,t)+Vector2.up*(bow*Mathf.Sin(t*Mathf.PI));
+                        Link(last,q,2);last=q;
+                    }
+                    limit-=4;
                 }
-                return false;
+                spans.Add((left,right,limit));
             }
-            for(int i=0;i<9;i++){
-                float y=(i-4)*40;
-                int sign=i%2==0?1:-1;
-                var rear=new Vector2(1,-14f/65*Mathf.Cos(y/65)).normalized*sign;
-                var p=new Vector2(Feeder(y),y)+rear*18.5f;
-                if(!InEstate(p,16)&&!NearRoad(p,17.5f))roadside.Add((p,rear));
+
+            // Keep the middle of each blue route straight to establish a local grid basis.
+            foreach(var span in spans){
+                var (left,right,limit)=span;
+                int gap=Mathf.RoundToInt(Mathf.Lerp(16,8,tileDensity/100f));
+                for(int station=rng.Next(6,9);station<=limit;station+=gap+rng.Next(-1,2)){
+                    if(tileDensity==0||rng.Next(100)>tileDensity+18)continue;
+                    int end=Mathf.Clamp(station+rng.Next(-3,4),5,Math.Min(limit,right.Length-1));
+                    var a=left[station];var b=right[end];
+                    var delta=b-a;
+                    if(delta.x<118)continue;
+                    bool through=rng.Next(100)<tileConnect;
+                    if(!through&&rng.Next(2)==0){var swap=a;a=b;b=swap;delta=b-a;}
+                    var normal=new Vector2(-delta.y,delta.x).normalized;
+                    float tilt=Mathf.Min(42,delta.magnitude*.33f*Mathf.Tan(tileTilt*Mathf.Deg2Rad));
+                    float skew=Range(-tilt,tilt);
+                    var start=a+delta*.16f-normal*skew;
+                    var finish=a+delta*(through ? .84f : .78f)+normal*skew;
+                    if(tileSpace.Check(new EstateBox((start+finish)*.5f,(finish-start).normalized,
+                        (finish-start).magnitude*.5f,10)))continue;
+                    // Round the approaches before reserving the straight grid frontage.
+                    Vector2 dir=(finish-start).normalized;
+                    void Approach(Vector2 p,Vector2 q,Vector2 heading){
+                        Vector2 control=q-heading*Mathf.Min(21,(q-p).magnitude*.38f);
+                        var last=p;
+                        for(int k=1;k<=4;k++){
+                            float t=k*.25f;
+                            var next=Vector2.Lerp(Vector2.Lerp(p,control,t),Vector2.Lerp(control,q,t),t);
+                            Link(last,next,1);last=next;
+                        }
+                    }
+                    Approach(a,start,dir);
+                    Link(start,finish,1,true);
+                    if(through)Approach(b,finish,-dir);
+                }
             }
-            var rng=new System.Random(tileSeed);
-            for(float y=-mapHeight;y<mapHeight;y+=8)
-            for(float x=-mapHalf;x<mapHalf;x+=8){
-                var p=new Vector2(x+rng.Next(-3,4),y+rng.Next(-3,4));
-                float size=rng.Next(4,9);
-                if(!districts[0].ClearForTree(p,size)||!districts[1].ClearForTree(p,size)||NearRoad(p,size+8)||roadside.Exists(h=>(p-h.p).sqrMagnitude<(size+15)*(size+15)))continue;
-                float noise=Mathf.PerlinNoise(p.x*.017f+37,p.y*.017f+73);
-                if(noise>.31f&&rng.NextDouble()<.86)woods.Add((p,size));
+
+            int firstEstate=tileSpace.all.Count;
+            var plots=new System.Random(unchecked(tileSeed+137));
+            foreach(var spine in spines){
+                int size=plots.Next(tileMin,tileMax+1);
+                var e=new LocalEstate(this,spine.a,spine.b,spine.index,size,plots.Next(),firstEstate);
+                if(e.roads.Count==0||e.homes.Count<6)continue;
+                districts.Add(e);
+                foreach(var road in e.roads){
+                    var a=e.World(road.a);var b=e.World(road.b);
+                    tileSpace.Add(new EstateBox((a+b)*.5f,(b-a).normalized,(b-a).magnitude*.5f+5,5));
+                    if(road.turn)tileSpace.Add(new EstateBox(b,e.axis,8,8));
+                }
+                foreach(var h in e.homes){
+                    var p=e.World(h.p+h.along*(h.width*.5f)+h.rear*12.5f);
+                    tileSpace.Add(new EstateBox(p,e.axis*h.along.x+e.down*h.along.y,h.width*.5f,12.5f));
+                }
+            }
+            // One row only. Check the complete oriented lot against all roads, joins and homes.
+            foreach(var line in localLinks){
+                if(line.kind==3)continue;
+                var axis=(line.b-line.a).normalized;
+                float length=(line.b-line.a).magnitude;
+                for(int side=-1;side<=1;side+=2){
+                    var rear=new Vector2(-axis.y,axis.x)*side;
+                    for(float x=0;x+9<=length+.001f;){
+                        int width=Math.Min(length<23?plots.Next(9,11):plots.Next(9,15),Mathf.FloorToInt(length-x+.001f));
+                        var p=line.a+axis*x+rear*(line.kind==2?7.7f:6+tileSetback);
+                        var box=new EstateBox(p+axis*(width*.5f)+rear*12.5f,axis,width*.5f,12.5f);
+                        if(tileSpace.Check(box)){x+=1;continue;}
+                        if(plots.Next(100)>=tileFrontage){x+=width;continue;}
+                        // Keep the approach strip between this lot and its road unobstructed.
+                        float gap=line.kind==2 ? .7f : tileSetback;
+                        if(gap>0&&tileSpace.Check(new EstateBox(p+axis*(width*.5f)-rear*(gap*.5f),axis,width*.5f,gap*.5f))){x++;continue;}
+                        roadside.Add((p,axis,rear,width,plots.Next(3)));
+                        tileSpace.Add(new EstateBox(box.p-rear*(gap*.5f),axis,width*.5f,12.5f+gap*.5f));
+                        x+=width;
+                    }
+                }
+            }
+            // Restrict woodland to land near development. Leave distant open ground clear.
+            var trees=new System.Random(tileSeed);
+            for(float y=-mapHeight;y<mapHeight;y+=7)
+            for(float x=-mapHalf;x<mapHalf;x+=7){
+                if(tileBelt==0||trees.Next(100)>=tileTrees)continue;
+                var p=new Vector2(x+trees.Next(-3,4),y+trees.Next(-3,4));
+                float size=trees.Next(3,8);
+                if(!tileSpace.Check(new EstateBox(p,Vector2.right,size,size))&&
+                    tileSpace.Check(new EstateBox(p,Vector2.right,tileBelt,tileBelt)))woods.Add((p,size));
             }
         }
 
@@ -1119,28 +1274,46 @@ namespace Aftermath.Prototype.Editor
         {
             using(var panel=new EditorGUILayout.ScrollViewScope(tileScroll,GUILayout.Width(270))){
                 tileScroll=panel.scrollPosition;
-                GUILayout.Label("Local Estates V1",EditorStyles.boldLabel);
-                tileSize=EditorGUILayout.IntSlider("Estate size (m)",tileSize,240,400)/2*2;
-                tileA=EditorGUILayout.Slider("Rotation A (°)",tileA,-40,40);
-                tileB=EditorGUILayout.Slider("Rotation B (°)",tileB,-40,40);
-                tileLength=EditorGUILayout.IntSlider("Street length (m)",tileLength,70,tileSize/2-9);
-                tileArms=EditorGUILayout.IntSlider("Branch budget",tileArms,2,9);
-                tileDepth=EditorGUILayout.IntSlider("Branch depth",tileDepth,1,3);
-                tileThrough=GUILayout.Toggle(tileThrough,"Secondary entrance");
-                tileMix=EditorGUILayout.IntSlider("Semi weight (%)",tileMix,1,99);
+                GUILayout.Label("Local Estates V2",EditorStyles.boldLabel);
                 tileSeed=EditorGUILayout.IntField("Seed",tileSeed);
-                if(GUILayout.Button("Regenerate estates",GUILayout.Height(28))||districts==null)GenerateLocalEstates();
+                int Slide(string name,int value,int lo,int hi)=>EditorGUILayout.IntSlider(name,value,lo,hi);
+                if(GUILayout.Button("Regenerate estates",GUILayout.Height(27))||tileSpace==null)GenerateLocalEstates();
                 tileGrid=GUILayout.Toggle(tileGrid,"Local grid · 1 m when zoomed");
                 tileHierarchy=GUILayout.Toggle(tileHierarchy,"Road hierarchy");
                 tileOwners=GUILayout.Toggle(tileOwners,"Plot ownership");
                 tileEdges=GUILayout.Toggle(tileEdges,"Shared edges");
-                foreach(var e in districts)
-                    GUILayout.Label($"{2*e.radius} m · {e.homes.Count} homes · {e.pairs} pairs");
-                GUILayout.Label($"{roadside.Count} standalone homes");
-                GUILayout.Label("6 m street + two 2 m pavements");
-                GUILayout.Label("50 m between parallel frontages");
+                int homes=0,pairs=0,heads=0;
+                foreach(var e in districts){
+                    homes+=e.homes.Count;pairs+=e.pairs;
+                    foreach(var road in e.roads)if(road.turn)heads++;
+                }
+                GUILayout.Label($"{districts.Count} estates · {homes} homes · {pairs} pairs");
+                GUILayout.Label($"{roadside.Count} roadside homes · {heads} heads");
                 GUILayout.Label("Wheel to zoom · drag to pan");
                 if(GUILayout.Button("Fit map")){tileZoom=1;tilePan=Vector2.zero;}
+                GUILayout.Label("Secondary routes",EditorStyles.boldLabel);
+                tileCount=Slide("Count",tileCount,5,16);
+                tileAngleMin=Slide("Min bearing (°)",tileAngleMin,40,125);
+                tileAngleMax=Slide("Max bearing (°)",Math.Max(tileAngleMin,tileAngleMax),tileAngleMin,140);
+                tileSpacing=Slide("Spacing (m)",tileSpacing,240,490);
+                tileReach=Slide("Length (m)",tileReach,300,640);
+                GUILayout.Label("Blue spines and estates",EditorStyles.boldLabel);
+                tileDensity=Slide("Feeder density",tileDensity,0,100);
+                tileConnect=Slide("Connect (%)",tileConnect,0,100);
+                tileMin=Slide("Min size (m)",tileMin,140,340);
+                tileMax=Slide("Max size (m)",Math.Max(tileMin,tileMax),tileMin,440);
+                tileTilt=Slide("Rotation ± (°)",tileTilt,0,28);
+                tileSetback=Slide("Setback (m)",tileSetback,0,10);
+                tileSeparation=Slide("Separation (m)",tileSeparation,0,24);
+                GUILayout.Label("Residential streets",EditorStyles.boldLabel);
+                tileLength=Slide("Length (m)",tileLength,45,190);
+                tileArms=Slide("Branch budget",tileArms,2,12);
+                tileDepth=Slide("Depth",tileDepth,1,2);
+                tileHeads=Slide("Turning heads (%)",tileHeads,0,100);
+                tileMix=Slide("Semi weight (%)",tileMix,1,99);
+                tileFrontage=Slide("Roadside (%)",tileFrontage,0,100);
+                tileBelt=Slide("Belt width (m)",tileBelt,0,55);
+                tileTrees=Slide("Tree density (%)",tileTrees,0,100);
             }
             var area=GUILayoutUtility.GetRect(1,10000,1,10000,GUILayout.ExpandWidth(true),GUILayout.ExpandHeight(true));
             GUI.BeginGroup(area);
@@ -1174,16 +1347,20 @@ namespace Aftermath.Prototype.Editor
                     if(v.x< -s||v.y< -s||v.x>area.width+s||v.y>area.height+s)return;
                     Handles.color=color;Handles.DrawSolidDisc(v,Vector3.forward,s);
                 }
+                var points=new Vector3[4];
                 void Box(Vector2 p,Vector2 u,Vector2 v,Color c){
-                    var points=new[]{Screen(p),Screen(p+u),Screen(p+u+v),Screen(p+v)};
+                    points[0]=Screen(p);points[1]=Screen(p+u);points[2]=Screen(p+u+v);points[3]=Screen(p+v);
                     Handles.DrawSolidRectangleWithOutline(points,c,ink);
                 }
-                void House(Vector2 p,Vector2 u,Vector2 v,int width,int party,int id){
+                void House(Vector2 p,Vector2 u,Vector2 v,int width,int party,int id,int style){
+                    var corner=Screen(p);
+                    float margin=30*scale;
+                    if(corner.x< -margin||corner.y< -margin||corner.x>area.width+margin||corner.y>area.height+margin)return;
                     var grass=tileOwners?Color.HSVToRGB(Mathf.Repeat(id*.618f,1),.43f,.82f):lawn;
                     Box(p,u*width,v*25,grass);
                     float offset=party<0?0:2;
                     Box(p+u*(party<0?width-2:0),u*2,v*9,new Color(.78f,.73f,.58f));
-                    Box(p+u*offset+v*5,u*(width-(party==0?4:2)),v*8,roof);
+                    Box(p+u*offset+v*5,u*(width-(party==0?4:2)),v*8,style==0?new Color(.47f,.31f,.25f):style==1?roof:new Color(.68f,.43f,.32f));
                 }
 
                 EditorGUI.DrawRect(new Rect(Vector2.zero,area.size),new Color(.28f,.46f,.22f));
@@ -1193,15 +1370,12 @@ namespace Aftermath.Prototype.Editor
                     foreach(var tree in woods)
                         Disc(tree.p,tree.size,new Color(.09f,.19f+.024f*tree.size,.1f));
                     foreach(var l in localLinks){
-                        float w=l.kind==2?14:l.kind==1?11:8;
-                        Color c=!tileHierarchy||l.kind==0?asphalt:l.kind==1?new Color(.47f,.67f,.88f):new Color(1,.8f,.33f);
-                        Line(l.a,l.b,w,c);Disc(l.a,w/2,c);
+                        float w=l.kind==3?20:l.kind==2?14:12;
+                        Color c=!tileHierarchy?asphalt:l.kind==3?new Color(1,.52f,.09f):l.kind==1?new Color(.47f,.67f,.88f):new Color(1,.8f,.33f);
+                        Line(l.a,l.b,w,c);Disc(l.a,w/2,c);Disc(l.b,w/2,c);
                     }
                     int id=0;
-                    foreach(var lot in roadside){
-                        var u=new Vector2(-lot.rear.y,lot.rear.x);
-                        House(lot.p-lot.rear*12.5f-u*6,u,lot.rear,12,0,++id);
-                    }
+                    foreach(var lot in roadside)House(lot.p,lot.along,lot.rear,lot.width,0,++id,lot.style);
                     foreach(var e in districts){
                         Vector2 W(Vector2 p)=>e.World(p);
 
@@ -1215,7 +1389,7 @@ namespace Aftermath.Prototype.Editor
                             }
                         }
                         foreach(var h in e.homes)
-                            House(W(h.p),W(h.along)-e.centre,W(h.rear)-e.centre,h.width,h.party,++id);
+                            House(W(h.p),W(h.along)-e.centre,W(h.rear)-e.centre,h.width,h.party,++id,e.style);
                         if(tileGrid){
                             int step=scale<3?5:1;
                             var tint=new Color(1,1,1,.24f);
