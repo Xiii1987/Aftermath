@@ -29,7 +29,7 @@ namespace Aftermath.Prototype.Editor
                 public Vector2 Rear=>front+Away*back;
                 public Vector2 L=>Rear-right*(width*.5f);
                 public Vector2 R=>Rear+right*(width*.5f);
-                public Vector2[] body,protectedLand,proposal,land;
+                public Vector2[] body,protectedLand,proposal,land,approach;
                 public Vector2[] Strip(float start,float finish,float flare=0){
                     var a=front+Away*start;var b=front+Away*finish;
                     var w=right*(width*.5f);
@@ -59,7 +59,9 @@ namespace Aftermath.Prototype.Editor
                         foreach(var h in bucket)if(seen.Add(h))yield return h;
             }
             internal void Add(Home h){
-                h.id=homes.Count+1;homes.Add(h);
+                h.id=homes.Count+1;homes.Add(h);IndexHome(h);
+            }
+            void IndexHome(Home h){
                 var pad=Vector2.one*(h.width*.5f+1);
                 var lo=BinAt(Vector2.Min(h.front,h.Rear)-pad);var hi=BinAt(Vector2.Max(h.front,h.Rear)+pad);
                 for(int y=lo.y;y<=hi.y;y++)for(int x=lo.x;x<=hi.x;x++){
@@ -91,6 +93,12 @@ namespace Aftermath.Prototype.Editor
                 h.back=h.housing?Mathf.Max(box.yMax,door.y+1):h.depth;
                 h.body=new[]{lot.World(box.min),lot.World(new Vector2(box.xMax,box.yMin)),lot.World(box.max),lot.World(new Vector2(box.xMin,box.yMax))};
                 h.protectedLand=h.Strip(-apron,h.back);
+                float entry=apron;
+                var profile=lot.row.apron;
+                int column=lot.offset+gate.x;
+                if(profile!=null&&column>=0&&column+1<profile.Length)
+                    entry=Mathf.Max(entry,Mathf.Max(profile[column],profile[column+1]));
+                h.approach=h.Strip(-entry,h.back);
                 h.proposal=h.Strip(h.back,h.depth);
                 return h;
             }
@@ -113,25 +121,180 @@ namespace Aftermath.Prototype.Editor
                 var core=h.Strip(0,h.back+1);
                 foreach(var obstacle in Obstacles(core))if(PartyOverlap(core,obstacle))return false;
                 foreach(var other in Near(h.front,h.width+h.depth+2)){
-                    if(PartyOverlap(h.protectedLand,other.protectedLand)||PartyOverlap(core,other.protectedLand))return false;
+                    if(PartyOverlap(h.approach,other.approach)||PartyOverlap(core,other.protectedLand))return false;
                     if(other.housing&&PartyOverlap(h.protectedLand,other.Strip(other.back,other.back+1)))return false;
                 }
                 return true;
             }
 
+            // A baked row or a complete infill pattern is a rigid unit. Its
+            // internal party walls and mirrored member offsets never change.
+            sealed class Unit {
+                public readonly List<Home> members=new List<Home>();
+                public Home First=>members[0];
+                public Home Last=>members[members.Count-1];
+                public float station;
+                public int sign;
+                public string reason;
+            }
+            readonly List<Unit> units=new List<Unit>();
+            internal readonly List<(Home left,Home right,Vector2 a,Vector2 b,string reason)> spacing=
+                new List<(Home,Home,Vector2,Vector2,string)>();
+            internal int missed;
+            static Vector2 EdgePoint(Home h,int side)=>h.front+h.right*(side*h.width*.5f);
+            static float Gap(Home left,Home right,Vector2 offset,out Vector2 a,out Vector2 b){
+                var x=EdgePoint(left,1);var y=EdgePoint(right,-1)+offset;
+                var u=x+left.Away*left.back;var v=y+right.Away*right.back;
+                Vector2 bestA=x,bestB=y;
+                float best=(x-y).sqrMagnitude;
+                void Try(Vector2 p,Vector2 q){
+                    float d=(p-q).sqrMagnitude;
+                    if(d<best){best=d;bestA=p;bestB=q;}
+                }
+                Vector2 On(Vector2 p,Vector2 origin,Home h)=>origin+h.Away*Mathf.Clamp(Vector2.Dot(p-origin,h.Away),0,h.back);
+                Try(x,On(x,y,right));Try(u,On(u,y,right));Try(On(y,x,left),y);Try(On(v,x,left),v);
+                a=bestA;b=bestB;return Mathf.Sqrt(best);
+            }
+            static float Station(Vector2[] path,Vector2 p,out Vector2 closest,out Vector2 tangent){
+                float best=float.PositiveInfinity,at=0,length=0;
+                closest=path[0];tangent=Vector2.zero;
+                for(int i=1;i<path.Length;i++){
+                    var d=path[i]-path[i-1];float span=d.magnitude;
+                    if(span<.001f)continue;
+                    d/=span;float t=Mathf.Clamp(Vector2.Dot(p-path[i-1],d),0,span);
+                    var q=path[i-1]+d*t;float dist=(p-q).sqrMagnitude;
+                    if(dist<best){best=dist;at=length+t;closest=q;tangent=d;}
+                    length+=span;
+                }
+                return at;
+            }
+            static Vector2[] Shift(Vector2[] shape,Vector2 d)=>Array.ConvertAll(shape,v=>v+d);
+            string CheckMove(Unit unit,Vector2 delta,float tolerance){
+                var path=plan.routes[unit.First.route].points;
+                foreach(var h in unit.members){
+                    var core=h.Strip(0,h.back);
+                    var moved=Shift(core,delta);
+                    foreach(var p in moved)if(p.x<0||p.y<0||p.x>plan.rules.Size||p.y>plan.rules.Size)return "Map edge";
+                    foreach(var p in new[]{EdgePoint(h,-1),h.gate,EdgePoint(h,1)}){
+                        Station(path,p,out var before,out _);
+                        Station(path,p+delta,out var after,out var along);
+                        var toward=p+delta-after;
+                        if(Vector2.Dot(along*unit.sign,h.right)<.98f||Vector2.Dot(toward,h.Away)<=0||
+                            Mathf.Abs(toward.magnitude-(p-before).magnitude)>tolerance)return "Road alignment";
+                    }
+                    foreach(var mask in Obstacles(moved))if(PartyOverlap(moved,mask))return "Road or river";
+                    // Reserve the approach from the gate to the pavement as well.
+                    Station(path,h.gate+delta,out var roadPoint,out _);
+                    var route=plan.routes[h.route];
+                    float approach=Vector2.Dot(h.gate+delta-roadPoint,h.Away)-Asphalt(plan.rules,route.use)*.5f-plan.rules.pavement;
+                    if(approach<0)return "Entrance setback";
+                    var reserve=Shift(h.protectedLand,delta);
+                    var access=Shift(h.Strip(-approach,h.back),delta);
+                    foreach(var other in Near(h.front+delta,h.width+h.depth+5)){
+                        if(unit.members.Contains(other))continue;
+                        if(PartyOverlap(reserve,other.protectedLand))return $"Protected plot #{other.id}";
+                        if(PartyOverlap(access,other.approach))return $"Entrance blocked by #{other.id}";
+                    }
+                }
+                return null;
+            }
+            void Move(Unit unit,Vector2 d){
+                foreach(var h in unit.members){
+                    h.front+=d;h.door+=d;h.gate+=d;
+                    var route=plan.routes[h.route];
+                    Station(route.points,h.gate,out var roadPoint,out _);
+                    h.approach=h.Strip(-Mathf.Max(0,Vector2.Dot(h.gate-roadPoint,h.Away)-
+                        Asphalt(plan.rules,route.use)*.5f-plan.rules.pavement),h.back);
+                    h.protectedLand=Shift(h.protectedLand,d);h.body=Shift(h.body,d);h.proposal=Shift(h.proposal,d);
+                    IndexHome(h);
+                }
+            }
+            void Tighten(Unit previous,Unit current,float target,float tolerance,bool expand,float carry=0){
+                var left=previous.Last;var right=current.First;
+                var axis=right.right;
+                float gap=Gap(left,right,Vector2.zero,out _,out _);
+                if(expand?gap>=target+carry-.001f:gap<=target+.001f)return;
+                var from=EdgePoint(left,1);var to=EdgePoint(right,-1);
+                // Preserve junctions and genuine breaks in development.
+                if(Vector2.Dot(left.right,axis)<.98f||Vector2.Distance(from,to)>24||
+                    Mathf.Abs(Vector2.Dot(from-to,right.Away))>tolerance+1){
+                    current.reason="Street bend or break";return;
+                }
+                float shift=Vector2.Dot(from-to,axis)+target+carry;
+                string why=null;
+                // Try the exact station first. On bends back off in decimetres.
+                for(int i=0;i<=250;i++){
+                    float move=shift+i*.1f;
+                    if(!expand&&move>=0||expand&&move>24)break;
+                    if(expand&&move<=0)continue;
+                    var delta=axis*move;
+                    float actual=Gap(left,right,delta,out _,out _);
+                    if(actual<target+carry-.001f)continue;
+                    if(!expand&&actual>=gap)break;
+                    why=CheckMove(current,delta,tolerance);
+                    if(why!=null){
+                        current.reason=why;
+                        if(expand)break;
+                        continue;
+                    }
+                    Move(current,delta);
+                    if(Mathf.Abs(actual-target)<.002f)current.reason=null;
+                    return;
+                }
+                current.reason??="No safe position";
+            }
+            void Arrange(bool repack,float target,float tolerance){
+                var groups=new SortedDictionary<int,List<Unit>>();
+                foreach(var unit in units){
+                    var h=unit.First;
+                    var path=plan.routes[h.route].points;
+                    float at=Station(path,h.front,out _,out var dir);
+                    unit.sign=Vector2.Dot(dir,h.right)>0?1:-1;
+                    unit.station=at*unit.sign;
+                    int key=h.route*2+(unit.sign>0?1:0);
+                    if(!groups.TryGetValue(key,out var group))groups[key]=group=new List<Unit>();
+                    group.Add(unit);
+                }
+                foreach(var group in groups.Values){
+                    group.Sort((x,y)=>x.station!=y.station?x.station.CompareTo(y.station):x.First.id.CompareTo(y.First.id));
+                    if(repack){
+                        // Make room from the far end before closing gaps in street order.
+                        var shifts=new float[group.Count];
+                        for(int i=1;i<group.Count;i++){
+                            var a=group[i-1].Last;var b=group[i].First;
+                            float gap=Gap(a,b,Vector2.zero,out _,out _);
+                            shifts[i]=Mathf.Max(0,shifts[i-1]+target-gap);
+                        }
+                        for(int i=group.Count-1;i>0;i--)Tighten(group[i-1],group[i],target,tolerance,true,shifts[i-1]);
+                        for(int i=1;i<group.Count;i++)Tighten(group[i-1],group[i],target,tolerance,false);
+                    }
+                    for(int i=1;i<group.Count;i++){
+                        var l=group[i-1].Last;var r=group[i].First;
+                        float distance=Gap(l,r,Vector2.zero,out var a,out var b);
+                        var reason=repack&&Mathf.Abs(distance-target)>.002f?group[i].reason??"Angled sides":null;
+                        if(reason!=null)missed++;
+                        spacing.Add((l,r,a,b,reason));
+                    }
+                }
+                // Drop old spatial entries before handing the layout to Stage 1.
+                bins.Clear();foreach(var h in homes)IndexHome(h);
+            }
+
             // Retain complete published rows. Only fill available residential
             // frontage, using whole mirrored pairs and known legal terrace mixes.
-            internal void Pack(TownshipBake source,bool infill){
+            internal void Pack(TownshipBake source,bool infill,float target){
                 var patterns=new List<Row>();var seen=new HashSet<BuildingTemplate>();
                 var sides=new HashSet<(int,int)>();
                 var counts=new Dictionary<BuildingTemplate,int>();
                 foreach(var row in source.rows){
-                    bool residential=true;
+                    bool residential=true;var unit=new Unit();
                     foreach(var m in PartyMembers(row,0)){
-                        var h=Make(m,0);Add(h);residential&=h.housing;
+                        var h=Make(m,0);Add(h);unit.members.Add(h);residential&=h.housing;
                         var t=row.At(m.lot.member);counts.TryGetValue(t,out int n);counts[t]=n+1;
                     }
-                    if(!residential||!infill)continue;
+                    if(!residential||unit.members.Count==0)continue;
+                    units.Add(unit);
+                    if(!infill)continue;
                     var path=plan.routes[row.route].points;
                     float closest=float.PositiveInfinity;int sign=1;
                     for(int j=1;j<path.Length;j++){
@@ -141,7 +304,7 @@ namespace Aftermath.Prototype.Editor
                     sides.Add((row.route,sign));
                     if(row.count>=3&&row.At(0).TerracedPlacement&&seen.Add(row.At(0)))patterns.Add(row);
                 }
-                if(!infill)return;
+                if(!infill){Arrange(false,0,0);return;}
                 var opt=source.settings;
                 foreach(var t in opt.catalogue){
                     var d=Read(t);
@@ -179,13 +342,15 @@ namespace Aftermath.Prototype.Editor
                                 members.Add(h);
                             }
                             if(!valid)continue;
+                            var filled=new Unit();filled.members.AddRange(members);units.Add(filled);
                             foreach(var h in members){Add(h);added++;}
                             foreach(var pair in used){counts.TryGetValue(pair.Key,out int n);counts[pair.Key]=n+pair.Value;}
-                            step=span;break;
+                            step=span+target;break;
                         }
                         at+=step;
                     }
                 }
+                Arrange(true,target,opt.tolerance);
             }
 
             // Use the same decision path for inspection and generation.
@@ -480,6 +645,8 @@ namespace Aftermath.Prototype.Editor
         TownshipBake parcelSource;
         TownshipPlanner.ParcelStudy parcels;
         int packing=1;
+        float requestedGap,appliedGap;
+        bool showPlotGaps=true;
         bool showAnchors=true,showLinks,showPockets,showRejected=true,parcelDrag;
         Vector2 parcelScroll,parcelDown;
         TownshipPlanner.ParcelStudy.Tuning tuning=new TownshipPlanner.ParcelStudy.Tuning();
@@ -498,10 +665,15 @@ namespace Aftermath.Prototype.Editor
             }
             using(var controls=new EditorGUILayout.ScrollViewScope(parcelScroll,GUILayout.Width(274))){
                 parcelScroll=controls.scrollPosition;
-                GUILayout.Label("Garden Parcel V1.2",EditorStyles.boldLabel);
+                GUILayout.Label("Garden Parcel V1.3",EditorStyles.boldLabel);
                 int mode=GUILayout.Toolbar(packing,new[]{"Original","Experimental"});
                 if(mode!=packing||parcelSource!=baked){packing=mode;parcels=null;parcelSource=baked;}
-                if(GUILayout.Button("Repack buildings"))parcels=null;
+                using(new EditorGUI.DisabledScope(packing==0)){
+                    GUILayout.Label($"Plot Gap   {requestedGap:F1} m",EditorStyles.miniBoldLabel);
+                    requestedGap=Mathf.Round(EditorGUILayout.Slider(requestedGap,0f,5f)*10f)/10f;
+                    if(GUILayout.Button("Repack Buildings")){appliedGap=requestedGap;parcels=null;}
+                    if(requestedGap!=appliedGap)GUILayout.Label($"Pending · current target {appliedGap:F1} m",EditorStyles.miniLabel);
+                }
                 float Adjust(string label,float value,float min,float max){
                     GUILayout.Label(label,EditorStyles.miniLabel);
                     return EditorGUILayout.Slider(value,min,max);
@@ -515,7 +687,7 @@ namespace Aftermath.Prototype.Editor
                 if(GUILayout.Button("Reset to defaults")){tuning=new TownshipPlanner.ParcelStudy.Tuning();update=true;}
                 if(parcels==null){
                     parcels=new TownshipPlanner.ParcelStudy(plan);
-                    parcels.Pack(baked,packing==1);selectedHome=null;update=true;
+                    parcels.Pack(baked,packing==1,appliedGap);selectedHome=null;parcelDetails=null;update=true;
                 }
                 void Restart(){
                     parcels.limits=tuning;parcels.FindPockets();parcelDetails=null;
@@ -530,6 +702,8 @@ namespace Aftermath.Prototype.Editor
                 GUILayout.Label($"{parcels.resolved} divided   /   {parcels.fallback} authored");
                 GUILayout.Label($"{parcels.empty} unresolved homes");
                 foreach(var f in parcels.failures)GUILayout.Label($"{f.Value} × {f.Key}",EditorStyles.wordWrappedMiniLabel);
+                showPlotGaps=GUILayout.Toggle(showPlotGaps,"Measured plot gaps");
+                if(showPlotGaps&&packing==1)GUILayout.Label($"{parcels.missed} spacing targets missed · orange");
                 showRoads=GUILayout.Toggle(showRoads,"Roads");
                 showBodies=GUILayout.Toggle(showBodies,"Protected buildings and entrances");
                 showAnchors=GUILayout.Toggle(showAnchors,"Rear anchors");
@@ -544,6 +718,8 @@ namespace Aftermath.Prototype.Editor
                 var home=selectedHome;
                 if(home!=null){
                     GUILayout.Label($"Building #{home.id}",EditorStyles.boldLabel);
+                    foreach(var g in parcels.spacing)if(g.left==home||g.right==home)
+                        GUILayout.Label($"#{g.left.id} to #{g.right.id} · {Vector2.Distance(g.a,g.b):F2} m  {g.reason}",EditorStyles.wordWrappedMiniLabel);
                     if(home.housing&&parcels.stage>0){
                         GUILayout.Label($"Pocket {home.Proposed:F1} m²   /   Final {home.Final:F1} m²");
                         GUILayout.Label($"{home.matches.Count} neighbours · {tuning.rear:F1} m search");
@@ -552,7 +728,7 @@ namespace Aftermath.Prototype.Editor
                         GUILayout.Label("Rear distance · deviation from opposite",EditorStyles.miniBoldLabel);
                         parcelDetails??=parcels.Inspect(home);
                         GUILayout.Label(parcelDetails,EditorStyles.wordWrappedMiniLabel);
-                    }else GUILayout.Label("Non-residential obstacle");
+                    }else if(!home.housing)GUILayout.Label("Non-residential obstacle");
                 }
             }
             var area=GUILayoutUtility.GetRect(1,10000,1,10000,GUILayout.ExpandWidth(true),GUILayout.ExpandHeight(true));
@@ -641,6 +817,21 @@ namespace Aftermath.Prototype.Editor
                         Handles.color=Color.green;
                         Handles.DrawAAPolyLine(4,Array.ConvertAll(p.spine,XY));
                     }
+                }
+                var gapStyle=new GUIStyle(EditorStyles.miniLabel){alignment=TextAnchor.MiddleCenter};
+                if(showPlotGaps)foreach(var g in parcels.spacing){
+                    var a=XY(g.a);var b=XY(g.b);var mid=(a+b)*.5f;
+                    if(mid.x<0||mid.y<0||mid.x>size||mid.y>size)continue;
+                    bool inspect=g.left==selectedHome||g.right==selectedHome;
+                    var colour=g.reason!=null?new Color(1,.42f,.12f):Color.white;
+                    Handles.color=colour;
+                    Handles.DrawAAPolyLine(2,a,b);
+                    EditorGUI.DrawRect(new Rect(mid.x-2,mid.y-2,4,4),colour);
+                    if(scale*Mathf.Min(g.left.width,g.right.width)<52&&!inspect)continue;
+                    var label=new Rect(mid.x-23,mid.y-18,46,16);
+                    EditorGUI.DrawRect(label,new Color(.06f,.07f,.08f,.95f));
+                    gapStyle.normal.textColor=colour;
+                    GUI.Label(label,$"{Vector2.Distance(g.a,g.b):F2}m",gapStyle);
                 }
                 if(selectedHome!=null){
                     Outline(selectedHome.body,Color.white);
