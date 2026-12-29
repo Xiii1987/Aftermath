@@ -31,7 +31,9 @@ namespace Aftermath.Prototype.Editor
             public float tolerance=1.8f, setback=.6f;
             public bool vegetation=true, trees=true, lights=true, decals=true;
             public bool useTreeCatalogue;
-            [Range(0,.01f)] public float greenbeltDensity=.0015f;
+            [Range(0,.25f)] public float greenbeltDensity=.0015f;
+            [Range(0,1)] public float treeClustering;
+            [Range(6,100)] public float groveSize=30;
             public GameObject lamp;
             public Material lampEmission;
             [Serializable] public class Fixture { public GameObject prefab; public Material emissiveMaterial; public int weight=1; }

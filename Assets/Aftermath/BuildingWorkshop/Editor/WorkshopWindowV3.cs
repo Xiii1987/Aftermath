@@ -27,6 +27,10 @@ namespace Aftermath.BuildingWorkshop.Editor
             Vector3 forward=rotation*Vector3.forward;
             float min=float.PositiveInfinity,max=float.NegativeInfinity;
             void Include(Bounds bounds,Matrix4x4 matrix){
+                BoundsDepth(bounds,matrix);
+                if(draft.allowMirroredPlots)BoundsDepth(bounds,mirrorPreview*matrix);
+            }
+            void BoundsDepth(Bounds bounds,Matrix4x4 matrix){
                 Vector3 c=matrix.MultiplyPoint3x4(bounds.center)-center;
                 Vector3 e=bounds.extents;
                 float depth=Vector3.Dot(c,forward);
@@ -77,16 +81,16 @@ namespace Aftermath.BuildingWorkshop.Editor
         readonly System.Collections.Generic.List<(int level,int section,WorkshopGeometry.Part part)> previewRoofs=new System.Collections.Generic.List<(int,int,WorkshopGeometry.Part)>();
         static bool UpperTool(Tool t)=>t==Tool.Ground||t==Tool.Interior||t==Tool.Exterior||t==Tool.Party||t==Tool.Floor||t==Tool.Window||t==Tool.Door||t==Tool.Select||t==Tool.Erase||t==Tool.Paint||t==Tool.Anchor||t==Tool.Roof||t==Tool.Corner;
         void DrawStoreyToolbar(){
-            EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);
-            GUILayout.Label("Storeys",EditorStyles.miniLabel,GUILayout.Width(48));
-            for(int i=0;i<draft.StoreyCount;i++){if(SuiteNavigation.Button(i==0?"Ground":i==1?"First":i==2?"Second":"Level "+i,draft.activeStorey==i,GUILayout.Height(22))&&draft.activeStorey!=i){
+            EditorGUILayout.BeginHorizontal();
+            for(int i=0;i<draft.StoreyCount;i++){if(i==2){EditorGUILayout.EndHorizontal();EditorGUILayout.BeginHorizontal();}if(SuiteNavigation.Button(i==0?"Ground":i==1?"First":i==2?"Second":"Level "+i,draft.activeStorey==i,GUILayout.Height(26))&&draft.activeStorey!=i){
                 draft.activeStorey=i;ClearSelection();ReleaseMaterialInspector();roofPalette=tool==Tool.Roof?1:0;showExterior=tool==Tool.Roof&&threeD;previewCut=0;previewPan=Vector3.zero;rebuild=true;if(!UpperTool(tool)&&i>0){tool=Tool.Select;selectOnly=layerErase=false;}Repaint();
             }}
+            EditorGUILayout.EndHorizontal();EditorGUILayout.BeginHorizontal();
             using(new EditorGUI.DisabledScope(draft.StoreyCount>=4||draft.FloorsAt(draft.StoreyCount-1).Count==0)){
-                if(GUILayout.Button("+ Storey",EditorStyles.toolbarButton)){Change("Add upper storey");draft.AddStorey().renderFloor=true;draft.activeStorey=draft.StoreyCount-1;ClearSelection();showExterior=false;previewCut=0;tool=Tool.Exterior;selectOnly=layerErase=false;GUIUtility.ExitGUI();}
+                if(GUILayout.Button("+ Storey",GUILayout.Height(24))){Change("Add upper storey");draft.AddStorey().renderFloor=true;draft.activeStorey=draft.StoreyCount-1;ClearSelection();showExterior=false;previewCut=0;tool=Tool.Exterior;selectOnly=layerErase=false;GUIUtility.ExitGUI();}
             }
             using(new EditorGUI.DisabledScope(draft.activeStorey==0||draft.activeStorey!=draft.StoreyCount-1)){
-                if(GUILayout.Button("Remove top",EditorStyles.toolbarButton)&&EditorUtility.DisplayDialog("Remove upper storey","Remove the top storey and its exterior?","Remove","Cancel")){
+                if(GUILayout.Button("Remove top",GUILayout.Height(24))&&EditorUtility.DisplayDialog("Remove upper storey","Remove the top storey and its exterior?","Remove","Cancel")){
                     Change("Remove upper storey");draft.upperStoreys.RemoveAt(draft.upperStoreys.Count-1);draft.activeStorey--;previewCut=0;ClearSelection();GUIUtility.ExitGUI();
                 }
             }
@@ -119,20 +123,20 @@ namespace Aftermath.BuildingWorkshop.Editor
                         if(GUILayout.Button("Clay")){detail.courseSpacing=.28f;detail.courseLip=.02f;GUI.changed=true;}
                         if(GUILayout.Button("Concrete")){detail.courseSpacing=.33f;detail.courseLip=.03f;GUI.changed=true;}
                     }
-                    detail.courseSpacing=EditorGUILayout.Slider("Course spacing (m)",detail.courseSpacing,.15f,.6f);
-                    detail.courseLip=EditorGUILayout.Slider("Lip (m)",detail.courseLip,.005f,.06f);
+                    detail.courseSpacing=SuiteNavigation.Slider("Course spacing (m)",detail.courseSpacing,.15f,.6f);
+                    detail.courseLip=SuiteNavigation.Slider("Lip (m)",detail.courseLip,.005f,.06f);
                     TileControls(ref detail.tiles);
                 }
             }
             if(EditorGUI.EndChangeCheck()){Change("Edit roof tile courses");if(section!=null)section.detail=detail;else draft.RoofDetail=detail;}
         }
         static void TileControls(ref WorkshopTileFinish finish){
-            finish.width=EditorGUILayout.Slider("Tile width (m)",finish.width,.12f,.8f);
-            finish.stagger=EditorGUILayout.Slider("Row stagger",finish.stagger,0,1);
-            finish.joint=EditorGUILayout.Slider("Joint (mm)",finish.joint*1000,0,12)*.001f;
-            finish.ao=EditorGUILayout.Slider("Contact shading",finish.ao,0,1);
-            finish.variation=EditorGUILayout.Slider("Tile variation",finish.variation,0,.3f);
-            finish.highlight=EditorGUILayout.Slider("Edge highlight",finish.highlight,0,.5f);
+            finish.width=SuiteNavigation.Slider("Tile width (m)",finish.width,.12f,.8f);
+            finish.stagger=SuiteNavigation.Slider("Row stagger",finish.stagger,0,1);
+            finish.joint=SuiteNavigation.Slider("Joint (mm)",finish.joint*1000,0,12)*.001f;
+            finish.ao=SuiteNavigation.Slider("Contact shading",finish.ao,0,1);
+            finish.variation=SuiteNavigation.Slider("Tile variation",finish.variation,0,.3f);
+            finish.highlight=SuiteNavigation.Slider("Edge highlight",finish.highlight,0,.5f);
         }
         static void DrawProfileIcon(Vector2[] profile){
             var rect=GUILayoutUtility.GetRect(38,32,GUILayout.Width(38),GUILayout.Height(32));
@@ -177,12 +181,12 @@ namespace Aftermath.BuildingWorkshop.Editor
             bool separate=EditorGUILayout.Toggle("Independent edge overhangs",detail.separateOverhang);
             if(separate&&!detail.separateOverhang)detail.sideOverhang=Vector4.one*detail.overhang;
             detail.separateOverhang=separate;
-            if(!separate)detail.overhang=EditorGUILayout.Slider("Overhang (m)",detail.overhang,0,.5f);
+            if(!separate)detail.overhang=SuiteNavigation.Slider("Overhang (m)",detail.overhang,0,.5f);
             else{
-                detail.sideOverhang.x=EditorGUILayout.Slider("South overhang (m)",detail.sideOverhang.x,0,.5f);
-                detail.sideOverhang.y=EditorGUILayout.Slider("East overhang (m)",detail.sideOverhang.y,0,.5f);
-                detail.sideOverhang.z=EditorGUILayout.Slider("North overhang (m)",detail.sideOverhang.z,0,.5f);
-                detail.sideOverhang.w=EditorGUILayout.Slider("West overhang (m)",detail.sideOverhang.w,0,.5f);
+                detail.sideOverhang.x=SuiteNavigation.Slider("South overhang (m)",detail.sideOverhang.x,0,.5f);
+                detail.sideOverhang.y=SuiteNavigation.Slider("East overhang (m)",detail.sideOverhang.y,0,.5f);
+                detail.sideOverhang.z=SuiteNavigation.Slider("North overhang (m)",detail.sideOverhang.z,0,.5f);
+                detail.sideOverhang.w=SuiteNavigation.Slider("West overhang (m)",detail.sideOverhang.w,0,.5f);
             }
             using(new EditorGUILayout.HorizontalScope()){
                 DrawProfileIcon(WorkshopRoof.EdgeProfile(detail.edgeStyle,.12f,.15f,0));
@@ -190,14 +194,14 @@ namespace Aftermath.BuildingWorkshop.Editor
             }
             if(type!=WorkshopRoofType.None){
                 detail.topFlashing=EditorGUILayout.Toggle("Wall abutment flashing",detail.topFlashing);
-                if(detail.topFlashing){detail.flashingWidth=EditorGUILayout.Slider("Flashing width (m)",detail.flashingWidth,.04f,.5f);detail.flashingHeight=EditorGUILayout.Slider("Flashing upstand (m)",detail.flashingHeight,.03f,.4f);detail.flashingThickness=EditorGUILayout.Slider("Flashing thickness (m)",detail.flashingThickness,.002f,.08f);detail.flashingStartExtension=EditorGUILayout.Slider("Start extension (m)",detail.flashingStartExtension,0,.5f);detail.flashingEndExtension=EditorGUILayout.Slider("End extension (m)",detail.flashingEndExtension,0,.5f);RoofPartUV("Flashing",ref detail.flashingUVScale,ref detail.flashingUVOffset);if(GUILayout.Button("Browse flashing materials"))roofPalette=7;}
+                if(detail.topFlashing){detail.flashingWidth=SuiteNavigation.Slider("Flashing width (m)",detail.flashingWidth,.04f,.5f);detail.flashingHeight=SuiteNavigation.Slider("Flashing upstand (m)",detail.flashingHeight,.03f,.4f);detail.flashingThickness=SuiteNavigation.Slider("Flashing thickness (m)",detail.flashingThickness,.002f,.08f);detail.flashingStartExtension=SuiteNavigation.Slider("Start extension (m)",detail.flashingStartExtension,0,.5f);detail.flashingEndExtension=SuiteNavigation.Slider("End extension (m)",detail.flashingEndExtension,0,.5f);RoofPartUV("Flashing",ref detail.flashingUVScale,ref detail.flashingUVOffset);if(GUILayout.Button("Browse flashing materials"))roofPalette=7;}
             }
             if(detail.edgeStyle!=WorkshopRoofEdgeStyle.None){
-                detail.edgeWidth=EditorGUILayout.Slider("Edge width (m)",detail.edgeWidth,.02f,.5f);
-                detail.edgeHeight=EditorGUILayout.Slider("Edge height (m)",detail.edgeHeight,.02f,.8f);
+                detail.edgeWidth=SuiteNavigation.Slider("Edge width (m)",detail.edgeWidth,.02f,.5f);
+                detail.edgeHeight=SuiteNavigation.Slider("Edge height (m)",detail.edgeHeight,.02f,.8f);
                 if(WorkshopRoof.IsFascia(detail.edgeStyle)){
-                    detail.fasciaProjection=EditorGUILayout.Slider(new GUIContent("Outward thickness (m)","Extends the outer face of the fascia beyond the tile edge without changing roof overhang. Allowed beyond plot edges on exterior walls; party walls remain protected."),detail.fasciaProjection,0,.25f);
-                    detail.edgeDrop=EditorGUILayout.Slider("Drop below roof (m)",detail.edgeDrop,0,.3f);
+                    detail.fasciaProjection=SuiteNavigation.Slider(new GUIContent("Outward thickness (m)","Extends the outer face of the fascia beyond the tile edge without changing roof overhang. Allowed beyond plot edges on exterior walls; party walls remain protected."),detail.fasciaProjection,0,.25f);
+                    detail.edgeDrop=SuiteNavigation.Slider("Drop below roof (m)",detail.edgeDrop,0,.3f);
                 }
                 RoofPartUV("Fascia",ref detail.edgeUVScale,ref detail.edgeUVOffset);
                 EditorGUILayout.LabelField("Edge material",detail.edgeMaterial!=null?detail.edgeMaterial.name:"Default");if(GUILayout.Button("Browse edge materials"))roofPalette=3;
@@ -211,8 +215,8 @@ namespace Aftermath.BuildingWorkshop.Editor
                 detail.ridge=EditorGUILayout.Toggle("Ridge / hip capping",detail.ridge);
                 if(detail.ridge){
                     using(new EditorGUILayout.HorizontalScope()){DrawProfileIcon(new[]{new Vector2(-1,0),new Vector2(0,.7f),new Vector2(1,0),new Vector2(1,-.12f),new Vector2(0,.5f),new Vector2(-1,-.12f)});EditorGUILayout.BeginVertical();
-                    detail.ridgeWidth=EditorGUILayout.Slider("Ridge width (m)",detail.ridgeWidth,.05f,.8f);
-                    detail.ridgeHeight=EditorGUILayout.Slider("Ridge height (m)",detail.ridgeHeight,.02f,.4f);EditorGUILayout.EndVertical();}
+                    detail.ridgeWidth=SuiteNavigation.Slider("Ridge width (m)",detail.ridgeWidth,.05f,.8f);
+                    detail.ridgeHeight=SuiteNavigation.Slider("Ridge height (m)",detail.ridgeHeight,.02f,.4f);EditorGUILayout.EndVertical();}
                     detail.ridgeUVScale=EditorGUILayout.Vector2Field("Ridge UV tiling",detail.ridgeUVScale);
                     detail.ridgeUVOffset=EditorGUILayout.Vector2Field("Ridge UV offset",detail.ridgeUVOffset);
                     EditorGUILayout.LabelField("Ridge material",detail.ridgeMaterial!=null?detail.ridgeMaterial.name:"Default");if(GUILayout.Button("Browse ridge materials"))roofPalette=4;
@@ -222,12 +226,12 @@ namespace Aftermath.BuildingWorkshop.Editor
                 detail.gutter=EditorGUILayout.Toggle("Eave gutters",detail.gutter);
                 if(detail.gutter){
                     using(new EditorGUILayout.HorizontalScope()){DrawProfileIcon(new[]{new Vector2(0,1),new Vector2(0,0),new Vector2(1,0),new Vector2(1,1),new Vector2(.85f,1),new Vector2(.85f,.15f),new Vector2(.15f,.15f),new Vector2(.15f,1)});EditorGUILayout.BeginVertical();
-                    detail.gutterWidth=EditorGUILayout.Slider("Gutter width (m)",detail.gutterWidth,.04f,.4f);
-                    detail.gutterDepth=EditorGUILayout.Slider("Gutter depth (m)",detail.gutterDepth,.03f,.3f);EditorGUILayout.EndVertical();}
+                    detail.gutterWidth=SuiteNavigation.Slider("Gutter width (m)",detail.gutterWidth,.04f,.4f);
+                    detail.gutterDepth=SuiteNavigation.Slider("Gutter depth (m)",detail.gutterDepth,.03f,.3f);EditorGUILayout.EndVertical();}
                     detail.downpipes=EditorGUILayout.Toggle("Downpipes",detail.downpipes);if(detail.downpipes){
-                        detail.downpipeDiameter=EditorGUILayout.Slider("Pipe diameter (m)",detail.downpipeDiameter,.04f,.12f);
+                        detail.downpipeDiameter=SuiteNavigation.Slider("Pipe diameter (m)",detail.downpipeDiameter,.04f,.12f);
                         int levels=draft.activeStorey+1;
-                        detail.downpipeStoreys=EditorGUILayout.IntSlider("Storeys to descend (0 = ground)",Mathf.Clamp(detail.downpipeStoreys,0,levels),0,levels);
+                        detail.downpipeStoreys=SuiteNavigation.IntSlider("Storeys to descend (0 = ground)",Mathf.Clamp(detail.downpipeStoreys,0,levels),0,levels);
                     }
                     RoofPartUV("Gutter",ref detail.gutterUVScale,ref detail.gutterUVOffset);
                     EditorGUILayout.LabelField("Gutter material",detail.gutterMaterial!=null?detail.gutterMaterial.name:"Default");if(GUILayout.Button("Browse gutter materials"))roofPalette=5;
@@ -296,7 +300,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             uvScale=new Vector2(Mathf.Max(.01f,uvScale.x),Mathf.Max(.01f,uvScale.y));
             var uvOffset=EditorGUILayout.Vector2Field("Roof UV offset",draft.RoofUVOffset);
             EditorGUILayout.HelpBox("1 x 1 repeats the texture once per metre along the roof surface.",MessageType.None);
-            float angle=draft.RoofPitch;if(type!=WorkshopRoofType.None&&type!=WorkshopRoofType.Flat)angle=EditorGUILayout.Slider("Roof pitch",angle,5,60);
+            float angle=draft.RoofPitch;if(type!=WorkshopRoofType.None&&type!=WorkshopRoofType.Flat)angle=SuiteNavigation.Slider("Roof pitch",angle,5,60);
             if(EditorGUI.EndChangeCheck()){
                 Change("Edit storey roof");draft.RoofType=type;draft.roofEnabled=type!=WorkshopRoofType.None;draft.RoofPitch=angle;draft.RoofDirection=direction;draft.RoofUVScale=uvScale;draft.RoofUVOffset=uvOffset;
             }
@@ -376,8 +380,8 @@ namespace Aftermath.BuildingWorkshop.Editor
             int active=draft.activeStorey;
             try{
                 for(int i=0;i<draft.StoreyCount;i++){
-                    if(i!=active&&(i<active||showExterior)){draft.activeStorey=i;otherStoreys.Add((i,WorkshopGeometry.Build(draft,draft.plaster,PreviewGroundMaterial)));}
-                    if(showExterior){draft.activeStorey=i;
+                    if(i!=active&&(i<active||showExterior)){draft.activeStorey=i;otherStoreys.Add((i,WorkshopGeometry.Build(draft,draft.plaster,PreviewGroundMaterial,VisiblePick,Visible(Tool.Corner))));}
+                    if(showExterior&&Visible(Tool.Roof)){draft.activeStorey=i;
                         if(draft.ManualRoofs){for(int j=0;j<draft.RoofSections.Count;j++){var section=draft.RoofSections[j];if(section==null)continue;var roof=WorkshopRoof.BuildSingle(draft,i,section);if(roof!=null)previewRoofs.Add((i,j,roof));}}
                         else{var roof=WorkshopRoof.Build(draft,i);if(roof!=null)previewRoofs.Add((i,-1,roof));}
                     }
@@ -419,7 +423,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 var rect=selected.rect;var points=RoofHandles(rect);
                 for(int edge=0;edge<4;edge++){
                     var point=points[edge];var screen=ProjectPreview(point,r,pos,rot,aspect,ortho);
-                    if(Vector2.Distance(screen,ev.mousePosition)>12)continue;
+                    if(Vector2.Distance(screen,ev.mousePosition)>20)continue;
                     var plane=new Plane(Vector3.forward,point);
                     if(!plane.Raycast(ray,out float d))continue;
                     resizeOriginal=resizeCandidate=rect;resizeRoofEdge=edge;resizeAnchor=ray.GetPoint(d);
@@ -448,20 +452,20 @@ namespace Aftermath.BuildingWorkshop.Editor
             return new[]{new Vector3(rect.center.x,rect.yMin,z),new Vector3(rect.xMax,rect.center.y,z),new Vector3(rect.center.x,rect.yMax,z),new Vector3(rect.xMin,rect.center.y,z)};
         }
         void DrawRoofHandles(Rect r,Vector3 pos,Quaternion rot,float aspect,float ortho){
-            if(!showExterior||tool!=Tool.Roof||SelectedRoof==null)return;
+            if(!Visible(Tool.Roof)||!showExterior||tool!=Tool.Roof||SelectedRoof==null)return;
             var rect=resizeRoofEdge>=0?resizeCandidate:SelectedRoof.rect;var points=RoofHandles(rect);
             bool ok=WorkshopRoof.ValidSection(draft,draft.activeStorey,rect,SelectedRoof,out _);
             for(int i=0;i<4;i++){
                 var p=ProjectPreview(points[i],r,pos,rot,aspect,ortho);
-                var rr=new Rect(p.x-6,p.y-6,12,12);
-                if(r.Contains(p))EditorGUI.DrawRect(rr,ok?Color.cyan:Color.red);
+                var rr=new Rect(p.x-10,p.y-10,20,20);
+                if(r.Contains(p)){EditorGUI.DrawRect(new Rect(rr.x-3,rr.y-3,26,26),Color.black);EditorGUI.DrawRect(rr,ok?Color.cyan:Color.red);}
             }
         }
         void DrawOtherStoreys(){
             Matrix4x4 Offset(int level)=>Matrix4x4.Translate(Vector3.back*((level-draft.activeStorey)*draft.wallHeight));
             void Draw(WorkshopGeometry.Part part,Matrix4x4 offset,bool dim=true){
                 if(part==null||part.mesh==null)return;
-                for(int i=0;i<part.mesh.subMeshCount;i++)if(part.materials[i]!=null)preview.DrawMesh(part.mesh,offset*part.matrix,dim?InactiveMaterial(part.materials[i]):part.materials[i],i);
+                for(int i=0;i<part.mesh.subMeshCount;i++)if(part.materials[i]!=null)PreviewMesh(part.mesh,offset*part.matrix,dim?InactiveMaterial(part.materials[i]):part.materials[i],i);
             }
             foreach(var item in otherStoreys){
                 var offset=Offset(item.level);DrawAttachments(item.level,offset);Draw(item.geo.shell,offset);Draw(item.geo.ground,offset);
@@ -472,7 +476,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                     foreach(var mf in custom.prefab.GetComponentsInChildren<MeshFilter>(true)){
                         var mr=mf.GetComponent<MeshRenderer>();if(mf.sharedMesh==null||mr==null)continue;
                         var local=root.worldToLocalMatrix*mf.transform.localToWorldMatrix;var mats=mr.sharedMaterials;
-                        int renderer=System.Array.IndexOf(custom.prefab.GetComponentsInChildren<MeshRenderer>(true),mr);for(int i=0;i<Mathf.Min(mf.sharedMesh.subMeshCount,mats.Length);i++){var mat=WorkshopGeometry.OpeningPaintMaterial(custom.wall,renderer,i,mats[i]);if(mat!=null)preview.DrawMesh(mf.sharedMesh,matrix*local,InactiveMaterial(mat),i);}
+                        int renderer=System.Array.IndexOf(custom.prefab.GetComponentsInChildren<MeshRenderer>(true),mr);for(int i=0;i<Mathf.Min(mf.sharedMesh.subMeshCount,mats.Length);i++){var mat=WorkshopGeometry.OpeningPaintMaterial(custom.wall,renderer,i,mats[i]);if(mat!=null)PreviewMesh(mf.sharedMesh,matrix*local,InactiveMaterial(mat),i);}
                     }
                 }
             }
@@ -509,7 +513,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(error!=null){status=error;return;}
             Change("Place opening");
             var leader=WorkshopOpenings.Apply(draft,w,tool==Tool.Door?WallKind.Door:WallKind.Window,preset);
-            if(leader.insertPrefab!=openingPrefab)leader.openingPaint?.Clear();leader.insertPrefab=openingPrefab;Select(leader);selectedFace=pick.face;
+            if(leader.insertPrefab!=openingPrefab){leader.openingPaint?.Clear();leader.doorColours?.Clear();leader.doorColourSlot=leader.doorColourRenderer=-1;}leader.insertPrefab=openingPrefab;Select(leader);selectedFace=pick.face;
         }
 
         void DrawSelectionBrackets(Rect r,Vector3 pos,Quaternion rot,float aspect,float ortho,WorkshopGeometry.Pick hover)
@@ -544,7 +548,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             Handles.BeginGUI();
             try{
                 var selected=SelectedWall;
-                if(selected!=null)Brackets(selected,selectedFace,new Color(.48f,.76f,1f,.95f));
+                if(tool!=Tool.Paint&&selected!=null)Brackets(selected,selectedFace,new Color(.48f,.76f,1f,.95f));
                 var w=draft.OpeningLeader(hover.wall);
                 if(w!=null){
                     bool removing=tool==Tool.Erase||((tool==Tool.Door||tool==Tool.Window)&&Event.current.shift);
@@ -630,6 +634,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 Repaint();return;
             }
             var r=DragRect(p);bool cut=dragErase||roofAction==RoofAction.Cut;
+            if(!draft.ManualRoofs&&roofAction==RoofAction.Select){status="Convert automatic coverage to sections to select a roof.";return;}
             if(!draft.ManualRoofs){
                 var available=WorkshopRoof.AvailableCells(draft,draft.activeStorey,false);
                 if(!cut){bool any=false;foreach(var q in r.allPositionsWithin)if(available.Contains(q)){any=true;break;}if(!any){WorkshopRoof.ValidSection(draft,draft.activeStorey,r,null,out var automaticReason);status=automaticReason??"No available roof cells.";return;}}
@@ -651,7 +656,6 @@ namespace Aftermath.BuildingWorkshop.Editor
         }
         void DrawManualRoofSettings(){
             EditorGUILayout.HelpBox("Draw, select or cut rectangles in Floor plan. Shift-drag cuts. Blue = roof, white line = gable ridge, red = blocked by upper footprint. Place perpendicular gables touching or overlapping, select the branch, then Merge roofs.",MessageType.None);
-            roofAction=(RoofAction)SuiteNavigation.Row((int)roofAction,new[]{"Draw","Select","Cut"},24);
             var names=new string[draft.RoofSections.Count+1];names[0]="New section defaults";
             for(int i=0;i<draft.RoofSections.Count;i++){var r=draft.RoofSections[i].rect;names[i+1]=$"{i+1}: {draft.RoofSections[i].type} ({r.width}×{r.height} m)";}
             selectedRoofIndex=EditorGUILayout.Popup("Section",Mathf.Clamp(selectedRoofIndex+1,0,names.Length-1),names)-1;
@@ -675,7 +679,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             EditorGUI.BeginChangeCheck();
             var type=(WorkshopRoofType)EditorGUILayout.EnumPopup("Roof type",s?.type??draft.RoofType);
             var direction=DrawRoofOrientation(type,s?.direction??draft.RoofDirection);
-            float angle=s?.pitch??draft.RoofPitch;if(type!=WorkshopRoofType.Flat&&type!=WorkshopRoofType.None)angle=EditorGUILayout.Slider("Pitch",angle,5,60);
+            float angle=s?.pitch??draft.RoofPitch;if(type!=WorkshopRoofType.Flat&&type!=WorkshopRoofType.None)angle=SuiteNavigation.Slider("Pitch",angle,5,60);
             var scale=EditorGUILayout.Vector2Field("UV tiling",s?.uvScale??draft.RoofUVScale);scale=new Vector2(Mathf.Max(.01f,scale.x),Mathf.Max(.01f,scale.y));
             var offset=EditorGUILayout.Vector2Field("UV offset",s?.uvOffset??draft.RoofUVOffset);
             if(EditorGUI.EndChangeCheck()){Change("Edit roof section");if(s!=null){
@@ -697,7 +701,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 float width=s.valleyWidth;var metal=s.valleyMaterial;
                 var tiling=s.valleyUVScale;var shift=s.valleyUVOffset;
                 if(show){
-                    width=EditorGUILayout.Slider("Strip on this slope (m)",width,.03f,.5f);
+                    width=SuiteNavigation.Slider("Strip on this slope (m)",width,.03f,.5f);
                     metal=(Material)EditorGUILayout.ObjectField("Valley material",metal,typeof(Material),false);
                     RoofPartUV("Valley",ref tiling,ref shift);
                 }
@@ -734,12 +738,12 @@ namespace Aftermath.BuildingWorkshop.Editor
             c.enabled=EditorGUILayout.Toggle("Enabled",c.enabled);
             using(new EditorGUILayout.HorizontalScope()){DrawProfileIcon(CornerIcon(c.profile));c.profile=(WorkshopCornerProfile)EditorGUILayout.EnumPopup("Profile",c.profile);}
             c.material=WorkshopMaterialField("Material",c.material);
-            c.width=EditorGUILayout.Slider("Width (m)",c.width,.06f,.45f);c.projection=EditorGUILayout.Slider("Projection (m)",c.projection,.003f,.12f);
-            c.segmentHeight=EditorGUILayout.Slider("Course height (m)",c.segmentHeight,.05f,.6f);c.mortarGap=EditorGUILayout.Slider("Mortar gap (m)",c.mortarGap,0,c.segmentHeight*.35f);
+            c.width=SuiteNavigation.Slider("Width (m)",c.width,.06f,.45f);c.projection=SuiteNavigation.Slider("Projection (m)",c.projection,.003f,.12f);
+            c.segmentHeight=SuiteNavigation.Slider("Course height (m)",c.segmentHeight,.05f,.6f);c.mortarGap=SuiteNavigation.Slider("Mortar gap (m)",c.mortarGap,0,c.segmentHeight*.35f);
             c.reverse=EditorGUILayout.Toggle("Reverse courses",c.reverse);
-            c.startHeight=EditorGUILayout.Slider("Start (m)",c.startHeight,0,draft.wallHeight);
+            c.startHeight=SuiteNavigation.Slider("Start (m)",c.startHeight,0,draft.wallHeight);
             bool full=EditorGUILayout.Toggle("Continue to roof",c.endHeight<=0);
-            c.endHeight=full?0:EditorGUILayout.Slider("End (m)",c.endHeight<=0?draft.wallHeight:c.endHeight,Mathf.Max(.01f,c.startHeight),draft.wallHeight);
+            c.endHeight=full?0:SuiteNavigation.Slider("End (m)",c.endHeight<=0?draft.wallHeight:c.endHeight,Mathf.Max(.01f,c.startHeight),draft.wallHeight);
             if(EditorGUI.EndChangeCheck()){Change("Edit corner override");draft.CornerOverrides.RemoveAll(o=>o.point==p);draft.CornerOverrides.Add(c);}
             if(existing!=null&&GUILayout.Button("Reset to automatic")){Change("Reset corner override");draft.CornerOverrides.RemoveAll(o=>o.point==p);}
         }
@@ -758,8 +762,8 @@ namespace Aftermath.BuildingWorkshop.Editor
                     (label=="Stone sill"?d.sill:label=="Lintel / head"?d.lintel:d.surround).material=m;w.architecturalDetail=d;
                 });
                 t.height=EditorGUILayout.Slider(label=="Side surrounds"?"Width (m)":"Height (m)",t.height,.025f,.45f);
-                t.projection=EditorGUILayout.Slider("Projection (m)",t.projection,.003f,.2f);
-                t.extension=EditorGUILayout.Slider("Extension (m)",t.extension,0,.35f);
+                t.projection=SuiteNavigation.Slider("Projection (m)",t.projection,.003f,.2f);
+                t.extension=SuiteNavigation.Slider("Extension (m)",t.extension,0,.35f);
                 t.uvScale=EditorGUILayout.Vector2Field("UV tiling",t.uvScale==Vector2.zero?Vector2.one:t.uvScale);
                 t.uvScale=new Vector2(Mathf.Max(.01f,t.uvScale.x),Mathf.Max(.01f,t.uvScale.y));
                 t.uvOffset=EditorGUILayout.Vector2Field("UV offset",t.uvOffset);

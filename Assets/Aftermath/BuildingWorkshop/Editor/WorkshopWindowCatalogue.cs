@@ -175,7 +175,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(GUILayout.Button("Clear selection")){openingChoice=-1;openingPrefab=null;}
         }
         void ChooseFurnitureModel(GameObject asset){
-            if(asset==null)return;selectOnly=layerErase=false;propPrefab=asset;
+            if(asset==null)return;selectOnly=layerErase=false;furnitureAction=PropAction.Place;propPrefab=asset;
             if(replaceFurniture&&SelectedProp!=null){Change("Replace furniture model");SelectedProp.prefab=asset;
                 var link=asset.GetComponent<PropInstance>();
                 if(link&&link.definition&&link.definition.logicalPiece)SelectedProp.piece=link.definition.logicalPiece;
@@ -198,7 +198,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 idx=EditorGUILayout.Popup("Logical furniture",idx,labels);plotBrush=idx==0?null:logical[idx-1];
                 if(plotBrush==null)GUILayout.Label("A logical type is required for gameplay export.",EditorStyles.wordWrappedMiniLabel);
             }
-            propRotation=EditorGUILayout.IntSlider("Rotation (90°)",propRotation,0,3);
+            propRotation=SuiteNavigation.IntSlider("Rotation (90°)",propRotation,0,3);
             if(GUILayout.Button("Clear selection")){propPrefab=null;plotBrush=null;replaceFurniture=false;}
         }
         struct CatalogueTile{internal string name;internal Object asset;internal bool selected;internal Action choose;}

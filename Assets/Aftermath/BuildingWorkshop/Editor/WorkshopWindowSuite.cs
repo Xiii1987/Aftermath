@@ -9,17 +9,17 @@ namespace Aftermath.BuildingWorkshop.Editor
     // Keep the existing Workshop window identity so Unity restores saved layouts and drafts.
     public sealed partial class WorkshopWindow
     {
-        internal enum Page { Sandbox, World, Workshop, Materials, Lighting, Props, Characters, Township }
-        static readonly string[] Pages={"Sandbox Manager","World Builder","Building Workshop","Materials Lab","Stylise / Lighting","Prop Workshop","Character Lab","Township"};
+        internal enum Page { Sandbox, World, Workshop, Materials, Lighting, Props, Characters, Township, Home }
+        static readonly string[] Pages={"Sandbox Manager","World Builder","Building Workshop","Materials Lab","Stylise / Lighting","Prop Workshop","Character Lab","Township","Home"};
         [SerializeField] TownshipPanel township;
-        [SerializeField] Page page=Page.Workshop;
+        [SerializeField] Page page=Page.Home;
         [SerializeField] PrototypeTools sandbox;
         [SerializeField] UrbanWorldBuilder world;
         [SerializeField] MaterialLabWindow lab;
         [SerializeField] CharacterAnimationPreviewWindow characterLab;
 
         [MenuItem("Aftermath/Aftermath Suite",false,1)]
-        static void OpenSuite()=>GetWindow<WorkshopWindow>("Aftermath Suite").Focus();
+        static void OpenSuite()=>Navigate(Page.Home).Focus();
 
         // Focus existing windows only. Do not close, recreate or select a Suite page.
         [UnityEditor.ShortcutManagement.Shortcut("Aftermath/Toggle Suite focus",KeyCode.F8,
@@ -60,7 +60,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             Undo.RecordObject(draft,"Change spawn weight");
             draft.placementWeight=value;
         }
-        void OnProjectChange(){propLibrary=null;if(world)world.InvalidateWeights();}
+        void OnProjectChange(){publishCheckDirty=true;propLibrary=null;if(world)world.InvalidateWeights();}
         void Update(){if(lab)LabPanel.Tick();}
         [SerializeField] int lightingTab;
         Vector2 lightingScroll;
@@ -114,15 +114,43 @@ namespace Aftermath.BuildingWorkshop.Editor
                 }finally{EditorGUIUtility.labelWidth=previous;EditorGUILayout.EndScrollView();}
             }
         }
+        static readonly Page[] destinations={Page.Home,Page.Sandbox,Page.Workshop,Page.Materials,Page.Lighting,Page.Props,Page.Characters,Page.Township};
+        static readonly string[] icons={"SettingsIcon","","Prefab Icon","Material Icon","Light Icon","Mesh Icon","Avatar Icon","Terrain Icon"};
         void DrawSuite(){
-            int next=SuiteNavigation.Row((int)page,Pages,32);
-            if(next!=(int)page){
+            if(page==Page.World)page=Page.Home;
+            void Go(Page next){
                 GUI.FocusControl(null);
                 if(page==Page.Props)ReleasePropPreview();
                 if(page==Page.Characters&&characterLab)characterLab.PausePreview();
-                page=(Page)next;
-                Repaint();
-                GUIUtility.ExitGUI();
+                page=next;Repaint();
+            }
+            using(new EditorGUILayout.HorizontalScope(EditorStyles.toolbar,GUILayout.Height(25))){
+                if(GUILayout.Button(new GUIContent(EditorGUIUtility.IconContent("_Menu").image,"Switch editor"),EditorStyles.toolbarDropDown,GUILayout.Width(44),GUILayout.Height(23))){
+                    var menu=new GenericMenu();
+                    foreach(var target in destinations)
+                        menu.AddItem(new GUIContent(Pages[(int)target]),target==page,()=>Go(target));
+                    menu.ShowAsContext();
+                }
+                GUILayout.Label(Pages[(int)page],EditorStyles.boldLabel);
+            }
+            if(page==Page.Home){
+                using(new EditorGUILayout.HorizontalScope()){
+                    GUILayout.FlexibleSpace();
+                    using(new EditorGUILayout.VerticalScope(GUILayout.Width(360))){
+                        GUILayout.Space(32);
+                        GUILayout.Label("AFTERMATH   /   SUITE",EditorStyles.boldLabel);
+                        GUILayout.Space(12);
+                        var style=new GUIStyle(GUI.skin.button){alignment=TextAnchor.MiddleLeft,fontSize=14,padding=new RectOffset(16,10,6,6)};
+                        foreach(var target in destinations){
+                            if(target==Page.Home)continue;
+                            var icon=EditorGUIUtility.IconContent(icons[(int)target]).image;
+                            if(GUILayout.Button(new GUIContent("   "+Pages[(int)target],icon),style,GUILayout.Height(42))){
+                                Go(target);GUIUtility.ExitGUI();
+                            }
+                        }
+                    }
+                    GUILayout.FlexibleSpace();
+                }
             }
             switch(page){
                 case Page.Township: Panel(ref township).Draw();break;

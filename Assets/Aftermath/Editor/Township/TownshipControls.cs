@@ -119,23 +119,23 @@ namespace Aftermath.Prototype.Editor
         void RoadSettings()
         {
                 GUILayout.Label("Asphalt and pavement widths (m)",EditorStyles.boldLabel);
-                draft.arterialWidth=EditorGUILayout.Slider("A-road",draft.arterialWidth,3,10);
-                draft.secondaryWidth=EditorGUILayout.Slider("Secondary",draft.secondaryWidth,3,9);
-                draft.linkWidth=EditorGUILayout.Slider("B-road",draft.linkWidth,3,8);
-                draft.localWidth=EditorGUILayout.Slider("Residential",draft.localWidth,2,7);
-                draft.pavement=EditorGUILayout.Slider("Pavement",draft.pavement,.5f,2.5f);
-                draft.rounding=EditorGUILayout.Slider("Junction rounding",draft.rounding,0,4);
+                draft.arterialWidth=Aftermath.BuildingWorkshop.Editor.SuiteNavigation.Slider("A-road",draft.arterialWidth,3,10);
+                draft.secondaryWidth=Aftermath.BuildingWorkshop.Editor.SuiteNavigation.Slider("Secondary",draft.secondaryWidth,3,9);
+                draft.linkWidth=Aftermath.BuildingWorkshop.Editor.SuiteNavigation.Slider("B-road",draft.linkWidth,3,8);
+                draft.localWidth=Aftermath.BuildingWorkshop.Editor.SuiteNavigation.Slider("Residential",draft.localWidth,2,7);
+                draft.pavement=Aftermath.BuildingWorkshop.Editor.SuiteNavigation.Slider("Pavement",draft.pavement,.5f,2.5f);
+                draft.rounding=Aftermath.BuildingWorkshop.Editor.SuiteNavigation.Slider("Junction rounding",draft.rounding,0,4);
             UrbanSurfaceEditor.DrawRoadSettings(setup.surfaces,ref markings);
         }
 
         int buildingCategory;
         void Buildings()
         {
-                setup.depth=EditorGUILayout.IntSlider("Maximum depth",setup.depth,8,100);
-                setup.fill=EditorGUILayout.IntSlider("Plot fill %",setup.fill,0,100);
-                setup.terraceChance=EditorGUILayout.IntSlider("Terrace bias %",setup.terraceChance,0,100);
-                setup.setback=EditorGUILayout.Slider("Setback (m)",setup.setback,.25f,4);
-                setup.tolerance=EditorGUILayout.Slider("Bend tolerance (m)",setup.tolerance,.1f,4);
+                setup.depth=Aftermath.BuildingWorkshop.Editor.SuiteNavigation.IntSlider("Maximum depth",setup.depth,8,100);
+                setup.fill=Aftermath.BuildingWorkshop.Editor.SuiteNavigation.IntSlider("Plot fill %",setup.fill,0,100);
+                setup.terraceChance=Aftermath.BuildingWorkshop.Editor.SuiteNavigation.IntSlider("Terrace bias %",setup.terraceChance,0,100);
+                setup.setback=Aftermath.BuildingWorkshop.Editor.SuiteNavigation.Slider("Setback (m)",setup.setback,.25f,4);
+                setup.tolerance=Aftermath.BuildingWorkshop.Editor.SuiteNavigation.Slider("Bend tolerance (m)",setup.tolerance,.1f,4);
                 Illustration();
                 if (GUILayout.Button("Find published Workshop templates")) { Discover(); Invalidate(3); }
                 buildingCategory=GUILayout.Toolbar(buildingCategory,new[]{"Housing","Shops","Industry"});
@@ -163,13 +163,13 @@ namespace Aftermath.Prototype.Editor
                     setup.lampEmission=(Material)EditorGUILayout.ObjectField("Emissive Material",setup.lampEmission,typeof(Material),false);
                     EditorGUILayout.HelpBox("Assign only the diffuser material. Streetlight colour, exposure and schedule are in Stylise / Lighting.",MessageType.Info);
                     Fixtures();
-                    setup.lampHeight=EditorGUILayout.Slider("Height (m)",setup.lampHeight,3,12);
-                    setup.intensity=EditorGUILayout.Slider("Light intensity",setup.intensity,0,20);
+                    setup.lampHeight=Aftermath.BuildingWorkshop.Editor.SuiteNavigation.Slider("Height (m)",setup.lampHeight,3,12);
+                    setup.intensity=Aftermath.BuildingWorkshop.Editor.SuiteNavigation.Slider("Light intensity",setup.intensity,0,20);
                     GUILayout.Label("Lamp spacing in metres • zero disables");
-                    setup.spacing.x=EditorGUILayout.Slider("A-road",setup.spacing.x,0,100);
-                    setup.spacing.y=EditorGUILayout.Slider("Secondary",setup.spacing.y,0,100);
-                    setup.spacing.z=EditorGUILayout.Slider("B-road",setup.spacing.z,0,100);
-                    setup.spacing.w=EditorGUILayout.Slider("Residential",setup.spacing.w,0,100);
+                    setup.spacing.x=Aftermath.BuildingWorkshop.Editor.SuiteNavigation.Slider("A-road",setup.spacing.x,0,100);
+                    setup.spacing.y=Aftermath.BuildingWorkshop.Editor.SuiteNavigation.Slider("Secondary",setup.spacing.y,0,100);
+                    setup.spacing.z=Aftermath.BuildingWorkshop.Editor.SuiteNavigation.Slider("B-road",setup.spacing.z,0,100);
+                    setup.spacing.w=Aftermath.BuildingWorkshop.Editor.SuiteNavigation.Slider("Residential",setup.spacing.w,0,100);
                 }
 
         }
@@ -224,7 +224,9 @@ namespace Aftermath.Prototype.Editor
             if(category==7)
             {
                 setup.useTreeCatalogue=EditorGUILayout.Toggle("Use manual tree list",setup.useTreeCatalogue);
-                setup.greenbeltDensity=EditorGUILayout.Slider("Open land trees / ha",setup.greenbeltDensity*10000,0,100)*.0001f;
+                setup.greenbeltDensity=Aftermath.BuildingWorkshop.Editor.SuiteNavigation.Slider("Open land trees / ha",setup.greenbeltDensity*10000,0,2500)*.0001f;
+                setup.treeClustering=Aftermath.BuildingWorkshop.Editor.SuiteNavigation.Slider("Clustering",setup.treeClustering,0,1);
+                if(setup.treeClustering>0)setup.groveSize=Aftermath.BuildingWorkshop.Editor.SuiteNavigation.Slider("Grove scale (m)",setup.groveSize,6,100);
                 if(!setup.useTreeCatalogue) EditorGUILayout.HelpBox("Uses *_LOD prefabs in Assets/Models/Trees/Prefab. Falls back to the manual list.",MessageType.Info);
             }
             VegetationControls(cfg);
@@ -237,6 +239,10 @@ namespace Aftermath.Prototype.Editor
                 if (field.name=="m_Script" || field.name.StartsWith("edge") || field.name=="enableTransitions" ||
                     field.name=="blendGardenEdges" || field.name=="dirtRepeat") continue;
                 if(field.name=="treeDensity") continue;
+                if(field.name=="treeSpacing"&&category==7){
+                    field.floatValue=Aftermath.BuildingWorkshop.Editor.SuiteNavigation.Slider(new GUIContent("Min trunk gap (m)","Canopies can overlap. Road, building and access exclusions still apply."),field.floatValue,1,Mathf.Max(20,field.floatValue));
+                    continue;
+                }
                 bool tree=field.name.StartsWith("tree") || field.name=="enableTrees";
                 int index=field.name=="riverbankWidth"?8:Array.IndexOf(categories,field.name);
                 if (category!=(tree?7:Mathf.Max(0,index))) continue;
@@ -327,12 +333,12 @@ namespace Aftermath.Prototype.Editor
             return true;
         }
 
-        bool PreviewBuildings()
+        bool PreviewBuildings(bool repack=false)
         {
             if (!setup.surfaces) { notice="Township surface library is missing."; return false; }
             if (setup.catalogue.Length==0) Discover();
             EnsureBoundarySettings();
-            bool preserve=baked&&baked.partyFenceVersion==2&&baked.plan==plan&&settings.stage==3&&baked.rows!=null&&
+            bool preserve=!repack&&baked&&baked.partyFenceVersion==2&&baked.plan==plan&&settings.stage==3&&baked.rows!=null&&
                 !Array.Exists(baked.rows,TownshipPlanner.RepeatedTerrace)&&!Array.Exists(baked.rows,row=>{
                     for(int j=0;j<row.count;j++)if(row.At(j).rearGardenMask!=(TownshipGardenDressing.Outline(row,j)!=null&&Array.Exists(TownshipGardenDressing.Outline(row,j),v=>v.y>TownshipBake.Row.DepthOf(row.At(j))+.001f)))return true;
                     return false;

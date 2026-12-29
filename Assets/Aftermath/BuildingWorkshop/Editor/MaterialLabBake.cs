@@ -121,10 +121,13 @@ namespace Aftermath.BuildingWorkshop.Editor
         void Pattern(float u,float v,out Color c,out float z,ref float metal){
             if(r.horizontal){float temp=u;u=v;v=temp;}
             int seed=r.Seed,f=r.frequency,k=r.style;
-            float x=u*r.columns,y=v*r.rows;
+            // Zero means an absent world-axis joint even on horizontally oriented metal.
+            bool swap=r.horizontal&&r.source==LabSource.Metal&&(r.columns==0||r.rows==0);
+            int columns=swap?r.rows:r.columns,rows=swap?r.columns:r.rows;
+            float x=u*columns,y=v*rows;
             float noise=Brick.Noise(seed,u,v,f,f),broad=Brick.Noise(seed+1,u,v,6,6);
             float grit=(noise-.5f)*r.grain;
-            float edge=Min(Edge(x),Edge(y));
+            float edge=Min(columns==0?1:Edge(x),rows==0?1:Edge(y));
             c=r.pigment;z=.5f;
             switch(r.source){
                 case LabSource.Wood:
@@ -139,11 +142,11 @@ namespace Aftermath.BuildingWorkshop.Editor
                     if(k==2)z=Edge(x)<.12f?.85f:.35f;
                     if(k==3)c*=.72f+noise*.55f;
                     if(edge<r.gap){z=.15f;c*=.68f;}
-                    if(r.rivets&&new Vector2(Edge(x)-.09f,Edge(y)-.09f).sqrMagnitude<.0014f){z=.94f;c*=1.3f;}
+                    if(r.columns>0&&r.rows>0&&r.rivets&&new Vector2(Edge(x)-.09f,Edge(y)-.09f).sqrMagnitude<.0014f){z=.94f;c*=1.3f;}
                     break;
                 case LabSource.Roofing:
                     x+=.5f*(FloorToInt(y)%2);
-                    float tile=Brick.Hash(seed,FloorToInt(x)%r.columns,FloorToInt(y));
+                    float tile=Brick.Hash(seed,FloorToInt(x)%Max(1,r.columns),FloorToInt(y));
                     z=.8f-Frac(y)*.42f+(k==1?.14f*Cos(x*2*PI):0)+grit*(k==2?.28f:.1f);
                     c*=1+(tile-.5f)*r.grain+grit*.18f;
                     if(Edge(x)<r.gap||Frac(y)<r.gap){z=.08f;c*=.44f;}
@@ -213,7 +216,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 surface[i].b=Byte(surface[i].b/255f-r.ao*Max(0,Neighbours(i)-values[i])*weight);
                 if(normal==null)continue;
                 float Delta(int x,int y)=>values[Sample(i,-x,-y)]-values[Sample(i,x,y)];
-                int k=r.radius;
+                int k=Max(0,r.radius);
                 Vector3 n=new Vector3(Delta(1,0)*r.fine+Delta(k,0)*r.depth,Delta(0,1)*r.fine+Delta(0,k)*r.depth,1);
                 n.x*=weight;n.y*=weight;
                 if(existing!=null){

@@ -27,6 +27,13 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(GUILayout.Button("Delete surface")){Change("Delete surface");draft.plotItems.Remove(ground);ClearSelection();}
             return true;
         }
+        void EraseStructure(int x,int y){
+            draft.floors.RemoveAll(f=>f!=null&&f.x==x&&f.y==y);
+            draft.roofExcluded?.RemoveAll(p=>p.x==x&&p.y==y);
+            if(draft.activeStorey==0)
+                draft.plotItems.RemoveAll(p=>p!=null&&p.x==x&&p.y==y&&p.piece&&
+                    (p.piece.layer==BuildingLayer.Floor||p.piece.layer==BuildingLayer.Roof));
+        }
         bool FloorTransform(WorkshopFloor floor){
             var from=new Vector2Int(floor.x,floor.y);
             var dest=EditorGUILayout.Vector2IntField("Grid cell",from);
@@ -37,7 +44,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             }
             if(!GUILayout.Button("Delete floor"))return false;
             if(!CanEditFootprint(from,from,true))return true;
-            Change("Delete floor");draft.floors.Remove(floor);ClearSelection();return true;
+            Change("Delete floor");EraseStructure(from.x,from.y);ClearSelection();return true;
         }
         // Move a whole opening span with its supporting edges, attachments and entrance.
         static void Relocate(WorkshopDesign design,WorkshopWall leader,Vector2Int dest,bool vertical){
@@ -88,19 +95,38 @@ namespace Aftermath.BuildingWorkshop.Editor
         bool Selecting=>tool==Tool.Select||!layerErase&&(selectOnly||
             tool==Tool.Roof&&roofAction==RoofAction.Select||
             tool==Tool.Boundaries&&boundaryAction==BoundaryAction.Select);
-        void ChooseAction(Tool action){
-            if(action==Tool.Erase&&LayerCanErase(tool)){
-                layerErase=!layerErase;
-                selectOnly=false;
-            }else if(action==Tool.Select&&CanSelectHere){
-                selectOnly=!selectOnly||layerErase;layerErase=false;
-                ReleaseMaterialInspector();
-            }else if(action==Tool.Select&&tool==Tool.Boundaries){
-                layerErase=false;boundaryAction=BoundaryAction.Select;
-            }else if(action==Tool.Select&&tool==Tool.Roof){
-                layerErase=false;roofAction=RoofAction.Select;
-            }else SwitchTool(action);
-            Repaint();
+        int targetIndex;
+        Vector2 targetPoint;
+        bool CyclePaint(Event ev){
+            if(tool!=Tool.Paint||!ev.alt)return false;
+            if((ev.mousePosition-targetPoint).sqrMagnitude>16)targetIndex=0;
+            targetPoint=ev.mousePosition;
+            targetIndex+=ev.delta.y>0?1:-1;
+            ev.Use();Repaint();return true;
+        }
+        int CurrentHit(int count){
+            if((Event.current.mousePosition-targetPoint).sqrMagnitude>16)targetIndex=0;
+            return (targetIndex%count+count)%count;
+        }
+        bool PaintRay(Ray ray,out WorkshopGeometry.Pick pick,out float depth){
+            var hits=new System.Collections.Generic.List<(WorkshopGeometry.Pick p,float t)>();
+            foreach(var tri in geometry.picks){
+                var p=tri.pick;
+                if(p.cap||!VisiblePick(p)||p.wall==null&&p.floor==null&&p.ground==null||!tri.Hit(ray,out float d))continue;
+                if(tool!=Tool.Paint){
+                    if(p.wall==null)continue;
+                    if(tool==Tool.Window||tool==Tool.Door){
+                        if(p.wall.kind!=(tool==Tool.Door?WallKind.Door:WallKind.Window))continue;
+                    }else if(WallLayer(p.wall)!=tool)continue;
+                }
+                if(p.wall!=null&&p.surface!=WorkshopGeometry.Surface.Shell&&p.surface!=WorkshopGeometry.Surface.Facade)
+                    p.face=Vector3.Dot(ray.direction,WorkshopGeometry.Normal(p.wall))<0?WallFace.A:WallFace.B;
+                int i=hits.FindIndex(h=>h.p.Equals(p));
+                if(i<0)hits.Add((p,d));else if(hits[i].t>d)hits[i]=(p,d);
+            }
+            if(hits.Count==0){pick=default;depth=float.PositiveInfinity;return false;}
+            hits.Sort((a,b)=>a.t.CompareTo(b.t));
+            var hit=hits[tool==Tool.Paint?CurrentHit(hits.Count):0];pick=hit.p;depth=hit.t;if(StrokeAllows(pick))return true;pick=default;return false;
         }
         void SwitchView(bool spatial){
             if(dragging||maskStroke){dragging=maskStroke=false;GUIUtility.hotControl=0;}
@@ -113,14 +139,22 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(!paintingStroke)return;
             paintingStroke=false;Undo.CollapseUndoOperations(paintUndoGroup);
         }
+        WorkshopGeometry.Pick strokeTarget;
+        bool StrokeAllows(WorkshopGeometry.Pick p){
+            if(!paintingStroke)return true;
+            if(strokeTarget.wall!=null)return p.wall!=null&&p.surface==strokeTarget.surface&&
+                p.imported==strokeTarget.imported&&(!p.imported||p.slot==strokeTarget.slot&&p.renderer==strokeTarget.renderer);
+            return strokeTarget.floor!=null?p.floor!=null:p.ground!=null;
+        }
         void PaintInput(WorkshopGeometry.Pick pick){
+            if(!StrokeAllows(pick)||pick.wall==null&&pick.floor==null&&pick.ground==null)return;
             var e=Event.current;
             if(e.button!=0||!(e.type==EventType.MouseDown||paintingStroke&&e.type==EventType.MouseDrag))return;
             if(e.alt)SamplePaint(pick);
             else{
                 if(!paintingStroke){
                     Undo.IncrementCurrentGroup();paintUndoGroup=Undo.GetCurrentGroup();
-                    Undo.SetCurrentGroupName("Paint stroke");paintingStroke=true;
+                    Undo.SetCurrentGroupName("Paint stroke");strokeTarget=pick;paintingStroke=true;
                 }
                 Paint(pick);
                 if(pick.wall!=null)selectedFace=pick.face;
@@ -131,22 +165,33 @@ namespace Aftermath.BuildingWorkshop.Editor
             var edge=NearestEdge(point);
             var wall=draft.FindWall(edge.x,edge.y,edge.vertical);
             var cell=Cell(point);
-            var pick=new WorkshopGeometry.Pick{face=edge.face};
+            var hits=new System.Collections.Generic.List<WorkshopGeometry.Pick>();
+            void Add(WorkshopGeometry.Pick p){if(VisiblePick(p)&&!hits.Contains(p))hits.Add(p);}
             float distance=Mathf.Abs(edge.vertical?point.x-edge.x:point.y-edge.y);
             if(wall!=null&&distance<=.26f&&paintTarget!=1){
-                pick.wall=WorkshopOpenings.OpeningAt(draft,wall,wall.vertical?point.y:point.x)??wall;
-                if(paintTarget==2)pick.surface=WorkshopGeometry.Surface.Frame;
-                if(paintTarget==3)pick.surface=WorkshopGeometry.Surface.Insert;
-                if(paintTarget==4)pick.surface=WorkshopGeometry.Surface.Facade;
-                if(paintTarget>=5){
-                    pick.wall=WorkshopShopfront.Leader(draft,wall);
-                    pick.surface=(WorkshopGeometry.Surface)((int)WorkshopGeometry.Surface.ShopFascia+paintTarget-5);
+                var w=WorkshopOpenings.OpeningAt(draft,wall,wall.vertical?point.y:point.x)??wall;
+                void Face(WorkshopGeometry.Surface surface){
+                    Add(new WorkshopGeometry.Pick{wall=w,surface=surface,face=edge.face});
                 }
-            }else{
-                pick.floor=draft.FindFloor(cell.x,cell.y);
-                if(pick.floor==null)pick.ground=draft.plotItems.Find(x=>x?.piece&&x.piece.layer==BuildingLayer.Ground&&x.x==cell.x&&x.y==cell.y);
+                if(paintTarget==0)Face(WorkshopGeometry.Surface.Shell);
+                if(w.kind!=WallKind.Solid){
+                    if(paintTarget==0||paintTarget==2)Face(WorkshopGeometry.Surface.Frame);
+                    if(paintTarget==0||paintTarget==3)Face(WorkshopGeometry.Surface.Insert);
+                }
+                if(w.facade?.enabled==true&&(paintTarget==0||paintTarget==4))Face(WorkshopGeometry.Surface.Facade);
+                if(paintTarget>=5){
+                    w=WorkshopShopfront.Leader(draft,wall);
+                    if(w?.shop!=null)Face((WorkshopGeometry.Surface)((int)WorkshopGeometry.Surface.ShopFascia+paintTarget-5));
+                }
             }
-            return pick;
+            if(paintTarget<=1){
+                var floor=draft.FindFloor(cell.x,cell.y);
+                if(floor!=null&&draft.HasFloorPanel(floor))Add(new WorkshopGeometry.Pick{floor=floor});
+                var ground=draft.plotItems.Find(x=>x?.piece&&x.piece.layer==BuildingLayer.Ground&&x.x==cell.x&&x.y==cell.y);
+                if(ground!=null)Add(new WorkshopGeometry.Pick{ground=ground});
+            }
+            var result=hits.Count==0?default:hits[CurrentHit(hits.Count)];
+            return StrokeAllows(result)?result:default;
         }
         static Matrix4x4 GardenPose(OutdoorProp item)=>Matrix4x4.TRS(
             new Vector3(item.cell.x+.5f+item.offset.x,item.cell.y+.5f+item.offset.y,0),
@@ -187,7 +232,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(Event.current.type!=EventType.MouseDown&&Event.current.type!=EventType.Repaint)return;
             if(threeD && geometry!=null&&geometry.Raycast(ray,out var obstruction,out float depth)
                 &&obstruction.wall!=null)best=depth+.01f;
-            if(draft.activeStorey==0&&draft.outdoorProps!=null&&(tool==Tool.Outdoor||tool==Tool.Select||tool==Tool.Erase))
+            if(Visible(Tool.Outdoor)&&draft.activeStorey==0&&draft.outdoorProps!=null&&(tool==Tool.Outdoor||tool==Tool.Select||tool==Tool.Erase))
                 foreach(var prop in draft.outdoorProps){
                     if(prop==null||!prop.prefab)continue;
                     float t=BoxDistance(ray,GardenPose(prop),ModelBox(prop.prefab));
@@ -203,7 +248,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 var ground=threeD?PreviewPoint(ray):(Vector2)ray.origin;
                 if(Slot(gardenHover)!=HalfCell(ground))gardenHover=null;
             }
-            if(tool!=Tool.Props&&tool!=Tool.Select&&tool!=Tool.Erase)return;
+            if(!Visible(Tool.Props)||tool!=Tool.Props&&tool!=Tool.Select&&tool!=Tool.Erase)return;
             foreach(var item in draft.plotItems){
                 if(item==null||!item.piece||item.piece.layer!=BuildingLayer.Props)continue;
                 float t=BoxDistance(ray,item.prefab?WorkshopGeometry.PropMatrix(item):WorkshopGeometry.PlaceholderMatrix(item),ModelBox(item.prefab));
@@ -223,27 +268,21 @@ namespace Aftermath.BuildingWorkshop.Editor
                     for(int k=0;k<8;k++){
                         var a=matrix.MultiplyPoint3x4(BoxCorner(box,k));
                         for(int bit=1;bit<=4;bit*=2)if((k&bit)==0)
-                            Line(a,matrix.MultiplyPoint3x4(BoxCorner(box,k|bit)),selected?3:1.5f);
-                        if(selected||hover)Handles.DrawSolidDisc(Screen(a),Vector3.forward,selected?4:2.5f);
+                            Line(a,matrix.MultiplyPoint3x4(BoxCorner(box,k|bit)),selected?5:2.5f);
+                        if(selected||hover)Handles.DrawSolidDisc(Screen(a),Vector3.forward,selected?7:4);
                     }
                 }
-                if(draft.activeStorey==0&&draft.outdoorProps!=null)foreach(var item in draft.outdoorProps){
+                if(Visible(Tool.Outdoor)&&draft.activeStorey==0&&draft.outdoorProps!=null)foreach(var item in draft.outdoorProps){
                     if(item==null||!item.prefab||threeD&&item!=gardenSelection&&item!=gardenHover)continue;
                     Outline(ModelBox(item.prefab),GardenPose(item),item==gardenSelection,inside&&item==gardenHover);
                 }
-                if(SelectedProp!=null||furnitureHover!=null||!threeD)foreach(var item in draft.plotItems){
+                if(Visible(Tool.Props)&&(SelectedProp!=null||furnitureHover!=null||!threeD))foreach(var item in draft.plotItems){
                     if(item==null||!item.piece||item.piece.layer!=BuildingLayer.Props)continue;
                     Outline(ModelBox(item.prefab),item.prefab?WorkshopGeometry.PropMatrix(item):WorkshopGeometry.PlaceholderMatrix(item),
                         item==SelectedProp,inside&&item==furnitureHover);
                 }
-                if(threeD && tool==Tool.Boundaries)for(int i=0;i<Boundaries.Count;i++){
-                    var b=Boundaries[i];if(b==null)continue;
-                    Handles.color=boundarySelection.Contains(i)||b==SelectedBoundary?Color.cyan:Color.white;
-                    if(b.kind==BoundaryKind.Bollard)Handles.DrawSolidDisc(Screen(new Vector3(b.x+.5f,b.y+.5f)),Vector3.forward,5);
-                    else Line(new Vector3(b.x,b.y),new Vector3(b.End.x,b.End.y),Handles.color==Color.cyan?5:2);
-                }
                 float z=tool==Tool.Roof?-draft.wallHeight:0;
-                if(threeD&&(tool==Tool.SurfaceMask||draft.rearGardenMask&&(tool==Tool.Outdoor||tool==Tool.Boundaries))){
+                if(Visible(Tool.SurfaceMask)&&threeD&&(tool==Tool.SurfaceMask||draft.rearGardenMask&&(tool==Tool.Outdoor||tool==Tool.Boundaries))){
                     int m=BuildingSurfaceMaskCell.Margin;
                     for(int x=-m;x<draft.width+m;x++)for(int y=-m;y<draft.depth+m;y++){
                         if(!MaskCell(new Vector2Int(x,y))||tool!=Tool.SurfaceMask&&!BuildingSurfaceMaskCell.RearCell(x,y,draft.width,draft.depth,draft.roadFrontage))continue;
@@ -252,10 +291,17 @@ namespace Aftermath.BuildingWorkshop.Editor
                         Handles.DrawSolidRectangleWithOutline(new[]{Screen(new Vector3(x,y)),Screen(new Vector3(x+1,y)),Screen(new Vector3(x+1,y+1)),Screen(new Vector3(x,y+1))},tint,Color.white);
                     }
                 }
-                if(selectedGround!=null)Outline(new Bounds(new Vector3(selectedGround.x+.5f,selectedGround.y+.5f),new Vector3(1,1,0)),Matrix4x4.identity,true,false);
-                if(SelectedFloor!=null)Outline(new Bounds(new Vector3(selectedX+.5f,selectedY+.5f),new Vector3(1,1,0)),Matrix4x4.identity,true,false);
+                if(tool!=Tool.Paint&&!threeD&&selectedGround!=null)Outline(new Bounds(new Vector3(selectedGround.x+.5f,selectedGround.y+.5f),new Vector3(1,1,0)),Matrix4x4.identity,true,false);
+                if(tool!=Tool.Paint&&!threeD&&SelectedFloor!=null)Outline(new Bounds(new Vector3(selectedX+.5f,selectedY+.5f),new Vector3(1,1,0)),Matrix4x4.identity,true,false);
                 if(RotatingProp&&gardenSelection!=null)TurnRing(Screen(PropPivot));
-                if(Selecting||RotatingProp)return;
+                if(Selecting||RotatingProp||tool==Tool.Paint)return;
+                if(tool==Tool.Props&&furnitureAction==PropAction.Move&&dragging&&grabbedFurniture!=null&&inside){
+                    var item=grabbedFurniture;
+                    var pose=item.prefab?WorkshopGeometry.PropMatrix(item):WorkshopGeometry.PlaceholderMatrix(item);
+                    var move=(Vector2)(Cell(point)-grabCell);
+                    Outline(ModelBox(item.prefab),Matrix4x4.Translate(move)*pose,false,true);
+                    return;
+                }
                 if(inside&&dragging&&propAction==PropAction.Move&&grabbedOutdoor!=null&&!dragErase){
                     var moved=grabbedOutdoor.Copy();
                     SnapOutdoor(moved,MoveSlot(moved,point));
@@ -275,13 +321,22 @@ namespace Aftermath.BuildingWorkshop.Editor
                     var start=dragging?dragEdge:tool==Tool.Boundaries?BoundaryTarget(point):NearestEdge(point);
                     foreach(var a in Run(start,point)){
                         var from=new Vector3(a.x,a.y);
-                        Line(from,from+(a.vertical?Vector3.up:Vector3.right),4);
+                        var to=from+(a.vertical?Vector3.up:Vector3.right);
+                        if(threeD&&tool!=Tool.Access){
+                            var rise=Vector3.back*(tool==Tool.Boundaries?1:draft.wallHeight);
+                            var tint=Handles.color;tint.a=.18f;
+                            Handles.DrawSolidRectangleWithOutline(new[]{Screen(from),Screen(to),Screen(to+rise),Screen(from+rise)},tint,Handles.color);
+                        }else Line(from,to,4);
                     }
                 }else if(tool==Tool.Corner){
                     Handles.DrawSolidDisc(Screen(new Vector3(Mathf.Round(point.x),Mathf.Round(point.y))),Vector3.forward,6);
                 }else if(tool!=Tool.SurfaceMask){
                     var c=Cell(point);var rect=dragging?DragRect(point):new RectInt(c,Vector2Int.one);
-                    Outline(new Bounds(new Vector3(rect.center.x,rect.center.y,z),new Vector3(rect.width,rect.height,0)),Matrix4x4.identity,false,true);
+                    if(threeD){
+                        var tint=Handles.color;tint.a=.2f;
+                        Handles.DrawSolidRectangleWithOutline(new[]{Screen(new Vector3(rect.xMin,rect.yMin,z)),Screen(new Vector3(rect.xMax,rect.yMin,z)),
+                            Screen(new Vector3(rect.xMax,rect.yMax,z)),Screen(new Vector3(rect.xMin,rect.yMax,z))},tint,Handles.color);
+                    }else Outline(new Bounds(new Vector3(rect.center.x,rect.center.y,z),new Vector3(rect.width,rect.height,0)),Matrix4x4.identity,false,true);
                 }
             }finally{Handles.color=old;Handles.EndGUI();GUI.EndGroup();}
         }
@@ -306,7 +361,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                     ClearSelection();gardenSelection=grabbedOutdoor;
                 }
                 grabbedFurniture=furnitureHover;grabbedAnchor=null;
-                if(!threeD&&(tool==Tool.Anchor||tool==Tool.Select||tool==Tool.Erase)){
+                if(Visible(Tool.Anchor)&&!threeD&&(tool==Tool.Anchor||tool==Tool.Select||tool==Tool.Erase)){
                     float best=.19f;
                     foreach(var a in draft.anchors){
                         if(a==null||draft.FindWall(a.x,a.y,a.vertical)==null)continue;
@@ -323,7 +378,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             }
         }
         void FinishGrid(Vector2 point){
-            var delta=Selecting?Vector2Int.zero:Cell(point)-grabCell;
+            var delta=Selecting||tool==Tool.Props&&furnitureAction!=PropAction.Move?Vector2Int.zero:Cell(point)-grabCell;
             if(grabbedAnchor!=null){
                 if(dragErase)RemoveAnchor(grabbedAnchor);else SelectAnchor(grabbedAnchor);
                 return;
@@ -337,6 +392,13 @@ namespace Aftermath.BuildingWorkshop.Editor
                 var item=grabbedFurniture;
                 if(dragErase){RemoveProp(item);return;}
                 ReleaseMaterialInspector();
+                if(tool==Tool.Props&&furnitureAction==PropAction.Rotate){
+                    int next=(item.rotation+1)&3;
+                    if(FurnitureFits(item,new Vector2Int(item.x,item.y),next,item.prefab)){
+                        Change("Rotate furniture");item.rotation=next;SelectProp(item);
+                    }
+                    return;
+                }
                 var dest=new Vector2Int(item.x,item.y)+delta;
                 if(delta!=Vector2Int.zero){
                     if(!InsidePlot(dest)||FindProp(dest.x,dest.y)!=null){status="Choose a free cell inside the plot.";return;}
@@ -351,7 +413,14 @@ namespace Aftermath.BuildingWorkshop.Editor
                 else if(tool==Tool.Floor||tool==Tool.Ground)Select(draft.FindFloor(dragCell.x,dragCell.y));
                 else{
                     var wall=draft.FindWall(dragEdge.x,dragEdge.y,dragEdge.vertical);
-                    Select(wall==null?null:WorkshopOpenings.OpeningAt(draft,wall,wall.vertical?point.y:point.x)??wall);
+                    if(wall!=null){
+                        var opening=WorkshopOpenings.OpeningAt(draft,wall,wall.vertical?point.y:point.x);
+                        if(tool==Tool.Door||tool==Tool.Window){
+                            if(opening==null||opening.kind!=(tool==Tool.Door?WallKind.Door:WallKind.Window))wall=null;
+                            else wall=opening;
+                        }else if(!Visible(WallLayer(wall))||WallLayer(wall)!=tool)wall=null;
+                    }
+                    Select(wall);
                     selectedFace=dragFace;
                 }
                 return;
@@ -359,6 +428,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(selectOnly&&ObjectLayer&&!dragErase){
                 gardenSelection=null;ClearSelection();return;
             }
+            if(tool==Tool.Props&&!dragErase&&furnitureAction!=PropAction.Place)return;
             ApplyPlan(point);
         }
         bool FurnitureFits(WorkshopPlotItem item,Vector2Int dest,int rotation,GameObject model){

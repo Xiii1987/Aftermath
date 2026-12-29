@@ -34,10 +34,10 @@ namespace Aftermath.BuildingWorkshop.Editor
             return new Vector3(r.center.x+q.x/(ortho*aspect)*r.width*.5f,r.center.y-q.y/ortho*r.height*.5f,q.z);
         }
         bool TryPick(Ray ray,Rect r,Vector3 pos,Quaternion rot,float aspect,float ortho,out WorkshopGeometry.Pick pick,out Vector3 hit){
-            bool found=geometry.Raycast(ray,out pick,out float depth);hit=found?ray.GetPoint(depth):Vector3.zero;
+            float depth;bool found=tool==Tool.Paint||selectOnly&&!ObjectLayer?PaintRay(ray,out pick,out depth):geometry.Raycast(ray,out pick,out depth);hit=found?ray.GetPoint(depth):Vector3.zero;
             foreach(var level in otherStoreys){var delta=Vector3.back*((level.level-draft.activeStorey)*draft.wallHeight);if(level.geo.Raycast(new Ray(ray.origin-delta,ray.direction),out _,out float otherDepth)&&otherDepth<depth-.002f){pick=default;hit=Vector3.zero;return false;}}
-            if(tool!=Tool.Select&&tool!=Tool.Erase&&tool!=Tool.Anchor)return found;
-            float best=12;
+            if(!Visible(Tool.Anchor)||tool!=Tool.Select&&tool!=Tool.Erase&&tool!=Tool.Anchor)return found;
+            float best=18;
             foreach(var a in draft.anchors){
                 var point=WorkshopGeometry.AttachmentPosition(draft,a);
                 var p=ProjectPreview(point,r,pos,rot,aspect,ortho);
@@ -58,19 +58,20 @@ namespace Aftermath.BuildingWorkshop.Editor
             else if(SelectedFloor!=null)target=new Vector3(SelectedFloor.x+.5f,SelectedFloor.y+.5f,0);
             else {previewPan=Vector3.zero;zoom=1;previewCut=0;Repaint();return;}
             var center=new Vector3(draft.width*.5f,draft.depth*.5f,draft.wallHeight*(draft.activeStorey-(draft.StoreyCount-1)*.5f)-draft.wallHeight*.3f);
+            if(draft.allowMirroredPlots)center+=CompanionOffset()*.5f;
             previewPan=target-center;zoom=Mathf.Clamp(3/Mathf.Max(1,PreviewExtent()),.2f,1);previewCut=0;Repaint();
         }
         void DrawSelectedOpening(WorkshopWall w){
             WorkshopGeometry.Opening(draft,w,0,draft.Span(w),out float l,out float r,out float low,out float high);
             EditorGUI.BeginChangeCheck();
-            float width=EditorGUILayout.Slider("Opening width",r-l,.1f,draft.Span(w));
-            float sill=w.kind==WallKind.Door?0:EditorGUILayout.Slider("Sill",low,0,draft.wallHeight-.15f);
-            float height=EditorGUILayout.Slider("Opening height",high-low,.1f,Mathf.Max(.1f,draft.OpeningCeiling-sill));
+            float width=SuiteNavigation.Slider("Opening width",r-l,.1f,draft.Span(w));
+            float sill=w.kind==WallKind.Door?0:SuiteNavigation.Slider("Sill",low,0,draft.wallHeight-.15f);
+            float height=SuiteNavigation.Slider("Opening height",high-low,.1f,Mathf.Max(.1f,draft.OpeningCeiling-sill));
             var rotation=w.insertPrefab!=null?EditorGUILayout.Vector3Field("Model rotation offset",w.openingRotation):w.openingRotation;
             if(EditorGUI.EndChangeCheck()){var error=WorkshopOpenings.CanPosition(draft,w,draft.Span(w),width,w.openingAlignment,height+sill);if(error!=null){status=error;return;}Change("Resize opening");w.openingWidth=width;w.openingHeight=height;w.openingSill=sill;w.openingRotation=rotation;}
             if(GUILayout.Button("Restore solid wall")){Change("Remove opening");WorkshopOpenings.Clear(draft,w);}
         }
-        void DrawAttachments(int level,Matrix4x4 offset){
+        void DrawAttachments(int level,Matrix4x4 offset){if(!Visible(Tool.Anchor))return;
             int old=draft.activeStorey;draft.activeStorey=level;
             try{
                 foreach(var a in draft.anchors){
@@ -79,7 +80,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                     foreach(var mf in a.prefab.GetComponentsInChildren<MeshFilter>(true)){
                         var mr=mf.GetComponent<MeshRenderer>();if(mf.sharedMesh==null||mr==null)continue;
                         var local=root.worldToLocalMatrix*mf.transform.localToWorldMatrix;var mats=mr.sharedMaterials;
-                        for(int i=0;i<Mathf.Min(mf.sharedMesh.subMeshCount,mats.Length);i++)if(mats[i]!=null)preview.DrawMesh(mf.sharedMesh,matrix*local,level==old?mats[i]:InactiveMaterial(mats[i]),i);
+                        for(int i=0;i<Mathf.Min(mf.sharedMesh.subMeshCount,mats.Length);i++)if(mats[i]!=null)PreviewMesh(mf.sharedMesh,matrix*local,level==old?mats[i]:InactiveMaterial(mats[i]),i);
                     }
                 }
             }finally{draft.activeStorey=old;}
@@ -92,12 +93,12 @@ namespace Aftermath.BuildingWorkshop.Editor
                     var q=Project(p);if(q.z<preview.camera.nearClipPlane||!r.Contains(new Vector2(q.x,q.y)))return;q.z=0;
                     Handles.color=c;Handles.DrawSolidDisc(q,Vector3.forward,radius);
                 }
-                if(tool==Tool.Anchor||tool==Tool.Select||tool==Tool.Erase){
+                if(Visible(Tool.Anchor)&&(tool==Tool.Anchor||tool==Tool.Select||tool==Tool.Erase)){
                     foreach(var a in draft.anchors){
                         var point=WorkshopGeometry.AttachmentPosition(draft,a);var screen=Project(point);
                         var ray=new Ray(pos+rot*new Vector3((screen.x-r.center.x)*2*ortho*aspect/r.width,(r.center.y-screen.y)*2*ortho/r.height,preview.camera.nearClipPlane),rot*Vector3.forward);
                         if(geometry.Raycast(ray,out var occluder,out var depth)&&occluder.anchor!=a&&screen.z-preview.camera.nearClipPlane>depth+.12f)continue;
-                        Marker(point,a==hover.anchor&&tool==Tool.Erase?Color.red:a==SelectedAttachment?Color.cyan:new Color(.7f,.85f,1,.85f),a==SelectedAttachment?6:4);
+                        Marker(point,a==hover.anchor&&tool==Tool.Erase?Color.red:a==SelectedAttachment?Color.cyan:new Color(.7f,.85f,1,.85f),a==SelectedAttachment?10:6);
                     }
                     if(!Selecting&&tool==Tool.Anchor&&attachmentBrush!=null&&hover.wall!=null&&!hover.cap){
                         var w=hover.wall;Marker(WorkshopGeometry.AnchorPosition(draft,w,hover.face,.5f,AnchorHeight),new Color(.3f,1,.7f),5);
@@ -132,7 +133,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 EditorGUILayout.LabelField(p.piece.Label);
                 EditorGUI.BeginChangeCheck();
                 var cell=EditorGUILayout.Vector2IntField("Grid cell",new Vector2Int(p.x,p.y));
-                int rotation=EditorGUILayout.IntSlider("Grid rotation",p.rotation,0,3);
+                int rotation=SuiteNavigation.IntSlider("Grid rotation",p.rotation,0,3);
                 var offset=EditorGUILayout.Vector3Field("Position offset",p.offset);
                 var visualRotation=EditorGUILayout.Vector3Field("Rotation offset",p.visualRotation);
                 var scale=EditorGUILayout.Vector3Field("Scale",WorkshopGeometry.SafeScale(p.visualScale));
@@ -155,8 +156,8 @@ namespace Aftermath.BuildingWorkshop.Editor
                 var face=(WallFace)EditorGUILayout.EnumPopup("Wall face",a.face);
                 var prefab=(GameObject)EditorGUILayout.ObjectField("Model",a.prefab,typeof(GameObject),false);
                 if(GUILayout.Button("Browse attachment assets")){tool=Tool.Anchor;roofPalette=0;replaceAttachment=true;attachmentBrush=a.prefab;ReleaseMaterialInspector();}
-                float along=EditorGUILayout.Slider("Along wall",a.along,0,1);
-                float h=EditorGUILayout.Slider("Height",a.height,0,draft.wallHeight);
+                float along=SuiteNavigation.Slider("Along wall",a.along,0,1);
+                float h=SuiteNavigation.Slider("Height",a.height,0,draft.wallHeight);
                 var offset=EditorGUILayout.Vector3Field("Position offset",a.offset);
                 var rotation=EditorGUILayout.Vector3Field("Rotation",a.rotation);
                 var scale=EditorGUILayout.Vector3Field("Scale",WorkshopGeometry.SafeScale(a.scale));

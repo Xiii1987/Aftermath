@@ -39,9 +39,9 @@ namespace Aftermath.BuildingWorkshop.Editor
             p.enabled=EditorGUILayout.Toggle("Base plinth",p.enabled);
             if(!p.enabled)return;
             using(new EditorGUILayout.HorizontalScope()){DrawProfileIcon(PlinthIcon(p.profile));p.profile=(PlinthProfile)EditorGUILayout.EnumPopup("Plinth profile",p.profile);}
-            p.height=EditorGUILayout.Slider("Plinth height (m)",p.height,.03f,.9f);
-            p.offset=EditorGUILayout.Slider("Plinth offset (m)",p.offset,0,1.5f);
-            p.projection=EditorGUILayout.Slider("Plinth projection (m)",p.projection,.003f,.12f);
+            p.height=SuiteNavigation.Slider("Plinth height (m)",p.height,.03f,.9f);
+            p.offset=SuiteNavigation.Slider("Plinth offset (m)",p.offset,0,1.5f);
+            p.projection=SuiteNavigation.Slider("Plinth projection (m)",p.projection,.003f,.12f);
             BrowseDetailMaterial("Plinth",p.material,()=>wall!=null?wall.localPlinth.material:draft.WallDetail.plinthMaterial,m=>{
                 Change("Paint plinth");if(wall!=null){wall.localPlinth.material=m;}else{var detail=draft.WallDetail.Copy();detail.plinthMaterial=m;draft.WallDetail=detail;}
             });
@@ -75,16 +75,19 @@ namespace Aftermath.BuildingWorkshop.Editor
                     opt.courseLip=style==WorkshopFacadeStyle.TimberCladding?.008f:.012f;
                 }
                 float maxDepth=Mathf.Max(0,draft.Thickness(wall)*.5f-.015f);
-                opt.recess=EditorGUILayout.Slider("Recess (m)",opt.recess,0,maxDepth);
-                opt.material=WorkshopMaterialField("Panel material",opt.material);
-                opt.leftBorder=EditorGUILayout.Slider("Start border (m)",opt.leftBorder,0,1);
-                opt.rightBorder=EditorGUILayout.Slider("End border (m)",opt.rightBorder,0,1);
-                opt.bottomBorder=EditorGUILayout.Slider("Bottom border (m)",opt.bottomBorder,0,draft.wallHeight*.48f);
-                opt.topBorder=EditorGUILayout.Slider("Top border (m)",opt.topBorder,0,draft.wallHeight*.48f);
+                opt.recess=SuiteNavigation.Slider("Recess (m)",opt.recess,0,maxDepth);
+                BrowseDetailMaterial("Panel material",opt.material,()=>wall.facade?.material,m=>{
+                    var copy=wall.facade?.Copy()??opt.Copy();copy.material=m;
+                    Change("Paint façade panel");WorkshopGeometry.AssignFacade(draft,wall,copy);
+                });
+                opt.leftBorder=SuiteNavigation.Slider("Start border (m)",opt.leftBorder,0,1);
+                opt.rightBorder=SuiteNavigation.Slider("End border (m)",opt.rightBorder,0,1);
+                opt.bottomBorder=SuiteNavigation.Slider("Bottom border (m)",opt.bottomBorder,0,draft.wallHeight*.48f);
+                opt.topBorder=SuiteNavigation.Slider("Top border (m)",opt.topBorder,0,draft.wallHeight*.48f);
                 opt.courses=EditorGUILayout.Toggle("Overlapping courses",opt.courses);
                 if(opt.courses){
-                    opt.courseSpacing=EditorGUILayout.Slider("Course spacing (m)",opt.courseSpacing,.08f,.6f);
-                    opt.courseLip=EditorGUILayout.Slider("Course lip (m)",opt.courseLip,0,Mathf.Max(0,Mathf.Min(.06f,opt.recess-.001f)));
+                    opt.courseSpacing=SuiteNavigation.Slider("Course spacing (m)",opt.courseSpacing,.08f,.6f);
+                    opt.courseLip=SuiteNavigation.Slider("Course lip (m)",opt.courseLip,0,Mathf.Max(0,Mathf.Min(.06f,opt.recess-.001f)));
                     if(opt.style==WorkshopFacadeStyle.TileHanging)TileControls(ref opt.tiles);
                 }
                 EditorGUILayout.HelpBox("Apply to a straight run for a single continuous panel. Existing openings are cut out; the inner wall and plot stay fixed. Presets change geometry only; choose a suitable material.",MessageType.None);
@@ -195,18 +198,18 @@ namespace Aftermath.BuildingWorkshop.Editor
             }
             settings.overrideThickness=custom;
             if(custom){
-                settings.exteriorThickness=EditorGUILayout.Slider("Exterior (m)",settings.exteriorThickness,.04f,.6f);
-                settings.interiorThickness=EditorGUILayout.Slider("Interior (m)",settings.interiorThickness,.04f,.6f);
+                settings.exteriorThickness=SuiteNavigation.Slider("Exterior (m)",settings.exteriorThickness,.04f,.6f);
+                settings.interiorThickness=SuiteNavigation.Slider("Interior (m)",settings.interiorThickness,.04f,.6f);
             }
-            settings.outwardProjection=EditorGUILayout.Slider("Project exterior (m)",settings.outwardProjection,0,.3f);
+            settings.outwardProjection=SuiteNavigation.Slider("Project exterior (m)",settings.outwardProjection,0,.3f);
             void DrawBand(string label,WorkshopWallBand band){
                 band.enabled=EditorGUILayout.Toggle(label,band.enabled);
                 if(!band.enabled)return;
                 using(new EditorGUI.IndentLevelScope()){
                     band.profile=(WallBandProfile)EditorGUILayout.EnumPopup("Profile",band.profile);
-                    band.height=EditorGUILayout.Slider("Height (m)",band.height,.03f,draft.wallHeight*.5f);
-                    band.offset=EditorGUILayout.Slider("Inset from edge (m)",band.offset,0,draft.wallHeight-band.height);
-                    band.projection=EditorGUILayout.Slider("Projection (m)",band.projection,.005f,.18f);
+                    band.height=SuiteNavigation.Slider("Height (m)",band.height,.03f,draft.wallHeight*.5f);
+                    band.offset=SuiteNavigation.Slider("Inset from edge (m)",band.offset,0,draft.wallHeight-band.height);
+                    band.projection=SuiteNavigation.Slider("Projection (m)",band.projection,.005f,.18f);
                     band.material=WorkshopMaterialField(label+" material",band.material);
                     band.tiling=EditorGUILayout.Vector2Field("UV tiling",band.tiling);
                     band.uvOffset=EditorGUILayout.Vector2Field("UV offset",band.uvOffset);
@@ -217,10 +220,10 @@ namespace Aftermath.BuildingWorkshop.Editor
             settings.corners=EditorGUILayout.Toggle("Corner trim",settings.corners);
             if(settings.corners){
                 using(new EditorGUILayout.HorizontalScope()){DrawProfileIcon(CornerIcon(settings.cornerProfile));settings.cornerProfile=(WorkshopCornerProfile)EditorGUILayout.EnumPopup("Corner profile",settings.cornerProfile);}
-                settings.cornerSegmentHeight=EditorGUILayout.Slider("Course height",settings.cornerSegmentHeight,.05f,.6f);
-                settings.cornerMortarGap=EditorGUILayout.Slider("Mortar gap",settings.cornerMortarGap,0,.05f);
+                settings.cornerSegmentHeight=SuiteNavigation.Slider("Course height",settings.cornerSegmentHeight,.05f,.6f);
+                settings.cornerMortarGap=SuiteNavigation.Slider("Mortar gap",settings.cornerMortarGap,0,.05f);
                 settings.reverseCorners=EditorGUILayout.Toggle("Reverse courses",settings.reverseCorners);
-                settings.cornerWidth=EditorGUILayout.Slider("Corner width (m)",settings.cornerWidth,.06f,.45f);
+                settings.cornerWidth=SuiteNavigation.Slider("Corner width (m)",settings.cornerWidth,.06f,.45f);
                 settings.cornerMaterial=WorkshopMaterialField("Corner material",settings.cornerMaterial);
             }
             var plinth=settings.PlinthFor(null);
@@ -234,11 +237,11 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(draft.activeStorey+1<draft.StoreyCount){
                 settings.stringCourse=EditorGUILayout.Toggle("Storey band",settings.stringCourse);
                 if(settings.stringCourse){
-                    settings.courseHeight=EditorGUILayout.Slider("Band height (m)",settings.courseHeight,.03f,.4f);
+                    settings.courseHeight=SuiteNavigation.Slider("Band height (m)",settings.courseHeight,.03f,.4f);
                     settings.courseMaterial=WorkshopMaterialField("Band material",settings.courseMaterial);
                 }
             }
-            settings.projection=EditorGUILayout.Slider("Corner / band projection (m)",settings.projection,.003f,.12f);
+            settings.projection=SuiteNavigation.Slider("Corner / band projection (m)",settings.projection,.003f,.12f);
             if(EditorGUI.EndChangeCheck()){Change("Edit wall detailing");draft.WallDetail=settings;}
             EditorGUILayout.HelpBox("Exposed wall corners only. Use Corner detailing to override individual corners. Party walls and opening clearances are preserved. Trim uses shared materials and bakes into the shell.",MessageType.None);
             if(GUILayout.Button("Procedural brick lab"))WorkshopBrickLab.Open(RegisterMaterial);

@@ -340,6 +340,9 @@ namespace Aftermath.Prototype.Editor
                     town.paths[layer]=key;
                     town.totals[layer]=total;
                     town.sizes[layer]=bytes;
+                    // Invalidate only after successful staged publication, never on cancellation.
+                    if(changed.Count>0&&layer==0)town.completed&=1;
+                    if(changed.Count>0&&layer==1)town.completed&=~(1<<3);
                     town.completed|=1<<layer;
                     EditorUtility.SetDirty(town);
                     AssetDatabase.SaveAssetIfDirty(town);

@@ -195,6 +195,9 @@ namespace Aftermath.BuildingWorkshop
         public int openingOffset;
         public WorkshopOpeningStyle openingStyle;
         public Material openingFrameMaterial,openingInsertMaterial;
+        // Explicitly scoped to the leaf. Imported doors require an authored renderer and slot.
+        public List<Material> doorColours=new List<Material>();
+        public int doorColourRenderer=-1,doorColourSlot=-1;
         public List<WorkshopOpeningPaint> openingPaint=new List<WorkshopOpeningPaint>();
         public WorkshopOpeningDetail architecturalDetail;
         public Vector2Int Start => new Vector2Int(x,y);
@@ -434,7 +437,7 @@ namespace Aftermath.BuildingWorkshop
         public bool terracedPlacement, terraceConfigured;
         [Min(3)] public int minimumTerraceLength=3;
         public bool TerracedPlacement=>terraceConfigured?terracedPlacement:category==BuildingCategory.Terraced;
-        [Range(1,8)] public int semiDetachedGap=1;
+        [Range(0,8)] public int semiDetachedGap=0;
         [Range(0,40)] public int extraRearTiles,extraSideTiles;
         public BuildingPiece expansionGround;
         public bool rearGardenMask;

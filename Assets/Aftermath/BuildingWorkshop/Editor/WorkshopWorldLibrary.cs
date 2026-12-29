@@ -75,7 +75,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(t.visualPrefab!=null&&t.visualPrefab.GetComponent<WorkshopBuilding>()==null)return false;
             Undo.RecordObject(d,"Link Workshop starter design");Undo.RecordObject(t,"Link Workshop starter template");
             d.worldTemplate=t;d.category=t.category;d.roadFrontage=t.frontage;d.roadAccessCell=t.accessCell;
-            d.semiDetachedGap=Mathf.Clamp(t.semiDetachedGap,1,8);d.allowMirroredPlots=t.allowMirroredPlots;d.terracedPlacement=t.TerracedPlacement;d.terraceConfigured=true;d.minimumTerraceLength=t.minimumTerraceLength;d.placementWeight=t.placementWeight;d.uniquePerChunk=t.uniquePerChunk;d.colonyEligible=t.colonyEligible;d.allowRearExpansion=t.allowRearExpansion;d.allowSideExpansion=t.allowSideExpansion;
+            d.semiDetachedGap=Mathf.Clamp(t.semiDetachedGap,0,8);d.allowMirroredPlots=t.allowMirroredPlots;d.terracedPlacement=t.TerracedPlacement;d.terraceConfigured=true;d.minimumTerraceLength=t.minimumTerraceLength;d.placementWeight=t.placementWeight;d.uniquePerChunk=t.uniquePerChunk;d.colonyEligible=t.colonyEligible;d.allowRearExpansion=t.allowRearExpansion;d.allowSideExpansion=t.allowSideExpansion;
             d.extraRearTiles=t.extraRearTiles;d.extraSideTiles=t.extraSideTiles;d.expansionGround=t.expansionGround;
             d.rearGardenMask=t.rearGardenMask;
             d.surfaceMask=t.surfaceMask==null?new List<BuildingSurfaceMaskCell>():t.surfaceMask.ConvertAll(cell=>cell.Copy());
@@ -105,7 +105,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         // Compatibility rasterization for new designs. The legacy one-metre cell
         // navigation cannot represent arbitrary edge-only corridors. Fail closed:
         // refuse layouts where doors and walls cannot safely share the existing grid.
-        internal static BuildingTemplate CreateDraft(WorkshopDesign d)
+        internal static BuildingTemplate CreateDraft(WorkshopDesign d,bool ensurePieces=true)
         {
             string error=WorkshopAssets.Validate(d);if(error!=null)throw new InvalidOperationException(error);
             if(!d.hasEntrance)throw new InvalidOperationException("Assign an exterior entrance door before publishing.");
@@ -116,7 +116,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             try{
                 t.formatVersion=200;t.displayName=string.IsNullOrWhiteSpace(d.buildingName)?"Building":d.buildingName.Trim();
                 t.category=d.category;t.width=d.width;t.height=d.depth;t.frontage=d.roadFrontage;t.rearGardenMask=d.rearGardenMask;
-                t.semiDetachedGap=Mathf.Clamp(d.semiDetachedGap,1,8);t.allowMirroredPlots=d.allowMirroredPlots;t.terracedPlacement=d.TerracedPlacement;t.terraceConfigured=true;t.minimumTerraceLength=Mathf.Clamp(d.minimumTerraceLength,3,12);t.placementWeight=Mathf.Max(0,d.placementWeight);t.uniquePerChunk=d.uniquePerChunk;t.colonyEligible=d.colonyEligible;t.allowRearExpansion=d.allowRearExpansion;t.allowSideExpansion=d.allowSideExpansion;
+                t.semiDetachedGap=Mathf.Clamp(d.semiDetachedGap,0,8);t.allowMirroredPlots=d.allowMirroredPlots;t.terracedPlacement=d.TerracedPlacement;t.terraceConfigured=true;t.minimumTerraceLength=Mathf.Clamp(d.minimumTerraceLength,3,12);t.placementWeight=Mathf.Max(0,d.placementWeight);t.uniquePerChunk=d.uniquePerChunk;t.colonyEligible=d.colonyEligible;t.allowRearExpansion=d.allowRearExpansion;t.allowSideExpansion=d.allowSideExpansion;
                 t.extraRearTiles=Mathf.Clamp(d.extraRearTiles,0,40);t.extraSideTiles=Mathf.Clamp(d.extraSideTiles,0,40);t.expansionGround=d.expansionGround;
                 if(d.surfaceMask!=null)foreach(var cell in d.surfaceMask){
                     if(cell==null||!BuildingSurfaceMaskCell.Contains(cell.x,cell.y,d.width,d.depth))throw new InvalidOperationException("Invalid external surface mask cell.");
@@ -148,7 +148,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                     t.entranceCell=old.entranceCell;
                     foreach(var p in old.placements)t.placements.Add(p.Copy());
                 }else{
-                    BuildingAssetFactory.EnsureStarterPieces();var pieces=BuildingAssetFactory.Find<BuildingPiece>();
+                    if(ensurePieces)BuildingAssetFactory.EnsureStarterPieces();var pieces=BuildingAssetFactory.Find<BuildingPiece>();
                     bool paved=d.category==BuildingCategory.Industrial||d.category==BuildingCategory.Shop;
                     var floorPiece=Piece(pieces,paved?"Concrete floor":"Wood floor",BuildingLayer.Floor);
                     var wallPiece=Piece(pieces,"Brick wall",BuildingLayer.Structure,true);

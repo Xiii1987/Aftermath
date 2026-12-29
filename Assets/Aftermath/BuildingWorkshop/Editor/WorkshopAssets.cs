@@ -136,6 +136,14 @@ namespace Aftermath.BuildingWorkshop.Editor
                 records?.Add(new WorkshopBuilding.Attachment{label=a.label,type=a.type,point=point});
             }
         }
+        static void BindDoor(WorkshopBuilding building,WorkshopWall wall,Renderer target,int slot,Material original){
+            if(wall.kind!=WallKind.Door||wall.doorColours==null||wall.doorColours.Count==0||!original)return;
+            var choices=new List<Material>{original};
+            foreach(var option in wall.doorColours)
+                if(option&&option.shader==original.shader&&!choices.Contains(option))choices.Add(option);
+            if(choices.Count>1)building.paletteBindings.Add(new WorkshopBuilding.PaletteBinding{
+                target=target,slot=slot,choices=choices.ToArray()});
+        }
         static void BakeCustomOpening(Scene scene,Transform parent,WorkshopGeometry.Custom p,WorkshopDesign design,WorkshopBuilding meta){
             var point=Child(scene,parent,p.name).transform;
             point.localPosition=p.position;point.localRotation=p.rotation;point.localScale=new Vector3(1,1,p.depthScale);
@@ -149,6 +157,9 @@ namespace Aftermath.BuildingWorkshop.Editor
                 var mats=renderers[i].sharedMaterials;
                 for(int slot=0;slot<mats.Length;slot++)mats[slot]=WorkshopGeometry.OpeningPaintMaterial(p.wall,i,slot,mats[slot]);
                 renderers[i].sharedMaterials=mats;
+                if(!(lead?.shop?.palettes?.Count>0)&&p.wall.doorColourRenderer==i&&
+                    p.wall.doorColourSlot>=0&&p.wall.doorColourSlot<mats.Length)
+                    BindDoor(meta,p.wall,renderers[i],p.wall.doorColourSlot,mats[p.wall.doorColourSlot]);
                 if(lead?.shop?.palettes?.Count>0){
                     int bay=p.wall.vertical?p.wall.y-lead.y:p.wall.x-lead.x;
                     for(int slot=0;slot<mats.Length;slot++){
@@ -175,6 +186,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                         var key=part.slots[i];
                         if(key.lead==null)continue;
                         var original=part.materials[i];
+                        if(key.role==-1){BindDoor(meta,key.lead,child.GetComponent<MeshRenderer>(),i,original);continue;}
                         meta.Bind(child.GetComponent<MeshRenderer>(),i,original,key.lead.shop,
                             palette=>key.Resolve(palette,original));
                     }

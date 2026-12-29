@@ -5,7 +5,52 @@ namespace Aftermath.BuildingWorkshop.Editor
 {
     internal static class SuiteNavigation
     {
-        internal const float HeaderHeight=36;
+        internal const float HeaderHeight=25;
+        // Give the numeric editor its own hit rectangle. The slider track cannot capture
+        // its mouse-down, and typing a partial value does not rebuild the preview.
+        internal static float Slider(string label,float value,float min,float max,params GUILayoutOption[] options)
+            =>Slider(new GUIContent(label),value,min,max,options);
+        internal static float Slider(GUIContent label,float value,float min,float max,params GUILayoutOption[] options)
+            =>Number(label,value,min,max,false,options);
+        internal static int IntSlider(string label,int value,int min,int max,params GUILayoutOption[] options)
+            =>IntSlider(new GUIContent(label),value,min,max,options);
+        internal static int IntSlider(GUIContent label,int value,int min,int max,params GUILayoutOption[] options)
+            =>Mathf.RoundToInt(Number(label,value,min,max,true,options));
+        static float dragStart,dragPixels;
+        static float Number(GUIContent label,float value,float min,float max,bool integral,GUILayoutOption[] options){
+            var rect=EditorGUILayout.GetControlRect(true,EditorGUIUtility.singleLineHeight,options);
+            var oldWidth=EditorGUIUtility.labelWidth;
+            try{
+                float prefix=Mathf.Min(oldWidth,Mathf.Max(0,rect.width-108));
+                EditorGUIUtility.labelWidth=prefix;
+                var track=new Rect(rect.x+prefix,rect.y+2,Mathf.Max(1,rect.width-prefix-65),rect.height);
+                var field=new Rect(rect.xMax-60,rect.y,60,rect.height);
+                var caption=new Rect(rect.x,rect.y,prefix,rect.height);
+                GUI.Label(caption,label,EditorStyles.label);
+                EditorGUIUtility.AddCursorRect(caption,MouseCursor.SlideArrow);
+                int id=GUIUtility.GetControlID(FocusType.Passive,caption);
+                var ev=Event.current;
+                if(GUI.enabled&&ev.type==EventType.MouseDown&&ev.button==0&&caption.Contains(ev.mousePosition)){
+                    GUI.FocusControl(null);GUIUtility.hotControl=id;dragStart=value;dragPixels=0;ev.Use();
+                }else if(GUIUtility.hotControl==id&&ev.type==EventType.MouseDrag){
+                    dragPixels+=ev.delta.x*(ev.shift ? .1f : 1);
+                    value=dragStart+dragPixels*(max-min)/200;
+                    GUI.changed=true;ev.Use();
+                }else if(GUIUtility.hotControl==id&&ev.rawType==EventType.MouseUp){
+                    GUIUtility.hotControl=0;ev.Use();
+                }
+                EditorGUI.BeginChangeCheck();
+                float dragged=GUI.HorizontalSlider(track,value,min,max);
+                if(EditorGUI.EndChangeCheck()){
+                    GUI.FocusControl(null);
+                    value=integral?Mathf.Round(dragged):dragged;
+                }
+                EditorGUI.BeginChangeCheck();
+                float precise=integral?EditorGUI.DelayedIntField(field,Mathf.RoundToInt(value)):EditorGUI.DelayedFloatField(field,value);
+                if(EditorGUI.EndChangeCheck()&&float.IsFinite(precise))value=precise;
+                return Mathf.Clamp(value,min,max);
+            }finally{EditorGUIUtility.labelWidth=oldWidth;}
+        }
         internal static readonly Color Selected=new Color(.48f,.72f,.52f);
         internal static bool Button(string label,bool selected,params GUILayoutOption[] options){
             var old=GUI.backgroundColor;

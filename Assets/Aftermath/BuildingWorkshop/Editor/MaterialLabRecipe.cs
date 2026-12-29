@@ -21,7 +21,7 @@ namespace Aftermath.BuildingWorkshop.Editor
     {
         public LabSource source;
         public SurfaceClass classification;
-        public WorkshopBrickLab.Recipe brick=new WorkshopBrickLab.Recipe();
+        public WorkshopBrickLab.Recipe brick=new WorkshopBrickLab.Recipe{normalStrength=1};
         public Texture2D albedo, heightMap, normalMap, surfaceMap, mask, islands;
         public bool preserveAlpha=true, clipAlpha, invertHeight, flipY, normal=true, packed=true, saveHeight;
         public int width=256,height=640,style;
@@ -29,8 +29,8 @@ namespace Aftermath.BuildingWorkshop.Editor
         public bool painted,horizontal,rivets;
         public int columns=6,rows=8,frequency=48;
         public float grain=.45f,density=.5f,gap=.035f,knots=.4f,distortion=.5f,pits=.3f;
-        public float brightness,contrast=1,saturation=1,hue,metallic,depth=1,fine=.25f,blend=0,ao=.5f;
-        public int smoothing,radius=3;
+        public float brightness,contrast=1,saturation=1,hue,metallic,depth=0,fine=1,blend=0,ao=.5f;
+        public int smoothing,radius=0;
         public System.Collections.Generic.List<WearLayer> layers=new System.Collections.Generic.List<WearLayer>();
         public Material output;
         public string folder;

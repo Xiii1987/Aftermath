@@ -14,7 +14,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         PropAction propAction;
         bool turningProp;
         float turnStart,turnYaw;
-        const float TurnRadius=46;
+        const float TurnRadius=56;
         bool RotatingProp=>tool==Tool.Outdoor&&propAction==PropAction.Rotate;
         void PropMode(PropAction mode){
             propAction=mode;
@@ -22,25 +22,13 @@ namespace Aftermath.BuildingWorkshop.Editor
             layerErase=mode==PropAction.Erase;
             ReleaseMaterialInspector();Repaint();
         }
-        void PropStrip(){
-            void Button(PropAction mode){
-                var old=GUI.backgroundColor;
-                bool active=propAction==mode;
-                if(mode==PropAction.Erase)GUI.backgroundColor=active?new Color(1,.18f,.15f):new Color(1,.55f,.5f);
-                else if(active)GUI.backgroundColor=SuiteNavigation.Selected;
-                if(GUILayout.Button((active?"● ":"")+mode,GUILayout.Height(25)))PropMode(mode);
-                GUI.backgroundColor=old;
-            }
-            using(new EditorGUILayout.HorizontalScope()){Button(PropAction.Select);Button(PropAction.Move);}
-            using(new EditorGUILayout.HorizontalScope()){Button(PropAction.Rotate);Button(PropAction.Erase);}
-        }
         Vector3 PropPivot=>new Vector3(gardenSelection.cell.x+.5f+gardenSelection.offset.x,
             gardenSelection.cell.y+.5f+gardenSelection.offset.y,0);
         void TurnInput(Vector2 centre,bool inside,int control){
             var ev=Event.current;
             var v=ev.mousePosition-centre;
             float angle=Mathf.Atan2(v.y,v.x)*Mathf.Rad2Deg;
-            if(!turningProp&&inside&&ev.type==EventType.MouseDown&&ev.button==0&&Mathf.Abs(v.magnitude-TurnRadius)<11){
+            if(!turningProp&&inside&&ev.type==EventType.MouseDown&&ev.button==0&&Mathf.Abs(v.magnitude-TurnRadius)<17){
                 turnStart=angle;turnYaw=gardenSelection.rotation.y;
                 turningProp=true;GUIUtility.hotControl=control;ev.Use();
             }else if(turningProp&&ev.type==EventType.MouseDrag){
@@ -57,12 +45,12 @@ namespace Aftermath.BuildingWorkshop.Editor
         }
         bool turnRecorded;
         void TurnRing(Vector3 centre){
-            Handles.color=Color.black;Handles.DrawWireDisc(centre,Vector3.forward,TurnRadius,6);
-            Handles.color=new Color(1,.76f,.12f);Handles.DrawWireDisc(centre,Vector3.forward,TurnRadius,3);
+            Handles.color=Color.black;Handles.DrawWireDisc(centre,Vector3.forward,TurnRadius,10);
+            Handles.color=new Color(1,.76f,.12f);Handles.DrawWireDisc(centre,Vector3.forward,TurnRadius,6);
             float a=gardenSelection.rotation.y*Mathf.Deg2Rad;
             var arm=new Vector3(Mathf.Sin(a),-Mathf.Cos(a))*TurnRadius;
-            Handles.DrawAAPolyLine(3,centre,centre+arm);
-            Handles.DrawSolidDisc(centre+arm,Vector3.forward,7);
+            Handles.DrawAAPolyLine(6,centre,centre+arm);
+            Handles.DrawSolidDisc(centre+arm,Vector3.forward,11);
             GUI.Label(new Rect(centre.x-28,centre.y+TurnRadius+5,56,20),
                 Mathf.RoundToInt(gardenSelection.rotation.y)+"°",EditorStyles.helpBox);
         }
@@ -167,7 +155,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                     var pose=matrix*root.worldToLocalMatrix*mf.transform.localToWorldMatrix;
                     var mats=mr.sharedMaterials;
                     for(int k=0;k<Mathf.Min(mats.Length,mf.sharedMesh.subMeshCount);k++)
-                        if(mats[k])preview.DrawMesh(mf.sharedMesh,pose,mats[k],k);
+                        if(mats[k])PreviewMesh(mf.sharedMesh,pose,mats[k],k);
                 }
             }
         }

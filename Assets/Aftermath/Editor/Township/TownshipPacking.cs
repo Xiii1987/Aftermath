@@ -73,7 +73,7 @@ namespace Aftermath.Prototype.Editor
                 int side=PartySide(d);
                 if (t.uniquePerChunk || (side==0 && t.category==BuildingCategory.SemiDetached)) return null;
                 d.min=2; d.pair=true; d.mirror=side<0;
-                if (t.category==BuildingCategory.SemiDetached&&!t.rearGardenMask) d.gap=Mathf.Clamp(t.semiDetachedGap,1,8);
+                if (t.category==BuildingCategory.SemiDetached&&!t.rearGardenMask) d.gap=Mathf.Clamp(t.semiDetachedGap,0,8);
             }
             return d;
         }
@@ -2036,7 +2036,15 @@ namespace Aftermath.Prototype.Editor
             float spacing=Mathf.Clamp(cfg.treeSpacing,1,ChunkSize);
             for(int y=0;y<n;y++)for(int x=0;x<n;x++){
                 var cell=new Vector2Int(x,y);
-                if(!Eligible(cell)||random.NextDouble()>=manifest.settings.greenbeltDensity)continue;
+                if(!Eligible(cell))continue;
+                float chance=manifest.settings.greenbeltDensity;
+                float cluster=manifest.settings.treeClustering;
+                if(cluster>0){
+                    float length=Mathf.Max(6,manifest.settings.groveSize);
+                    float noise=Mathf.PerlinNoise((ox+x)/length+(r.seed&1023),(oy+y)/length+((r.seed>>10)&1023));
+                    chance*=Mathf.Lerp(1,Mathf.SmoothStep(0,2.6f,Mathf.InverseLerp(.34f,.68f,noise)),cluster);
+                }
+                if(random.NextDouble()>=chance)continue;
                 bool fit=true;
                 for(int dy=-clear;dy<=clear&&fit;dy++)for(int dx=-clear;dx<=clear;dx++)
                     if(!Eligible(cell+new Vector2Int(dx,dy))){fit=false;break;}

@@ -97,8 +97,8 @@ namespace Aftermath.BuildingWorkshop.Editor
             bool next=EditorGUILayout.Toggle("Sign border",enabled);
             if(next!=enabled){s.framed=next;s.hiddenParts&=~(1<<(int)FrontPart.Border);}
             if(next){
-                    s.borderWidth=EditorGUILayout.Slider("Border width, outside face (m)",s.borderWidth,.005f,.15f);
-                    s.borderDepth=EditorGUILayout.Slider("Face recess (m)",s.borderDepth,0,.08f);
+                    s.borderWidth=SuiteNavigation.Slider("Border width, outside face (m)",s.borderWidth,.005f,.15f);
+                    s.borderDepth=SuiteNavigation.Slider("Face recess (m)",s.borderDepth,0,.08f);
                     using(new EditorGUILayout.HorizontalScope()){
                         DrawProfileIcon(WorkshopGeometry.ShopProfile(s.borderProfile,1));
                         s.borderProfile=(ShopTrimProfile)EditorGUILayout.EnumPopup("Border profile",s.borderProfile);
@@ -116,9 +116,9 @@ namespace Aftermath.BuildingWorkshop.Editor
             WorkshopGeometry.SignBounds(s,out float centre,out float width);
             float span=s.span+2*s.overhang;
             EditorGUI.BeginChangeCheck();
-            width=EditorGUILayout.Slider("Sign width (m)",width,.05f,span);
+            width=SuiteNavigation.Slider("Sign width (m)",width,.05f,span);
             float limit=(span-width)*.5f;
-            float offset=limit>0?EditorGUILayout.Slider("Horizontal offset",centre-s.span*.5f,-limit,limit):0;
+            float offset=limit>0?SuiteNavigation.Slider("Horizontal offset",centre-s.span*.5f,-limit,limit):0;
             if(EditorGUI.EndChangeCheck()){s.signWidth=width;s.signOffset=offset;}
             using(new EditorGUILayout.HorizontalScope()){
                 if(GUILayout.Button("Fit frontage")){s.signWidth=s.signOffset=0;GUI.changed=true;}
@@ -179,11 +179,11 @@ namespace Aftermath.BuildingWorkshop.Editor
             p.bottom=EditorGUILayout.FloatField("Bottom (m)",p.bottom);
             p.width=Mathf.Max(.005f,EditorGUILayout.FloatField("Width (m)",p.width));
             p.height=Mathf.Max(.005f,EditorGUILayout.FloatField("Height (m)",p.height));
-            p.depth=EditorGUILayout.Slider("Projection (m)",p.depth,.002f,.3f);
+            p.depth=SuiteNavigation.Slider("Projection (m)",p.depth,.002f,.3f);
             p.horizontal=EditorGUILayout.Toggle("Horizontal profile",p.horizontal);
             p.profile=(ShopTrimProfile)EditorGUILayout.EnumPopup("Profile",p.profile);
-            if(p.profile!=ShopTrimProfile.Square)p.relief=EditorGUILayout.Slider("Relief",p.relief,0,1);
-            int count=EditorGUILayout.IntSlider("Repeat",p.count,1,64);
+            if(p.profile!=ShopTrimProfile.Square)p.relief=SuiteNavigation.Slider("Relief",p.relief,0,1);
+            int count=SuiteNavigation.IntSlider("Repeat",p.count,1,64);
             if(count>1&&p.count<=1&&p.step==Vector2.zero)p.step=new Vector2((s.span-p.width-p.x)/(count-1),0);
             p.count=count;
             if(count>1){
@@ -259,8 +259,8 @@ namespace Aftermath.BuildingWorkshop.Editor
             s.lineGap=EditorGUILayout.FloatField("Line spacing",s.lineGap);
             s.textBounds=Vector2.Max(Vector2.one*.01f,EditorGUILayout.Vector2Field("Bounds scale",s.textBounds));
             s.textAngle=EditorGUILayout.FloatField("Rotation (°)",s.textAngle);
-            s.textDepth=EditorGUILayout.Slider("Extra projection",s.textDepth,0,.3f);
-            s.outline=EditorGUILayout.Slider("Outline",s.outline,0,1);
+            s.textDepth=SuiteNavigation.Slider("Extra projection",s.textDepth,0,.3f);
+            s.outline=SuiteNavigation.Slider("Outline",s.outline,0,1);
             s.shadow=EditorGUILayout.Toggle("Shadow",s.shadow);
             if(s.shadow){
                 s.shadowOffset=EditorGUILayout.Vector2Field("Shadow offset",s.shadowOffset);

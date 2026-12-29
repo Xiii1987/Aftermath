@@ -195,6 +195,22 @@ namespace Aftermath.Prototype.Editor
                 return;
             }
             GUILayout.Label($"{settings.name}   •   {Total} chunks",EditorStyles.boldLabel);
+            for(int pass=0;pass<TownshipQueue.Names.Length;pass++){
+                bool stale=(settings.completed&(1<<pass))==0;
+                using(new EditorGUILayout.HorizontalScope()){
+                    using(new EditorGUI.DisabledScope(pass>0&&((settings.completed&1)==0||BoundarySettingsChanged()))){
+                        string label=pass==0?"Regenerate buildings":"Regenerate "+TownshipQueue.Names[pass];
+                        if(GUILayout.Button(label,GUILayout.Height(25))){
+                            if(pass==0&&!PreviewBuildings(repack:true)){GUIUtility.ExitGUI();return;}
+                            KeepBuildingPreview();Flush();
+                            TownshipQueue.Begin(settings,pass);
+                            GUIUtility.ExitGUI();
+                        }
+                    }
+                    GUILayout.Label(stale?"Out of date":"Current",EditorStyles.miniLabel,GUILayout.Width(78));
+                }
+            }
+            EditorGUILayout.HelpBox("Buildings share a bake layer with existing roads. Changed plots invalidate dependent layers.",MessageType.Info);
             if(GUILayout.Button("Start Chunk Generation",GUILayout.Height(34)))
             {
                 if(!PreviewBuildings()){GUIUtility.ExitGUI();return;}

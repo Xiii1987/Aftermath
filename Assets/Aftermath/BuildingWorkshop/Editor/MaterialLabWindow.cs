@@ -207,11 +207,11 @@ namespace Aftermath.BuildingWorkshop.Editor
                 HelpBox("Original dimensions on save. Use matching RGB PNGs. White mask applies effects. Distinct island colours isolate normal samples.",MessageType.Info);
             }else if(r.source==LabSource.Brick){
                 b.englishBond=Toggle("English bond",b.englishBond);
-                b.columns=IntSlider("Bricks / metre",b.columns,2,8);
-                b.rows=2*IntSlider("Course pairs",b.rows/2,8,24);
+                b.columns=SuiteNavigation.IntSlider("Bricks / metre",b.columns,2,8);
+                b.rows=2*SuiteNavigation.IntSlider("Course pairs",b.rows/2,8,24);
                 b.brick=ColorField("Brick",b.brick);b.mortar=ColorField("Mortar",b.mortar);
-                b.joint=Slider("Joint",b.joint,.003f,.02f);
-                b.weather=Slider("Weathering",b.weather,0,1);b.variation=Slider("Variation",b.variation,0,.5f);
+                b.joint=SuiteNavigation.Slider("Joint",b.joint,.003f,.02f);
+                b.weather=SuiteNavigation.Slider("Weathering",b.weather,0,1);b.variation=SuiteNavigation.Slider("Variation",b.variation,0,.5f);
             }else{
                 var s=r.source;
                 int style=Popup("Finish",r.style,Styles[(int)s]);
@@ -225,24 +225,24 @@ namespace Aftermath.BuildingWorkshop.Editor
                 }
                 if(s==LabSource.Metal||s==LabSource.Wood)r.horizontal=Toggle("Horizontal",r.horizontal);
                 if(s==LabSource.Metal||s==LabSource.Wood||s==LabSource.Roofing||s==LabSource.Concrete&&style==2){
-                    r.columns=IntSlider("Columns",r.columns,1,48);
-                    if(s!=LabSource.Wood)r.rows=IntSlider("Rows",r.rows,1,48);
+                    r.columns=SuiteNavigation.IntSlider("Columns",r.columns,s==LabSource.Concrete||s==LabSource.Metal?0:1,48);
+                    if(s!=LabSource.Wood)r.rows=SuiteNavigation.IntSlider("Rows",r.rows,s==LabSource.Concrete||s==LabSource.Metal?0:1,48);
                     if(s==LabSource.Roofing)r.rows=Mathf.Max(2,r.rows/2*2);
-                    r.gap=Slider("Joint fraction",r.gap,0,.14f);
+                    r.gap=SuiteNavigation.Slider("Joint fraction",r.gap,0,.14f);
                 }
                 if(s==LabSource.Metal)r.rivets=Toggle("Rivets",r.rivets);
                 if(s==LabSource.Wood){
-                    r.knots=Slider("Knots",r.knots,0,1);r.distortion=Slider("Distortion",r.distortion,0,2);
+                    r.knots=SuiteNavigation.Slider("Knots",r.knots,0,1);r.distortion=SuiteNavigation.Slider("Distortion",r.distortion,0,2);
                 }
                 if(s==LabSource.Render||s==LabSource.Concrete){
-                    r.pits=Slider("Pitting",r.pits,0,1);r.density=Slider("Aggregate density",r.density,.01f,1);
+                    r.pits=SuiteNavigation.Slider("Pitting",r.pits,0,1);r.density=SuiteNavigation.Slider("Aggregate density",r.density,.01f,1);
                 }
-                r.grain=Slider("Variation",r.grain,0,1);r.frequency=IntSlider("Detail frequency",r.frequency,2,256);
+                r.grain=SuiteNavigation.Slider("Variation",r.grain,0,1);r.frequency=SuiteNavigation.IntSlider("Detail frequency",r.frequency,2,256);
             }
             Space();LabelField("Colour",EditorStyles.boldLabel);
-            r.tint=ColorField("Tint",r.tint);r.brightness=Slider("Brightness",r.brightness,-1,1);
-            r.contrast=Slider("Contrast",r.contrast,0,2);r.saturation=Slider("Saturation",r.saturation,0,2);
-            r.hue=Slider("Hue",r.hue,-.5f,.5f);
+            r.tint=ColorField("Tint",r.tint);r.brightness=SuiteNavigation.Slider("Brightness",r.brightness,-1,1);
+            r.contrast=SuiteNavigation.Slider("Contrast",r.contrast,0,2);r.saturation=SuiteNavigation.Slider("Saturation",r.saturation,0,2);
+            r.hue=SuiteNavigation.Slider("Hue",r.hue,-.5f,.5f);
             LabelField("Baked weathering",EditorStyles.boldLabel);
             var choices=new System.Collections.Generic.List<Wear>();
             foreach(Wear effect in Enum.GetValues(typeof(Wear))){
@@ -265,8 +265,8 @@ namespace Aftermath.BuildingWorkshop.Editor
                     LabelField(l.effect.ToString(),EditorStyles.boldLabel);
                     if(GUILayout.Button("Remove")){r.layers.RemoveAt(i);Queue();break;}
                 }
-                l.amount=Slider("Amount",l.amount,0,1);l.intensity=Slider("Intensity",l.intensity,0,1);
-                l.distribution=Slider("Distribution",l.distribution,0,1);l.scale=IntSlider("Scale",l.scale,1,100);
+                l.amount=SuiteNavigation.Slider("Amount",l.amount,0,1);l.intensity=SuiteNavigation.Slider("Intensity",l.intensity,0,1);
+                l.distribution=SuiteNavigation.Slider("Distribution",l.distribution,0,1);l.scale=SuiteNavigation.IntSlider("Scale",l.scale,1,100);
                 l.variation=IntField("Seed offset",l.variation);l.colour=ColorField("Colour",l.colour);
             }
             Space();LabelField("Surface and relief",EditorStyles.boldLabel);
@@ -274,19 +274,23 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(r.packed){
                 if(r.Imported&&r.surfaceMap)HelpBox("The supplied surface map sets metallic, smoothness and occlusion.",MessageType.Info);
                 else{
-                    r.metallic=Slider("Metallic",r.metallic,0,1);
-                    b.smoothness=Slider("Smoothness",b.smoothness,0,1);
+                    r.metallic=SuiteNavigation.Slider("Metallic",r.metallic,0,1);
+                    b.smoothness=SuiteNavigation.Slider("Smoothness",b.smoothness,0,1);
                 }
             }
-            if(r.packed)r.ao=Slider("Occlusion",r.ao,0,1);
+            if(r.packed)r.ao=SuiteNavigation.Slider("Occlusion",r.ao,0,1);
+            EditorGUILayout.Space();
+            LabelField("Normal Mapping",EditorStyles.boldLabel);
+            if(GUILayout.Button("Reset normal settings")){r.depth=0;r.fine=1;r.radius=0;b.normalStrength=1;Queue();}
+            if(r.normal)b.normalStrength=SuiteNavigation.Slider("Normal strength",b.normalStrength,0,5);
             r.normal=Toggle("Normal map",r.normal);
             if(r.normal||r.saveHeight){
                 LabelField(r.Imported?(r.heightMap?"Imported height":"Estimated from luminance"):"Procedural height");
                 r.invertHeight=Toggle("Invert height",r.invertHeight);
                 r.flipY=Toggle("Flip normal Y",r.flipY);
-                r.depth=Slider("Broad depth",r.depth,0,4);r.fine=Slider("Fine detail",r.fine,0,4);
-                r.radius=IntSlider("Detail radius",r.radius,1,12);r.smoothing=IntSlider("Smoothing",r.smoothing,0,5);
-                if(r.Imported&&r.normalMap)r.blend=Slider("Add relief",r.blend,0,1);
+                r.depth=SuiteNavigation.Slider("Broad depth",r.depth,0,4);r.fine=SuiteNavigation.Slider("Fine detail",r.fine,0,4);
+                r.radius=SuiteNavigation.IntSlider("Detail radius",r.radius,0,12);r.smoothing=SuiteNavigation.IntSlider("Smoothing",r.smoothing,0,5);
+                if(r.Imported&&r.normalMap)r.blend=SuiteNavigation.Slider("Add relief",r.blend,0,1);
             }
             r.saveHeight=Toggle("Export height",r.saveHeight);
             if(!r.Imported){
@@ -300,10 +304,10 @@ namespace Aftermath.BuildingWorkshop.Editor
             }
             if(EditorGUI.EndChangeCheck())Queue();
             if(!r.packed){
-                r.metallic=Slider("Metallic",r.metallic,0,1);
-                b.smoothness=Slider("Smoothness",b.smoothness,0,1);
+                r.metallic=SuiteNavigation.Slider("Metallic",r.metallic,0,1);
+                b.smoothness=SuiteNavigation.Slider("Smoothness",b.smoothness,0,1);
             }
-            if(r.normal)b.normalStrength=Slider("Normal strength",b.normalStrength,0,5);
+
             EditorGUI.BeginChangeCheck();
             r.emission=ColorField("Emission tint",r.emission);
             if(EditorGUI.EndChangeCheck()&&flat){DestroyImmediate(flat);flat=null;}
@@ -331,7 +335,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             }else{
                 if(view==4)model=(Mesh)ObjectField(model,typeof(Mesh),false);
                 light=Popup(light,new[]{"Neutral","Day","Night","Sodium","World globals"});
-                angle=Slider("Light angle",angle,-180,180);
+                angle=SuiteNavigation.Slider("Light angle",angle,-180,180);
                 if(view==1||view==3){
                     previewAspect=Popup("Preview proportions",previewAspect,new[]{"Square","Texture ratio","Custom ratio"});
                     if(previewAspect==2){

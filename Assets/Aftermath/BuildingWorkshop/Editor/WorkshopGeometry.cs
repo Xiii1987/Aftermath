@@ -45,6 +45,9 @@ namespace Aftermath.BuildingWorkshop.Editor
             readonly Dictionary<WorkshopWall,WorkshopWall> fronts=new Dictionary<WorkshopWall,WorkshopWall>();
             PaletteKey Key(Pick pick){
                 if(!design||pick.wall==null||pick.surface==Surface.Shell||pick.surface==Surface.Facade)return default;
+                if(pick.surface==Surface.Insert&&pick.wall.kind==WallKind.Door&&
+                    pick.wall.openingStyle!=WorkshopOpeningStyle.GlassDouble&&pick.wall.doorColours?.Count>0&&!(pick.wall.shop?.palettes?.Count>0))
+                    return new PaletteKey{lead=pick.wall,role=-1};
                 var lead=pick.wall;
                 if(pick.surface==Surface.Frame||pick.surface==Surface.Insert){
                     if(!fronts.TryGetValue(pick.wall,out lead))
@@ -61,8 +64,11 @@ namespace Aftermath.BuildingWorkshop.Editor
             readonly List<Triangle> picks; readonly Material fallback;
             internal Func<Vector3,Vector3> project;
             internal Builder(Material fallback,List<Triangle> picks=null){this.fallback=fallback;this.picks=picks;}
+            internal Func<Pick,bool> visible;
+            internal bool corners=true;
             internal void Quad(Vector3 a,Vector3 b,Vector3 c,Vector3 d,Vector3 normal,Material material,Pick pick,Func<Vector3,Vector2> map,bool pickable=true,Func<Vector3,Color32> shade=null)
             {
+                if(visible!=null&&!visible(pick))return;
                 if(project!=null&&pick.floor==null&&pick.surface!=Surface.Frame&&pick.surface!=Surface.Insert){
                     a=project(a);b=project(b);c=project(c);d=project(d);
                 }
@@ -325,10 +331,10 @@ namespace Aftermath.BuildingWorkshop.Editor
             }
             return p=>new Vector3(p.x+Shift(p.x,p.y,true),p.y+Shift(p.y,p.x,false),p.z);
         }
-        internal static Result Build(WorkshopDesign d,Material fallback,Func<WorkshopPlotItem,Material> groundPreview=null)
+        internal static Result Build(WorkshopDesign d,Material fallback,Func<WorkshopPlotItem,Material> groundPreview=null,Func<Pick,bool> visible=null,bool corners=true)
         {
             var result=new Result();try{
-            var b=new Builder(fallback,result.picks){design=d,project=ExteriorMap(d)};var nodes=new Dictionary<Vector2Int,Node>();
+            var b=new Builder(fallback,result.picks){design=d,project=ExteriorMap(d),visible=visible,corners=corners};var nodes=new Dictionary<Vector2Int,Node>();
             void Add(Vector2Int p,WorkshopWall w){if(!nodes.TryGetValue(p,out var n)){n=new Node();nodes.Add(p,n);}n.edges.Add(w);n.half=Mathf.Max(n.half,d.Thickness(w)*.5f);}
             Vector2Int End(WorkshopWall w)=>w.Start+(w.vertical?Vector2Int.up:Vector2Int.right)*d.Span(w);
             foreach(var w in d.walls){if(w.openingOffset>0)continue;Add(w.Start,w);Add(End(w),w);}
@@ -365,7 +371,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 else if(holesByLine.TryGetValue(Key(w),out var lineHoles))
                     CutStrip(b,w,s,e,h,H,a,other,cap,open0,open1,StraightJoin(d,w.Start,n0),StraightJoin(d,End(w),n1),lineHoles);
                 else Strip(b,w,s,e,h,0,H,a,other,cap,open0,open1,true,true);
-                if(w.kind==WallKind.Solid)continue;
+                if(w.kind==WallKind.Solid||visible!=null&&!visible(new Pick{wall=w,surface=Surface.Insert}))continue;
                 Opening(d,w,s,e,out float l,out float r,out float low,out float high);
                 string label=w.kind+"_"+w.x+"_"+w.y+(w.vertical?"_V":"_H");
                 float facadeInset=OpeningFacadeInset(w,facade,l,r,low,high,h,Mathf.Min(h,.055f));
@@ -411,7 +417,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             result.shell=b.Finish("Combined shell");
             // Only explicitly painted ground is baked; unpainted ground uses the
             // world surface library. The editor may supply a preview fallback.
-            var gb=new Builder(fallback,result.picks);
+            var gb=new Builder(fallback,result.picks){visible=visible};
             if(d.plotItems!=null)foreach(var item in d.plotItems){
                 if(item==null||item.piece==null||item.piece.layer!=Aftermath.Buildings.BuildingLayer.Ground)continue;
                 var m=item.material!=null?item.material:groundPreview?.Invoke(item);if(m==null)continue;
@@ -1161,7 +1167,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                         StripDetail(w,a,z,band.lo,band.hi,c.material??d.cap??d.brick,start,!start,true,band.depth,band.bevel);
                     }
                 }
-                CornerWing(true);CornerWing(false);
+                if(b.corners){CornerWing(true);CornerWing(false);}
             }
             BuildOpeningDetails(d,b,topology);
         }
@@ -1170,7 +1176,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         static void BuildOpeningDetails(WorkshopDesign d,Builder b,ExteriorTopology topology){
             float H=d.wallHeight;
             foreach(var w in d.walls){
-                if(w==null||w.kind==WallKind.Solid||w.openingOffset>0||w.architecturalDetail==null||!topology.Outside(w,out var n))continue;
+                if(w==null||w.kind==WallKind.Solid||w.openingOffset>0||b.visible!=null&&!b.visible(new Pick{wall=w,surface=Surface.Insert})||w.architecturalDetail==null||!topology.Outside(w,out var n))continue;
                 var settings=w.architecturalDetail;Opening(d,w,0,d.Span(w),out float l,out float r,out float lo,out float hi);
                 var facade=FacadeFor(d,w,topology);
                 WorkshopOpenings.RunLimits(d,w,d.Span(w),out float min,out float max);
@@ -1245,7 +1251,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                         for(int i=0;i<count;i++){
                             float u0=i/(float)count,u1=(i+1)/(float)count,x0=Mathf.Lerp(a,z,u0),x1=Mathf.Lerp(a,z,u1);
                             float y0=Curve(u0),y1=Curve(u1);
-                            Panel(new[]{new Vector2(x0,y0),new Vector2(x1,y1),new Vector2(x1,y1+thick),new Vector2(x0,y0+thick)},t,dep,i==0,false,i==count-1);
+                            Panel(new[]{new Vector2(x0,hi),new Vector2(x1,hi),new Vector2(x1,y1+thick),new Vector2(x0,y0+thick)},t,dep,i==0,false,i==count-1);
                         }
                     }else if(t.profile==WorkshopOpeningTrimProfile.Stepped){
                         float mid=Mathf.Lerp(bottom,top,.35f);Box(a,z,bottom,mid,t,dep*.7f);Box(a,z,mid,top,t,dep);
