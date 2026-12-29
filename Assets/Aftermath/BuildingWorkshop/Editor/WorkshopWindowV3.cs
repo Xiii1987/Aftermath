@@ -28,7 +28,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             float min=float.PositiveInfinity,max=float.NegativeInfinity;
             void Include(Bounds bounds,Matrix4x4 matrix){
                 BoundsDepth(bounds,matrix);
-                if(draft.allowMirroredPlots)BoundsDepth(bounds,mirrorPreview*matrix);
+
             }
             void BoundsDepth(Bounds bounds,Matrix4x4 matrix){
                 Vector3 c=matrix.MultiplyPoint3x4(bounds.center)-center;
@@ -57,6 +57,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 }
             }
             Matrix4x4 Offset(int level)=>Matrix4x4.Translate(Vector3.back*((level-draft.activeStorey)*draft.wallHeight));
+            if(companion)Model(companion,companion.transform.localToWorldMatrix);
             Geo(geometry,Matrix4x4.identity);
             foreach(var item in otherStoreys)Geo(item.geo,Offset(item.level));
             foreach(var item in previewRoofs)Part(item.part,Offset(item.level));
@@ -80,21 +81,27 @@ namespace Aftermath.BuildingWorkshop.Editor
         readonly System.Collections.Generic.List<(int level,WorkshopGeometry.Result geo)> otherStoreys=new System.Collections.Generic.List<(int,WorkshopGeometry.Result)>();
         readonly System.Collections.Generic.List<(int level,int section,WorkshopGeometry.Part part)> previewRoofs=new System.Collections.Generic.List<(int,int,WorkshopGeometry.Part)>();
         static bool UpperTool(Tool t)=>t==Tool.Ground||t==Tool.Interior||t==Tool.Exterior||t==Tool.Party||t==Tool.Floor||t==Tool.Window||t==Tool.Door||t==Tool.Select||t==Tool.Erase||t==Tool.Paint||t==Tool.Anchor||t==Tool.Roof||t==Tool.Corner;
-        void DrawStoreyToolbar(){
-            EditorGUILayout.BeginHorizontal();
-            for(int i=0;i<draft.StoreyCount;i++){if(i==2){EditorGUILayout.EndHorizontal();EditorGUILayout.BeginHorizontal();}if(SuiteNavigation.Button(i==0?"Ground":i==1?"First":i==2?"Second":"Level "+i,draft.activeStorey==i,GUILayout.Height(26))&&draft.activeStorey!=i){
+        void DrawStoreyToolbar(Rect area){
+            GUI.Box(area,GUIContent.none);
+            Rect Button(int i)=>new Rect(area.x+3+78*(i%2),area.y+4+29*(i/2),77,27);
+            for(int i=0;i<draft.StoreyCount;i++){
+                var old=GUI.backgroundColor;
+                if(draft.activeStorey==i)GUI.backgroundColor=SuiteNavigation.Selected;
+                bool pressed=GUI.Button(Button(i),i==0?"Ground":i==1?"First":i==2?"Second":"Level "+i);
+                GUI.backgroundColor=old;
+                if(pressed&&draft.activeStorey!=i){
                 draft.activeStorey=i;ClearSelection();ReleaseMaterialInspector();roofPalette=tool==Tool.Roof?1:0;showExterior=tool==Tool.Roof&&threeD;previewCut=0;previewPan=Vector3.zero;rebuild=true;if(!UpperTool(tool)&&i>0){tool=Tool.Select;selectOnly=layerErase=false;}Repaint();
             }}
-            EditorGUILayout.EndHorizontal();EditorGUILayout.BeginHorizontal();
+
             using(new EditorGUI.DisabledScope(draft.StoreyCount>=4||draft.FloorsAt(draft.StoreyCount-1).Count==0)){
-                if(GUILayout.Button("+ Storey",GUILayout.Height(24))){Change("Add upper storey");draft.AddStorey().renderFloor=true;draft.activeStorey=draft.StoreyCount-1;ClearSelection();showExterior=false;previewCut=0;tool=Tool.Exterior;selectOnly=layerErase=false;GUIUtility.ExitGUI();}
+                if(GUI.Button(Button(4),"+ Storey")){Change("Add upper storey");draft.AddStorey().renderFloor=true;draft.activeStorey=draft.StoreyCount-1;ClearSelection();showExterior=false;previewCut=0;tool=Tool.Exterior;selectOnly=layerErase=false;GUIUtility.ExitGUI();}
             }
             using(new EditorGUI.DisabledScope(draft.activeStorey==0||draft.activeStorey!=draft.StoreyCount-1)){
-                if(GUILayout.Button("Remove top",GUILayout.Height(24))&&EditorUtility.DisplayDialog("Remove upper storey","Remove the top storey and its exterior?","Remove","Cancel")){
+                if(GUI.Button(Button(5),"Remove top",EditorStyles.miniButton)&&EditorUtility.DisplayDialog("Remove upper storey","Remove the top storey and its exterior?","Remove","Cancel")){
                     Change("Remove upper storey");draft.upperStoreys.RemoveAt(draft.upperStoreys.Count-1);draft.activeStorey--;previewCut=0;ClearSelection();GUIUtility.ExitGUI();
                 }
             }
-            GUILayout.FlexibleSpace();EditorGUILayout.EndHorizontal();
+
         }
         Material RoofPaletteMaterial(){
             var section=SelectedRoof;var detail=section?.detail??draft.RoofDetail;

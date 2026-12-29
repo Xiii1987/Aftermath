@@ -58,7 +58,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             else if(SelectedFloor!=null)target=new Vector3(SelectedFloor.x+.5f,SelectedFloor.y+.5f,0);
             else {previewPan=Vector3.zero;zoom=1;previewCut=0;Repaint();return;}
             var center=new Vector3(draft.width*.5f,draft.depth*.5f,draft.wallHeight*(draft.activeStorey-(draft.StoreyCount-1)*.5f)-draft.wallHeight*.3f);
-            if(draft.allowMirroredPlots)center+=CompanionOffset()*.5f;
+            if(HasCompanion)center+=CompanionOffset()*.5f;
             previewPan=target-center;zoom=Mathf.Clamp(3/Mathf.Max(1,PreviewExtent()),.2f,1);previewCut=0;Repaint();
         }
         void DrawSelectedOpening(WorkshopWall w){

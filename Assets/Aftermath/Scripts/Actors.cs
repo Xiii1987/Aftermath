@@ -21,6 +21,10 @@ namespace Aftermath.Prototype
     public sealed class SurvivorActor
     {
         public SurvivorState state;public GameObject view;public CharacterSpriteAnimator visual;public CharacterHumanoidAnimator humanoid;public readonly List<Vector2> path=new List<Vector2>();public int next;public float think,work,attack,repath;public bool defensive;public bool manual,arrived;public float stalled;
+        internal Navigation.Request pending;
+        internal bool queued;
+        internal int retries;
+        internal readonly Dictionary<Vector2Int,(float until,int exits,Vector2Int origin)> failed=new Dictionary<Vector2Int,(float,int,Vector2Int)>();
         public SurvivorActor(SurvivorState s){state=s;}
     }
     public sealed class ZombieActor
@@ -106,7 +110,13 @@ namespace Aftermath.Prototype
         readonly HashSet<string> usedNames=new HashSet<string>();readonly System.Random nameRng;int nextZombieId;
         float reconcile,humanoidPlaybackRate=1f;
         readonly CharacterLibrary library;
-        public LocalActors(Town town,WorldSimulation sim,Navigation nav,Func<string,Vector2,Color,float,GameObject> make,Action<GameObject> release,Func<Vector2,GameObject> makeZombie=null,Func<SurvivorState,GameObject> makeSurvivor=null,Func<ZombieRecord,GameObject> makeRecordedZombie=null,Func<SurvivorState,string> pickSurvivor=null,CharacterLibrary library=null){this.library=library;this.makeRecordedZombie=makeRecordedZombie;this.pickSurvivor=pickSurvivor;this.makeZombie=makeZombie;this.makeSurvivor=makeSurvivor;this.town=town;zombieSpacing=new ZombieSpacing(WalkSegment);this.sim=sim;this.nav=nav;settings=sim.settings;this.make=make;this.release=release;rng=new System.Random(town.seed^71357);nameRng=settings.randomizeNamesEachRun?new System.Random():new System.Random(town.seed^96713);sim.ActiveZombieCount=CountRegion;}
+        public LocalActors(Town town,WorldSimulation sim,Navigation nav,Func<string,Vector2,Color,float,GameObject> make,Action<GameObject> release,Func<Vector2,GameObject> makeZombie=null,Func<SurvivorState,GameObject> makeSurvivor=null,Func<ZombieRecord,GameObject> makeRecordedZombie=null,Func<SurvivorState,string> pickSurvivor=null,CharacterLibrary library=null){this.library=library;this.makeRecordedZombie=makeRecordedZombie;this.pickSurvivor=pickSurvivor;this.makeZombie=makeZombie;this.makeSurvivor=makeSurvivor;this.town=town;zombieSpacing=new ZombieSpacing(WalkSegment);this.sim=sim;this.nav=nav;settings=sim.settings;this.make=make;this.release=release;rng=new System.Random(town.seed^71357);nameRng=settings.randomizeNamesEachRun?new System.Random():new System.Random(town.seed^96713);sim.ActiveZombieCount=CountRegion;
+            foreach(var b in town.buildings){
+                var key=Bin(b.Interior);
+                if(!nearby.TryGetValue(key,out var list))nearby[key]=list=new List<BuildingState>();
+                list.Add(b);
+            }
+        }
         public void Start(List<SurvivorState> saved=null){if(saved!=null){foreach(var s in saved){
                 var activity=s.activity;Add(s);
                 var a=survivors[survivors.Count-1];
@@ -130,13 +140,74 @@ namespace Aftermath.Prototype
                 if(s.hunger>=99||s.thirst>=99)s.health-=.12f;var b=town.BuildingAt(Town.Cell(s.position));if(b!=null&&b.fire>.1f)s.health-=b.fire*.8f;if(s.health<80&&s.activity==Activity.Rest&&a.arrived&&town.Colony.stock[(int)Resource.Medicine]>0&&sim.minute%30==0){town.Colony.stock[(int)Resource.Medicine]--;s.health=Mathf.Min(100,s.health+12);Note(s," received medical treatment.","need");}
                 if(s.health<=0)Die(a);}}
         void Die(SurvivorActor a){if(a.state.activity==Activity.Dead)return;a.state.health=0;a.state.activity=Activity.Dead;a.view.SetActive(false);a.path.Clear();Note(a.state," died.","death");}
-        bool Route(SurvivorActor a,Activity activity,Vector2Int goal,int building=-1,bool manual=false,bool logAction=true){var s=a.state;if(s.health<=0)return false;if(!nav.Find(s.position,goal,a.path,true,ThreatMap(a))){s.activity=Activity.Idle;a.manual=false;a.defensive=false;a.next=0;a.think=1;return false;}ActorPathSmoothing.Polish(town,s.position,a.path);s.activity=activity;s.destination=goal;s.targetBuilding=building;a.manual=manual;a.defensive=false;a.next=0;a.arrived=false;a.work=0;a.stalled=0;a.repath=Mathf.Max(.2f,settings.repathInterval);if(logAction)Note(s," started "+activity.ToString().ToLowerInvariant()+(building>=0&&building<town.buildings.Count?" at "+town.buildings[building].DisplayName:"")+".","activity");return true;}
+        // One index per immutable town layout. A new simulation builds a fresh index and failure cache.
+        const int Bucket=32;
+        readonly Dictionary<Vector2Int,List<BuildingState>> nearby=new Dictionary<Vector2Int,List<BuildingState>>();
+        static Vector2Int Bin(Vector2Int p)=>new Vector2Int(p.x/Bucket,p.y/Bucket);
+        IEnumerable<BuildingState> LocalTargets(Vector2 position){
+            float radius=Mathf.Clamp(settings.scavengeRadius,10,300);
+            var centre=Bin(Town.Cell(position));
+            for(int r=0;r<=Mathf.CeilToInt(radius/Bucket);r++)
+            for(int y=-r;y<=r;y++)for(int x=-r;x<=r;x++){
+                if(Mathf.Max(Mathf.Abs(x),Mathf.Abs(y))!=r)continue;
+                if(!nearby.TryGetValue(centre+new Vector2Int(x,y),out var list))continue;
+                foreach(var b in list)if((Town.Center(b.Interior)-position).sqrMagnitude<=radius*radius)yield return b;
+            }
+        }
+        int cursor,escapeBudget;
+        float clock;
+        int Exits(Vector2Int p)=>(town.CanTraverse(p,p+Vector2Int.up)?1:0)|
+            (town.CanTraverse(p,p+Vector2Int.down)?2:0)|(town.CanTraverse(p,p+Vector2Int.left)?4:0)|
+            (town.CanTraverse(p,p+Vector2Int.right)?8:0);
+        bool Cooling(SurvivorActor a,Vector2Int goal)=>a.failed.TryGetValue(goal,out var failure)&&
+            failure.until>clock&&failure.exits==Exits(goal)&&(Town.Cell(a.state.position)-failure.origin).sqrMagnitude<256;
+        void Schedule(SurvivorActor a){
+            a.pending=null;a.queued=true;a.next=0;a.path.Clear();a.arrived=false;
+        }
+        void PumpRoutes(float dt){
+            clock+=dt;escapeBudget=2;
+            int budget=Mathf.Clamp(settings.survivorRouteBudget,64,2048);
+            for(int left=survivors.Count;left>0&&budget>0;left--){
+                cursor%=survivors.Count;
+                var a=survivors[cursor++];var s=a.state;
+                if(!a.queued)continue;
+                if(s.health<=0||s.activity==Activity.Idle||a.defensive){a.queued=false;a.pending=null;continue;}
+                long started=System.Diagnostics.Stopwatch.GetTimestamp();
+                if(a.pending==null){
+                    int distance=Mathf.CeilToInt(Vector2.Distance(s.position,Town.Center(s.destination)));
+                    int limit=!a.manual&&s.activity==Activity.Scavenge?8192:
+                        s.activity==Activity.Flee?512:Mathf.Clamp(distance*128,8192,262144);
+                    a.pending=new Navigation.Request(nav,s.position,s.destination,limit,ThreatMap(a),touchedDanger);
+                }
+                var q=a.pending;
+                int before=q.pops;
+                var result=q.Step(Mathf.Min(budget,256),a.path);
+                budget-=Mathf.Max(1,q.pops-before);
+                q.milliseconds+=(System.Diagnostics.Stopwatch.GetTimestamp()-started)*1000.0/System.Diagnostics.Stopwatch.Frequency;
+                if(settings.traceSurvivorRoutes&&(result!=Navigation.Outcome.Pending||before==0))
+                    Debug.Log($"Route {s.activity} manual={a.manual} {Town.Cell(q.start)}->{s.destination} {result} explored={q.explored} pops={q.pops} elapsed={q.milliseconds:F2}ms retries={a.retries}");
+                if(result==Navigation.Outcome.Pending)continue;
+                a.queued=false;a.pending=null;
+                if(result==Navigation.Outcome.Found){
+                    ActorPathSmoothing.Polish(town,s.position,a.path);
+                    a.retries=0;a.failed.Remove(s.destination);a.repath=Mathf.Max(.2f,settings.repathInterval);
+                }else{
+                    if(a.failed.Count>=32)a.failed.Clear();
+                    a.failed[s.destination]=(clock+Mathf.Min(60,10+5*a.retries),Exits(s.destination),Town.Cell(s.position));
+                    a.retries=Mathf.Min(10,a.retries+1);
+                    Cancel(a);a.think=.75f;
+                }
+            }
+        }
+        bool Route(SurvivorActor a,Activity activity,Vector2Int goal,int building=-1,bool manual=false,bool logAction=true){var s=a.state;if(s.health<=0)return false;if(!manual&&Cooling(a,goal)){if(a.arrived){Cancel(a);a.think=1;}return false;}
+            Schedule(a);s.activity=activity;s.destination=goal;s.targetBuilding=building;a.manual=manual;a.defensive=false;a.next=0;a.arrived=false;a.work=0;a.stalled=0;a.repath=Mathf.Max(.2f,settings.repathInterval);if(logAction)Note(s," started "+activity.ToString().ToLowerInvariant()+(building>=0&&building<town.buildings.Count?" at "+town.buildings[building].DisplayName:"")+".","activity");return true;}
         public void MoveOrder(SurvivorActor a,Vector2Int p){Route(a,Activity.Move,town.NearestWalk(p),-1,true);}
         public void ScavengeOrder(SurvivorActor a,BuildingState b){if(b==null||b.colony)return;Route(a,Activity.Scavenge,b.Interior,b.id,true);}
         public void Rally(SurvivorActor a){Route(a,Activity.Return,town.Colony.Interior,town.colonyId,true);}
-        public void Cancel(SurvivorActor a){a.manual=false;a.defensive=false;a.next=0;a.arrived=false;a.path.Clear();a.state.activity=Activity.Idle;a.think=0;a.stalled=0;}
+        public void Cancel(SurvivorActor a){a.queued=false;a.pending=null;a.manual=false;a.defensive=false;a.next=0;a.arrived=false;a.path.Clear();a.state.activity=Activity.Idle;a.think=0;a.stalled=0;}
         public void Update(float dt,Vector2 camera){if(dt<=0)return;
             routesLeft=ZombieRoutesPerUpdate;
+            PumpRoutes(dt);
             // Substeps keep local avoidance and melee stable at accelerated game speeds.
             int steps=Mathf.Max(1,Mathf.CeilToInt(dt/.08f));float step=dt/steps;
             for(int sub=0;sub<steps;sub++){
@@ -145,23 +216,23 @@ namespace Aftermath.Prototype
                     if(s.motion!=null&&a.next>=a.path.Count)Recover(s,step);
                     bool defensive;
                     using(profileCombat.Auto()) defensive=RespondToThreat(a,step);
-                    if(!defensive){
+                    if(!defensive&&!a.queued){
                         if(a.next<a.path.Count){
                             // Change route at tile centers instead of reversing halfway through each step.
                             if(settings.threatAvoidance&&a.repath<=0&&(AtCellCenter(s.position)||Vector2.Distance(s.position,a.path[a.next])<.25f)&&PathThreatened(a)){
                                 a.repath=Mathf.Max(.2f,settings.repathInterval);Repath(a);
                             }
-                            using(profileAvoidance.Auto()) FollowSurvivor(a,step);
+                            if(!a.queued)using(profileAvoidance.Auto()) FollowSurvivor(a,step);
                             if(a.stalled>=1.5f){
                                 a.stalled=0;a.repath=Mathf.Max(.2f,settings.repathInterval);
-                                if(!Repath(a)){Cancel(a);a.think=.8f;}
+                                Repath(a);
                             }
                         }
-                        if(a.next>=a.path.Count&&s.activity!=Activity.Idle){
+                        if(!a.queued&&a.next>=a.path.Count&&s.activity!=Activity.Idle){
                             if(Vector2.Distance(s.position,Town.Center(s.destination))<.35f){a.arrived=true;a.work+=step;Complete(a);}
-                            else if(a.repath<=0){a.repath=Mathf.Max(.2f,settings.repathInterval);if(!Repath(a)){Cancel(a);a.think=.8f;}}
+                            else if(a.repath<=0){a.repath=Mathf.Max(.2f,settings.repathInterval);Repath(a);}
                         }
-                        if(a.think<=0){a.think=.65f+(float)rng.NextDouble()*.35f;if(s.automatic&&!a.manual)Decide(a);}
+                        if(!a.queued&&a.think<=0){a.think=.65f+(float)rng.NextDouble()*.35f;if(s.automatic&&!a.manual)Decide(a);}
                     }
                     a.view.transform.position=WorldPlane.ToWorld(s.position,WorldPlane.MarkerHeight);
                     if(s.health>0){
@@ -226,10 +297,7 @@ namespace Aftermath.Prototype
             }
         }
         bool PathThreatened(SurvivorActor a){if(a.next>=a.path.Count)return false;foreach(var z in zombies){if(Vector2.Distance(a.state.position,z.position)>settings.threatDetection||!Visible(a.state.position,z.position))continue;float distance=0;Vector2 last=a.state.position;for(int i=a.next;i<a.path.Count&&distance<7;i++){distance+=Vector2.Distance(last,a.path[i]);last=a.path[i];if(Vector2.Distance(last,z.position)<settings.avoidanceRadius)return true;}}return false;}
-        bool Repath(SurvivorActor a){
-            var next=new List<Vector2>();if(!nav.Find(a.state.position,a.state.destination,next,true,ThreatMap(a)))return false;
-            ActorPathSmoothing.Polish(town,a.state.position,next);a.path.Clear();a.path.AddRange(next);a.next=0;a.arrived=false;return true;
-        }
+        void Repath(SurvivorActor a)=>Schedule(a);
         static void Recover(SurvivorState s,float dt){
             s.stamina=Mathf.Min(s.motion.capacity,s.stamina+s.motion.recovery*dt);
             if(s.stamina>=s.motion.capacity*s.motion.resume)s.exhausted=false;
@@ -311,25 +379,32 @@ namespace Aftermath.Prototype
                 if(TryEscape(a,z)){FollowSurvivor(a,dt);return true;}
             }
             if(settings.survivorCombat&&d<=range){
-                a.defensive=true;a.manual=false;if(s.activity!=Activity.Fight)Note(s," engaged a zombie.","combat");s.activity=Activity.Fight;a.path.Clear();a.next=0;a.arrived=false;a.stalled=0;
+                a.pending=null;a.queued=false;a.defensive=true;a.manual=false;if(s.activity!=Activity.Fight)Note(s," engaged a zombie.","combat");s.activity=Activity.Fight;a.path.Clear();a.next=0;a.arrived=false;a.stalled=0;
                 using(profileCombat.Auto()) if(a.attack<=0){a.attack=Mathf.Max(.1f,settings.survivorAttackCooldown);z.health-=Mathf.Max(0,settings.survivorAttackDamage);if(z.record!=null)z.record.health=z.health;sim.Submit(new WorldRequest(RequestKind.Noise,z.region,.08f));if(z.health<=0)KillZombie(z,s);}
                 return true;
             }
             if(a.defensive)EndDefense(a);return false;
         }
         bool TryEscape(SurvivorActor a,ZombieActor z){
+            if(escapeBudget<=0)return false;
+            escapeBudget--;
             var s=a.state;var origin=Town.Cell(s.position);
+            var parent=new Dictionary<Vector2Int,Vector2Int>();
             // Search only reachable escape cells. This avoids picking a 'safe' point behind a solid wall.
             var threats=new List<ZombieActor>();foreach(var other in zombies)if(Vector2.Distance(other.position,s.position)<settings.threatDetection&&Visible(s.position,other.position))threats.Add(other);
             float Safety(Vector2Int p){float d=20;var center=Town.Center(p);foreach(var other in threats)d=Mathf.Min(d,Vector2.Distance(center,other.position));return d-.12f*Vector2.Distance(s.position,center);}
             var candidates=new List<Vector2Int>();var queue=new Queue<Vector2Int>();var steps=new Dictionary<Vector2Int,int>();
             queue.Enqueue(origin);steps[origin]=0;var dirs=new[]{Vector2Int.up,Vector2Int.down,Vector2Int.left,Vector2Int.right};
             while(queue.Count>0){var p=queue.Dequeue();int n=steps[p];if(n>=3)candidates.Add(p);if(n>=8)continue;
-                foreach(var dir in dirs){var q=p+dir;if(!town.CanTraverse(p,q)||steps.ContainsKey(q))continue;steps[q]=n+1;queue.Enqueue(q);}}
-            candidates.Sort((x,y)=>Safety(y).CompareTo(Safety(x)));int[] threat=ThreatMap(a);var path=new List<Vector2>();
+                foreach(var dir in dirs){var q=p+dir;if(!town.CanTraverse(p,q)||steps.ContainsKey(q))continue;
+                    int building=town.buildingIds[town.Offset(q.x,q.y)];
+                    if(building>=0&&town.buildings[building].fire>.05f&&town.BuildingAt(origin)!=town.buildings[building])continue;
+                    parent[q]=p;steps[q]=n+1;queue.Enqueue(q);}}
+            candidates.Sort((x,y)=>Safety(y).CompareTo(Safety(x)));var path=new List<Vector2>();
             foreach(var p in candidates){
                 if(Safety(p)<=Vector2.Distance(s.position,z.position)+.25f)break;
-                if(!nav.Find(s.position,p,path,true,threat)||path.Count==0||path.Count>16)continue;
+                for(var cell=p;cell!=origin;cell=parent[cell])path.Add(Town.Center(cell));
+                path.Reverse();a.pending=null;a.queued=false;
                 ActorPathSmoothing.Polish(town,s.position,path);a.path.Clear();a.path.AddRange(path);a.next=0;a.arrived=false;a.manual=false;a.defensive=true;a.stalled=0;
                 if(s.activity!=Activity.Flee)Note(s," fled from zombies.","combat");s.activity=Activity.Flee;s.destination=p;return true;
             }return false;
@@ -359,7 +434,7 @@ namespace Aftermath.Prototype
             if(s.activity!=Activity.Idle){if(s.thirst>85&&town.Colony.fire<.15f&&town.Colony.stock[1]>0&&s.activity!=Activity.Drink&&s.activity!=Activity.Return)Route(a,Activity.Drink,town.Colony.Interior,town.colonyId);return;}
             float thirst=s.thirst>42&&town.Colony.stock[1]>0?s.thirst*1.5f:0,hunger=s.hunger>48&&town.Colony.stock[0]>0?s.hunger:0,rest=s.health<75&&town.Colony.stock[(int)Resource.Medicine]>0?90:s.fatigue>58?s.fatigue*.8f:0;
             if(town.Colony.fire<.15f){if(thirst>=hunger&&thirst>=rest&&thirst>0){Route(a,Activity.Drink,town.Colony.Interior,town.colonyId);return;}if(hunger>=rest&&hunger>0){Route(a,Activity.Eat,town.Colony.Interior,town.colonyId);return;}if(rest>0){Route(a,Activity.Rest,town.Colony.Interior,town.colonyId);return;}if(s.CarryTotal>0){Route(a,Activity.Return,town.Colony.Interior,town.colonyId);return;}}
-            BuildingState best=null;float score=float.MinValue;foreach(var b in town.buildings){if(b.colony||b.fire>.1f||b.condition<.08f||(!b.revealed&&b.lootPotential<.03f)||(b.revealed&&b.Total==0))continue;
+            BuildingState best=null;float score=float.MinValue;foreach(var b in LocalTargets(s.position)){if(Cooling(a,b.Interior)||!town.Walk(b.Interior.x,b.Interior.y)||b.colony||b.fire>.1f||b.condition<.08f||(!b.revealed&&b.lootPotential<.03f)||(b.revealed&&b.Total==0))continue;
                 bool claimed=false;foreach(var other in survivors)if(other!=a&&other.state.health>0&&other.state.activity==Activity.Scavenge&&other.state.targetBuilding==b.id){claimed=true;break;}if(claimed)continue;
                 float v=40-Vector2.Distance(s.position,Town.Center(b.Door))*.7f-town.regions[b.region].zombies*.12f;
                 if(b.kind==BuildingKind.Shop||b.kind==BuildingKind.House||b.kind==BuildingKind.Warehouse)v+=10;if(b.revealed){v+=Mathf.Min(18,b.stock[0]+b.stock[1]);if(s.thirst>70&&b.stock[1]==0)v-=22;}else v+=b.lootPotential*8;if(v>score){score=v;best=b;}}

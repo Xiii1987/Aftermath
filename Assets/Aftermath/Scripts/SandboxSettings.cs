@@ -50,6 +50,9 @@ namespace Aftermath.Prototype
         [Range(0,100)] public float zombieColonySpawnRadius=30f;
         [Range(0,100)] public float retreatHealth=35;
         [Min(0)] public int threatCost=65;
+        [Range(10,300)] public float scavengeRadius=100;
+        [Range(64,2048)] public int survivorRouteBudget=512;
+        public bool traceSurvivorRoutes;
         [Min(.2f)] public float repathInterval=.75f;
         public bool randomizeNamesEachRun=true;
         [HideInInspector] public string[] firstNames={"Oliver","George","Harry","Jack","Noah","Thomas","Charlie","Alfie","Arthur","Daniel","Adam","Ben","Liam","Samuel","Molly","Emily","Amelia","Grace","Ellie","Chloe","Hannah","Sophie","Jessica","Megan","Lucy","Sarah","Beth","Holly","Aisha","Priya","Niamh","Jamie"};

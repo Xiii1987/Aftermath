@@ -30,8 +30,10 @@ namespace Aftermath.BuildingWorkshop.Editor
                 EditorGUIUtility.AddCursorRect(caption,MouseCursor.SlideArrow);
                 int id=GUIUtility.GetControlID(FocusType.Passive,caption);
                 var ev=Event.current;
-                if(GUI.enabled&&ev.type==EventType.MouseDown&&ev.button==0&&caption.Contains(ev.mousePosition)){
-                    GUI.FocusControl(null);GUIUtility.hotControl=id;dragStart=value;dragPixels=0;ev.Use();
+                if(GUI.enabled&&GUIUtility.hotControl==0&&ev.type==EventType.MouseDown&&ev.button==0&&(caption.Contains(ev.mousePosition)||track.Contains(ev.mousePosition)))
+                    GUIUtility.keyboardControl=0; // Commit only on explicit pointer transfer.
+                if(GUI.enabled&&GUIUtility.hotControl==0&&ev.type==EventType.MouseDown&&ev.button==0&&caption.Contains(ev.mousePosition)){
+                    GUIUtility.hotControl=id;dragStart=value;dragPixels=0;ev.Use();
                 }else if(GUIUtility.hotControl==id&&ev.type==EventType.MouseDrag){
                     dragPixels+=ev.delta.x*(ev.shift ? .1f : 1);
                     value=dragStart+dragPixels*(max-min)/200;
@@ -39,15 +41,19 @@ namespace Aftermath.BuildingWorkshop.Editor
                 }else if(GUIUtility.hotControl==id&&ev.rawType==EventType.MouseUp){
                     GUIUtility.hotControl=0;ev.Use();
                 }
+                bool previousChange=GUI.changed;
                 EditorGUI.BeginChangeCheck();
                 float dragged=GUI.HorizontalSlider(track,value,min,max);
-                if(EditorGUI.EndChangeCheck()){
-                    GUI.FocusControl(null);
+                if(EditorGUI.EndChangeCheck()&&float.IsFinite(dragged)&&
+                   (ev.rawType==EventType.MouseDown||ev.rawType==EventType.MouseDrag||ev.rawType==EventType.MouseUp)){
                     value=integral?Mathf.Round(dragged):dragged;
                 }
+                else GUI.changed=previousChange;
+                previousChange=GUI.changed;
                 EditorGUI.BeginChangeCheck();
                 float precise=integral?EditorGUI.DelayedIntField(field,Mathf.RoundToInt(value)):EditorGUI.DelayedFloatField(field,value);
                 if(EditorGUI.EndChangeCheck()&&float.IsFinite(precise))value=precise;
+                else GUI.changed=previousChange;
                 return Mathf.Clamp(value,min,max);
             }finally{EditorGUIUtility.labelWidth=oldWidth;}
         }

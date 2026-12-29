@@ -2037,7 +2037,8 @@ namespace Aftermath.Prototype.Editor
             for(int y=0;y<n;y++)for(int x=0;x<n;x++){
                 var cell=new Vector2Int(x,y);
                 if(!Eligible(cell))continue;
-                float chance=manifest.settings.greenbeltDensity;
+                bool green=manifest.plan.At((ox+x)/TownshipPlan.Metres,(oy+y)/TownshipPlan.Metres)==TownshipPlan.Use.Green;
+                float chance=manifest.settings.overallTreeDensity*(green?manifest.settings.greenZoneDensity:manifest.settings.greenbeltDensity);
                 float cluster=manifest.settings.treeClustering;
                 if(cluster>0){
                     float length=Mathf.Max(6,manifest.settings.groveSize);

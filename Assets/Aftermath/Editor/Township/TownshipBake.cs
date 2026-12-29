@@ -31,6 +31,8 @@ namespace Aftermath.Prototype.Editor
             public float tolerance=1.8f, setback=.6f;
             public bool vegetation=true, trees=true, lights=true, decals=true;
             public bool useTreeCatalogue;
+            [Range(0,8)] public float overallTreeDensity=1;
+            [Range(0,1)] public float greenZoneDensity=.0015f;
             [Range(0,.25f)] public float greenbeltDensity=.0015f;
             [Range(0,1)] public float treeClustering;
             [Range(6,100)] public float groveSize=30;

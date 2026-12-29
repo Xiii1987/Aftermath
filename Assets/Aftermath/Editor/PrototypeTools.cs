@@ -26,7 +26,7 @@ namespace Aftermath.Prototype.Editor
             new[]{"hungerPerHour","thirstPerHour","fatiguePerHour"},
             new[]{"loot","initialLoot","lootLossPerDay","foodSpoilagePerDay","lootTables"},
             new[]{"decay","vegetation","infrastructure","fire","contamination","wildlife","factions","decayPerDay","growthPerDay","powerFailurePerDay","contaminationPerDay","fireSpreadPerTenMinutes","fireDamagePerTenMinutes"},
-            new[]{"survivorCombat","threatAvoidance","survivorAttackDamage","zombieAttackDamage","survivorAttackCooldown","zombieAttackCooldown","meleeRange","threatDetection","avoidanceRadius","retreatHealth","threatCost","repathInterval"},
+            new[]{"survivorCombat","threatAvoidance","survivorAttackDamage","zombieAttackDamage","survivorAttackCooldown","zombieAttackCooldown","meleeRange","threatDetection","avoidanceRadius","retreatHealth","threatCost","repathInterval","scavengeRadius","survivorRouteBudget","traceSurvivorRoutes"},
             new string[0]
         };
         public static void PlayDemo(){if(EditorApplication.isPlaying)return;if(!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())return;EnsurePreset();EditorSceneManager.OpenScene(ScenePath);EditorApplication.isPlaying=true;}

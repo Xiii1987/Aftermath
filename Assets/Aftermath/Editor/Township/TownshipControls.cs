@@ -224,6 +224,8 @@ namespace Aftermath.Prototype.Editor
             if(category==7)
             {
                 setup.useTreeCatalogue=EditorGUILayout.Toggle("Use manual tree list",setup.useTreeCatalogue);
+                setup.overallTreeDensity=Aftermath.BuildingWorkshop.Editor.SuiteNavigation.Slider("Overall Tree Density",setup.overallTreeDensity,0,8);
+                setup.greenZoneDensity=Aftermath.BuildingWorkshop.Editor.SuiteNavigation.Slider("Green Zone trees / ha",setup.greenZoneDensity*10000,0,10000)*.0001f;
                 setup.greenbeltDensity=Aftermath.BuildingWorkshop.Editor.SuiteNavigation.Slider("Open land trees / ha",setup.greenbeltDensity*10000,0,2500)*.0001f;
                 setup.treeClustering=Aftermath.BuildingWorkshop.Editor.SuiteNavigation.Slider("Clustering",setup.treeClustering,0,1);
                 if(setup.treeClustering>0)setup.groveSize=Aftermath.BuildingWorkshop.Editor.SuiteNavigation.Slider("Grove scale (m)",setup.groveSize,6,100);

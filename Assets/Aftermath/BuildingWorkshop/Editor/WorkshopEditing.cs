@@ -124,9 +124,26 @@ namespace Aftermath.BuildingWorkshop.Editor
                 int i=hits.FindIndex(h=>h.p.Equals(p));
                 if(i<0)hits.Add((p,d));else if(hits[i].t>d)hits[i]=(p,d);
             }
+            // Include the other paintable components of the opening under the ray.
+            if(tool==Tool.Paint){
+                int direct=hits.Count;
+                for(int i=0;i<direct;i++){
+                    var hitPart=hits[i].p;
+                    if(hitPart.wall==null)continue;
+                    var leader=draft.OpeningLeader(hitPart.wall);
+                    if(leader==null)continue;
+                    void Offer(WorkshopGeometry.Pick candidate){
+                        if(VisiblePick(candidate)&&!hits.Exists(h=>SamePaint(h.p,candidate)))
+                            hits.Add((candidate,hits[i].t+.001f));
+                    }
+                    if(leader.kind!=WallKind.Solid)OpeningTargets(leader,hitPart.face,0,Offer);
+                    if(leader.facade?.enabled==true)Offer(new WorkshopGeometry.Pick{wall=leader,face=hitPart.face,surface=WorkshopGeometry.Surface.Facade});
+                }
+                hits.RemoveAll(h=>!StrokeAllows(h.p));
+            }
             if(hits.Count==0){pick=default;depth=float.PositiveInfinity;return false;}
             hits.Sort((a,b)=>a.t.CompareTo(b.t));
-            var hit=hits[tool==Tool.Paint?CurrentHit(hits.Count):0];pick=hit.p;depth=hit.t;if(StrokeAllows(pick))return true;pick=default;return false;
+            var hit=hits[tool==Tool.Paint&&!paintingStroke?CurrentHit(hits.Count):0];pick=hit.p;depth=hit.t;if(StrokeAllows(pick))return true;pick=default;return false;
         }
         void SwitchView(bool spatial){
             if(dragging||maskStroke){dragging=maskStroke=false;GUIUtility.hotControl=0;}
@@ -135,38 +152,87 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(tool==Tool.Roof)SetRoofPreview(spatial);
             Repaint();
         }
-        void EndStroke(){
-            if(!paintingStroke)return;
-            paintingStroke=false;Undo.CollapseUndoOperations(paintUndoGroup);
-        }
+        readonly System.Collections.Generic.List<WorkshopGeometry.Pick> stroke=new System.Collections.Generic.List<WorkshopGeometry.Pick>();
         WorkshopGeometry.Pick strokeTarget;
+        int strokeControl;
+        WorkshopGeometry.ExteriorTopology paintTopology;
+        bool OutsideFace(WorkshopGeometry.Pick p)=>paintTopology.Outside(p.wall,out var n)&&
+            (Vector3.Dot(n,WorkshopGeometry.Normal(p.wall))>0)==(p.face==WallFace.A);
+        static bool SamePaint(WorkshopGeometry.Pick a,WorkshopGeometry.Pick b)=>
+            a.wall==b.wall&&a.floor==b.floor&&a.ground==b.ground&&a.surface==b.surface&&a.piece==b.piece&&
+            a.imported==b.imported&&a.renderer==b.renderer&&a.slot==b.slot&&
+            (a.surface!=WorkshopGeometry.Surface.Shell||a.face==b.face);
         bool StrokeAllows(WorkshopGeometry.Pick p){
             if(!paintingStroke)return true;
-            if(strokeTarget.wall!=null)return p.wall!=null&&p.surface==strokeTarget.surface&&
-                p.imported==strokeTarget.imported&&(!p.imported||p.slot==strokeTarget.slot&&p.renderer==strokeTarget.renderer);
-            return strokeTarget.floor!=null?p.floor!=null:p.ground!=null;
+            if(strokeTarget.wall==null)return strokeTarget.floor!=null?p.floor!=null:p.ground!=null;
+            if(p.wall==null||p.surface!=strokeTarget.surface||p.imported!=strokeTarget.imported)return false;
+            if(p.imported)return p.wall.insertPrefab==strokeTarget.wall.insertPrefab&&p.slot==strokeTarget.slot&&p.renderer==strokeTarget.renderer;
+            if(p.surface==WorkshopGeometry.Surface.Shell)return WallLayer(p.wall)==WallLayer(strokeTarget.wall)&&
+                (p.wall.exterior?OutsideFace(p)==OutsideFace(strokeTarget):p.face==strokeTarget.face);
+            return (p.piece==null)==(strokeTarget.piece==null)&&
+                (p.surface!=WorkshopGeometry.Surface.Frame&&p.surface!=WorkshopGeometry.Surface.Insert||p.wall.kind==strokeTarget.wall.kind);
         }
-        void PaintInput(WorkshopGeometry.Pick pick){
+        void EndStroke(bool apply=false){
+            if(!paintingStroke)return;
+            paintingStroke=false;paintTopology=null;
+            if(GUIUtility.hotControl==strokeControl)GUIUtility.hotControl=0;
+            try{
+                if(!apply||!brush||stroke.Count==0)return;
+                Undo.IncrementCurrentGroup();
+                int group=Undo.GetCurrentGroup();
+                recordingPaint=true;paintRecorded=false;
+                try{
+                    foreach(var p in stroke){Paint(p);if(p.wall!=null)selectedFace=p.face;}
+                    Undo.SetCurrentGroupName("Paint stroke");
+                }finally{recordingPaint=false;Undo.CollapseUndoOperations(group);}
+            }finally{stroke.Clear();Repaint();}
+        }
+        void PaintLabel(Rect r,WorkshopGeometry.Pick p){
+            if(p.wall==null&&p.floor==null&&p.ground==null&&!paintingStroke)return;
+            if(paintingStroke)p=strokeTarget;
+            string target=p.imported?$"Renderer {p.renderer} / slot {p.slot}":p.floor!=null?"Floor":
+                p.ground!=null?"Ground":p.surface==WorkshopGeometry.Surface.Shell?$"Wall {p.face}":p.surface.ToString();
+            GUI.Box(new Rect(r.center.x-90,r.yMax-32,180,24),paintingStroke?$"{target} ({stroke.Count})":target);
+        }
+        void PaintInput(WorkshopGeometry.Pick pick,int control){
             if(!StrokeAllows(pick)||pick.wall==null&&pick.floor==null&&pick.ground==null)return;
             var e=Event.current;
             if(e.button!=0||!(e.type==EventType.MouseDown||paintingStroke&&e.type==EventType.MouseDrag))return;
-            if(e.alt)SamplePaint(pick);
+            if(e.alt&&!paintingStroke)SamplePaint(pick);
+            else if(!brush)status="Choose a paint material first.";
             else{
                 if(!paintingStroke){
-                    Undo.IncrementCurrentGroup();paintUndoGroup=Undo.GetCurrentGroup();
-                    Undo.SetCurrentGroupName("Paint stroke");strokeTarget=pick;paintingStroke=true;
+                    if(GUIUtility.hotControl!=0)return;
+                    GUIUtility.keyboardControl=0;
+                    strokeControl=GUIUtility.hotControl=control;
+                    strokeTarget=pick;paintingStroke=true;
+                    paintTopology=new WorkshopGeometry.ExteriorTopology(draft,draft.activeStorey);
                 }
-                Paint(pick);
-                if(pick.wall!=null)selectedFace=pick.face;
+                if(!stroke.Exists(p=>SamePaint(p,pick)))stroke.Add(pick);
             }
             e.Use();Repaint();
+        }
+        void OpeningTargets(WorkshopWall wall,WallFace face,int filter,Action<WorkshopGeometry.Pick> add){
+            if(!wall.insertPrefab){
+                if(filter==0||filter==2)add(new WorkshopGeometry.Pick{wall=wall,face=face,surface=WorkshopGeometry.Surface.Frame});
+                if(filter==0||filter==3)add(new WorkshopGeometry.Pick{wall=wall,face=face,surface=WorkshopGeometry.Surface.Insert});
+                return;
+            }
+            if(filter!=0&&filter!=2&&filter!=3)return;
+            var parts=wall.insertPrefab.GetComponentsInChildren<MeshRenderer>(true);
+            for(int i=0;i<parts.Length;i++){
+                var mesh=parts[i].GetComponent<MeshFilter>()?.sharedMesh;
+                if(!mesh||!parts[i].enabled)continue;
+                int count=Mathf.Min(mesh.subMeshCount,parts[i].sharedMaterials.Length);
+                for(int j=0;j<count;j++)add(new WorkshopGeometry.Pick{wall=wall,face=face,surface=WorkshopGeometry.Surface.Insert,imported=true,renderer=i,slot=j});
+            }
         }
         WorkshopGeometry.Pick PlanPick(Vector2 point){
             var edge=NearestEdge(point);
             var wall=draft.FindWall(edge.x,edge.y,edge.vertical);
             var cell=Cell(point);
             var hits=new System.Collections.Generic.List<WorkshopGeometry.Pick>();
-            void Add(WorkshopGeometry.Pick p){if(VisiblePick(p)&&!hits.Contains(p))hits.Add(p);}
+            void Add(WorkshopGeometry.Pick p){if(VisiblePick(p)&&StrokeAllows(p)&&!hits.Contains(p))hits.Add(p);}
             float distance=Mathf.Abs(edge.vertical?point.x-edge.x:point.y-edge.y);
             if(wall!=null&&distance<=.26f&&paintTarget!=1){
                 var w=WorkshopOpenings.OpeningAt(draft,wall,wall.vertical?point.y:point.x)??wall;
@@ -174,10 +240,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                     Add(new WorkshopGeometry.Pick{wall=w,surface=surface,face=edge.face});
                 }
                 if(paintTarget==0)Face(WorkshopGeometry.Surface.Shell);
-                if(w.kind!=WallKind.Solid){
-                    if(paintTarget==0||paintTarget==2)Face(WorkshopGeometry.Surface.Frame);
-                    if(paintTarget==0||paintTarget==3)Face(WorkshopGeometry.Surface.Insert);
-                }
+                if(w.kind!=WallKind.Solid)OpeningTargets(draft.OpeningLeader(w),edge.face,paintTarget,Add);
                 if(w.facade?.enabled==true&&(paintTarget==0||paintTarget==4))Face(WorkshopGeometry.Surface.Facade);
                 if(paintTarget>=5){
                     w=WorkshopShopfront.Leader(draft,wall);
@@ -190,7 +253,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 var ground=draft.plotItems.Find(x=>x?.piece&&x.piece.layer==BuildingLayer.Ground&&x.x==cell.x&&x.y==cell.y);
                 if(ground!=null)Add(new WorkshopGeometry.Pick{ground=ground});
             }
-            var result=hits.Count==0?default:hits[CurrentHit(hits.Count)];
+            var result=hits.Count==0?default:hits[paintingStroke?0:CurrentHit(hits.Count)];
             return StrokeAllows(result)?result:default;
         }
         static Matrix4x4 GardenPose(OutdoorProp item)=>Matrix4x4.TRS(
@@ -345,10 +408,10 @@ namespace Aftermath.BuildingWorkshop.Editor
             var ev=Event.current;
             if(tool==Tool.SurfaceMask){MaskInput(point,inside,control);return;}
             if(tool==Tool.Paint){
-                if(inside&&point.x>=0&&point.y>=0&&point.x<=draft.width&&point.y<=draft.depth)PaintInput(PlanPick(point));
+                if(inside&&point.x>=0&&point.y>=0&&point.x<=draft.width&&point.y<=draft.depth)PaintInput(PlanPick(point),control);
                 return;
             }
-            if(ev.type==EventType.MouseDown&&ev.button==0&&inside){
+            if(ev.type==EventType.MouseDown&&ev.button==0&&inside&&GUIUtility.hotControl==0){
                 bool box=tool==Tool.Boundaries&&boundaryAction==BoundaryAction.Select&&!layerErase;
                 if(!box&&gardenHover==null&&furnitureHover==null&&
                     (point.x<EditRect.xMin-.15f||point.y<EditRect.yMin-.15f||point.x>EditRect.xMax+.15f||point.y>EditRect.yMax+.15f))return;

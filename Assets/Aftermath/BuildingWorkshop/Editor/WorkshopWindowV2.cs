@@ -135,20 +135,28 @@ namespace Aftermath.BuildingWorkshop.Editor
                 e.Use();Repaint();
             }else if(e.type==EventType.MouseUp&&GUIUtility.hotControl==id){GUIUtility.hotControl=0;e.Use();}
         }
+        [MenuItem("Tools/Aftermath/Toggle Workshop input trace")]
+        static void ToggleInputTrace()=>traceInput=!traceInput;
+        static bool traceInput;
+        static void TraceInput(string stage){
+            if(!traceInput)return;
+            var ev=Event.current;
+            Debug.Log($"Workshop {stage} {ev.rawType}/{ev.type} key={GUIUtility.keyboardControl} hot={GUIUtility.hotControl} editing={EditorGUIUtility.editingTextField}");
+        }
         void DrawV2(){
             if(EditorApplication.isPlayingOrWillChangePlaymode){EditorGUILayout.HelpBox("Exit Play Mode to use the Building Workshop.",MessageType.Info);return;}
             if(designs==null)RefreshAssets();
             if(draft==null){DrawLibrary();return;}
             if(roofPalette!=0&&tool==Tool.Paint)tool=Tool.Select;if(draft.activeStorey>0&&!UpperTool(tool))tool=Tool.Select;
             var e=Event.current;
-            if(!EditorGUIUtility.editingTextField&&e.type==EventType.KeyDown&&e.keyCode==KeyCode.Escape){
-                if(dragging||turningProp||resizeRoofEdge>=0)GUIUtility.hotControl=0;
+            if((paintingStroke||maskStroke||!EditorGUIUtility.editingTextField)&&e.type==EventType.KeyDown&&e.keyCode==KeyCode.Escape){
+                if(dragging||maskStroke||turningProp||resizeRoofEdge>=0)GUIUtility.hotControl=0;
                 turningProp=turnRecorded=false;
                 resizeRoofEdge=-1;
-                dragging=maskStroke=false;EndStroke();GUI.FocusControl(null);
+                dragging=maskStroke=false;maskPreview.Clear();EndStroke();GUI.FocusControl(null);
                 ReleaseMaterialInspector();ClearSelection();e.Use();Repaint();
             }
-            if(e.rawType==EventType.MouseUp)EndStroke();
+            if(paintingStroke&&e.rawType==EventType.MouseUp&&e.button==0){EndStroke(true);e.Use();}
             if(!EditorGUIUtility.editingTextField&&e.type==EventType.KeyDown&&(e.control||e.command)&&e.keyCode==KeyCode.S){e.Use();SaveDraft();GUIUtility.ExitGUI();}
             EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);
             if(GUILayout.Button("Back to Library",EditorStyles.toolbarButton)){BackToLibrary();GUIUtility.ExitGUI();}
@@ -174,16 +182,19 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(GUILayout.Button("Undo",GUILayout.Width(48)))Undo.PerformUndo();if(GUILayout.Button("Redo",GUILayout.Width(48)))Undo.PerformRedo();
             EditorGUILayout.EndHorizontal();
             var r=GUILayoutUtility.GetRect(240,10000,180,10000,GUILayout.ExpandWidth(true),GUILayout.ExpandHeight(true));
-            if(threeD)DrawPreview(r);else{GUI.BeginGroup(r);try{DrawPlan(new Rect(0,0,r.width,r.height));}finally{GUI.EndGroup();}}
-            DrawOverlays(r);
             EditorGUILayout.EndVertical();
             var side=GUILayoutUtility.GetRect(7,1,GUILayout.Width(7),GUILayout.ExpandHeight(true));Split(side,true);
-            frameHoverAsset=null;DrawRight(workspaceHeight);EditorGUILayout.EndHorizontal();
+            frameHoverAsset=null;TraceInput("inspector in");DrawRight(workspaceHeight);TraceInput("inspector out");EditorGUILayout.EndHorizontal();
             var split=GUILayoutUtility.GetRect(1,7,GUILayout.ExpandWidth(true));Split(split,false);
             DrawPalette();
             using(new EditorGUILayout.HorizontalScope()){
                 EditorGUILayout.HelpBox(status,MessageType.None);
                 DrawReadiness();
+            }
+            // Keep layout and keyboard IDs independent of repaint-only viewport controls.
+            if(r.width>20&&r.height>20){
+                if(threeD)DrawPreview(r);else{GUI.BeginGroup(r);try{DrawPlan(new Rect(0,0,r.width,r.height));}finally{GUI.EndGroup();}}
+                DrawOverlays(r);TraceInput("after viewport");
             }
             DrawAssetHover();
         }
@@ -250,6 +261,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         Rect SaveRect(Rect r)=>new Rect(r.xMax-230,r.y+6,224,28+(ShowAlignment?42:0));
         bool OverlayContains(Vector2 p,Rect r)=>LayerRect(r).Contains(p)||SaveRect(r).Contains(p)||ControlRect(r).Contains(p)||CameraRect(r).Contains(p);
         void SwitchTool(Tool t){
+            if(tool!=t)EndStroke();
             hiddenLayers&=~(1<<(int)t);rebuild=true;
             furnitureAction=PropAction.Place;boundaryAction=BoundaryAction.Draw;roofAction=RoofAction.Draw;
             selectOnly=false;layerErase=false;
@@ -296,9 +308,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 var previous=GUI.backgroundColor;if(tool == Tool.Select)GUI.backgroundColor=SuiteNavigation.Selected;
                 if(GUI.Button(new Rect(layers.x+3,layers.yMax-24,layers.width-6,21),"Building properties")){bool exterior=showExterior;SwitchTool(Tool.Select);ClearSelection();if(exterior)SetRoofPreview(true);}
                 GUI.backgroundColor=previous;
-            GUILayout.BeginArea(ControlRect(r),GUI.skin.box);
-            DrawStoreyToolbar();
-            GUILayout.EndArea();
+            DrawStoreyToolbar(ControlRect(r));
             var controls=CameraRect(r);GUI.Box(controls,GUIContent.none);
             { float x=controls.x+4,y=controls.y+4;
             if(threeD){
@@ -410,7 +420,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             else if(tool==Tool.Erase)eraseFloor=EditorGUILayout.Toggle("Erase floors",eraseFloor);
             else if(tool==Tool.Paint){
                 if(!threeD)paintTarget=EditorGUILayout.Popup("Plan target",paintTarget,new[]{"Auto","Floor / ground","Frame","Insert","Facade","Sign","Cornice","Pilaster","Stallriser","Shop frame","Shutter","Housing","Panel","Border"});
-                GUILayout.Label("Click or drag to paint. Alt-click to sample.",EditorStyles.wordWrappedMiniLabel);
+                GUILayout.Label("Release to paint. Esc cancels. Alt-scroll cycles targets. Alt-click samples.",EditorStyles.wordWrappedMiniLabel);
             }
             else if(tool==Tool.Access)GUILayout.Label("Click the outer plot boundary to set road frontage and access together.",EditorStyles.wordWrappedMiniLabel);
             else if(tool==Tool.Entrance)GUILayout.Label("Select the exterior face of a door.",EditorStyles.wordWrappedMiniLabel);
@@ -531,20 +541,23 @@ namespace Aftermath.BuildingWorkshop.Editor
         void DrawHoverMesh(WorkshopGeometry.Pick p){
             bool diagram=previewDiagramWall!=null;
             if(diagram)p=new WorkshopGeometry.Pick{wall=previewDiagramWall,surface=previewDiagramSurface};
-            if(p.wall==null&&p.floor==null&&p.ground==null||tool==Tool.Paint&&p.cap||tool==Tool.Erase&&(p.wall==null||p.wall.kind==WallKind.Solid))return;
+            if(!paintingStroke&&p.wall==null&&p.floor==null&&p.ground==null||tool==Tool.Paint&&p.cap||tool==Tool.Erase&&(p.wall==null||p.wall.kind==WallKind.Solid))return;
             if(hoverMaterial==null){
                 var shader=Shader.Find("Universal Render Pipeline/Unlit")??Shader.Find("Sprites/Default");if(shader==null)return;
                 hoverMaterial=new Material(shader){hideFlags=HideFlags.HideAndDontSave};var green=new Color(1f,1f,1f,.10f);
                 if(hoverMaterial.HasProperty("_Surface"))hoverMaterial.SetFloat("_Surface",1);if(hoverMaterial.HasProperty("_Blend"))hoverMaterial.SetFloat("_Blend",0);if(hoverMaterial.HasProperty("_AlphaClip"))hoverMaterial.SetFloat("_AlphaClip",0);hoverMaterial.DisableKeyword("_ALPHATEST_ON");if(hoverMaterial.HasProperty("_SrcBlend"))hoverMaterial.SetFloat("_SrcBlend",(float)UnityEngine.Rendering.BlendMode.SrcAlpha);if(hoverMaterial.HasProperty("_DstBlend"))hoverMaterial.SetFloat("_DstBlend",(float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);if(hoverMaterial.HasProperty("_ZWrite"))hoverMaterial.SetFloat("_ZWrite",0);hoverMaterial.SetOverrideTag("RenderType","Transparent");hoverMaterial.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");hoverMaterial.DisableKeyword("_ALPHAPREMULTIPLY_ON");hoverMaterial.renderQueue=(int)UnityEngine.Rendering.RenderQueue.Transparent;
                 if(hoverMaterial.HasProperty("_BaseColor"))hoverMaterial.SetColor("_BaseColor",green);if(hoverMaterial.HasProperty("_Color"))hoverMaterial.SetColor("_Color",green);
             }
-            var tint=diagram?new Color(.18f,.95f,.85f,.45f):tool==Tool.Erase?new Color(1,.25f,.2f,.18f):new Color(1,1,1,.12f);
+            var tint=paintingStroke?new Color(0,1,1,.48f):diagram?new Color(.18f,.95f,.85f,.45f):tool==Tool.Erase?new Color(1,.25f,.2f,.18f):new Color(1,1,1,.12f);
             if(hoverMaterial.HasProperty("_BaseColor"))hoverMaterial.SetColor("_BaseColor",tint);if(hoverMaterial.HasProperty("_Color"))hoverMaterial.SetColor("_Color",tint);
             if(hoverMesh==null)hoverMesh=new Mesh{hideFlags=HideFlags.HideAndDontSave,name="Workshop paint hover"};
             var verts=new List<Vector3>();var indices=new List<int>();
             foreach(var t in geometry.picks){
-                bool same=diagram?t.pick.wall==p.wall&&t.pick.surface==p.surface:p.wall!=null?t.pick.wall==p.wall&&(tool!=Tool.Paint||t.pick.surface==p.surface&&t.pick.face==p.face&&t.pick.cap==p.cap&&(!p.imported||t.pick.imported&&t.pick.renderer==p.renderer&&t.pick.slot==p.slot)):p.floor!=null?t.pick.floor==p.floor:t.pick.ground==p.ground;
-                if(!same||tool==Tool.Paint&&(t.pick.piece!=p.piece||t.pick.imported!=p.imported))continue;var n=Vector3.Cross(t.b-t.a,t.c-t.a).normalized*.003f;int k=verts.Count;
+                bool same=diagram?t.pick.wall==p.wall&&t.pick.surface==p.surface:
+                    tool==Tool.Paint?!t.pick.cap&&(SamePaint(t.pick,p)||stroke.Exists(q=>SamePaint(t.pick,q))):
+                    p.wall!=null?t.pick.wall==p.wall:p.floor!=null?t.pick.floor==p.floor:t.pick.ground==p.ground;
+                if(!same)continue;
+                var n=Vector3.Cross(t.b-t.a,t.c-t.a).normalized*.003f;int k=verts.Count;
                 verts.Add(t.a+n);verts.Add(t.b+n);verts.Add(t.c+n);indices.Add(k);indices.Add(k+1);indices.Add(k+2);
             }
             if(verts.Count==0)return;hoverMesh.Clear();hoverMesh.SetVertices(verts);hoverMesh.SetTriangles(indices,0);hoverMesh.RecalculateNormals();hoverMesh.RecalculateBounds();
