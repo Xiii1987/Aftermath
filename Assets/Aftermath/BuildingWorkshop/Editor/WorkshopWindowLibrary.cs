@@ -238,7 +238,12 @@ namespace Aftermath.BuildingWorkshop.Editor
                 settings.stringCourse=EditorGUILayout.Toggle("Storey band",settings.stringCourse);
                 if(settings.stringCourse){
                     settings.courseHeight=SuiteNavigation.Slider("Band height (m)",settings.courseHeight,.03f,.4f);
-                    settings.courseMaterial=WorkshopMaterialField("Band material",settings.courseMaterial);
+                    settings.courseProfile=(WorkshopWallDetail.CourseProfile)EditorGUILayout.EnumPopup("Band profile",settings.courseProfile);
+                    settings.courseStart=SuiteNavigation.Slider("Start extension (m)",settings.courseStart,-.25f,.25f);
+                    settings.courseEnd=SuiteNavigation.Slider("End extension (m)",settings.courseEnd,-.25f,.25f);
+                    BrowseDetailMaterial("Band material",settings.courseMaterial,()=>draft.WallDetail.courseMaterial,m=>{
+                        Change("Paint storey band");draft.WallDetail.courseMaterial=m;
+                    },draft.cap??draft.brick);
                 }
             }
             settings.projection=SuiteNavigation.Slider("Corner / band projection (m)",settings.projection,.003f,.12f);

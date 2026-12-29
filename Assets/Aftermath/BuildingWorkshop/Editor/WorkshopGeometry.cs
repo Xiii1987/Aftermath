@@ -46,7 +46,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             PaletteKey Key(Pick pick){
                 if(!design||pick.wall==null||pick.surface==Surface.Shell||pick.surface==Surface.Facade)return default;
                 if(pick.surface==Surface.Insert&&pick.wall.kind==WallKind.Door&&
-                    pick.wall.openingStyle!=WorkshopOpeningStyle.GlassDouble&&pick.wall.doorColours?.Count>0&&!(pick.wall.shop?.palettes?.Count>0))
+                    pick.wall.openingStyle!=WorkshopOpeningStyle.GlassDouble&&(pick.wall.doorColours?.Count>0||pick.wall.doorTints?.Count>0)&&!(pick.wall.shop?.palettes?.Count>0))
                     return new PaletteKey{lead=pick.wall,role=-1};
                 var lead=pick.wall;
                 if(pick.surface==Surface.Frame||pick.surface==Surface.Insert){
@@ -947,8 +947,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             bool Corner(Vector2Int p,out WorkshopWall h,out WorkshopWall v)=>topology.Corner(p,out h,out v);
             // Fit preserves a tiny physical gap even at plot edges.
             float Projection(WorkshopWall w,Vector3 n,float requested){
-                bool boundary=w.vertical?(w.x==0&&n.x<0||w.x==d.width&&n.x>0):(w.y==0&&n.y<0||w.y==d.depth&&n.y>0);
-                return boundary?Mathf.Min(.002f,Mathf.Clamp(requested,.003f,.12f)):Mathf.Clamp(requested,.003f,.12f);
+                return Mathf.Clamp(requested,.003f,.12f);
             }
             float Extension(WorkshopWall w,Vector2Int p,bool outer,float projection){
                 if(!Corner(p,out var h,out var v))return 0;
@@ -980,7 +979,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             }
             // Sweep a profile along exposed wall cells. Matching end sections
             // share a mitre at turns and use metre-based UVs along straight runs.
-            void EdgeBand(WorkshopWall w,WorkshopWallBand band,bool top){
+            void EdgeBand(WorkshopWall w,WorkshopWallBand band,bool top,float extendStart=0,float extendEnd=0){
                 if(band?.enabled!=true||!Outside(w,out var n))return;
                 var dir=Direction(w);
                 float height=Mathf.Clamp(band.height,.03f,H*.5f),offset=Mathf.Clamp(band.offset,0,H-height);
@@ -1023,7 +1022,8 @@ namespace Aftermath.BuildingWorkshop.Editor
                         bool joinL=span.x<.0001f&&left.joined,joinR=span.y>.9999f&&right.joined;
                         Vector3 At(bool start,float extra,float z){
                             float side=half+extra;
-                            float t=start?span.x+(joinL?left.turn*side:0):span.y+(joinR?right.turn*side:0);
+                            float t=start?span.x+(joinL?left.turn*side:span.x<.0001f?-extendStart:0):
+                                span.y+(joinR?right.turn*side:span.y>.9999f?extendEnd:0);
                             return new Vector3(w.x,w.y,-z)+dir*t+n*side;
                         }
                         float dl=DepthAt(lo),dh=DepthAt(hi);
@@ -1153,7 +1153,17 @@ namespace Aftermath.BuildingWorkshop.Editor
                         lower=upper;
                     }
                 }
-                Band(H-course,H,settings.courseMaterial);
+                if(course>0&&settings.courseProfile==WorkshopWallDetail.CourseProfile.FlatBrick&&settings.courseStart==0&&settings.courseEnd==0)Band(H-course,H,settings.courseMaterial);
+                else if(course>0){
+                    var profile=settings.courseProfile;
+                    EdgeBand(w,new WorkshopWallBand{
+                        enabled=true,height=course,material=settings.courseMaterial,
+                        projection=profile==WorkshopWallDetail.CourseProfile.FlatBrick?settings.projection:Mathf.Max(.04f,settings.projection),
+                        profile=profile==WorkshopWallDetail.CourseProfile.BevelledStone?WallBandProfile.Bevelled:
+                            profile==WorkshopWallDetail.CourseProfile.SteppedMoulding?WallBandProfile.Stepped:WallBandProfile.Square,
+                        tiling=new Vector2(1,1/WorkshopDesign.StandardStoreyHeight)
+                    },true,Mathf.Clamp(settings.courseStart,-.25f,.25f),Mathf.Clamp(settings.courseEnd,-.25f,.25f));
+                }
                 void CornerWing(bool start){
                     var p=start?w.Start:w.End;
                     if(!Corner(p,out var horizontal,out var vertical))return;
@@ -1185,6 +1195,9 @@ namespace Aftermath.BuildingWorkshop.Editor
                 // and any enabled corner wing; never cover adjacent glazing.
                 void Limits(float low,float high,out float left,out float right){
                     left=min;right=max;
+                    // Decorative returns can reach the outer edge of the fitted wall.
+                    if(origin+min<=.001f)left-=.18f;
+                    if(origin+max>=(w.vertical?d.depth:d.width)-.001f)right+=.18f;
                     foreach(var q in d.walls){
                         if(q==null||!WorkshopOpenings.SameLine(q,w))continue;
                         if(q.kind!=WallKind.Solid&&q.openingOffset==0&&q!=w){
@@ -1205,8 +1218,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                     }
                 }
                 float Depth(WorkshopOpeningTrim t){
-                    bool boundary=w.vertical?(w.x==0&&n.x<0||w.x==d.width&&n.x>0):(w.y==0&&n.y<0||w.y==d.depth&&n.y>0);
-                    return boundary?Mathf.Min(.002f,Mathf.Clamp(t.projection,.003f,.2f)):Mathf.Clamp(t.projection,.003f,.2f);
+                    return Mathf.Clamp(t.projection,.003f,.2f);
                 }
                 void Panel(Vector2[] quad,WorkshopOpeningTrim t,float depth,bool capStart=true,bool bevel=false,bool capEnd=true){
                     var mat=t.material??d.cap??d.brick;var dir=Direction(w);

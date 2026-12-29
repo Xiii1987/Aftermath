@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
 using Aftermath.Buildings;
@@ -190,9 +191,65 @@ namespace Aftermath.BuildingWorkshop.Editor
         void PaintLabel(Rect r,WorkshopGeometry.Pick p){
             if(p.wall==null&&p.floor==null&&p.ground==null&&!paintingStroke)return;
             if(paintingStroke)p=strokeTarget;
-            string target=p.imported?$"Renderer {p.renderer} / slot {p.slot}":p.floor!=null?"Floor":
-                p.ground!=null?"Ground":p.surface==WorkshopGeometry.Surface.Shell?$"Wall {p.face}":p.surface.ToString();
-            GUI.Box(new Rect(r.center.x-90,r.yMax-32,180,24),paintingStroke?$"{target} ({stroke.Count})":target);
+            string target=p.floor!=null?"Floor":p.ground!=null?"Ground":
+                p.surface==WorkshopGeometry.Surface.Shell?$"Wall {p.face}":p.surface.ToString();
+            if(p.imported&&p.wall?.insertPrefab){
+                var prefab=p.wall.insertPrefab;
+                target=prefab.name;
+                var rr=prefab.GetComponentsInChildren<MeshRenderer>(true);
+                if(p.renderer>=0&&p.renderer<rr.Length){
+                    var renderer=rr[p.renderer];
+                    var materials=renderer.sharedMaterials;
+                    string slot=p.slot>=0&&p.slot<materials.Length&&materials[p.slot]?materials[p.slot].name:"Material "+(p.slot+1);
+                    var parent=renderer.transform.parent;
+                    string logical=parent&&parent!=prefab.transform?parent.name:prefab.name;
+                    target=logical+" · "+slot;
+                }
+            }
+            if(paintingStroke)target+=" ("+stroke.Count+")";
+            if(Event.current.type!=EventType.Repaint)return;
+            var style=new GUIStyle(EditorStyles.boldLabel){alignment=TextAnchor.MiddleCenter,fontSize=14,clipping=TextClipping.Clip};
+            style.normal.textColor=Color.white;
+            float width=Mathf.Min(r.width-16,Mathf.Max(180,style.CalcSize(new GUIContent(target)).x+24));
+            var label=new Rect(r.center.x-width*.5f,r.yMax-31,width,27);
+            EditorGUI.DrawRect(label,SuiteNavigation.Selected);GUI.Label(label,target,style);
+        }
+        static void PaintRect(Rect rect,bool hatch){
+            if(rect.width<1||rect.height<1)return;
+            var previous=Handles.color;
+            Handles.color=new Color(0,1,1,.9f);
+            Vector3[] corners={new Vector3(rect.xMin,rect.yMin),new Vector3(rect.xMax,rect.yMin),new Vector3(rect.xMax,rect.yMax),new Vector3(rect.xMin,rect.yMax)};
+            Handles.DrawAAPolyLine(1.2f,corners[0],corners[1],corners[2],corners[3],corners[0]);
+            for(int i=0;i<4;i++){
+                var a=corners[i];var b=corners[(i+3)%4]-a;var c=corners[(i+1)%4]-a;
+                Handles.DrawAAPolyLine(3,a+b.normalized*Mathf.Min(12,b.magnitude*.25f),a,a+c.normalized*Mathf.Min(12,c.magnitude*.25f));
+            }
+            if(hatch){
+                Handles.color=new Color(0,1,1,.45f);
+                for(float t=0;t<rect.width+rect.height;t+=9){
+                    float x0=Mathf.Max(0,t-rect.height),x1=Mathf.Min(rect.width,t);
+                    Handles.DrawAAPolyLine(1,new Vector3(rect.x+x0,rect.y+t-x0),new Vector3(rect.x+x1,rect.y+t-x1));
+                }
+            }
+            Handles.color=previous;
+        }
+        void DrawPaintBoxes(Rect r,WorkshopGeometry.Pick hover,Func<Vector3,Vector3> project){
+            if(Event.current.type!=EventType.Repaint||geometry==null)return;
+            var picks=paintingStroke?stroke:new List<WorkshopGeometry.Pick>{hover};
+            GUI.BeginGroup(r);Handles.BeginGUI();
+            try{
+                foreach(var pick in picks){
+                    if(pick.wall==null&&pick.floor==null&&pick.ground==null)continue;
+                    Vector2 lo=new Vector2(float.PositiveInfinity,float.PositiveInfinity),hi=-lo;
+                    foreach(var t in geometry.picks){
+                        if(t.pick.cap||!SamePaint(t.pick,pick))continue;
+                        foreach(var v in new[]{t.a,t.b,t.c}){
+                            var p=(Vector2)project(v)-r.position;lo=Vector2.Min(lo,p);hi=Vector2.Max(hi,p);
+                        }
+                    }
+                    if(!float.IsInfinity(lo.x))PaintRect(Rect.MinMaxRect(lo.x,lo.y,hi.x,hi.y),false);
+                }
+            }finally{Handles.EndGUI();GUI.EndGroup();}
         }
         void PaintInput(WorkshopGeometry.Pick pick,int control){
             if(!StrokeAllows(pick)||pick.wall==null&&pick.floor==null&&pick.ground==null)return;

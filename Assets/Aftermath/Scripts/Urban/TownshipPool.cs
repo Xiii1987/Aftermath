@@ -89,6 +89,7 @@ namespace Aftermath.Prototype
             public void Release()
             {
                 RestoreVisuals();
+                if(trees)trees.ResetOcclusion();
                 // Nested rentals (fences and posts) must detach first.
                 for(int i=rented.Count-1;i>=0;i--)
                     if(rented[i].instance) rented[i].instance.transform.SetParent(pool.storage,false);

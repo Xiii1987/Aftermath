@@ -1,4 +1,5 @@
 using UnityEngine;
+using System.Collections.Generic;
 
 namespace Aftermath.Prototype
 {
@@ -8,6 +9,82 @@ namespace Aftermath.Prototype
         public float zoom;
         Renderer[] trees;
         bool debugHidden;
+        sealed class Canopy
+        {
+            public Bounds bounds;
+            public Renderer[] renderers;
+            public float fade,target;
+        }
+        readonly List<Canopy> canopies=new List<Canopy>();
+        readonly MaterialPropertyBlock fadeBlock=new MaterialPropertyBlock();
+        static readonly int TreeHide=Shader.PropertyToID("_AMTreeHide");
+        float nextOcclusion;
+
+        void FindCanopies()
+        {
+            foreach(Transform tree in transform)
+            {
+                var rr=tree.GetComponentsInChildren<Renderer>(true);
+                if(rr.Length==0)continue;
+                var bounds=rr[0].bounds;
+                foreach(var r in rr)bounds.Encapsulate(r.bounds);
+                canopies.Add(new Canopy{bounds=bounds,renderers=rr});
+            }
+        }
+        void Apply(Canopy tree,float value)
+        {
+            foreach(var r in tree.renderers)
+            {
+                if(!r)continue;
+                r.GetPropertyBlock(fadeBlock);
+                fadeBlock.SetFloat(TreeHide,value);
+                r.SetPropertyBlock(fadeBlock);
+            }
+        }
+        internal void ResetOcclusion()
+        {
+            foreach(var tree in canopies){tree.target=0;if(tree.fade>0){Apply(tree,0);tree.fade=0;}}
+        }
+        void OnDisable()=>ResetOcclusion();
+        void LateUpdate()
+        {
+            // The visibility director owns the selected survivor and X-ray toggle.
+            // No physics queries, simulation changes or material instances.
+            if(Time.unscaledTime>=nextOcclusion)
+            {
+                nextOcclusion=Time.unscaledTime+.12f;
+                FindOccluders();
+            }
+            float step=Time.unscaledDeltaTime/.3f;
+            foreach(var tree in canopies)
+            {
+                float fade=Mathf.MoveTowards(tree.fade,tree.target,step);
+                if(fade!=tree.fade){tree.fade=fade;Apply(tree,fade);}
+            }
+        }
+        void FindOccluders()
+        {
+            var selected=Shader.GetGlobalVector("_AMSelectedFocus");
+            var view=Camera.main;
+            if(!view||selected.w<=0||debugHidden){
+                foreach(var tree in canopies)tree.target=0;
+                return;
+            }
+            var target=new Vector3(selected.x,selected.y,selected.z);
+            var direction=view.orthographic?-view.transform.forward:(view.transform.position-target).normalized;
+            float reach=view.orthographic?view.farClipPlane:Vector3.Distance(target,view.transform.position);
+            var ray=new Ray(target,direction);
+            foreach(var tree in canopies)
+            {
+                var bounds=tree.bounds;
+                bounds.Expand(.5f);
+                bool hit=bounds.Contains(target)||(bounds.IntersectRay(ray,out float distance)&&distance<reach);
+                // Only loaded, visible trees can obscure the survivor.
+                bool visible=false;
+                if(hit)foreach(var r in tree.renderers)if(r&&!r.forceRenderingOff){visible=true;break;}
+                tree.target=visible?.88f:0;
+            }
+        }
         internal void SetDebugHidden(bool hidden){
             if(debugHidden==hidden)return;
             debugHidden=hidden;
@@ -18,6 +95,7 @@ namespace Aftermath.Prototype
         void Start()
         {
             trees=GetComponentsInChildren<Renderer>(true);
+            FindCanopies();
             InvokeRepeating(nameof(Refresh),0,.3f);
         }
         void Refresh()

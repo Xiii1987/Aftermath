@@ -83,7 +83,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         static bool UpperTool(Tool t)=>t==Tool.Ground||t==Tool.Interior||t==Tool.Exterior||t==Tool.Party||t==Tool.Floor||t==Tool.Window||t==Tool.Door||t==Tool.Select||t==Tool.Erase||t==Tool.Paint||t==Tool.Anchor||t==Tool.Roof||t==Tool.Corner;
         void DrawStoreyToolbar(Rect area){
             GUI.Box(area,GUIContent.none);
-            Rect Button(int i)=>new Rect(area.x+3+78*(i%2),area.y+4+29*(i/2),77,27);
+            Rect Button(int i)=>new Rect(area.x+3,area.yMax-30-29*i,area.width-6,27);
             for(int i=0;i<draft.StoreyCount;i++){
                 var old=GUI.backgroundColor;
                 if(draft.activeStorey==i)GUI.backgroundColor=SuiteNavigation.Selected;
@@ -94,10 +94,10 @@ namespace Aftermath.BuildingWorkshop.Editor
             }}
 
             using(new EditorGUI.DisabledScope(draft.StoreyCount>=4||draft.FloorsAt(draft.StoreyCount-1).Count==0)){
-                if(GUI.Button(Button(4),"+ Storey")){Change("Add upper storey");draft.AddStorey().renderFloor=true;draft.activeStorey=draft.StoreyCount-1;ClearSelection();showExterior=false;previewCut=0;tool=Tool.Exterior;selectOnly=layerErase=false;GUIUtility.ExitGUI();}
+                if(GUI.Button(Button(draft.StoreyCount),"+ Storey")){Change("Add upper storey");draft.AddStorey().renderFloor=true;draft.activeStorey=draft.StoreyCount-1;ClearSelection();showExterior=false;previewCut=0;tool=Tool.Exterior;selectOnly=layerErase=false;GUIUtility.ExitGUI();}
             }
             using(new EditorGUI.DisabledScope(draft.activeStorey==0||draft.activeStorey!=draft.StoreyCount-1)){
-                if(GUI.Button(Button(5),"Remove top",EditorStyles.miniButton)&&EditorUtility.DisplayDialog("Remove upper storey","Remove the top storey and its exterior?","Remove","Cancel")){
+                if(GUI.Button(Button(draft.StoreyCount+1),"Remove Top",EditorStyles.miniButton)&&EditorUtility.DisplayDialog("Remove upper storey","Remove the top storey and its exterior?","Remove","Cancel")){
                     Change("Remove upper storey");draft.upperStoreys.RemoveAt(draft.upperStoreys.Count-1);draft.activeStorey--;previewCut=0;ClearSelection();GUIUtility.ExitGUI();
                 }
             }
@@ -520,7 +520,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(error!=null){status=error;return;}
             Change("Place opening");
             var leader=WorkshopOpenings.Apply(draft,w,tool==Tool.Door?WallKind.Door:WallKind.Window,preset);
-            if(leader.insertPrefab!=openingPrefab){leader.openingPaint?.Clear();leader.doorColours?.Clear();leader.doorColourSlot=leader.doorColourRenderer=-1;}leader.insertPrefab=openingPrefab;Select(leader);selectedFace=pick.face;
+            if(leader.insertPrefab!=openingPrefab){leader.openingPaint?.Clear();leader.doorColours?.Clear();leader.doorTints?.Clear();leader.doorColourSlot=leader.doorColourRenderer=-1;}leader.insertPrefab=openingPrefab;Select(leader);selectedFace=pick.face;
         }
 
         void DrawSelectionBrackets(Rect r,Vector3 pos,Quaternion rot,float aspect,float ortho,WorkshopGeometry.Pick hover)

@@ -213,11 +213,18 @@ namespace Aftermath.BuildingWorkshop.Editor
             var point=GridPos(b,size,ev.mousePosition);
             bool inside=outer.Contains(ev.mousePosition)&&!OverlayContains(ev.mousePosition,outer);
             HitObjects(new Ray(new Vector3(point.x,point.y,-100),Vector3.forward));
+            Rect PaintWallRect(WorkshopWall w){
+                var a=PlanPos(b,size,w.x,w.y);
+                var end=PlanPos(b,size,w.x+(w.vertical?0:draft.Span(w)),w.y+(w.vertical?draft.Span(w):0));
+                float pad=Mathf.Max(3,draft.Thickness(w)*size*.5f);
+                return Rect.MinMaxRect(Mathf.Min(a.x,end.x)-pad,Mathf.Min(a.y,end.y)-pad,
+                    Mathf.Max(a.x,end.x)+pad,Mathf.Max(a.y,end.y)+pad);
+            }
             if(paintingStroke&&ev.type==EventType.Repaint){
                 Handles.BeginGUI();
                 foreach(var p in stroke){
-                    if(p.wall!=null)EdgeLine(new Edge{x=p.wall.x,y=p.wall.y,vertical=p.wall.vertical},Color.cyan,5,0,0,draft.Span(p.wall));
-                    else EditorGUI.DrawRect(FloorRect(p.floor?.x??p.ground.x,p.floor?.y??p.ground.y),new Color(0,1,1,.45f));
+                    if(p.wall!=null)PaintRect(PaintWallRect(p.wall),true);
+                    else PaintRect(FloorRect(p.floor?.x??p.ground.x,p.floor?.y??p.ground.y),true);
                 }
                 Handles.EndGUI();
             }
@@ -227,11 +234,11 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(target.wall!=null){
                     var w=target.wall;
                     Handles.BeginGUI();
-                    EdgeLine(new Edge{x=w.x,y=w.y,vertical=w.vertical},Color.yellow,5,0,0,draft.Span(w));
+                    PaintRect(PaintWallRect(w),true);
                     Handles.EndGUI();
                 }else if(target.floor!=null||target.ground!=null){
                     var q=Cell(point);
-                    EditorGUI.DrawRect(FloorRect(q.x,q.y),new Color(1,.85f,.15f,.42f));
+                    Handles.BeginGUI();PaintRect(FloorRect(q.x,q.y),true);Handles.EndGUI();
                 }
             }
             DrawEditFeedback(outer,v=>PlanPos(b,size,v.x,v.y),point,inside);
@@ -325,10 +332,12 @@ namespace Aftermath.BuildingWorkshop.Editor
             preview.DrawMesh(mesh,matrix,material,slot,block);
         }
         GameObject companion,companionSource;
+        Mesh companionGround;
         bool HasCompanion=>draft.allowMirroredPlots&&source&&source.worldTemplate&&source.worldTemplate.visualPrefab;
         void ReleaseCompanion(){
             if(companion)Object.DestroyImmediate(companion);
             companion=null;companionSource=null;
+            if(companionGround)DestroyImmediate(companionGround);companionGround=null;
         }
         void SyncCompanion(){
             if(!HasCompanion){ReleaseCompanion();return;}
@@ -348,6 +357,24 @@ namespace Aftermath.BuildingWorkshop.Editor
             var tr=companion.transform;
             tr.localPosition=CompanionOffset()+inverse*(point-origin)+Vector3.forward*(draft.activeStorey*draft.wallHeight);
             tr.localRotation=inverse*rotation;tr.localScale=scale;
+        }
+        void DrawCompanionGround(){
+            if(!companion||!HasCompanion)return;
+            var template=source.worldTemplate;
+            if(!companionGround){
+                companionGround=new Mesh{name="Published companion ground",hideFlags=HideFlags.HideAndDontSave};
+                companionGround.vertices=new[]{Vector3.zero,Vector3.right,Vector3.right+Vector3.up,Vector3.up};
+                companionGround.uv=new[]{Vector2.zero,Vector2.right,Vector2.one,Vector2.up};
+                companionGround.triangles=new[]{0,2,1,0,3,2};
+                companionGround.RecalculateNormals();
+            }
+            var pose=companion.transform.localToWorldMatrix;
+            bool painted=companion.transform.Find("Authored ground")!=null;
+            foreach(var item in template.placements){
+                if(item==null||!item.piece||item.piece.layer!=BuildingLayer.Ground||painted&&item.groundMaterial)continue;
+                var material=item.groundMaterial?item.groundMaterial:PreviewGroundMaterial(new WorkshopPlotItem{piece=item.piece});
+                if(material)PreviewMesh(companionGround,pose*Matrix4x4.Translate(new Vector3(item.x,item.y,.015f)),material,0);
+            }
         }
         void EnsureGeometry(){if(!rebuild&&geometry!=null)return;ReleaseStoreyPreview();geometry?.Dispose();geometry=null;var error=WorkshopAssets.Validate(draft);if(error!=null){status=error;return;}geometry=WorkshopGeometry.Build(draft,draft.plaster,PreviewGroundMaterial,VisiblePick,Visible(Tool.Corner));BuildStoreyPreview();rebuild=false;}
         void DrawPreview(Rect r){if(r.width<8||r.height<8)return;try{EnsureGeometry();if(geometry==null)return;if(preview==null){preview=new PreviewRenderUtility();preview.camera.clearFlags=CameraClearFlags.Color;preview.camera.backgroundColor=new Color(.16f,.18f,.19f);preview.camera.nearClipPlane=.05f;preview.camera.farClipPlane=500;preview.camera.fieldOfView=60;preview.camera.orthographic=true;preview.lights[0].intensity=1.25f;preview.lights[0].transform.rotation=Quaternion.Euler(35,25,0);preview.lights[1].intensity=.8f;preview.ambientColor=new Color(.65f,.65f,.65f);}
@@ -381,8 +408,8 @@ namespace Aftermath.BuildingWorkshop.Editor
                     }else if(!showExterior&&tool==Tool.Select&&ev.type==EventType.MouseDown&&ev.button==0){ClearSelection();ev.Use();Repaint();}
                 }
                 if(ev.type!=EventType.Repaint)return;preview.BeginPreview(r,GUIStyle.none);Texture texture=null;try{preview.camera.transform.SetPositionAndRotation(pos,rot);preview.camera.aspect=aspect;
-                void Draw(WorkshopGeometry.Part p){if(p==null||p.mesh==null)return;for(int i=0;i<p.mesh.subMeshCount;i++)if(p.materials[i]!=null)PreviewMesh(p.mesh,p.matrix,PreviewSlot(p,i),i);}
-                DrawOtherStoreys();DrawAttachments(draft.activeStorey,Matrix4x4.identity);Draw(geometry.ground);Draw(geometry.shell);if(draft.activeStorey==0){if(Visible(Tool.Props))DrawPreviewFurniture();if(Visible(Tool.Outdoor))DrawOutdoorPreview();}foreach(var part in geometry.inserts)Draw(part);foreach(var custom in geometry.customs){var root=custom.prefab.transform;var matrix=custom.Matrix;foreach(var mf in custom.prefab.GetComponentsInChildren<MeshFilter>(true)){var mr=mf.GetComponent<MeshRenderer>();if(mf.sharedMesh==null||mr==null)continue;var local=root.worldToLocalMatrix*mf.transform.localToWorldMatrix;var mats=mr.sharedMaterials;int renderer=System.Array.IndexOf(custom.prefab.GetComponentsInChildren<MeshRenderer>(true),mr);for(int i=0;i<Mathf.Min(mf.sharedMesh.subMeshCount,mats.Length);i++){var mat=WorkshopGeometry.OpeningPaintMaterial(custom.wall,renderer,i,mats[i]);if(mat!=null)PreviewMesh(mf.sharedMesh,matrix*local,PreviewOpening(custom.wall,renderer,i,mat),i);}}}
+                void Draw(WorkshopGeometry.Part p){if(p==null||p.mesh==null)return;for(int i=0;i<p.mesh.subMeshCount;i++)if(p.materials[i]!=null)PreviewMesh(p.mesh,p.matrix,PreviewSlot(p,i),i,DoorPreview(p,i));}
+                DrawCompanionGround();DrawOtherStoreys();DrawAttachments(draft.activeStorey,Matrix4x4.identity);Draw(geometry.ground);Draw(geometry.shell);if(draft.activeStorey==0){if(Visible(Tool.Props))DrawPreviewFurniture();if(Visible(Tool.Outdoor))DrawOutdoorPreview();}foreach(var part in geometry.inserts)Draw(part);foreach(var custom in geometry.customs){var root=custom.prefab.transform;var matrix=custom.Matrix;foreach(var mf in custom.prefab.GetComponentsInChildren<MeshFilter>(true)){var mr=mf.GetComponent<MeshRenderer>();if(mf.sharedMesh==null||mr==null)continue;var local=root.worldToLocalMatrix*mf.transform.localToWorldMatrix;var mats=mr.sharedMaterials;int renderer=System.Array.IndexOf(custom.prefab.GetComponentsInChildren<MeshRenderer>(true),mr);for(int i=0;i<Mathf.Min(mf.sharedMesh.subMeshCount,mats.Length);i++){var mat=WorkshopGeometry.OpeningPaintMaterial(custom.wall,renderer,i,mats[i]);if(mat!=null)PreviewMesh(mf.sharedMesh,matrix*local,PreviewOpening(custom.wall,renderer,i,mat),i,custom.wall.doorColourRenderer==renderer&&custom.wall.doorColourSlot==i?DoorPreview(custom.wall,mat):null);}}}
                 if(Visible(Tool.Window))EnsureSignPreview();else ReleaseSignPreview();if(Visible(Tool.Boundaries))DrawBoundaryPreview();if(tool!=Tool.Paint&&pickHover.wall==null&&pickHover.floor==null&&pickHover.ground==null){
                     pickHover.wall=SelectedWall;pickHover.face=selectedFace;
                     if(pickHover.wall==null){pickHover.floor=SelectedFloor;pickHover.ground=selectedGround;}
@@ -392,7 +419,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 float townReady=Shader.GetGlobalFloat("_AM_ShadowReady");
                 try { Shader.SetGlobalFloat("_AM_ShadowReady",0); preview.Render(true,false); }
                 finally { Shader.SetGlobalFloat("_AM_ShadowReady",townReady); }}finally{texture=preview.EndPreview();}if(texture!=null)GUI.DrawTexture(r,texture,ScaleMode.StretchToFill,false);if(showBoundary)DrawPlotBoundary(r,pos,rot,aspect,ortho);DrawRoofHandles(r,pos,rot,aspect,ortho);
-            if(tool==Tool.Paint)PaintLabel(r,pickHover);
+            if(tool==Tool.Paint){DrawPaintBoxes(r,pickHover,v=>ProjectPreview(v,r,pos,rot,aspect,ortho));PaintLabel(r,pickHover);}
             if(maskStroke&&ev.type==EventType.Repaint){
                 Handles.BeginGUI();
                 foreach(var p in maskPreview){
@@ -462,7 +489,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         bool DrawSurfaceInspector(){
             if(SelectedWall==null&&SelectedFloor==null)return false;
             if(GUILayout.Button("Building properties")){ClearSelection();return true;}
-                EditorGUILayout.Space();var w=SelectedWall;var f=SelectedFloor;if(w!=null&&DrawShop(w))return true;if(w!=null){EditorGUILayout.LabelField("SELECTED WALL",EditorStyles.boldLabel);if(WallTransform(w))return true;EditorGUILayout.LabelField($"{w.x}, {w.y} / {(w.vertical?"North–south":"East–west")}");EditorGUI.BeginChangeCheck();bool party=EditorGUILayout.Toggle("Party wall (solid)",w.partyWall);bool outside;WallKind kind;using(new EditorGUI.DisabledScope(party)){outside=EditorGUILayout.Toggle("Exterior thickness",party||w.exterior);kind=(WallKind)EditorGUILayout.EnumPopup("Type",party?WallKind.Solid:w.kind);}if(party){outside=true;kind=WallKind.Solid;}var ma=(Material)EditorGUILayout.ObjectField("Face A material",w.faceA,typeof(Material),false);var mb=(Material)EditorGUILayout.ObjectField("Face B material",w.faceB,typeof(Material),false);var mc=draft.cap;using(new EditorGUI.DisabledScope(true))EditorGUILayout.ObjectField("Fixed grey cap",mc,typeof(Material),false);var uvScale=EditorGUILayout.Vector2Field("Wall UV tiling",w.uvScale==Vector2.zero?Vector2.one:w.uvScale);var uvOffset=EditorGUILayout.Vector2Field("Wall UV offset",w.uvOffset);var frameMat=w.kind==WallKind.Solid?w.openingFrameMaterial:(Material)EditorGUILayout.ObjectField("Frame material",w.openingFrameMaterial,typeof(Material),false);var insertMat=w.kind==WallKind.Solid?w.openingInsertMaterial:(Material)EditorGUILayout.ObjectField("Insert material",w.openingInsertMaterial,typeof(Material),false);var insert=kind==WallKind.Solid?null:(GameObject)EditorGUILayout.ObjectField("Insert prefab",w.insertPrefab,typeof(GameObject),false);if(EditorGUI.EndChangeCheck()){Change("Edit selected wall");if(draft.Span(w)>1&&(kind!=w.kind||outside!=w.exterior||party!=w.partyWall))WorkshopOpenings.Clear(draft,w);w.exterior=outside;w.partyWall=party;w.kind=kind;w.faceA=ma;w.faceB=mb;w.cap=mc;w.uvScale=uvScale;w.uvOffset=uvOffset;w.openingFrameMaterial=kind==WallKind.Solid?null:frameMat;w.openingInsertMaterial=kind==WallKind.Solid?null:insertMat;if(w.insertPrefab!=insert){w.openingPaint?.Clear();w.doorColourSlot=w.doorColourRenderer=-1;w.doorColours?.Clear();}w.insertPrefab=insert;if(draft.IsEntrance(w)&&kind!=WallKind.Door)draft.hasEntrance=false;}DrawDoorColours(w);DrawWallFacade(w);DrawWallPlinth(w);if(GUILayout.Button("Swap Face A / B")){Change("Swap wall faces");var tmp=w.faceA;w.faceA=w.faceB;w.faceB=tmp;}
+                EditorGUILayout.Space();var w=SelectedWall;var f=SelectedFloor;if(w!=null&&DrawShop(w))return true;if(w!=null){EditorGUILayout.LabelField("SELECTED WALL",EditorStyles.boldLabel);if(WallTransform(w))return true;EditorGUILayout.LabelField($"{w.x}, {w.y} / {(w.vertical?"North–south":"East–west")}");EditorGUI.BeginChangeCheck();bool party=EditorGUILayout.Toggle("Party wall (solid)",w.partyWall);bool outside;WallKind kind;using(new EditorGUI.DisabledScope(party)){outside=EditorGUILayout.Toggle("Exterior thickness",party||w.exterior);kind=(WallKind)EditorGUILayout.EnumPopup("Type",party?WallKind.Solid:w.kind);}if(party){outside=true;kind=WallKind.Solid;}var ma=(Material)EditorGUILayout.ObjectField("Face A material",w.faceA,typeof(Material),false);var mb=(Material)EditorGUILayout.ObjectField("Face B material",w.faceB,typeof(Material),false);var mc=draft.cap;using(new EditorGUI.DisabledScope(true))EditorGUILayout.ObjectField("Fixed grey cap",mc,typeof(Material),false);var uvScale=EditorGUILayout.Vector2Field("Wall UV tiling",w.uvScale==Vector2.zero?Vector2.one:w.uvScale);var uvOffset=EditorGUILayout.Vector2Field("Wall UV offset",w.uvOffset);var frameMat=w.kind==WallKind.Solid?w.openingFrameMaterial:(Material)EditorGUILayout.ObjectField("Frame material",w.openingFrameMaterial,typeof(Material),false);var insertMat=w.kind==WallKind.Solid?w.openingInsertMaterial:(Material)EditorGUILayout.ObjectField("Insert material",w.openingInsertMaterial,typeof(Material),false);var insert=kind==WallKind.Solid?null:(GameObject)EditorGUILayout.ObjectField("Insert prefab",w.insertPrefab,typeof(GameObject),false);if(EditorGUI.EndChangeCheck()){Change("Edit selected wall");if(draft.Span(w)>1&&(kind!=w.kind||outside!=w.exterior||party!=w.partyWall))WorkshopOpenings.Clear(draft,w);w.exterior=outside;w.partyWall=party;w.kind=kind;w.faceA=ma;w.faceB=mb;w.cap=mc;w.uvScale=uvScale;w.uvOffset=uvOffset;w.openingFrameMaterial=kind==WallKind.Solid?null:frameMat;w.openingInsertMaterial=kind==WallKind.Solid?null:insertMat;if(w.insertPrefab!=insert){w.openingPaint?.Clear();w.doorColourSlot=w.doorColourRenderer=-1;w.doorColours?.Clear();w.doorTints?.Clear();}w.insertPrefab=insert;if(draft.IsEntrance(w)&&kind!=WallKind.Door)draft.hasEntrance=false;}DrawDoorColours(w);DrawWallFacade(w);DrawWallPlinth(w);if(GUILayout.Button("Swap Face A / B")){Change("Swap wall faces");var tmp=w.faceA;w.faceA=w.faceB;w.faceB=tmp;}
                     if(GUILayout.Button("Reset wall UVs")){Change("Reset wall UVs");w.uvScale=Vector2.one;w.uvOffset=Vector2.zero;}
                     if(w.kind!=WallKind.Solid){DrawSelectedOpening(w);DrawOpeningDetail(w);}
                     if(w.kind!=WallKind.Solid)EditorGUILayout.HelpBox("Custom insert: local X width, Y up, +Z faces A; pivot at opening bottom centre. Model must fit opening; use rotation correction in catalogue or selected opening.",MessageType.None);
@@ -501,11 +528,35 @@ namespace Aftermath.BuildingWorkshop.Editor
                 var colour=w.doorColours[i];
                 if(GUILayout.Button("Remove  "+(colour?colour.name:"Missing"))){Change("Remove door colour");w.doorColours.RemoveAt(i);break;}
             }
-            BrowseDetailMaterial("Add compatible leaf colour",original,()=>original,m=>{
-                if(!m||m.shader!=original.shader){status="Choose a material with the same shader as the painted leaf.";return;}
-                if(m==original||w.doorColours?.Contains(m)==true)return;
-                Change("Add door colour");(w.doorColours??=new List<Material>()).Add(m);
-            });
+            if(!original.HasProperty("_BaseColor")&&!original.HasProperty("_Color")){
+                EditorGUILayout.HelpBox("This leaf material does not expose a tint.",MessageType.Info);return;
+            }
+            w.doorTints??=new List<Color>();
+            int previewIndex=doorPreviewWall==w?doorPreviewIndex:-1;
+            if(GUILayout.Button(previewIndex<0?"Preview: default ✓":"Preview default")){
+                doorPreviewWall=w;doorPreviewIndex=-1;Repaint();
+            }
+            for(int i=0;i<w.doorTints.Count;i++){
+                using(new EditorGUILayout.HorizontalScope()){
+                    var colour=EditorGUILayout.ColorField(w.doorTints[i],GUILayout.Height(22));
+                    if(colour!=w.doorTints[i]){Change("Edit door tint");w.doorTints[i]=colour;doorPreviewWall=w;doorPreviewIndex=i;}
+                    if(SuiteNavigation.Button("Preview",previewIndex==i,GUILayout.Width(64))){doorPreviewWall=w;doorPreviewIndex=i;Repaint();}
+                    if(GUILayout.Button("×",GUILayout.Width(24))){Change("Remove door tint");w.doorTints.RemoveAt(i);doorPreviewIndex=-1;GUIUtility.ExitGUI();}
+                }
+            }
+            if(GUILayout.Button("Add Colour")){
+                Change("Add door tint");w.doorTints.Add(Color.white);doorPreviewWall=w;doorPreviewIndex=w.doorTints.Count-1;GUIUtility.ExitGUI();
+            }
+        }
+        WorkshopWall doorPreviewWall;
+        int doorPreviewIndex=-1;
+        MaterialPropertyBlock DoorPreview(WorkshopWall wall,Material material){
+            if(wall==null||wall!=doorPreviewWall||doorPreviewIndex<0||doorPreviewIndex>=(wall.doorTints?.Count??0))return null;
+            return WorkshopBuilding.Tint(material,wall.doorTints[doorPreviewIndex]);
+        }
+        MaterialPropertyBlock DoorPreview(WorkshopGeometry.Part part,int slot){
+            if(part.slots==null||slot>=part.slots.Length||part.slots[slot].role!=-1)return null;
+            return DoorPreview(part.slots[slot].lead,part.materials[slot]);
         }
         void DrawRight(float workspaceHeight){
             // A fixed viewport height keeps the scroll independent of the content

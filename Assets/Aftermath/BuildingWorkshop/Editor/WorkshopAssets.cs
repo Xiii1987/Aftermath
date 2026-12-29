@@ -137,12 +137,15 @@ namespace Aftermath.BuildingWorkshop.Editor
             }
         }
         static void BindDoor(WorkshopBuilding building,WorkshopWall wall,Renderer target,int slot,Material original){
-            if(wall.kind!=WallKind.Door||wall.doorColours==null||wall.doorColours.Count==0||!original)return;
+            if(wall.kind!=WallKind.Door||!original||(!(wall.doorColours?.Count>0)&&!(wall.doorTints?.Count>0)))return;
             var choices=new List<Material>{original};
-            foreach(var option in wall.doorColours)
+            foreach(var option in wall.doorColours??new List<Material>())
                 if(option&&option.shader==original.shader&&!choices.Contains(option))choices.Add(option);
+            var tints=new List<Color>();
+            foreach(var material in choices)tints.Add(Color.white);
+            if(wall.doorTints!=null)foreach(var tint in wall.doorTints){choices.Add(original);tints.Add(tint);}
             if(choices.Count>1)building.paletteBindings.Add(new WorkshopBuilding.PaletteBinding{
-                target=target,slot=slot,choices=choices.ToArray()});
+                target=target,slot=slot,choices=choices.ToArray(),tints=tints.ToArray()});
         }
         static void BakeCustomOpening(Scene scene,Transform parent,WorkshopGeometry.Custom p,WorkshopDesign design,WorkshopBuilding meta){
             var point=Child(scene,parent,p.name).transform;

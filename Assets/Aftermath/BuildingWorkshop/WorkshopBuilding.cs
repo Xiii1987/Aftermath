@@ -33,6 +33,7 @@ namespace Aftermath.BuildingWorkshop
             public Renderer target;
             public int slot;
             public Material[] choices;
+            public Color[] tints;
         }
         public System.Collections.Generic.List<PaletteBinding> paletteBindings=new System.Collections.Generic.List<PaletteBinding>();
         public void Bind(Renderer target,int slot,Material original,ShopFront front,Func<ShopPalette,Material> resolve){
@@ -42,15 +43,28 @@ namespace Aftermath.BuildingWorkshop
             for(int i=1;i<choices.Length;i++)choices[i]=resolve(front.palettes[i-1]);
             paletteBindings.Add(new PaletteBinding{target=target,slot=slot,choices=choices});
         }
+        public static MaterialPropertyBlock Tint(Material material,Color tint,MaterialPropertyBlock block=null){
+            block??=new MaterialPropertyBlock();
+            tint.a=1; // Colour variation must preserve the leaf opacity.
+            if(material&&material.HasProperty("_BaseColor"))block.SetColor("_BaseColor",material.GetColor("_BaseColor")*tint);
+            if(material&&material.HasProperty("_Color"))block.SetColor("_Color",material.GetColor("_Color")*tint);
+            return block;
+        }
         public static int PaletteRoll(int seed)=>new System.Random(unchecked(seed*397^0x571ca)).Next();
         public void Dress(int roll){
             if(paletteBindings==null)return;
             foreach(var binding in paletteBindings){
                 if(!binding.target||binding.choices==null||binding.choices.Length==0)continue;
                 var slots=binding.target.sharedMaterials;
-                if(binding.slot>=slots.Length)continue;
-                slots[binding.slot]=binding.choices[roll%binding.choices.Length];
+                if(binding.slot<0||binding.slot>=slots.Length)continue;
+                int choice=roll%binding.choices.Length;
+                slots[binding.slot]=binding.choices[choice];
                 binding.target.sharedMaterials=slots;
+                if(binding.tints!=null&&binding.tints.Length==binding.choices.Length){
+                    var block=new MaterialPropertyBlock();
+                    binding.target.GetPropertyBlock(block,binding.slot);
+                    binding.target.SetPropertyBlock(Tint(slots[binding.slot],binding.tints[choice],block),binding.slot);
+                }
             }
         }
     }

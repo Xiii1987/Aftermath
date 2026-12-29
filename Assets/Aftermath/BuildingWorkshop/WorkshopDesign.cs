@@ -196,7 +196,8 @@ namespace Aftermath.BuildingWorkshop
         public WorkshopOpeningStyle openingStyle;
         public Material openingFrameMaterial,openingInsertMaterial;
         // Explicitly scoped to the leaf. Imported doors require an authored renderer and slot.
-        public List<Material> doorColours=new List<Material>();
+        public List<Material> doorColours=new List<Material>(); // Legacy material alternatives.
+        public List<Color> doorTints=new List<Color>();
         public int doorColourRenderer=-1,doorColourSlot=-1;
         public List<WorkshopOpeningPaint> openingPaint=new List<WorkshopOpeningPaint>();
         public WorkshopOpeningDetail architecturalDetail;
@@ -335,6 +336,9 @@ namespace Aftermath.BuildingWorkshop
         }
         public float cornerWidth=.18f,plinthHeight=.15f,courseHeight=.10f,projection=.025f;
         public Material cornerMaterial,plinthMaterial,courseMaterial;
+        public enum CourseProfile { FlatBrick, Projecting, BevelledStone, SteppedMoulding }
+        public CourseProfile courseProfile;
+        public float courseStart,courseEnd;
         public WorkshopCornerProfile cornerProfile;
         public float cornerSegmentHeight=.24f,cornerMortarGap=.008f;
         public bool reverseCorners;

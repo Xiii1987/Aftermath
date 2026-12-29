@@ -198,7 +198,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             }
             DrawAssetHover();
         }
-        Rect ControlRect(Rect r)=>new Rect(r.x+6,r.yMax-102,162,96);
+        Rect ControlRect(Rect r)=>new Rect(r.x+6,r.yMax-12-29*((draft?draft.StoreyCount:1)+2),110,6+29*((draft?draft.StoreyCount:1)+2));
         Rect CameraRect(Rect r)=>new Rect(r.xMax-136,r.yMax-(threeD?167:38),130,threeD?161:32);
         int hiddenLayers;
         bool Visible(Tool t)=>(hiddenLayers&(1<<(int)t))==0;
@@ -548,7 +548,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(hoverMaterial.HasProperty("_Surface"))hoverMaterial.SetFloat("_Surface",1);if(hoverMaterial.HasProperty("_Blend"))hoverMaterial.SetFloat("_Blend",0);if(hoverMaterial.HasProperty("_AlphaClip"))hoverMaterial.SetFloat("_AlphaClip",0);hoverMaterial.DisableKeyword("_ALPHATEST_ON");if(hoverMaterial.HasProperty("_SrcBlend"))hoverMaterial.SetFloat("_SrcBlend",(float)UnityEngine.Rendering.BlendMode.SrcAlpha);if(hoverMaterial.HasProperty("_DstBlend"))hoverMaterial.SetFloat("_DstBlend",(float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);if(hoverMaterial.HasProperty("_ZWrite"))hoverMaterial.SetFloat("_ZWrite",0);hoverMaterial.SetOverrideTag("RenderType","Transparent");hoverMaterial.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");hoverMaterial.DisableKeyword("_ALPHAPREMULTIPLY_ON");hoverMaterial.renderQueue=(int)UnityEngine.Rendering.RenderQueue.Transparent;
                 if(hoverMaterial.HasProperty("_BaseColor"))hoverMaterial.SetColor("_BaseColor",green);if(hoverMaterial.HasProperty("_Color"))hoverMaterial.SetColor("_Color",green);
             }
-            var tint=paintingStroke?new Color(0,1,1,.48f):diagram?new Color(.18f,.95f,.85f,.45f):tool==Tool.Erase?new Color(1,.25f,.2f,.18f):new Color(1,1,1,.12f);
+            var tint=tool==Tool.Paint?new Color(0,1,1,.55f):diagram?new Color(.18f,.95f,.85f,.45f):tool==Tool.Erase?new Color(1,.25f,.2f,.18f):new Color(1,1,1,.12f);
             if(hoverMaterial.HasProperty("_BaseColor"))hoverMaterial.SetColor("_BaseColor",tint);if(hoverMaterial.HasProperty("_Color"))hoverMaterial.SetColor("_Color",tint);
             if(hoverMesh==null)hoverMesh=new Mesh{hideFlags=HideFlags.HideAndDontSave,name="Workshop paint hover"};
             var verts=new List<Vector3>();var indices=new List<int>();
@@ -558,7 +558,28 @@ namespace Aftermath.BuildingWorkshop.Editor
                     p.wall!=null?t.pick.wall==p.wall:p.floor!=null?t.pick.floor==p.floor:t.pick.ground==p.ground;
                 if(!same)continue;
                 var n=Vector3.Cross(t.b-t.a,t.c-t.a).normalized*.003f;int k=verts.Count;
-                verts.Add(t.a+n);verts.Add(t.b+n);verts.Add(t.c+n);indices.Add(k);indices.Add(k+1);indices.Add(k+2);
+                if(tool!=Tool.Paint){verts.Add(t.a+n);verts.Add(t.b+n);verts.Add(t.c+n);indices.Add(k);indices.Add(k+1);indices.Add(k+2);continue;}
+                float Station(Vector3 v)=>v.x+v.y+v.z;
+                float lo=Mathf.Min(Station(t.a),Mathf.Min(Station(t.b),Station(t.c)));
+                float hi=Mathf.Max(Station(t.a),Mathf.Max(Station(t.b),Station(t.c)));
+                List<Vector3> Clip(List<Vector3> poly,float edge,bool above){
+                    var output=new List<Vector3>();
+                    if(poly.Count==0)return output;
+                    var a=poly[poly.Count-1];
+                    foreach(var b in poly){
+                        float da=Station(a)-edge,db=Station(b)-edge;
+                        bool ia=above?da>=0:da<=0,ib=above?db>=0:db<=0;
+                        if(ia!=ib)output.Add(Vector3.Lerp(a,b,da/(da-db)));
+                        if(ib)output.Add(b);a=b;
+                    }
+                    return output;
+                }
+                for(float at=Mathf.Floor(lo/.18f)*.18f;at<=hi;at+=.18f){
+                    var poly=Clip(Clip(new List<Vector3>{t.a,t.b,t.c},at,true),at+.012f,false);
+                    if(poly.Count<3)continue;
+                    k=verts.Count;foreach(var v in poly)verts.Add(v+n);
+                    for(int j=2;j<poly.Count;j++){indices.Add(k);indices.Add(k+j-1);indices.Add(k+j);}
+                }
             }
             if(verts.Count==0)return;hoverMesh.Clear();hoverMesh.SetVertices(verts);hoverMesh.SetTriangles(indices,0);hoverMesh.RecalculateNormals();hoverMesh.RecalculateBounds();
             preview.DrawMesh(hoverMesh,Matrix4x4.identity,hoverMaterial,0);

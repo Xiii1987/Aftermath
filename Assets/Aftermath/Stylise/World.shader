@@ -20,6 +20,7 @@ Shader "Aftermath/Stylise/World" {
  [HideInInspector] _AMPlotMask("Plot hard mask",2D)="black"{}
  [HideInInspector] _AMPlotSize("Plot mask dimensions",Vector)=(0,0,0,0)
  [HideInInspector] _AMHidden("Visibility dissolve",Float)=0
+ [HideInInspector] _AMTreeHide("Tree dissolve",Float)=0
  [HideInInspector] _AMCutawayKind("Cutaway category",Float)=0
  [HideInInspector] _ZWrite("Depth write",Float)=1
  }
@@ -60,7 +61,7 @@ Shader "Aftermath/Stylise/World" {
  struct A { float4 positionOS:POSITION; float4 tint:COLOR; float3 normalOS:NORMAL; float4 tangentOS:TANGENT; float2 uv:TEXCOORD0; float2 cutawayMask:TEXCOORD1; UNITY_VERTEX_INPUT_INSTANCE_ID };
  struct V { float4 positionCS:SV_POSITION; float2 uv:TEXCOORD0; float3 n:TEXCOORD1; float4 t:TEXCOORD2; float3 world:TEXCOORD3; float cutawayMask:TEXCOORD4; float2 shellPlane:TEXCOORD5; half tileShade:TEXCOORD6; UNITY_VERTEX_OUTPUT_STEREO };
  V vert(A a) { V o=(V)0; UNITY_SETUP_INSTANCE_ID(a); UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o); o.positionCS=TransformObjectToHClip(a.positionOS.xyz); o.tileShade=all(abs(a.tint.gba*255-float3(0,173,57))<0.5)?a.tint.r*(255.0/128.0):1; o.world=TransformObjectToWorld(a.positionOS.xyz); o.uv=TRANSFORM_TEX(a.uv,_BaseMap); o.cutawayMask=a.cutawayMask.x; o.shellPlane=float2(a.positionOS.z,abs(a.normalOS.z)); o.n=TransformObjectToWorldNormal(a.normalOS); o.t=float4(TransformObjectToWorldDir(a.tangentOS.xyz),a.tangentOS.w*GetOddNegativeScale()); return o; }
- float _AMHidden, _AMCutawayKind;
+ float _AMHidden, _AMCutawayKind, _AMTreeHide;
  float4 _AMWallCut, _AMSelectedFocus;
  float AMCutaway(float3 p,float3 wallNormal) {
     // Ground shell and joinery (1), plus the combined upper storeys
@@ -102,7 +103,7 @@ Shader "Aftermath/Stylise/World" {
      ((abs(i.shellPlane.x)<.08 && i.shellPlane.y>.9) ||
       (i.world.y<.08 && abs(normalize(i.n).y)>.9) ||
       (i.cutawayMask<-.5 && i.world.y<.12 && abs(normalize(i.n).y)>.9));
- float hidden=groundFloor?0:max(_AMHidden,AMCutaway(i.world,normalize(i.n)));
+ float hidden=max(_AMTreeHide,groundFloor?0:max(_AMHidden,AMCutaway(i.world,normalize(i.n))));
  if(hidden>0)clip(frac(52.9829189*frac(dot(floor(i.positionCS.xy),float2(.06711056,.00583715))))-hidden);
  half4 c=SAMPLE_TEXTURE2D(_BaseMap,sampler_BaseMap,i.uv)*_BaseColor;
  c.rgb*=i.tileShade;
