@@ -362,6 +362,14 @@ namespace Aftermath.BuildingWorkshop.Editor
             var holesByLine=new Dictionary<(bool vertical,int line),List<(float l,float r,float low,float high)>>();
             (bool vertical,int line) Key(WorkshopWall w)=>(w.vertical,w.vertical?w.x:w.y);
             int target=d.activeStorey;
+            // Window profiles and glazing bars need an exterior normal even on
+            // ordinary walls. Reuse facade topology if present, otherwise create
+            // it lazily for this storey. Open/interior walls use the legacy normal.
+            var windowTopology=facadeTopology;
+            Vector3 WindowNormal(WorkshopWall wall){
+                windowTopology??=new ExteriorTopology(d,target);
+                return windowTopology.Outside(wall,out var outside)?outside:Normal(wall);
+            }
             try{
                 for(int level=0;level<=target;level++){
                     d.activeStorey=level;
@@ -420,8 +428,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 void Frame(float x0,float x1,float y0,float y1)=>Strip(b,w,x0,x1,depth,y0,y1,frameMat,frameMat,frameMat,true,true,true,true,new Pick{wall=w,surface=Surface.Frame},inset);
                 if(profiled){
                     var framePick=new Pick{wall=w,surface=Surface.Frame};
-                    var normal=Normal(w);var axis=Direction(w);
-                    if(facadeTopology.Outside(w,out var outside))normal=outside;
+                    var normal=WindowNormal(w);
                     float sign=Vector3.Dot(normal,Normal(w));
                     var profile=WindowSection(wf.profile,frame,depth*2,wf.bevel);
                     var outer=new[]{new Vector2(l,low),new Vector2(r,low),new Vector2(r,high),new Vector2(l,high)};
@@ -451,7 +458,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 float left=l+frame+gap,right=r-frame-gap,lo=bottom+gap,hi=high-frame-gap;
                 float glassInset=inset;
                 if(w.kind==WallKind.Window&&wf!=null){
-                    var n=Normal(w);if(facadeTopology.Outside(w,out var outside))n=outside;
+                    var n=WindowNormal(w);
                     float sign=Vector3.Dot(n,Normal(w));
                     if(profiled)glassInset-=sign*Mathf.Clamp(wf.glassRecess,-depth*.75f,depth*.75f);
                     var barOrigin=Point(w,left,glassInset+sign*.004f,lo);

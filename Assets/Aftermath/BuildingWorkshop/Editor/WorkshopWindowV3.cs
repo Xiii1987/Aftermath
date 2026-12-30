@@ -404,14 +404,15 @@ namespace Aftermath.BuildingWorkshop.Editor
             foreach(var item in otherStoreys)item.geo.Dispose();otherStoreys.Clear();
             foreach(var item in previewRoofs)item.part?.Dispose();previewRoofs.Clear();
         }
-        void BuildStoreyPreview(){
+        void BuildStoreyPreview(System.Collections.Generic.List<(int level,WorkshopGeometry.Result geo)> nextStoreys,
+            System.Collections.Generic.List<(int level,int section,WorkshopGeometry.Part part)> nextRoofs){
             int active=draft.activeStorey;
             try{
                 for(int i=0;i<draft.StoreyCount;i++){
-                    if(i!=active&&(i<active||showExterior)){draft.activeStorey=i;otherStoreys.Add((i,WorkshopGeometry.Build(draft,draft.plaster,PreviewGroundMaterial,VisiblePick,Visible(Tool.Corner))));}
+                    if(i!=active&&(i<active||showExterior)){draft.activeStorey=i;nextStoreys.Add((i,WorkshopGeometry.Build(draft,draft.plaster,PreviewGroundMaterial,VisiblePick,Visible(Tool.Corner))));}
                     if(showExterior&&Visible(Tool.Roof)){draft.activeStorey=i;
-                        if(draft.ManualRoofs){for(int j=0;j<draft.RoofSections.Count;j++){var section=draft.RoofSections[j];if(section==null)continue;var roof=WorkshopRoof.BuildSingle(draft,i,section);if(roof!=null)previewRoofs.Add((i,j,roof));}}
-                        else{var roof=WorkshopRoof.Build(draft,i);if(roof!=null)previewRoofs.Add((i,-1,roof));}
+                        if(draft.ManualRoofs){for(int j=0;j<draft.RoofSections.Count;j++){var section=draft.RoofSections[j];if(section==null)continue;var roof=WorkshopRoof.BuildSingle(draft,i,section);if(roof!=null)nextRoofs.Add((i,j,roof));}}
+                        else{var roof=WorkshopRoof.Build(draft,i);if(roof!=null)nextRoofs.Add((i,-1,roof));}
                     }
                 }
             }finally{draft.activeStorey=active;}

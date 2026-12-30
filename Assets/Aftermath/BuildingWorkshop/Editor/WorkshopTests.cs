@@ -1166,6 +1166,84 @@ namespace Aftermath.BuildingWorkshop.Editor
                 }
             }finally{Object.DestroyImmediate(d);}
         }
+        [MenuItem("Aftermath/Checks/Procedural windows")]
+        static void ProceduralWindows(){
+            var material=new Material(Shader.Find("Universal Render Pipeline/Unlit")??Shader.Find("Unlit/Color"));
+            try{ProceduralWindowRegression(material);Debug.Log("Procedural window regression passed.");}
+            finally{Object.DestroyImmediate(material);}
+        }
+        static void ProceduralWindowRegression(Material material){
+            var d=ScriptableObject.CreateInstance<WorkshopDesign>();
+            GameObject imported=null;
+            try{
+                d.width=d.depth=4;d.brick=d.plaster=d.cap=d.frame=d.floor=d.glass=material;
+                for(int x=0;x<4;x++){
+                    d.walls.Add(new WorkshopWall{x=x,y=0});
+                    d.walls.Add(new WorkshopWall{x=x,y=4});
+                    for(int y=0;y<4;y++)d.floors.Add(new WorkshopFloor{x=x,y=y});
+                }
+                for(int y=0;y<4;y++){
+                    d.walls.Add(new WorkshopWall{x=0,y=y,vertical=true});
+                    d.walls.Add(new WorkshopWall{x=4,y=y,vertical=true});
+                }
+                // All four exterior directions, including the exact plain-wall
+                // Legacy/zero-bars configuration that used to throw.
+                foreach(var w in new[]{d.FindWall(1,0,false),d.FindWall(1,4,false),d.FindWall(0,1,true),d.FindWall(4,1,true)}){
+                    var preset=new WorkshopOpenings.Preset("Regression window",.8f,1.2f,.8f,1);
+                    WorkshopOpenings.Apply(d,w,WallKind.Window,preset);
+                    w.architecturalDetail=new WorkshopOpeningDetail();
+                    var f=w.architecturalDetail.windowFrame;
+                    foreach(bool recessed in new[]{false,true}){
+                        if(recessed)WorkshopGeometry.AssignFacade(d,w,new WorkshopFacade{enabled=true,recess=.05f,material=material});
+                        else w.facade=null;
+                        var topology=new WorkshopGeometry.ExteriorTopology(d,0);
+                        Check(topology.Outside(w,out _),"Window fixture has no exterior normal");
+                        Check((WorkshopGeometry.FacadeFor(d,w,topology)!=null)==recessed,"Recessed window fixture did not change facade state");
+                        foreach(WindowFrameProfile profile in Enum.GetValues(typeof(WindowFrameProfile))){
+                            f.profile=profile;
+                            int baseFrames=0;
+                            foreach(var bars in new[]{(0,0),(1,0),(0,2),(1,3)}){
+                                f.verticalBars=bars.Item1;f.horizontalBars=bars.Item2;
+                                using(var g=WorkshopGeometry.Build(d,material)){
+                                    MeshCheck(g.shell.mesh);
+                                    Check(g.inserts.Count==1&&g.customs.Count==0,"Procedural window lost its single glazing insert");
+                                    MeshCheck(g.inserts[0].mesh);
+                                    int count=g.picks.FindAll(t=>t.pick.wall==w&&t.pick.surface==WorkshopGeometry.Surface.Frame).Count;
+                                    if(bars.Item1+bars.Item2==0){baseFrames=count;Check(baseFrames>0,"Missing outer frame");}
+                                    else Check(count>baseFrames,"Glazing bars missing from shell");
+                                }
+                            }
+                        }
+                    }
+                    w.facade=null;
+                    // Imported windows bypass profile and glazing-bar generation.
+                    if(imported==null)imported=GameObject.CreatePrimitive(PrimitiveType.Cube);
+                    w.insertPrefab=imported;
+                    using(var g=WorkshopGeometry.Build(d,material)){
+                        Check(g.customs.Count==1&&g.customs[0].prefab==imported&&g.inserts.Count==0,"Imported window was replaced by a procedural insert");
+                        Check(!g.picks.Exists(t=>t.pick.wall==w&&t.pick.surface==WorkshopGeometry.Surface.Frame&&!t.pick.imported),"Procedural frame added to imported window");
+                    }
+                    w.insertPrefab=null;
+                    WorkshopOpenings.Clear(d,w);
+                }
+                // An unfinished interior wall does not have an exterior side.
+                // Both orientations must safely fall back to the ordinary wall normal.
+                foreach(bool vertical in new[]{false,true}){
+                    var w=new WorkshopWall{x=2,y=2,vertical=vertical,exterior=false};
+                    d.walls.Add(w);
+                    var preset=new WorkshopOpenings.Preset("Interior window",.7f,1f,.8f,1);
+                    WorkshopOpenings.Apply(d,w,WallKind.Window,preset);
+                    w.architecturalDetail=new WorkshopOpeningDetail();
+                    w.architecturalDetail.windowFrame.profile=WindowFrameProfile.BevelledTimber;
+                    w.architecturalDetail.windowFrame.verticalBars=1;
+                    Check(!new WorkshopGeometry.ExteriorTopology(d,0).Outside(w,out _),"Fallback fixture unexpectedly exterior");
+                    using(var g=WorkshopGeometry.Build(d,material)){
+                        MeshCheck(g.shell.mesh);Check(g.inserts.Count==1,"Fallback window lost glazing");
+                    }
+                    d.walls.Remove(w);
+                }
+            }finally{if(imported!=null)Object.DestroyImmediate(imported);Object.DestroyImmediate(d);}
+        }
         [MenuItem("Aftermath/Checks/British architecture")]
         static void BritishArchitecture(){
             var d=ScriptableObject.CreateInstance<WorkshopDesign>();
@@ -1335,6 +1413,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 WorkshopOpenings.Clear(d,second);
                 Check(second.kind==WallKind.Solid&&second.architecturalDetail==null,"Bay survived erase");
                 SuitePolishProjectionRegression(wall,trim);
+                ProceduralWindowRegression(wall);
                 Debug.Log("British architecture mesh checks passed.");
             }finally{Object.DestroyImmediate(d);Object.DestroyImmediate(wall);Object.DestroyImmediate(trim);}
         }
