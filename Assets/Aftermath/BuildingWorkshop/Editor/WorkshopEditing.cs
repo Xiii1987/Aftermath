@@ -401,7 +401,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                     Outline(ModelBox(item.prefab),item.prefab?WorkshopGeometry.PropMatrix(item):WorkshopGeometry.PlaceholderMatrix(item),
                         item==SelectedProp,inside&&item==furnitureHover);
                 }
-                float z=tool==Tool.Roof?-draft.wallHeight:0;
+                float z=tool==Tool.Roof?-draft.wallHeight:tool==Tool.Ground?(draft.activeStorey==0?.013f:-.001f):0;
                 if(Visible(Tool.SurfaceMask)&&threeD&&(tool==Tool.SurfaceMask||draft.rearGardenMask&&(tool==Tool.Outdoor||tool==Tool.Boundaries))){
                     int m=BuildingSurfaceMaskCell.Margin;
                     for(int x=-m;x<draft.width+m;x++)for(int y=-m;y<draft.depth+m;y++){
@@ -433,9 +433,9 @@ namespace Aftermath.BuildingWorkshop.Editor
                     var ghost=gardenBrush.Copy();SnapOutdoor(ghost,HalfCell(point));
                     Outline(ModelBox(ghost.prefab),GardenPose(ghost),false,true);
                 }
-                if(tool==Tool.Outdoor||threeD&&tool!=Tool.Boundaries&&tool!=Tool.Exterior&&tool!=Tool.Interior&&tool!=Tool.Party&&tool!=Tool.Floor)return;
+                if(tool==Tool.Outdoor||threeD&&tool!=Tool.Boundaries&&tool!=Tool.Exterior&&tool!=Tool.Interior&&tool!=Tool.Party&&tool!=Tool.Floor&&tool!=Tool.Ground)return;
                 if(!inside||point.x<EditRect.xMin-.15f||point.y<EditRect.yMin-.15f||point.x>EditRect.xMax+.15f||point.y>EditRect.yMax+.15f)return;
-                Handles.color=layerErase||tool==Tool.Erase||Event.current.shift?Color.red:Color.yellow;
+                Handles.color=layerErase||tool==Tool.Erase||Event.current.shift||dragging&&dragErase?Color.red:Color.yellow;
                 if(tool==Tool.Interior||tool==Tool.Party||tool==Tool.Exterior||tool==Tool.Boundaries||
                     tool==Tool.Door||tool==Tool.Window||tool==Tool.Anchor||tool==Tool.Entrance||tool==Tool.Access){
                     var start=dragging?dragEdge:tool==Tool.Boundaries?BoundaryTarget(point):NearestEdge(point);
@@ -566,7 +566,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         bool GridTool=>!(selectOnly&&!ObjectLayer&&tool!=Tool.Floor&&tool!=Tool.Ground)&&tool!=Tool.Paint&&tool!=Tool.Select&&tool!=Tool.Door&&tool!=Tool.Window&&
             tool!=Tool.Anchor&&(tool!=Tool.Erase||eraseFloor);
         Vector2 PreviewPoint(Ray ray){
-            float z=tool==Tool.Roof?-draft.wallHeight:0;
+            float z=tool==Tool.Roof?-draft.wallHeight:tool==Tool.Ground?(draft.activeStorey==0?.013f:-.001f):0;
             var plane=new Plane(Vector3.forward,new Vector3(0,0,z));
             return plane.Raycast(ray,out float depth)?(Vector2)ray.GetPoint(depth):new Vector2(-100,-100);
         }

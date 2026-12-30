@@ -156,6 +156,10 @@ namespace Aftermath.BuildingWorkshop.Editor
                 var upper=d.AddStorey();
                 foreach(var edge in d.walls)upper.walls.Add(new WorkshopWall{x=edge.x,y=edge.y,vertical=edge.vertical,partyWall=edge.vertical&&edge.x==5});
                 upper.roofType=WorkshopRoofType.SingleHip;upper.roofDirection=WorkshopRoofDirection.North;
+                upper.roofPitch=45;upper.roofDetail.ridge=true;upper.roofDetail.ridgeProfile=RidgeTileProfile.HalfRound;upper.roofDetail.ridgeTiles=true;
+                bayWindow.architecturalDetail.extension.integratedRoof=true;bayWindow.architecturalDetail.extension.pitch=12;
+                bayWindow.architecturalDetail.extension.tileCourses=true;bayWindow.architecturalDetail.windowFrame.profile=WindowFrameProfile.SteppedUPVC;
+                bayWindow.architecturalDetail.windowFrame.verticalBars=1;bayWindow.architecturalDetail.windowFrame.horizontalBars=2;
                 upper.roofDetail.stacks.Add(new RoofStack{center=new Vector2(3,3.5f),clay=painted});
                 updated=WorkshopAssets.Bake(d,false,folder,p=>WorkshopWorldLibrary.Publish(d,p));
                 VerifyShell(updated);

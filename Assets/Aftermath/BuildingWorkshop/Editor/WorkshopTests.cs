@@ -1216,6 +1216,35 @@ namespace Aftermath.BuildingWorkshop.Editor
                 d.floors.Add(occupied);
                 Check(WorkshopGeometry.BayEligibility(d,first,opt)!=null,"Occupied exterior cell accepted");
                 d.floors.Remove(occupied);
+                // Actual supported roof intersection, with exact changing
+                // rear cuts as the host roof pitch changes.
+                upper.roofType=WorkshopRoofType.GabledTerrace;
+                upper.roofDirection=WorkshopRoofDirection.North;
+                upper.roofEnabled=true;
+                opt.integratedRoof=true;opt.pitch=16;opt.tileCourses=true;
+                float lastReach=float.PositiveInfinity;
+                foreach(float pitch in new[]{35f,45f,55f}){
+                    upper.roofPitch=pitch;
+                    var runs=WorkshopGeometry.BayRuns(d,out var issue);
+                    Check(issue==null&&runs.Count==1&&runs[0].roofJoin!=null,issue??"Integrated bay join missing");
+                    var join=runs[0].roofJoin;
+                    float reach=0;
+                    foreach(var point in join.domain){
+                        Check(join.Height(point)>=join.main.At(point)-.0002f,"Bay cut below main slope");
+                        reach=Mathf.Max(reach,point.y);
+                    }
+                    Check(reach<lastReach,"Bay join failed to adjust to host pitch");
+                    lastReach=reach;
+                    using(var roof=WorkshopRoof.Build(d,1)){
+                        MeshCheck(roof.mesh);
+                        Check(roof.mesh.bounds.min.y<.65f,"Integrated bay roof not emitted");
+                    }
+                }
+                upper.roofPitch=10;
+                Check(WorkshopOpenings.Validate(d)!=null&&WorkshopOpenings.Validate(d,true)==null,"Unsupported join was not reported");
+                d.activeStorey=1;
+                using(var fallback=WorkshopGeometry.Build(d,wall))MeshCheck(fallback.shell.mesh);
+                d.activeStorey=0;opt.integratedRoof=false;opt.tileCourses=false;upper.roofPitch=35;
                 // Four physical hip ends in clockwise order, including road alignment.
                 var orientation=WorkshopRoofDirection.North;bool high=false;
                 var expectedEnds=new[]{3,0,1,2,3};
@@ -1238,6 +1267,13 @@ namespace Aftermath.BuildingWorkshop.Editor
                 d.RoofWallMaterial=wall;d.roofMaterial=wall;
                 d.RoofDetail=new WorkshopRoofDetail{ridge=true,gutter=true,downpipes=true,tileCourses=true};
                 d.RoofDetail.stacks.Add(new RoofStack{center=new Vector2(5,4),clay=trim});
+                foreach(var tile in new[]{RidgeTileProfile.Angled,RidgeTileProfile.HalfRound})foreach(bool overlap in new[]{false,true}){
+                    d.RoofDetail.ridgeProfile=tile;d.RoofDetail.ridgeTiles=overlap;
+                    using(var test=WorkshopRoof.Build(d,1)){
+                        MeshCheck(test.mesh);
+                        Near(test.mesh.bounds.max.x,d.width,"Ridge profile crosses mirrored party wall");
+                    }
+                }
                 using(var roof=WorkshopRoof.Build(d,1)){
                     MeshCheck(roof.mesh);Check(Array.IndexOf(roof.materials,trim)>=0,"Ridge pots missing");
                     Near(roof.mesh.bounds.max.x,d.width,"Party end misses mirrored join");
@@ -1272,9 +1308,28 @@ namespace Aftermath.BuildingWorkshop.Editor
                         }
                     }
                 }finally{opt.sill=null;Object.DestroyImmediate(sillMaterial);}
+                // Ordinary glazing keeps a single insert as the pane count changes.
+                var original=first.architecturalDetail.windowFrame;
+                opt.bay=false;
+                foreach(var profile in new[]{WindowFrameProfile.BevelledTimber,WindowFrameProfile.SteppedUPVC,WindowFrameProfile.Minimal}){
+                    original.profile=profile;original.verticalBars=1;
+                    foreach(int horizontal in new[]{1,2,3}){
+                        original.horizontalBars=horizontal;original.horizontalOffset=.2f;original.horizontalBarIndex=horizontal-1;
+                        using(var result=WorkshopGeometry.Build(d,wall)){
+                            MeshCheck(result.shell.mesh);
+                            Check(result.inserts.Count==2,"Procedural glazing bars created extra inserts or removed window");
+                        }
+                    }
+                }
+                opt.bay=true;opt.masonryUVScale=new Vector2(2,3);opt.bandUVOffset=new Vector2(.2f,.4f);
+                using(var result=WorkshopGeometry.Build(d,wall))MeshCheck(result.shell.mesh);
                 var clone=Object.Instantiate(d);
                 try{
-                    var saved=clone.FindWall(1,1,false).architecturalDetail.extension;
+                    var clonedWall=clone.FindWall(1,1,false);
+                    Check(clonedWall.architecturalDetail.windowFrame.horizontalBars==3&&
+                        clonedWall.architecturalDetail.windowFrame.profile==WindowFrameProfile.Minimal,"Window frame settings lost in clone");
+                    var saved=clonedWall.architecturalDetail.extension;
+                    Check(saved.masonryUVScale==new Vector2(2,3)&&saved.bandUVOffset==new Vector2(.2f,.4f),"Local bay UV settings lost");
                     Check(saved.bay&&saved.glass==trim&&clone.upperStoreys[0].roofDetail.stacks[0].clay==trim,"Architecture settings lost in clone");
                 }finally{Object.DestroyImmediate(clone);}
                 WorkshopOpenings.Clear(d,second);

@@ -402,7 +402,10 @@ namespace Aftermath.BuildingWorkshop.Editor
                 string label=w.kind+"_"+w.x+"_"+w.y+(w.vertical?"_V":"_H");
                 float facadeInset=OpeningFacadeInset(w,facade,l,r,low,high,h,Mathf.Min(h,.055f));
                 if(w.insertPrefab!=null){result.customs.Add(new Custom{prefab=w.insertPrefab,wall=w,name=label,position=Point(w,(l+r)*.5f,facadeInset,low),rotation=Orientation(w,WallFace.A)});continue;}
-                float frame=Mathf.Min(.045f,(r-l)*.18f);float depth=Mathf.Min(h,.055f);
+                var wf=w.kind==WallKind.Window?w.architecturalDetail?.windowFrame:null;
+                bool profiled=wf!=null&&wf.profile!=WindowFrameProfile.Legacy;
+                float frame=FrameWidth(wf,r-l,high-low,Mathf.Min(.045f,(r-l)*.18f));float depth=Mathf.Min(h,.055f);
+                if(profiled)depth=Mathf.Min(h,Mathf.Clamp(wf.depth,.008f,.2f)*.5f);
                 // Default frame is part of the static shell. Its own cap/side material is uniform.
                 float inset=facadeInset;
                 if(w.kind==WallKind.Door){
@@ -415,11 +418,45 @@ namespace Aftermath.BuildingWorkshop.Editor
                 }
                 var frameMat=w.openingFrameMaterial!=null?w.openingFrameMaterial:d.frame;
                 void Frame(float x0,float x1,float y0,float y1)=>Strip(b,w,x0,x1,depth,y0,y1,frameMat,frameMat,frameMat,true,true,true,true,new Pick{wall=w,surface=Surface.Frame},inset);
-                Frame(l,l+frame,low,high);Frame(r-frame,r,low,high);Frame(l+frame,r-frame,high-frame,high);
-                float bottom=low;if(w.kind==WallKind.Window){Frame(l+frame,r-frame,low,low+frame);bottom+=frame;}
+                if(profiled){
+                    var framePick=new Pick{wall=w,surface=Surface.Frame};
+                    var normal=Normal(w);var axis=Direction(w);
+                    if(facadeTopology.Outside(w,out var outside))normal=outside;
+                    float sign=Vector3.Dot(normal,Normal(w));
+                    var profile=WindowSection(wf.profile,frame,depth*2,wf.bevel);
+                    var outer=new[]{new Vector2(l,low),new Vector2(r,low),new Vector2(r,high),new Vector2(l,high)};
+                    var inner=new[]{new Vector2(l+frame,low+frame),new Vector2(r-frame,low+frame),new Vector2(r-frame,high-frame),new Vector2(l+frame,high-frame)};
+                    Vector3 At(int i,Vector2 q){
+                        var p=Vector2.Lerp(outer[i],inner[i],q.x);
+                        return Point(w,p.x,inset+sign*(q.y*depth*2-depth),p.y);
+                    }
+                    for(int j=0;j<4;j++){
+                        int next=(j+1)%4;
+                        for(int i=0;i<profile.Length;i++){
+                            int k=(i+1)%profile.Length;
+                            var a0=At(j,profile[i]);var a1=At(next,profile[i]);var c1=At(next,profile[k]);var c0=At(j,profile[k]);
+                            var inward=At(j,new Vector2(1,0))-At(j,new Vector2(0,0))+At(next,new Vector2(1,0))-At(next,new Vector2(0,0));
+                            var outward=inward.normalized*(profile[k].y-profile[i].y)*depth*2-normal*(profile[k].x-profile[i].x)*frame;
+                            b.Quad(a0,a1,c1,c0,outward.normalized,frameMat,framePick,p=>WallUV(w,p));
+                        }
+                    }
+                }else{
+                    Frame(l,l+frame,low,high);Frame(r-frame,r,low,high);Frame(l+frame,r-frame,high-frame,high);
+                    if(w.kind==WallKind.Window)Frame(l+frame,r-frame,low,low+frame);
+                }
+                float bottom=low+(w.kind==WallKind.Window?frame:0);
                 // Multi-segment panels, separate double-door hinges and shutter ribs.
                 // Default inserts participate in surface picking.
-                float left=l+frame+.006f,right=r-frame-.006f,lo=bottom+.006f,hi=high-frame-.006f;
+                float gap=profiled?.001f:.006f;
+                float left=l+frame+gap,right=r-frame-gap,lo=bottom+gap,hi=high-frame-gap;
+                float glassInset=inset;
+                if(w.kind==WallKind.Window&&wf!=null){
+                    var n=Normal(w);if(facadeTopology.Outside(w,out var outside))n=outside;
+                    float sign=Vector3.Dot(n,Normal(w));
+                    if(profiled)glassInset-=sign*Mathf.Clamp(wf.glassRecess,-depth*.75f,depth*.75f);
+                    var barOrigin=Point(w,left,glassInset+sign*.004f,lo);
+                    GlazingBars(b,new Pick{wall=w,surface=Surface.Frame},frameMat,wf,barOrigin,Direction(w),Vector3.back,n,right-left,hi-lo);
+                }
                 bool glass=w.kind==WallKind.Window||w.openingStyle==WorkshopOpeningStyle.GlassDouble;
                 bool doubleDoor=w.kind==WallKind.Door&&(w.openingStyle==WorkshopOpeningStyle.Double||w.openingStyle==WorkshopOpeningStyle.GlassDouble);
                 var material=w.openingInsertMaterial!=null?w.openingInsertMaterial:glass?d.glass:d.door;
@@ -432,7 +469,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                     if(w.openingStyle==WorkshopOpeningStyle.Shutter){
                         for(float y=.12f;y<hi-lo-.04f;y+=.15f)BoxLocal(leaf,new Vector3(a0-pivotT+.006f,y,thickness-.003f),new Vector3(a1-pivotT-.006f,y+.018f,thickness+.012f),material,pick);
                     }
-                    var part=leaf.Finish(label+suffix);part.matrix=Matrix4x4.TRS(Point(w,pivotT,inset,lo),rot,Vector3.one);result.inserts.Add(part);
+                    var part=leaf.Finish(label+suffix);part.matrix=Matrix4x4.TRS(Point(w,pivotT,glassInset,lo),rot,Vector3.one);result.inserts.Add(part);
                     foreach(var tri in triangles){var t=tri;t.a=part.matrix.MultiplyPoint3x4(t.a);t.b=part.matrix.MultiplyPoint3x4(t.b);t.c=part.matrix.MultiplyPoint3x4(t.c);result.picks.Add(t);}
                 }
                 if(doubleDoor){float mid=(left+right)*.5f;Leaf(left,mid-.006f,left,"_LeftLeaf");Leaf(mid+.006f,right,right,"_RightLeaf");}

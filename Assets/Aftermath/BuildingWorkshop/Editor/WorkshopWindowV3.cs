@@ -222,6 +222,12 @@ namespace Aftermath.BuildingWorkshop.Editor
                 detail.ridge=EditorGUILayout.Toggle("Ridge / hip capping",detail.ridge);
                 if(detail.ridge){
                     using(new EditorGUILayout.HorizontalScope()){DrawProfileIcon(new[]{new Vector2(-1,0),new Vector2(0,.7f),new Vector2(1,0),new Vector2(1,-.12f),new Vector2(0,.5f),new Vector2(-1,-.12f)});EditorGUILayout.BeginVertical();
+                    detail.ridgeProfile=(RidgeTileProfile)EditorGUILayout.EnumPopup("Ridge tile profile",detail.ridgeProfile);
+                    detail.ridgeTiles=EditorGUILayout.Toggle("Overlapping ridge / hip tiles",detail.ridgeTiles);
+                    if(detail.ridgeTiles){
+                        detail.ridgeTileLength=SuiteNavigation.Slider("Tile length (m)",detail.ridgeTileLength,.15f,1);
+                        detail.ridgeTileOverlap=SuiteNavigation.Slider("Tile overlap (m)",detail.ridgeTileOverlap,0,detail.ridgeTileLength*.45f);
+                    }
                     detail.ridgeWidth=SuiteNavigation.Slider("Ridge width (m)",detail.ridgeWidth,.05f,.8f);
                     detail.ridgeHeight=SuiteNavigation.Slider("Ridge height (m)",detail.ridgeHeight,.02f,.4f);EditorGUILayout.EndVertical();}
                     detail.ridgeUVScale=EditorGUILayout.Vector2Field("Ridge UV tiling",detail.ridgeUVScale);
@@ -771,7 +777,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(existing!=null&&GUILayout.Button("Reset to automatic")){Change("Reset corner override");draft.CornerOverrides.RemoveAll(o=>o.point==p);}
         }
         void DrawOpeningDetail(WorkshopWall w){
-            if((!w.exterior||w.partyWall)&&w.architecturalDetail?.extension?.bay!=true)return;
+            if((!w.exterior||w.partyWall)&&w.kind!=WallKind.Window&&w.architecturalDetail?.extension?.bay!=true)return;
             EditorGUILayout.Space();EditorGUILayout.LabelField("OPENING ARCHITECTURAL DETAIL",EditorStyles.boldLabel);
             var detail=w.architecturalDetail?.Copy()??new WorkshopOpeningDetail();
             EditorGUI.BeginChangeCheck();
@@ -794,9 +800,10 @@ namespace Aftermath.BuildingWorkshop.Editor
                 t.uvAngle=EditorGUILayout.FloatField("UV rotation (°)",t.uvAngle);
                 if(GUILayout.Button("Reset "+label+" UVs")){t.uvScale=Vector2.one;t.uvOffset=Vector2.zero;t.uvAngle=0;GUI.changed=true;}
             }
-            ExtensionControls(w,detail.extension);
-            if(w.kind==WallKind.Window&&!detail.extension.bay)Trim("Stone sill",detail.sill,false);
-            if(w.kind!=WallKind.Window||!detail.extension.bay){Trim("Lintel / head",detail.lintel,true);Trim("Side surrounds",detail.surround,false);}
+            if(w.kind==WallKind.Window&&w.insertPrefab==null)WindowFrameControls(detail.windowFrame);
+            if(w.exterior&&!w.partyWall||detail.extension.bay)ExtensionControls(w,detail.extension);
+            if(w.exterior&&w.kind==WallKind.Window&&!detail.extension.bay)Trim("Stone sill",detail.sill,false);
+            if(w.exterior&&(w.kind!=WallKind.Window||!detail.extension.bay)){Trim("Lintel / head",detail.lintel,true);Trim("Side surrounds",detail.surround,false);}
             if(EditorGUI.EndChangeCheck()){Change("Edit opening trim");w.architecturalDetail=detail;}
         }
         void EraseWallRun(Edge edge,Vector2 p){

@@ -239,7 +239,8 @@ namespace Aftermath.BuildingWorkshop
     public enum WorkshopRoofType { Flat, Hipped, GabledTerrace, MonoPitch, None, SingleHip }
     public enum PorchProfile { None, Slab, Bracketed, MonoPitch, Gabled }
     [Serializable] public sealed class OpeningExtension {
-        public bool bay,twoStoreys,flat,brackets,tileCourses;
+        public bool bay,twoStoreys,flat,brackets,tileCourses,integratedRoof;
+        public Vector2 masonryUVScale=Vector2.one,masonryUVOffset,bandUVScale=Vector2.one,bandUVOffset;
         public float courseSpacing=.32f,courseLip=.02f;
         public PorchProfile porch;
         public float depth=.65f,angle=55,band=.85f,width=1.6f,offset=.08f,pitch=22;
@@ -254,11 +255,15 @@ namespace Aftermath.BuildingWorkshop
         public RoofStack Copy()=>(RoofStack)MemberwiseClone();
     }
     // Preserve the numeric values of the original four serialized styles.
+    public enum RidgeTileProfile { Continuous, Angled, HalfRound }
     public enum WorkshopRoofEdgeStyle { None, Fascia, Flashing, Parapet, SteppedFascia, BevelledFascia, MouldedFascia, FasciaAndSoffit }
     [Serializable] public sealed class WorkshopRoofDetail
     {
         public WorkshopRoofEdgeStyle edgeStyle;
         public bool ridge, gutter, tileCourses;
+        public RidgeTileProfile ridgeProfile;
+        public bool ridgeTiles;
+        public float ridgeTileLength=.45f,ridgeTileOverlap=.07f;
         public bool topFlashing, downpipes;
         [Min(0)] public int downpipeStoreys; // zero = reach ground automatically
         public float flashingWidth=.18f,flashingHeight=.15f,downpipeDiameter=.075f;
@@ -334,11 +339,20 @@ namespace Aftermath.BuildingWorkshop
         public float verticalOffset;
         public WorkshopOpeningTrim Copy()=>(WorkshopOpeningTrim)MemberwiseClone();
     }
+    public enum WindowFrameProfile { Legacy, Square, BevelledTimber, SteppedUPVC, SlimAluminium, Minimal }
+    [Serializable] public sealed class WindowFrameSettings {
+        public WindowFrameProfile profile;
+        public float width=.045f,depth=.055f,bevel=.012f,glassRecess;
+        public int verticalBars,horizontalBars,verticalBarIndex=-1,horizontalBarIndex=-1;
+        public float barWidth=.022f,barDepth=.025f,verticalOffset,horizontalOffset;
+        public WindowFrameSettings Copy()=>(WindowFrameSettings)MemberwiseClone();
+    }
     [Serializable] public sealed class WorkshopOpeningDetail
     {
         public WorkshopOpeningTrim sill=new WorkshopOpeningTrim(),lintel=new WorkshopOpeningTrim(),surround=new WorkshopOpeningTrim();
         public OpeningExtension extension=new OpeningExtension();
-        public WorkshopOpeningDetail Copy()=>new WorkshopOpeningDetail{extension=extension?.Copy()??new OpeningExtension(),sill=sill?.Copy()??new WorkshopOpeningTrim(),lintel=lintel?.Copy()??new WorkshopOpeningTrim(),surround=surround?.Copy()??new WorkshopOpeningTrim()};
+        public WindowFrameSettings windowFrame=new WindowFrameSettings();
+        public WorkshopOpeningDetail Copy()=>new WorkshopOpeningDetail{windowFrame=windowFrame?.Copy()??new WindowFrameSettings(),extension=extension?.Copy()??new OpeningExtension(),sill=sill?.Copy()??new WorkshopOpeningTrim(),lintel=lintel?.Copy()??new WorkshopOpeningTrim(),surround=surround?.Copy()??new WorkshopOpeningTrim()};
     }
     public enum WallBandProfile { Square, Bevelled, Stepped }
     [Serializable] public sealed class WorkshopWallBand
