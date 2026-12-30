@@ -118,11 +118,11 @@ namespace Aftermath.BuildingWorkshop.Editor
         void DrawRoofCourses(WorkshopRoofSection section=null){
             var type=section?.type??draft.RoofType;
             EditorGUILayout.Space();EditorGUILayout.LabelField("TILE COURSES",EditorStyles.boldLabel);
-            if(type!=WorkshopRoofType.GabledTerrace&&type!=WorkshopRoofType.MonoPitch){
-                EditorGUILayout.HelpBox("Overlapping courses are available on gabled and mono-pitched roofs.",MessageType.None);return;
+            if(type!=WorkshopRoofType.GabledTerrace&&type!=WorkshopRoofType.MonoPitch&&type!=WorkshopRoofType.SingleHip){
+                EditorGUILayout.HelpBox("Overlapping courses are available on gabled, single-hipped and mono-pitched roofs.",MessageType.None);return;
             }
             var detail=(section?.detail??draft.RoofDetail).Copy();EditorGUI.BeginChangeCheck();
-            if(type==WorkshopRoofType.GabledTerrace||type==WorkshopRoofType.MonoPitch){
+            if(type==WorkshopRoofType.GabledTerrace||type==WorkshopRoofType.MonoPitch||type==WorkshopRoofType.SingleHip){
                 detail.tileCourses=EditorGUILayout.Toggle("Overlapping courses",detail.tileCourses);
                 if(detail.tileCourses){
                     using(new EditorGUILayout.HorizontalScope()){
@@ -248,7 +248,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(EditorGUI.EndChangeCheck()){Change("Edit roof detailing");if(section!=null)section.detail=detail;else draft.RoofDetail=detail;}
             EditorGUILayout.HelpBox("Details bake with this storey's roof. Overhang is limited by plot clearance; only complete exposed non-party-wall runs receive trim.",MessageType.None);
         }
-        WorkshopRoofDirection DrawRoofOrientation(WorkshopRoofType type,WorkshopRoofDirection direction){
+        WorkshopRoofDirection DrawRoofOrientation(WorkshopRoofType type,WorkshopRoofDirection direction,ref bool hipHigh){
             if(type==WorkshopRoofType.GabledTerrace||type==WorkshopRoofType.SingleHip){
                 int current=direction==WorkshopRoofDirection.RoadAligned?0:WorkshopRoof.RidgeRunsNorthSouth(direction,draft.roadFrontage)?1:2;
                 int next=EditorGUILayout.Popup("Ridge direction",current,new[]{"Road aligned","North–South","East–West"});
@@ -258,7 +258,20 @@ namespace Aftermath.BuildingWorkshop.Editor
                 int next=EditorGUILayout.Popup("Uphill direction",current,new[]{"Road aligned","Rises north","Rises east","Rises south","Rises west"});
                 if(next!=current)direction=(WorkshopRoofDirection)next;
             }else return direction;
-            if(GUILayout.Button("Rotate 90°")){direction=WorkshopRoof.RotateDirection(direction,draft.roadFrontage);GUI.changed=true;}
+            if(type==WorkshopRoofType.SingleHip){
+                bool ns=WorkshopRoof.RidgeRunsNorthSouth(direction,draft.roadFrontage);
+                int current=ns?(hipHigh?0:2):(hipHigh?1:3);
+                int next=EditorGUILayout.Popup("Hipped end",current,new[]{"North","East","South","West"});
+                if(next!=current){
+                    direction=next%2==0?WorkshopRoofDirection.East:WorkshopRoofDirection.North;
+                    hipHigh=next<2;
+                }
+            }
+            if(GUILayout.Button("Rotate 90°")){
+                if(type==WorkshopRoofType.SingleHip)direction=WorkshopRoof.RotateSingleHip(direction,draft.roadFrontage,ref hipHigh);
+                else direction=WorkshopRoof.RotateDirection(direction,draft.roadFrontage);
+                GUI.changed=true;
+            }
             return direction;
         }
         [SerializeField] int roofSettingsTab;
@@ -301,7 +314,8 @@ namespace Aftermath.BuildingWorkshop.Editor
             }
             EditorGUI.BeginChangeCheck();
             var type=(WorkshopRoofType)EditorGUILayout.EnumPopup("Roof type",draft.roofEnabled?draft.RoofType:WorkshopRoofType.None);
-            var direction=DrawRoofOrientation(type,draft.RoofDirection);
+            bool hipHigh=draft.RoofDetail.hipHigh;
+            var direction=DrawRoofOrientation(type,draft.RoofDirection,ref hipHigh);
             EditorGUILayout.LabelField("Roof surface",draft.roofMaterial!=null?draft.roofMaterial.name:"Default");if(GUILayout.Button("Browse roof surfaces"))roofPalette=1;
             EditorGUILayout.LabelField("Roof wall",draft.RoofWallMaterial!=null?draft.RoofWallMaterial.name:"UV checker (default)");if(GUILayout.Button("Browse roof wall materials"))roofPalette=2;
             var uvScale=EditorGUILayout.Vector2Field("Roof UV tiling",draft.RoofUVScale);
@@ -310,7 +324,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             EditorGUILayout.HelpBox("1 x 1 repeats the texture once per metre along the roof surface.",MessageType.None);
             float angle=draft.RoofPitch;if(type!=WorkshopRoofType.None&&type!=WorkshopRoofType.Flat)angle=SuiteNavigation.Slider("Roof pitch",angle,5,60);
             if(EditorGUI.EndChangeCheck()){
-                Change("Edit storey roof");draft.RoofType=type;draft.roofEnabled=type!=WorkshopRoofType.None;draft.RoofPitch=angle;draft.RoofDirection=direction;draft.RoofUVScale=uvScale;draft.RoofUVOffset=uvOffset;
+                Change("Edit storey roof");draft.RoofType=type;draft.roofEnabled=type!=WorkshopRoofType.None;draft.RoofPitch=angle;draft.RoofDirection=direction;var roofDetail=draft.RoofDetail;roofDetail.hipHigh=hipHigh;draft.RoofDetail=roofDetail;draft.RoofUVScale=uvScale;draft.RoofUVOffset=uvOffset;
             }
             DrawRoofCourses();
             if(draft.RoofWallMaterial!=null&&GUILayout.Button("Reset roof wall to UV checker")){Change("Reset roof wall material");draft.RoofWallMaterial=null;}
@@ -686,7 +700,8 @@ namespace Aftermath.BuildingWorkshop.Editor
             }
             EditorGUI.BeginChangeCheck();
             var type=(WorkshopRoofType)EditorGUILayout.EnumPopup("Roof type",s?.type??draft.RoofType);
-            var direction=DrawRoofOrientation(type,s?.direction??draft.RoofDirection);
+            bool hipHigh=(s?.detail??draft.RoofDetail).hipHigh;
+            var direction=DrawRoofOrientation(type,s?.direction??draft.RoofDirection,ref hipHigh);
             float angle=s?.pitch??draft.RoofPitch;if(type!=WorkshopRoofType.Flat&&type!=WorkshopRoofType.None)angle=SuiteNavigation.Slider("Pitch",angle,5,60);
             var scale=EditorGUILayout.Vector2Field("UV tiling",s?.uvScale??draft.RoofUVScale);scale=new Vector2(Mathf.Max(.01f,scale.x),Mathf.Max(.01f,scale.y));
             var offset=EditorGUILayout.Vector2Field("UV offset",s?.uvOffset??draft.RoofUVOffset);
@@ -695,7 +710,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(draft.RoofSections.Exists(q=>q!=null&&q!=s&&q.rect.Overlaps(s.rect)&&!WorkshopRoof.CrossGable(draft,candidate,q))){
                     status="Separate joined roofs before changing the ridge axis or roof type.";return;
                 }
-                s.type=type;s.direction=direction;s.pitch=angle;s.uvScale=scale;s.uvOffset=offset;}else{draft.RoofType=type;draft.RoofDirection=direction;draft.RoofPitch=angle;draft.RoofUVScale=scale;draft.RoofUVOffset=offset;}}
+                s.type=type;s.direction=direction;s.detail??=new WorkshopRoofDetail();s.detail.hipHigh=hipHigh;s.pitch=angle;s.uvScale=scale;s.uvOffset=offset;}else{draft.RoofType=type;draft.RoofDirection=direction;var roofDetail=draft.RoofDetail;roofDetail.hipHigh=hipHigh;draft.RoofDetail=roofDetail;draft.RoofPitch=angle;draft.RoofUVScale=scale;draft.RoofUVOffset=offset;}}
             // UnityEngine.Object can be a destroyed/missing native object even
             // when its managed reference is non-null. Use Unity's null equality
             // instead of ?.name, which bypasses it and can abort the inspector.
@@ -756,7 +771,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(existing!=null&&GUILayout.Button("Reset to automatic")){Change("Reset corner override");draft.CornerOverrides.RemoveAll(o=>o.point==p);}
         }
         void DrawOpeningDetail(WorkshopWall w){
-            if(!w.exterior||w.partyWall)return;
+            if((!w.exterior||w.partyWall)&&w.architecturalDetail?.extension?.bay!=true)return;
             EditorGUILayout.Space();EditorGUILayout.LabelField("OPENING ARCHITECTURAL DETAIL",EditorStyles.boldLabel);
             var detail=w.architecturalDetail?.Copy()??new WorkshopOpeningDetail();
             EditorGUI.BeginChangeCheck();

@@ -93,6 +93,17 @@ namespace Aftermath.BuildingWorkshop.Editor
                 default:return WorkshopRoofDirection.North;
             }
         }
+        internal static WorkshopRoofDirection RotateSingleHip(WorkshopRoofDirection direction,Frontage frontage,ref bool hipHigh){
+            if(!RidgeRunsNorthSouth(direction,frontage))hipHigh=!hipHigh;
+            return RotateDirection(direction,frontage);
+        }
+        // Both full roofs and small architectural canopies use the same
+        // short rising lap and long falling course profile.
+        internal static IEnumerable<(float start,float end,float low,float high)> CourseBands(float start,float end,float lip){
+            float peak=Mathf.Lerp(start,end,.07f);
+            yield return (start,peak,0,lip);
+            yield return (peak,end,lip,0);
+        }
         // Same canonical horizontal and storey-height UV frame as shell walls.
         internal static Vector2 RoofWallUV(Vector3 point,bool vertical)=>new Vector2(vertical?point.y:point.x,-point.z/WorkshopDesign.StandardStoreyHeight);
         internal static HashSet<Vector2Int> BlockedCells(WorkshopDesign d,int level){
@@ -814,12 +825,12 @@ namespace Aftermath.BuildingWorkshop.Editor
                     if(poly.Count<3)continue;
                     // Close the bed beneath courses where two different lip
                     // heights meet, even if both flashing strips are disabled.
-                    if(detail.tileCourses&&joins.Count>0){
+                    if(detail.tileCourses&&(joins.Count>0||roofType==WorkshopRoofType.SingleHip)){
                         Vector3 Bed(Vector2 pt)=>P(pt)+Vector3.forward*.002f;
                         for(int j=2;j<poly.Count;j++)Tri(Bed(poly[0]),Bed(poly[j-1]),Bed(poly[j]),Vector3.back,roof,
                             RoofUV(poly[0]),RoofUV(poly[j-1]),RoofUV(poly[j]));
                     }
-                    if(detail.tileCourses&&(roofType==WorkshopRoofType.GabledTerrace||roofType==WorkshopRoofType.MonoPitch)){
+                    if(detail.tileCourses&&(roofType==WorkshopRoofType.GabledTerrace||roofType==WorkshopRoofType.MonoPitch||roofType==WorkshopRoofType.SingleHip)){
                         // Split along the pitch. A short steep return creates a hard lower tile edge.
                         var plane=planes[i];
                         float spacing=Mathf.Clamp(detail.courseSpacing,.15f,.6f)/Mathf.Sqrt(1+slope*slope);
@@ -833,6 +844,15 @@ namespace Aftermath.BuildingWorkshop.Editor
                             for(int edgeIndex=0;edgeIndex<band.Count;edgeIndex++){
                                 var p0=band[edgeIndex];var p1=band[(edgeIndex+1)%band.Count];
                                 if(Mathf.Abs(plane.At(p0)-plane.At(p1))<.00001f)continue;
+                                if(roofType==WorkshopRoofType.SingleHip){
+                                    bool shared=false;
+                                    for(int k=0;k<planes.Length;k++)if(k!=i&&Mathf.Abs(plane.At(p0)-planes[k].At(p0))<.0005f&&Mathf.Abs(plane.At(p1)-planes[k].At(p1))<.0005f){shared=true;break;}
+                                    if(shared)continue;
+                                    if(partyEnd==0&&Mathf.Abs(p0.y-bounds.yMin)<.0005f&&Mathf.Abs(p1.y-bounds.yMin)<.0005f||
+                                       partyEnd==1&&Mathf.Abs(p0.x-bounds.xMax)<.0005f&&Mathf.Abs(p1.x-bounds.xMax)<.0005f||
+                                       partyEnd==2&&Mathf.Abs(p0.y-bounds.yMax)<.0005f&&Mathf.Abs(p1.y-bounds.yMax)<.0005f||
+                                       partyEnd==3&&Mathf.Abs(p0.x-bounds.xMin)<.0005f&&Mathf.Abs(p1.x-bounds.xMin)<.0005f)continue;
+                                }
                                 var outward=new Vector3(p1.y-p0.y,p0.x-p1.x,0);
                                 Vector2 SideUV(Vector3 point)=>new Vector2(Vector2.Dot(new Vector2(point.x,point.y),plane.n),-point.z);
                                 Tri(P(p0),P(p1),Tile(p1),outward,roof,SideUV(P(p0)),SideUV(P(p1)),SideUV(Tile(p1)));
@@ -862,11 +882,15 @@ namespace Aftermath.BuildingWorkshop.Editor
                         if(wallFace.Count==0){wallMin=min;wallMax=max;}
                         int count=Mathf.Max(1,Mathf.RoundToInt((wallMax-wallMin)/spacing));
                         float rowSize=Mathf.Max(.001f,(wallMax-wallMin)/count);
+                        if(roofType==WorkshopRoofType.SingleHip){
+                            // Same height station on every clipped plane so laps
+                            // join the hip instead of climbing at different rates.
+                            wallMin=0;rowSize=spacing;
+                        }
                         int first=Mathf.FloorToInt((min-wallMin)/rowSize),last=Mathf.CeilToInt((max-wallMin)/rowSize);
                         for(int courseIndex=first;courseIndex<last;courseIndex++){
                             float start=wallMin+courseIndex*rowSize,end=start+rowSize;
-                            float peak=Mathf.Lerp(start,end,.07f);
-                            Strip(start,peak,0,lip,courseIndex);Strip(peak,end,lip,0,courseIndex);
+                            foreach(var band in CourseBands(start,end,lip))Strip(band.start,band.end,band.low,band.high,courseIndex);
                         }
                     }else for(int j=1;j+1<poly.Count;j++)Tri(P(poly[0]),P(poly[j]),P(poly[j+1]),Vector3.back,roof,RoofUV(poly[0]),RoofUV(poly[j]),RoofUV(poly[j+1]));
                 }

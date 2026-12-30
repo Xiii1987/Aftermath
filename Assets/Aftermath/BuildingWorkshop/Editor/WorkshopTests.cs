@@ -1192,6 +1192,38 @@ namespace Aftermath.BuildingWorkshop.Editor
                     return w;
                 }
                 var first=Bay(1);first.architecturalDetail.extension.twoStoreys=true;
+                var opt=first.architecturalDetail.extension;
+                Check(WorkshopGeometry.BayEligibility(d,first,opt)==null,"Valid bay toggle rejected");
+                // Probe must not mutate the persisted settings or remove the insert.
+                var model=new GameObject("Imported window test");
+                try{
+                    first.insertPrefab=model;
+                    Check(WorkshopGeometry.BayEligibility(d,first,opt)?.Contains("Imported")==true&&first.insertPrefab==model,"Imported window silently converted");
+                }finally{first.insertPrefab=null;Object.DestroyImmediate(model);}
+                float originalDepth=opt.depth;opt.depth=2;
+                Check(WorkshopGeometry.BayEligibility(d,first,opt)!=null,"Excess projection accepted");
+                Check(WorkshopOpenings.Validate(d)!=null&&WorkshopOpenings.Validate(d,true)==null,"Preview-only bay fallback bypasses wrong validation");
+                using(var fallback=WorkshopGeometry.Build(d,wall)){
+                    MeshCheck(fallback.shell.mesh);
+                    Check(fallback.inserts.Count==1,"Invalid bay did not restore ordinary window");
+                }
+                opt.depth=originalDepth;
+                var upperEdge=upper.walls.Find(w=>w.x==first.x&&w.y==first.y&&!w.vertical);
+                upperEdge.exterior=false;
+                Check(WorkshopGeometry.BayEligibility(d,first,opt)!=null,"Unsupported two-storey bay accepted");
+                upperEdge.exterior=true;
+                var occupied=new WorkshopFloor{x=first.x,y=0};
+                d.floors.Add(occupied);
+                Check(WorkshopGeometry.BayEligibility(d,first,opt)!=null,"Occupied exterior cell accepted");
+                d.floors.Remove(occupied);
+                // Four physical hip ends in clockwise order, including road alignment.
+                var orientation=WorkshopRoofDirection.North;bool high=false;
+                var expectedEnds=new[]{3,0,1,2,3};
+                for(int i=0;i<expectedEnds.Length;i++){
+                    bool ns=WorkshopRoof.RidgeRunsNorthSouth(orientation,d.roadFrontage);
+                    Check((ns?(high?0:2):(high?1:3))==expectedEnds[i],"Single hip orientation did not rotate");
+                    orientation=WorkshopRoof.RotateSingleHip(orientation,d.roadFrontage,ref high);
+                }
                 foreach(int level in new[]{0,1}){
                     d.activeStorey=level;
                     var bays=WorkshopGeometry.BayRuns(d,out string error);
@@ -1204,7 +1236,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 }
                 d.RoofType=WorkshopRoofType.SingleHip;d.RoofDirection=WorkshopRoofDirection.North;
                 d.RoofWallMaterial=wall;d.roofMaterial=wall;
-                d.RoofDetail=new WorkshopRoofDetail{ridge=true,gutter=true,downpipes=true};
+                d.RoofDetail=new WorkshopRoofDetail{ridge=true,gutter=true,downpipes=true,tileCourses=true};
                 d.RoofDetail.stacks.Add(new RoofStack{center=new Vector2(5,4),clay=trim});
                 using(var roof=WorkshopRoof.Build(d,1)){
                     MeshCheck(roof.mesh);Check(Array.IndexOf(roof.materials,trim)>=0,"Ridge pots missing");
@@ -1218,13 +1250,28 @@ namespace Aftermath.BuildingWorkshop.Editor
                 var second=Bay(6);second.architecturalDetail.extension.flat=true;
                 var door=d.FindWall(4,1,false);door.kind=WallKind.Door;
                 door.architecturalDetail=new WorkshopOpeningDetail();
-                foreach(var profile in new[]{PorchProfile.Gabled,PorchProfile.Slab,PorchProfile.Bracketed,PorchProfile.MonoPitch}){
+                foreach(var profile in new[]{PorchProfile.Gabled,PorchProfile.Slab,PorchProfile.Bracketed,PorchProfile.MonoPitch})foreach(bool courses in new[]{false,true}){
+                    door.architecturalDetail.extension.tileCourses=courses;
+                    door.architecturalDetail.extension.brackets=true;
+                    door.architecturalDetail.extension.flashing=trim;
                     door.architecturalDetail.extension.porch=profile;
                     using(var result=WorkshopGeometry.Build(d,wall)){
                         MeshCheck(result.shell.mesh);
                         Check(result.inserts.Count==1,"Door leaf lost or flat bay insert retained");
                     }
                 }
+                var sillMaterial=new Material(wall);
+                try{
+                    opt.sill=sillMaterial;
+                    foreach(float angle in new[]{25f,55f,85f})foreach(float projection in new[]{.18f,.65f}){
+                        opt.angle=angle;opt.depth=projection;
+                        using(var result=WorkshopGeometry.Build(d,wall)){
+                            MeshCheck(result.shell.mesh);
+                            int sub=Array.IndexOf(result.shell.materials,sillMaterial);
+                            Check(sub>=0&&result.shell.mesh.GetTriangles(sub).Length==84,"Sill contour has missing faces or internal caps");
+                        }
+                    }
+                }finally{opt.sill=null;Object.DestroyImmediate(sillMaterial);}
                 var clone=Object.Instantiate(d);
                 try{
                     var saved=clone.FindWall(1,1,false).architecturalDetail.extension;

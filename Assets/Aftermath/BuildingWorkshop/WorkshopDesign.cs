@@ -239,10 +239,11 @@ namespace Aftermath.BuildingWorkshop
     public enum WorkshopRoofType { Flat, Hipped, GabledTerrace, MonoPitch, None, SingleHip }
     public enum PorchProfile { None, Slab, Bracketed, MonoPitch, Gabled }
     [Serializable] public sealed class OpeningExtension {
-        public bool bay,twoStoreys,flat,brackets;
+        public bool bay,twoStoreys,flat,brackets,tileCourses;
+        public float courseSpacing=.32f,courseLip=.02f;
         public PorchProfile porch;
         public float depth=.65f,angle=55,band=.85f,width=1.6f,offset=.08f,pitch=22;
-        public Material masonry,bandFinish,frame,glass,sill,roof,fascia,support;
+        public Material masonry,bandFinish,frame,glass,sill,roof,fascia,support,flashing;
         public OpeningExtension Copy()=>(OpeningExtension)MemberwiseClone();
     }
     [Serializable] public sealed class RoofStack {

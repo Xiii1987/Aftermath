@@ -172,6 +172,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 }
             }
             GUILayout.Label("Width cuts the hole; span reserves wall tiles. Corners and junctions require clearance.",EditorStyles.wordWrappedMiniLabel);
+            if(tool==Tool.Window)GUILayout.Label("For a bay, place a window, select it, then use Bay window under Opening Architectural Detail.",EditorStyles.wordWrappedMiniLabel);
             if(GUILayout.Button("Clear selection")){openingChoice=-1;openingPrefab=null;}
         }
         void ChooseFurnitureModel(GameObject asset){

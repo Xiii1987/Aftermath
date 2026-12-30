@@ -144,7 +144,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             }
             return w;
         }
-        internal static string Validate(WorkshopDesign d){
+        internal static string Validate(WorkshopDesign d,bool allowInvalidBay=false){
             foreach(var w in d.walls){
                 if(w.openingOffset<0||float.IsNaN(w.openingAlignment)||float.IsInfinity(w.openingAlignment)||Mathf.Abs(w.openingAlignment)>1.0001f||float.IsNaN(w.openingWidth)||float.IsInfinity(w.openingWidth)||float.IsNaN(w.openingHeight)||float.IsInfinity(w.openingHeight)||float.IsNaN(w.openingSill)||float.IsInfinity(w.openingSill))return "Invalid opening dimensions.";
                 if(w.openingOffset>0){var leader=d.OpeningLeader(w);if(leader==null||leader.openingOffset!=0||d.Span(leader)<=w.openingOffset||leader.kind!=w.kind)return "Orphaned opening segment.";continue;}
@@ -159,7 +159,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(w.kind==WallKind.Solid||span>Mathf.Max(d.width,d.depth)||w.partyWall)return "Invalid multi-segment opening.";
                 for(int i=1;i<span;i++){var q=At(d,w,i);if(q==null||q.openingOffset!=i||q.kind!=w.kind||q.partyWall||q.exterior!=w.exterior||Junction(d,w,i))return "Opening crosses an incompatible wall or junction.";}
             }
-            WorkshopGeometry.BayRuns(d,out var bayError);if(bayError!=null)return bayError;
+            WorkshopGeometry.BayRuns(d,out var bayError);if(bayError!=null&&!allowInvalidBay)return bayError;
             if(d.hasEntrance){var w=d.FindWall(d.entranceX,d.entranceY,d.entranceVertical);if(w!=null&&w.openingOffset>0)return "Select the first segment of a wide door for entrance.";}
             return null;
         }

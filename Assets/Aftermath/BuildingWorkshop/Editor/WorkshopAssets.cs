@@ -66,7 +66,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         }
         internal static Material GenericCap()=>MaterialAsset("Workshop neutral grey cap",new Color(.48f,.48f,.48f));
         internal static void Defaults(WorkshopDesign d){d.brick=MaterialAsset("Brick placeholder",new Color(.50f,.26f,.17f));d.plaster=MaterialAsset("Plaster placeholder",new Color(.79f,.76f,.65f));d.cap=GenericCap();d.floor=MaterialAsset("Floor placeholder",new Color(.63f,.48f,.32f));d.frame=MaterialAsset("Frame placeholder",new Color(.85f,.82f,.72f));d.door=MaterialAsset("Door placeholder",new Color(.30f,.38f,.27f));d.glass=MaterialAsset("Glass placeholder",new Color(.37f,.60f,.67f));d.paintPalette=new List<Material>{d.brick,d.plaster,d.cap,d.floor,d.frame,d.door,d.glass,MaterialAsset("Kitchen placeholder",new Color(.57f,.68f,.67f)),MaterialAsset("Carpet placeholder",new Color(.42f,.47f,.32f))};AssetDatabase.SaveAssets();}
-        internal static string Validate(WorkshopDesign d){
+        internal static string Validate(WorkshopDesign d,bool allowInvalidBay=false){
             if(d==null)return "No design.";
             var maskCells=new HashSet<Vector2Int>();if(d.surfaceMask!=null)foreach(var cell in d.surfaceMask){if(cell==null||!Aftermath.Buildings.BuildingSurfaceMaskCell.Contains(cell.x,cell.y,d.width,d.depth)||!maskCells.Add(new Vector2Int(cell.x,cell.y)))return "Invalid or duplicate external surface mask cell."; }
             int previous=d.activeStorey;
@@ -74,7 +74,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 for(int i=0;i<d.StoreyCount;i++){
                     d.activeStorey=i;
                     if(i>0&&d.upperStoreys[i-1]==null)return "Missing upper storey.";
-                    var error=ValidateLevel(d);if(error!=null)return (i==0?"":"Storey "+i+": ")+error;
+                    var error=ValidateLevel(d,allowInvalidBay);if(error!=null)return (i==0?"":"Storey "+i+": ")+error;
                     if(i>0){
                         foreach(var cell in d.floors)if(!d.ContainsCell(i-1,cell.x,cell.y))return "Upper footprint extends beyond the floor below.";
                         foreach(var w in d.walls)if(!d.SupportsEdge(i,w.x,w.y,w.vertical))return "Upper wall has no supporting footprint.";
@@ -93,13 +93,13 @@ namespace Aftermath.BuildingWorkshop.Editor
                 }return WorkshopBoundaryModels.Validate(d,d.boundaries,d.width,d.depth);
             }finally{d.activeStorey=previous;}
         }
-        static string ValidateLevel(WorkshopDesign d){if(d.width<1||d.width>40||d.depth<1||d.depth>40)return "Plot size must be 1–40 metres.";if(d.wallHeight<.5f||d.wallHeight>6||float.IsNaN(d.wallHeight))return "Wall height must be 0.5–6 metres.";
+        static string ValidateLevel(WorkshopDesign d,bool allowInvalidBay){if(d.width<1||d.width>40||d.depth<1||d.depth>40)return "Plot size must be 1–40 metres.";if(d.wallHeight<.5f||d.wallHeight>6||float.IsNaN(d.wallHeight))return "Wall height must be 0.5–6 metres.";
             foreach(float value in new[]{d.exteriorThickness,d.interiorThickness,d.doorWidth,d.doorHeight,d.windowWidth,d.windowHeight,d.windowSill})if(float.IsNaN(value)||float.IsInfinity(value)||value<=0)return "Module dimensions must be finite positive numbers.";
             if(d.walls==null||d.floors==null||d.anchors==null)return "Missing design lists.";var edges=new HashSet<Vector3Int>();var cells=new HashSet<Vector2Int>();foreach(var w in d.walls){if(w==null||!d.ValidEdge(w.x,w.y,w.vertical)||!edges.Add(new Vector3Int(w.x,w.y,w.vertical?1:0))||!Enum.IsDefined(typeof(WallKind),w.kind))return "Invalid or duplicate wall edge.";if(w.partyWall&&(!w.exterior||w.kind!=WallKind.Solid||w.insertPrefab!=null))return "Party walls must be solid exterior walls without inserts.";if(w.insertPrefab!=null&&!PrefabUtility.IsPartOfPrefabAsset(w.insertPrefab))return "Door/window inserts must be prefab assets.";}
             foreach(var f in d.floors)if(f==null||f.x<0||f.y<0||f.x>=d.width||f.y>=d.depth||!cells.Add(new Vector2Int(f.x,f.y)))return "Invalid or duplicate floor cell.";
             foreach(var a in d.anchors){if(a==null||d.FindWall(a.x,a.y,a.vertical)==null)return "An attachment has no supporting wall.";if(a.prefab!=null&&!PrefabUtility.IsPartOfPrefabAsset(a.prefab))return "Attachments must be prefab assets.";}
             if(d.hasEntrance){var w=d.FindWall(d.entranceX,d.entranceY,d.entranceVertical);if(w==null||w.kind!=WallKind.Door)return "Entrance must reference a door.";}
-            var openingError=WorkshopOpenings.Validate(d);if(openingError!=null)return openingError;
+            var openingError=WorkshopOpenings.Validate(d,allowInvalidBay);if(openingError!=null)return openingError;
             var items=new HashSet<Vector3Int>();if(d.plotItems!=null)foreach(var p in d.plotItems){
                 if(p==null||p.piece==null||p.x<0||p.y<0||p.x>=d.width||p.y>=d.depth)return "Invalid logical plot item.";
                 var layer=p.piece.layer;if(layer!=Aftermath.Buildings.BuildingLayer.Ground&&layer!=Aftermath.Buildings.BuildingLayer.Props)return "Plot items must be ground or props.";

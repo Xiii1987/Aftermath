@@ -438,7 +438,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(doubleDoor){float mid=(left+right)*.5f;Leaf(left,mid-.006f,left,"_LeftLeaf");Leaf(mid+.006f,right,right,"_RightLeaf");}
                 else Leaf(left,right,w.kind==WallKind.Door?left:(left+right)*.5f,glass?"_Glass":"_Leaf");
             }
-            BuildWallDetails(d,b,holesByLine);
+            BuildWallDetails(d,b,holesByLine,bays);
             b.detailAnchor=null; // Shopfronts and their inserts retain the original fit.
             foreach(var lead in d.walls)if(lead!=null&&lead.hasShop&&lead.shop!=null)BuildShop(d,b,lead);
             int fittedPicks=result.picks.Count;
@@ -979,9 +979,9 @@ namespace Aftermath.BuildingWorkshop.Editor
                 return p+dir*(Mathf.Clamp(along,start,end)-along)+n*(depth-side);
             };
         }
-        static void BuildWallDetails(WorkshopDesign d,Builder b,Dictionary<(bool vertical,int line),List<(float l,float r,float low,float high)>> holes){
+        static void BuildWallDetails(WorkshopDesign d,Builder b,Dictionary<(bool vertical,int line),List<(float l,float r,float low,float high)>> holes,List<BayRun> validBays){
             var settings=d.WallDetail;
-            if(settings.topBand?.enabled!=true&&settings.bottomBand?.enabled!=true&&!settings.corners&&!settings.plinth&&!d.walls.Exists(w=>w!=null&&w.overridePlinth)&&!settings.stringCourse&&d.CornerOverrides.Count==0){BuildOpeningDetails(d,b,new ExteriorTopology(d,d.activeStorey));return;}
+            if(settings.topBand?.enabled!=true&&settings.bottomBand?.enabled!=true&&!settings.corners&&!settings.plinth&&!d.walls.Exists(w=>w!=null&&w.overridePlinth)&&!settings.stringCourse&&d.CornerOverrides.Count==0){BuildOpeningDetails(d,b,new ExteriorTopology(d,d.activeStorey),validBays);return;}
             var topology=new ExteriorTopology(d,d.activeStorey);
             bool Outside(WorkshopWall w,out Vector3 normal)=>topology.Outside(w,out normal);
             bool Corner(Vector2Int p,out WorkshopWall h,out WorkshopWall v)=>topology.Corner(p,out h,out v);
@@ -1225,15 +1225,15 @@ namespace Aftermath.BuildingWorkshop.Editor
                 }
                 if(b.corners){CornerWing(true);CornerWing(false);}
             }
-            BuildOpeningDetails(d,b,topology);
+            BuildOpeningDetails(d,b,topology,validBays);
         }
         // Exterior window/door trim follows the leader's real opening dimensions,
         // including shifted and multi-cell openings. No logical wall/pick changes.
-        static void BuildOpeningDetails(WorkshopDesign d,Builder b,ExteriorTopology topology){
+        static void BuildOpeningDetails(WorkshopDesign d,Builder b,ExteriorTopology topology,List<BayRun> validBays){
             float H=d.wallHeight;
             foreach(var w in d.walls){
                 if(w==null||w.kind==WallKind.Solid||w.openingOffset>0||b.visible!=null&&!b.visible(new Pick{wall=w,surface=Surface.Insert})||w.architecturalDetail==null||!topology.Outside(w,out var n))continue;
-                if(w.kind==WallKind.Window&&w.architecturalDetail.extension?.bay==true)continue;
+                if(validBays.Exists(run=>run.wall==w))continue;
                 var settings=w.architecturalDetail;Opening(d,w,0,d.Span(w),out float l,out float r,out float lo,out float hi);
                 var facade=FacadeFor(d,w,topology);
                 WorkshopOpenings.RunLimits(d,w,d.Span(w),out float min,out float max);
