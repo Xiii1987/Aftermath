@@ -236,7 +236,22 @@ namespace Aftermath.BuildingWorkshop
         public Vector3 offset,visualRotation;
         public Vector3 visualScale=Vector3.one;
     }
-    public enum WorkshopRoofType { Flat, Hipped, GabledTerrace, MonoPitch, None }
+    public enum WorkshopRoofType { Flat, Hipped, GabledTerrace, MonoPitch, None, SingleHip }
+    public enum PorchProfile { None, Slab, Bracketed, MonoPitch, Gabled }
+    [Serializable] public sealed class OpeningExtension {
+        public bool bay,twoStoreys,flat,brackets;
+        public PorchProfile porch;
+        public float depth=.65f,angle=55,band=.85f,width=1.6f,offset=.08f,pitch=22;
+        public Material masonry,bandFinish,frame,glass,sill,roof,fascia,support;
+        public OpeningExtension Copy()=>(OpeningExtension)MemberwiseClone();
+    }
+    [Serializable] public sealed class RoofStack {
+        public Vector2 center=new Vector2(1.5f,1.5f);
+        public float width=.85f,depth=.5f,height=1.1f,coping=.08f;
+        public int pots=2;
+        public Material brick,cap,lead,clay;
+        public RoofStack Copy()=>(RoofStack)MemberwiseClone();
+    }
     // Preserve the numeric values of the original four serialized styles.
     public enum WorkshopRoofEdgeStyle { None, Fascia, Flashing, Parapet, SteppedFascia, BevelledFascia, MouldedFascia, FasciaAndSoffit }
     [Serializable] public sealed class WorkshopRoofDetail
@@ -264,7 +279,15 @@ namespace Aftermath.BuildingWorkshop
         public float edgeWidth=.12f,edgeHeight=.15f,ridgeWidth=.25f,ridgeHeight=.08f,gutterWidth=.12f,gutterDepth=.08f;
         [Min(0)] public float edgeDrop;
         public Material edgeMaterial,ridgeMaterial,gutterMaterial,soffitMaterial,flashingMaterial;
-        public WorkshopRoofDetail Copy()=>(WorkshopRoofDetail)MemberwiseClone();
+        public bool hipHigh;
+        public List<RoofStack> stacks=new List<RoofStack>();
+        public List<float> pipeOffsets=new List<float>();
+        public WorkshopRoofDetail Copy(){
+            var copy=(WorkshopRoofDetail)MemberwiseClone();
+            copy.stacks=stacks?.ConvertAll(s=>s.Copy())??new List<RoofStack>();
+            copy.pipeOffsets=pipeOffsets==null?new List<float>():new List<float>(pipeOffsets);
+            return copy;
+        }
     }
     public enum WorkshopRoofDirection { RoadAligned, North, East, South, West }
     [Serializable] public sealed class WorkshopRoofSection
@@ -307,12 +330,14 @@ namespace Aftermath.BuildingWorkshop
             return new Vector2(c*uv.x-s*uv.y,s*uv.x+c*uv.y)+uvOffset;
         }
         public Material material;
+        public float verticalOffset;
         public WorkshopOpeningTrim Copy()=>(WorkshopOpeningTrim)MemberwiseClone();
     }
     [Serializable] public sealed class WorkshopOpeningDetail
     {
         public WorkshopOpeningTrim sill=new WorkshopOpeningTrim(),lintel=new WorkshopOpeningTrim(),surround=new WorkshopOpeningTrim();
-        public WorkshopOpeningDetail Copy()=>new WorkshopOpeningDetail{sill=sill?.Copy()??new WorkshopOpeningTrim(),lintel=lintel?.Copy()??new WorkshopOpeningTrim(),surround=surround?.Copy()??new WorkshopOpeningTrim()};
+        public OpeningExtension extension=new OpeningExtension();
+        public WorkshopOpeningDetail Copy()=>new WorkshopOpeningDetail{extension=extension?.Copy()??new OpeningExtension(),sill=sill?.Copy()??new WorkshopOpeningTrim(),lintel=lintel?.Copy()??new WorkshopOpeningTrim(),surround=surround?.Copy()??new WorkshopOpeningTrim()};
     }
     public enum WallBandProfile { Square, Bevelled, Stepped }
     [Serializable] public sealed class WorkshopWallBand

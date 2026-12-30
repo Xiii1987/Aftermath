@@ -159,6 +159,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(w.kind==WallKind.Solid||span>Mathf.Max(d.width,d.depth)||w.partyWall)return "Invalid multi-segment opening.";
                 for(int i=1;i<span;i++){var q=At(d,w,i);if(q==null||q.openingOffset!=i||q.kind!=w.kind||q.partyWall||q.exterior!=w.exterior||Junction(d,w,i))return "Opening crosses an incompatible wall or junction.";}
             }
+            WorkshopGeometry.BayRuns(d,out var bayError);if(bayError!=null)return bayError;
             if(d.hasEntrance){var w=d.FindWall(d.entranceX,d.entranceY,d.entranceVertical);if(w!=null&&w.openingOffset>0)return "Select the first segment of a wide door for entrance.";}
             return null;
         }

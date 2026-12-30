@@ -433,7 +433,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                     var ghost=gardenBrush.Copy();SnapOutdoor(ghost,HalfCell(point));
                     Outline(ModelBox(ghost.prefab),GardenPose(ghost),false,true);
                 }
-                if(tool==Tool.Outdoor)return;
+                if(tool==Tool.Outdoor||threeD&&tool!=Tool.Boundaries)return;
                 if(!inside||point.x<EditRect.xMin-.15f||point.y<EditRect.yMin-.15f||point.x>EditRect.xMax+.15f||point.y>EditRect.yMax+.15f)return;
                 Handles.color=layerErase||tool==Tool.Erase||Event.current.shift?Color.red:Color.yellow;
                 if(tool==Tool.Interior||tool==Tool.Party||tool==Tool.Exterior||tool==Tool.Boundaries||

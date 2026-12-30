@@ -67,8 +67,10 @@ namespace Aftermath.BuildingWorkshop.Editor
             // offsets while the anchors follow the same fit as the structural shell.
             internal Func<Vector3,Vector3> detailAnchor;
             readonly List<(int index,Vector3 anchor,Vector3 offset)> detailVertices=new();
+            internal int fittedStart=int.MaxValue;
+            internal void BeginFittedGeometry()=>fittedStart=vertices.Count;
             internal void FitShell(Vector3[] points,BoundaryFit fit){
-                for(int i=0;i<points.Length;i++)points[i]=fit.Map(points[i]);
+                for(int i=0;i<points.Length&&i<fittedStart;i++)points[i]=fit.Map(points[i]);
                 foreach(var v in detailVertices)points[v.index]=fit.Map(v.anchor)+v.offset;
             }
             internal Builder(Material fallback,List<Triangle> picks=null){this.fallback=fallback;this.picks=picks;}
@@ -379,6 +381,13 @@ namespace Aftermath.BuildingWorkshop.Editor
                     }
                 }
             }finally{d.activeStorey=target;}
+            var bays=BayRuns(d,out _);
+            foreach(var bay in bays){
+                var key=Key(bay.wall);
+                if(!holesByLine.TryGetValue(key,out var cuts))holesByLine[key]=cuts=new();
+                float origin=WorkshopOpenings.Along(bay.wall);
+                cuts.Add((origin+bay.l,origin+bay.r,0,d.wallHeight));
+            }
             foreach(var f in d.floors)if(d.HasFloorPanel(f))FloorPanel(b,d,f,slots);
             foreach(var w in d.walls){if(w.openingOffset>0)continue;var n0=nodes[w.Start];var n1=nodes[End(w)];bool open0=n0.edges.Count==1,open1=n1.edges.Count==1;float s=open0||StraightJoin(d,w.Start,n0)?0:n0.half,e=open1||StraightJoin(d,End(w),n1)?d.Span(w):d.Span(w)-n1.half;float h=d.Thickness(w)*.5f,H=d.wallHeight;var a=Face(d,w,WallFace.A);var other=Face(d,w,WallFace.B);var cap=Cap(d,w);
                 var facade=FacadeFor(d,w,facadeTopology);
@@ -389,6 +398,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 else Strip(b,w,s,e,h,0,H,a,other,cap,open0,open1,true,true);
                 if(w.kind==WallKind.Solid||visible!=null&&!visible(new Pick{wall=w,surface=Surface.Insert}))continue;
                 Opening(d,w,s,e,out float l,out float r,out float low,out float high);
+                if(bays.Exists(q=>q.wall==w))continue;
                 string label=w.kind+"_"+w.x+"_"+w.y+(w.vertical?"_V":"_H");
                 float facadeInset=OpeningFacadeInset(w,facade,l,r,low,high,h,Mathf.Min(h,.055f));
                 if(w.insertPrefab!=null){result.customs.Add(new Custom{prefab=w.insertPrefab,wall=w,name=label,position=Point(w,(l+r)*.5f,facadeInset,low),rotation=Orientation(w,WallFace.A)});continue;}
@@ -431,6 +441,9 @@ namespace Aftermath.BuildingWorkshop.Editor
             BuildWallDetails(d,b,holesByLine);
             b.detailAnchor=null; // Shopfronts and their inserts retain the original fit.
             foreach(var lead in d.walls)if(lead!=null&&lead.hasShop&&lead.shop!=null)BuildShop(d,b,lead);
+            int fittedPicks=result.picks.Count;
+            b.BeginFittedGeometry();
+            BuildExtensions(d,b,bays);
             result.shell=b.Finish("Combined shell");
             // Only explicitly painted ground is baked; unpainted ground uses the
             // world surface library. The editor may supply a preview fallback.
@@ -452,7 +465,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             result.shell.mesh.vertices=shellVertices;result.shell.mesh.RecalculateBounds();
             if(shellVertices.Length>0){result.shell.mesh.RecalculateNormals();result.shell.mesh.RecalculateTangents();}
             foreach(var part in result.inserts)FitPart(part,fit);
-            for(int i=0;i<result.picks.Count;i++){
+            for(int i=0;i<fittedPicks;i++){
                 var tri=result.picks[i];if(tri.pick.ground!=null)continue;tri.a=fit.Map(tri.a);tri.b=fit.Map(tri.b);tri.c=fit.Map(tri.c);result.picks[i]=tri;
             }
             for(int i=0;i<result.customs.Count;i++){
@@ -1220,6 +1233,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             float H=d.wallHeight;
             foreach(var w in d.walls){
                 if(w==null||w.kind==WallKind.Solid||w.openingOffset>0||b.visible!=null&&!b.visible(new Pick{wall=w,surface=Surface.Insert})||w.architecturalDetail==null||!topology.Outside(w,out var n))continue;
+                if(w.kind==WallKind.Window&&w.architecturalDetail.extension?.bay==true)continue;
                 var settings=w.architecturalDetail;Opening(d,w,0,d.Span(w),out float l,out float r,out float lo,out float hi);
                 var facade=FacadeFor(d,w,topology);
                 WorkshopOpenings.RunLimits(d,w,d.Span(w),out float min,out float max);
@@ -1285,6 +1299,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 void Horizontal(WorkshopOpeningTrim t,bool lintel){
                     if(t==null||t.profile==WorkshopOpeningTrimProfile.None)return;
                     float h=Mathf.Clamp(t.height,.025f,.45f),dep=Depth(t),bottom=lintel?hi:Mathf.Max(0,lo-h),top=lintel?Mathf.Min(H,hi+h):lo;
+                    if(!lintel){float shift=Mathf.Clamp(t.verticalOffset,-.1f,.15f);bottom+=shift;top+=shift;}
                     if(top-bottom<.004f)return;
                     Limits(bottom,lintel&&t.profile==WorkshopOpeningTrimProfile.SegmentalArch?Mathf.Min(H,hi+h*1.85f):top,out float left,out float right);
                     float a=Mathf.Max(left,l-Mathf.Clamp(t.extension,0,.35f)),z=Mathf.Min(right,r+Mathf.Clamp(t.extension,0,.35f));

@@ -140,7 +140,8 @@ namespace Aftermath.BuildingWorkshop.Editor
                 }
                 if(!BuildingTemplate.OnFrontage(access,d.width,d.depth,d.roadFrontage))throw new InvalidOperationException("Road access must be on the selected plot frontage.");
                 t.accessCell=access;
-                bool imported=d.preserveImportedLayout&&d.worldTemplate!=null&&d.importedLayoutHash==Hash(d);
+                var bays=WorkshopGeometry.BayRuns(d,out _);
+                bool imported=bays.Count==0&&d.preserveImportedLayout&&d.worldTemplate!=null&&d.importedLayoutHash==Hash(d);
                 if(imported){
                     // Visual-only edits retain every original logical tile.
                     var old=d.worldTemplate;t.formatVersion=old.formatVersion;
@@ -197,8 +198,19 @@ namespace Aftermath.BuildingWorkshop.Editor
                             if(d.IsEntrance(w))structure[i].rotation=w.vertical?1:0;
                         }else structure[i]=new BuildingPlacement{x=cell.x,y=cell.y,piece=doorPiece,rotation=w.vertical?1:0};
                     }
+                    var bayWalls=new HashSet<WorkshopWall>();
+                    foreach(var bay in bays){
+                        foreach(var cell in bay.cells){
+                            int index=Index(d,cell);
+                            if(protectedCell[index]||blocked[index]||HasFloor(cell)||structure[index]!=null||t.outdoorProps.Exists(prop=>prop.cell==cell))
+                                throw new InvalidOperationException("Bay obstructs occupied or protected cell "+cell);
+                            Add(cell,floorPiece);Add(cell,roofPiece);
+                            structure[index]=new BuildingPlacement{x=cell.x,y=cell.y,piece=windowPiece,rotation=bay.wall.vertical?1:0};
+                        }
+                        foreach(var wall in d.walls)if(d.OpeningLeader(wall)==bay.wall&&bay.Covers(wall))bayWalls.Add(wall);
+                    }
                     foreach(var w in d.walls){
-                        if(w.kind==WallKind.Door)continue;
+                        if(w.kind==WallKind.Door||bayWalls.Contains(w))continue;
                         var a=A(w);var b=B(w);
                         // Prefer the inside floor for outer walls; use either side for partitions.
                         if(!HasFloor(a)&&HasFloor(b)){var tmp=a;a=b;b=tmp;}

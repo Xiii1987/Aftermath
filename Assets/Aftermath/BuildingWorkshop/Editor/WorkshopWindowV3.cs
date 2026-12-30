@@ -218,7 +218,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                     EditorGUILayout.HelpBox("Soffit fills the remaining overhang beyond the fascia width.",MessageType.None);
                 }
             }
-            if(type==WorkshopRoofType.GabledTerrace||type==WorkshopRoofType.Hipped||type==WorkshopRoofType.MonoPitch){
+            if(type==WorkshopRoofType.GabledTerrace||type==WorkshopRoofType.SingleHip||type==WorkshopRoofType.Hipped||type==WorkshopRoofType.MonoPitch){
                 detail.ridge=EditorGUILayout.Toggle("Ridge / hip capping",detail.ridge);
                 if(detail.ridge){
                     using(new EditorGUILayout.HorizontalScope()){DrawProfileIcon(new[]{new Vector2(-1,0),new Vector2(0,.7f),new Vector2(1,0),new Vector2(1,-.12f),new Vector2(0,.5f),new Vector2(-1,-.12f)});EditorGUILayout.BeginVertical();
@@ -244,11 +244,12 @@ namespace Aftermath.BuildingWorkshop.Editor
                     EditorGUILayout.LabelField("Gutter material",detail.gutterMaterial!=null?detail.gutterMaterial.name:"Default");if(GUILayout.Button("Browse gutter materials"))roofPalette=5;
                 }
             }
+            StackControls(section,detail,type);
             if(EditorGUI.EndChangeCheck()){Change("Edit roof detailing");if(section!=null)section.detail=detail;else draft.RoofDetail=detail;}
             EditorGUILayout.HelpBox("Details bake with this storey's roof. Overhang is limited by plot clearance; only complete exposed non-party-wall runs receive trim.",MessageType.None);
         }
         WorkshopRoofDirection DrawRoofOrientation(WorkshopRoofType type,WorkshopRoofDirection direction){
-            if(type==WorkshopRoofType.GabledTerrace){
+            if(type==WorkshopRoofType.GabledTerrace||type==WorkshopRoofType.SingleHip){
                 int current=direction==WorkshopRoofDirection.RoadAligned?0:WorkshopRoof.RidgeRunsNorthSouth(direction,draft.roadFrontage)?1:2;
                 int next=EditorGUILayout.Popup("Ridge direction",current,new[]{"Road aligned","North–South","East–West"});
                 if(next!=current)direction=next==0?WorkshopRoofDirection.RoadAligned:next==1?WorkshopRoofDirection.East:WorkshopRoofDirection.North;
@@ -558,7 +559,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(tool!=Tool.Paint&&selected!=null)Brackets(selected,selectedFace,new Color(.48f,.76f,1f,.95f));
                 var w=draft.OpeningLeader(hover.wall);
                 if(w!=null){
-                    bool removing=tool==Tool.Erase||((tool==Tool.Door||tool==Tool.Window)&&Event.current.shift);
+                    bool removing=tool==Tool.Erase||((tool==Tool.Door||tool==Tool.Window)&&(layerErase||Event.current.shift));
                     if(removing){
                         if(w.kind!=WallKind.Solid){
                             WorkshopGeometry.Opening(draft,w,0,draft.Span(w),out float l,out float rr,out float low,out float high);
@@ -769,6 +770,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                     (label=="Stone sill"?d.sill:label=="Lintel / head"?d.lintel:d.surround).material=m;w.architecturalDetail=d;
                 });
                 t.height=EditorGUILayout.Slider(label=="Side surrounds"?"Width (m)":"Height (m)",t.height,.025f,.45f);
+                if(label=="Stone sill")t.verticalOffset=EditorGUILayout.Slider("Vertical Offset (m)",t.verticalOffset,-.1f,.15f);
                 t.projection=SuiteNavigation.Slider("Projection (m)",t.projection,.003f,.2f);
                 t.extension=SuiteNavigation.Slider("Extension (m)",t.extension,0,.35f);
                 t.uvScale=EditorGUILayout.Vector2Field("UV tiling",t.uvScale==Vector2.zero?Vector2.one:t.uvScale);
@@ -777,8 +779,9 @@ namespace Aftermath.BuildingWorkshop.Editor
                 t.uvAngle=EditorGUILayout.FloatField("UV rotation (°)",t.uvAngle);
                 if(GUILayout.Button("Reset "+label+" UVs")){t.uvScale=Vector2.one;t.uvOffset=Vector2.zero;t.uvAngle=0;GUI.changed=true;}
             }
-            if(w.kind==WallKind.Window)Trim("Stone sill",detail.sill,false);
-            Trim("Lintel / head",detail.lintel,true);Trim("Side surrounds",detail.surround,false);
+            ExtensionControls(w,detail.extension);
+            if(w.kind==WallKind.Window&&!detail.extension.bay)Trim("Stone sill",detail.sill,false);
+            if(w.kind!=WallKind.Window||!detail.extension.bay){Trim("Lintel / head",detail.lintel,true);Trim("Side surrounds",detail.surround,false);}
             if(EditorGUI.EndChangeCheck()){Change("Edit opening trim");w.architecturalDetail=detail;}
         }
         void EraseWallRun(Edge edge,Vector2 p){

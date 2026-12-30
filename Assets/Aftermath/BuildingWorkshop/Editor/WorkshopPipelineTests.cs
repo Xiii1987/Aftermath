@@ -150,6 +150,25 @@ namespace Aftermath.BuildingWorkshop.Editor
                 catch(InvalidOperationException ex){failed=ex.Message=="Simulated publication failure";}
                 Check(failed,"Publication failure test did not run");
                 Check(System.Linq.Enumerable.SequenceEqual(bytes,System.IO.File.ReadAllBytes(path))&&System.Linq.Enumerable.SequenceEqual(meshBytes,System.IO.File.ReadAllBytes(meshPath)),"Failed bake did not restore published files");
+                var bayWindow=d.FindWall(3,1,false);
+                bayWindow.kind=WallKind.Window;
+                bayWindow.architecturalDetail=new WorkshopOpeningDetail{extension=new OpeningExtension{bay=true,twoStoreys=true,glass=painted}};
+                var upper=d.AddStorey();
+                foreach(var edge in d.walls)upper.walls.Add(new WorkshopWall{x=edge.x,y=edge.y,vertical=edge.vertical,partyWall=edge.vertical&&edge.x==5});
+                upper.roofType=WorkshopRoofType.SingleHip;upper.roofDirection=WorkshopRoofDirection.North;
+                upper.roofDetail.stacks.Add(new RoofStack{center=new Vector2(3,3.5f),clay=painted});
+                updated=WorkshopAssets.Bake(d,false,folder,p=>WorkshopWorldLibrary.Publish(d,p));
+                VerifyShell(updated);
+                Check(!t.IsWalkable(3,0)&&t.IsWalkable(3,1),"Bay blocking cells do not follow glazing");
+                var publishedUpper=updated.transform.Find("Upper storeys and roofs/Storey 1");
+                using(var expectedRoof=WorkshopRoof.Build(d,1)){
+                    var publishedRoof=publishedUpper.Find(expectedRoof.name).GetComponent<MeshFilter>().sharedMesh;
+                    Check(WorkshopBakeFiles.SameMesh(expectedRoof.mesh,publishedRoof),"Published single hip or chimney differs from preview");
+                    var mirror=new UrbanPlot{front=new Vector2Int(20,30),away=Vector2Int.up,right=Vector2Int.right,mirrored=true};
+                    UrbanBuildingVisuals.Pose(mirror,t,out var origin,out var turn,out var scale);
+                    Check(scale.x<0&&Vector3.Distance(origin+turn*Vector3.Scale(Vector3.right,scale),origin)>.999f,"Mirror changed roof scale");
+                }
+                d.upperStoreys.Clear();bayWindow.architecturalDetail=null;bayWindow.kind=WallKind.Solid;
                 // Move the facade to the frontage itself and verify the actual
                 // published mesh, not just an editor-only geometry helper.
                 foreach(var wall in d.walls)if(!wall.vertical&&wall.y==1)wall.y=0;
@@ -161,7 +180,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 var trim=new Material(d.brick){name="Projection check trim"};
                 AssetDatabase.CreateAsset(trim,folder+"/Trim.mat");
                 window.architecturalDetail=new WorkshopOpeningDetail{
-                    sill=new WorkshopOpeningTrim{profile=WorkshopOpeningTrimProfile.Square,projection=.15f,material=trim},
+                    sill=new WorkshopOpeningTrim{profile=WorkshopOpeningTrimProfile.Square,projection=.15f,verticalOffset=.08f,material=trim},
                     lintel=new WorkshopOpeningTrim{profile=WorkshopOpeningTrimProfile.Square,projection=.15f,material=trim}
                 };
                 d.WallDetail=new WorkshopWallDetail{topBand=new WorkshopWallBand{enabled=true,projection=.15f,material=trim}};

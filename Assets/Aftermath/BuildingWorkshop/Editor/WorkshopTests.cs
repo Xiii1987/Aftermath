@@ -1166,6 +1166,76 @@ namespace Aftermath.BuildingWorkshop.Editor
                 }
             }finally{Object.DestroyImmediate(d);}
         }
+        [MenuItem("Aftermath/Checks/British architecture")]
+        static void BritishArchitecture(){
+            var d=ScriptableObject.CreateInstance<WorkshopDesign>();
+            var wall=new Material(Shader.Find("Universal Render Pipeline/Unlit")??Shader.Find("Unlit/Color"));
+            var trim=new Material(wall);
+            try{
+                d.width=9;d.depth=8;d.brick=d.plaster=d.floor=d.frame=d.cap=d.glass=d.door=d.roofMaterial=wall;
+                d.RoofWallMaterial=wall;
+                for(int x=0;x<9;x++){
+                    d.walls.Add(new WorkshopWall{x=x,y=1});d.walls.Add(new WorkshopWall{x=x,y=7});
+                    for(int y=1;y<7;y++)d.floors.Add(new WorkshopFloor{x=x,y=y});
+                }
+                for(int y=1;y<7;y++){
+                    d.walls.Add(new WorkshopWall{x=0,y=y,vertical=true});
+                    d.walls.Add(new WorkshopWall{x=9,y=y,vertical=true,partyWall=true});
+                }
+                var upper=d.AddStorey();
+                foreach(var w in d.walls)upper.walls.Add(new WorkshopWall{x=w.x,y=w.y,vertical=w.vertical,partyWall=w.partyWall});
+                WorkshopWall Bay(int x){
+                    var w=d.FindWall(x,1,false);var preset=WorkshopOpenings.Windows[0];
+                    preset.width=1.8f;preset.span=2;preset.sill=.8f;preset.height=1.3f;preset.alignment=0;
+                    WorkshopOpenings.Apply(d,w,WallKind.Window,preset);
+                    w.architecturalDetail=new WorkshopOpeningDetail{extension=new OpeningExtension{bay=true,glass=trim}};
+                    return w;
+                }
+                var first=Bay(1);first.architecturalDetail.extension.twoStoreys=true;
+                foreach(int level in new[]{0,1}){
+                    d.activeStorey=level;
+                    var bays=WorkshopGeometry.BayRuns(d,out string error);
+                    Check(error==null&&bays.Count==1&&bays[0].cells.Count==2,error??"Incorrect bay footprint");
+                    using(var result=WorkshopGeometry.Build(d,wall)){
+                        MeshCheck(result.shell.mesh);
+                        Check(Array.IndexOf(result.shell.materials,trim)>=0,"Bay glazing missing");
+                        Check(result.shell.mesh.bounds.min.y>=0,"Bay extends beyond plot");
+                    }
+                }
+                d.RoofType=WorkshopRoofType.SingleHip;d.RoofDirection=WorkshopRoofDirection.North;
+                d.RoofWallMaterial=wall;d.roofMaterial=wall;
+                d.RoofDetail=new WorkshopRoofDetail{ridge=true,gutter=true,downpipes=true};
+                d.RoofDetail.stacks.Add(new RoofStack{center=new Vector2(5,4),clay=trim});
+                using(var roof=WorkshopRoof.Build(d,1)){
+                    MeshCheck(roof.mesh);Check(Array.IndexOf(roof.materials,trim)>=0,"Ridge pots missing");
+                    Near(roof.mesh.bounds.max.x,d.width,"Party end misses mirrored join");
+                }
+                var copy=d.RoofDetail.Copy();copy.stacks[0].center=new Vector2(4,3);copy.pipeOffsets.Add(.65f);
+                Check(d.RoofDetail.stacks[0].center.x==5&&d.RoofDetail.pipeOffsets.Count==0,"Roof copy aliases source");
+                d.RoofDetail=copy;
+                using(var roof=WorkshopRoof.Build(d,1))MeshCheck(roof.mesh);
+                d.activeStorey=0;first.architecturalDetail.extension.twoStoreys=false;
+                var second=Bay(6);second.architecturalDetail.extension.flat=true;
+                var door=d.FindWall(4,1,false);door.kind=WallKind.Door;
+                door.architecturalDetail=new WorkshopOpeningDetail();
+                foreach(var profile in new[]{PorchProfile.Gabled,PorchProfile.Slab,PorchProfile.Bracketed,PorchProfile.MonoPitch}){
+                    door.architecturalDetail.extension.porch=profile;
+                    using(var result=WorkshopGeometry.Build(d,wall)){
+                        MeshCheck(result.shell.mesh);
+                        Check(result.inserts.Count==1,"Door leaf lost or flat bay insert retained");
+                    }
+                }
+                var clone=Object.Instantiate(d);
+                try{
+                    var saved=clone.FindWall(1,1,false).architecturalDetail.extension;
+                    Check(saved.bay&&saved.glass==trim&&clone.upperStoreys[0].roofDetail.stacks[0].clay==trim,"Architecture settings lost in clone");
+                }finally{Object.DestroyImmediate(clone);}
+                WorkshopOpenings.Clear(d,second);
+                Check(second.kind==WallKind.Solid&&second.architecturalDetail==null,"Bay survived erase");
+                SuitePolishProjectionRegression(wall,trim);
+                Debug.Log("British architecture mesh checks passed.");
+            }finally{Object.DestroyImmediate(d);Object.DestroyImmediate(wall);Object.DestroyImmediate(trim);}
+        }
         static void SuitePolishProjectionRegression(Material wallMaterial,Material trim){
             var d=ScriptableObject.CreateInstance<WorkshopDesign>();
             try{
@@ -1209,6 +1279,18 @@ namespace Aftermath.BuildingWorkshop.Editor
                             var detail=type=="sill"?opening.architecturalDetail.sill:type=="lintel"?opening.architecturalDetail.lintel:opening.architecturalDetail.surround;
                             detail.profile=WorkshopOpeningTrimProfile.Square;detail.projection=projection;detail.material=trim;
                             Verify(projection,type);
+                            if(type=="sill"){
+                                using(var before=WorkshopGeometry.Build(d,wallMaterial)){
+                                    detail.verticalOffset=.075f;
+                                    using(var raised=WorkshopGeometry.Build(d,wallMaterial)){
+                                        var v=before.shell.mesh.vertices;var r=raised.shell.mesh.vertices;
+                                        int slot=Array.IndexOf(raised.shell.materials,trim);
+                                        foreach(int i in raised.shell.mesh.GetTriangles(slot)){
+                                            Near(r[i].z,v[i].z-.075f,"Sill offset");Near(r[i].y,v[i].y,"Sill projection");
+                                        }
+                                    }
+                                }
+                            }
                         }
                         opening.architecturalDetail=null;
                         foreach(WallBandProfile profile in Enum.GetValues(typeof(WallBandProfile))){
