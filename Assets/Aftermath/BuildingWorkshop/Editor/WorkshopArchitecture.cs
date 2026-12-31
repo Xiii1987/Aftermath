@@ -583,14 +583,15 @@ namespace Aftermath.BuildingWorkshop.Editor
                 var mainCourses=opt.followMainRoofCourses?WorkshopRoof.MainCourses(d,w,opt.twoStoreys?1:d.activeStorey,out mainPitch):null;
                 if(mainCourses!=null){courses.tileCourses=mainCourses.tileCourses;courses.courseSpacing=mainCourses.courseSpacing;
                     courses.courseLip=mainCourses.courseLip;courses.tiles=mainCourses.tiles;}
-                var planes=new WorkshopRoof.Plane2[3];
-                for(int i=0;i<3;i++)planes[i]=WorkshopRoof.ScalePlane(WorkshopRoof.InwardPlane(ground[i],ground[i+1],centre),capSlope);
+                bool gabled=opt.roofProfile==BayRoofProfile.Gabled;
+                var planes=WorkshopRoof.BayPlanes(ground,capSlope,gabled);
+                var front=WorkshopRoof.InwardPlane(ground[1],ground[2],centre);
                 var zero=new WorkshopRoof.Plane2(0,0,0);
-                float Height(Vector2 p)=>Mathf.Min(planes[0].At(p),Mathf.Min(planes[1].At(p),planes[2].At(p)));
+                float Height(Vector2 p){float h=float.PositiveInfinity;foreach(var plane in planes)h=Mathf.Min(h,plane.At(p));return h;}
                 Vector3 RoofPoint(Vector2 p,float lift=0)=>new Vector3(p.x,p.y,-H-Height(p)-lift);
-                for(int i=0;i<3;i++){
+                for(int i=0;i<planes.Length;i++){
                     var plane=planes[i];var polygon=new List<Vector2>(ground);
-                    for(int k=0;k<3;k++)if(k!=i)polygon=WorkshopRoof.Clip(polygon,plane,planes[k]);
+                    for(int k=0;k<planes.Length;k++)if(k!=i)polygon=WorkshopRoof.Clip(polygon,plane,planes[k]);
                     if(polygon.Count<3)continue;
                     var normal=plane.n.normalized;var tangent=new Vector2(normal.y,-normal.x);
                     float factor=Mathf.Sqrt(1+capSlope*capSlope)/capSlope;
@@ -598,6 +599,13 @@ namespace Aftermath.BuildingWorkshop.Editor
                         opt.roofScale==Vector2.zero?Vector2.one:opt.roofScale)+opt.roofOffset;
                     void Surface(List<Vector2> poly,float first,float last,float low,float high,int row=0){
                         Vector3 At(Vector2 p)=>RoofPoint(p,Mathf.Lerp(low,high,Mathf.InverseLerp(first,last,plane.At(p))));
+                        if(gabled)for(int k=0;k<poly.Count;k++){
+                            var a=poly[k];var c=poly[(k+1)%poly.Count];
+                            if(Mathf.Abs(front.At(a))>.0001f||Mathf.Abs(front.At(c))>.0001f||Vector2.Distance(a,c)<.0001f)continue;
+                            var p=At(a);var q=At(c);
+                            Panel(new Vector3(a.x,a.y,-H),new Vector3(c.x,c.y,-H),q,p,masonry,n);
+                            Panel(p,q,q+Vector3.forward*.045f,p+Vector3.forward*.045f,trim,n);
+                        }
                         void Draw(List<Vector2> points,Func<Vector3,Color32> shade){
                             for(int j=2;j<points.Count;j++){
                                 var a=At(points[0]);var c=At(points[j-1]);var e=At(points[j]);
@@ -624,7 +632,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 // planes. Split the upstand at each pitch change, and sample
                 // the corresponding roof height at the apron edge.
                 var stations=new List<float>{0,1};
-                for(int i=0;i<3;i++)for(int j=i+1;j<3;j++){
+                for(int i=0;i<planes.Length;i++)for(int j=i+1;j<planes.Length;j++){
                     float a=planes[i].At(ground[0])-planes[j].At(ground[0]);
                     float c=planes[i].At(ground[3])-planes[j].At(ground[3]);
                     if(a*c<0)stations.Add(a/(a-c));
@@ -643,9 +651,9 @@ namespace Aftermath.BuildingWorkshop.Editor
                     var a=RoofPoint(At(s,start),lift);var c=RoofPoint(At(t,start),lift);
                                         Panel(RoofPoint(At(s,start)),RoofPoint(At(t,start)),c+up*.12f,a+up*.12f,lead,n);
                     var strip=new List<Vector2>{At(s,start),At(t,start),At(t,end),At(s,end)};
-                    for(int k=0;k<3;k++){
+                    for(int k=0;k<planes.Length;k++){
                         var poly=new List<Vector2>(strip);
-                        for(int j=0;j<3;j++)if(k!=j)poly=WorkshopRoof.Clip(poly,planes[k],planes[j]);
+                        for(int j=0;j<planes.Length;j++)if(k!=j)poly=WorkshopRoof.Clip(poly,planes[k],planes[j]);
                         for(int j=2;j<poly.Count;j++){
                             var p=RoofPoint(poly[0],lift);var q=RoofPoint(poly[j-1],lift);var r=RoofPoint(poly[j],lift);
                             if(Vector3.Cross(q-p,r-p).sqrMagnitude>1e-12f)Triangle(p,q,r,lead,up);
@@ -749,7 +757,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                     }
                     var proposed=opt.Copy();proposed.integratedRoof=true;proposed.flat=false;
                     var issue=w==styleWall?null:WorkshopGeometry.BayEligibility(draft,w,proposed);
-                    bool integrated=EditorGUILayout.Toggle("Integrated hipped roof",opt.integratedRoof);
+                    bool integrated=EditorGUILayout.Toggle("Integrated with main roof",opt.integratedRoof);
                     if(integrated!=opt.integratedRoof){
                         if(!integrated||issue==null){opt.integratedRoof=integrated;if(integrated)opt.flat=false;}
                         else status=issue;
@@ -758,6 +766,14 @@ namespace Aftermath.BuildingWorkshop.Editor
                 }else opt.integratedRoof=false;
                 if(!opt.integratedRoof)opt.flat=EditorGUILayout.Toggle("Flat cap",opt.flat);
                 if(!opt.flat){
+                    opt.roofProfile=(BayRoofProfile)EditorGUILayout.EnumPopup("Bay roof profile",opt.roofProfile);
+                    if(opt.integratedRoof){
+                        opt.valleyTreatment=(BayValleyTreatment)EditorGUILayout.EnumPopup("Roof junction",opt.valleyTreatment);
+                        if(opt.valleyTreatment==BayValleyTreatment.Valley)
+                            opt.valleyWidth=SuiteNavigation.Slider("Valley channel width (m)",opt.valleyWidth,.04f,.3f);
+                        if(opt.valleyTreatment==BayValleyTreatment.Flashing)
+                            opt.flashingWidth=SuiteNavigation.Slider("Flashing width (m)",opt.flashingWidth,.04f,.3f);
+                    }
                     opt.pitch=SuiteNavigation.Slider("Bay roof pitch (°)",opt.pitch,5,45);
                     RoofPartUV("Bay roof",ref opt.roofScale,ref opt.roofOffset);
                     opt.followMainRoofCourses=EditorGUILayout.Toggle("Follow Main Roof Courses",opt.followMainRoofCourses);
@@ -799,7 +815,8 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(opt.brackets||opt.porch==PorchProfile.Bracketed)Slot("Brackets",v=>v.support,(v,m)=>v.support=m,opt.fascia??draft.cap);
             }
             Slot("Cover roof",v=>v.roof,(v,m)=>v.roof=m,draft.roofMaterial);
-            Slot("Abutment flashing",v=>v.flashing,(v,m)=>v.flashing=m,draft.RoofDetail.flashingMaterial??draft.cap);
+            if(!opt.bay||!opt.integratedRoof||opt.valleyTreatment!=BayValleyTreatment.None)
+                Slot(opt.bay&&opt.integratedRoof?"Bay junction metal":"Abutment flashing",v=>v.flashing,(v,m)=>v.flashing=m,draft.RoofDetail.flashingMaterial??draft.cap);
         }
 
         void StackControls(WorkshopRoofSection section,WorkshopRoofDetail detail,WorkshopRoofType type){

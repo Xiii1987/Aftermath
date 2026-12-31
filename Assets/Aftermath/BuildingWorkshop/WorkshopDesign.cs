@@ -240,7 +240,12 @@ namespace Aftermath.BuildingWorkshop
     public enum WorkshopRoofType { Flat, Hipped, GabledTerrace, MonoPitch, None, SingleHip }
     public enum PorchProfile { None, Slab, Bracketed, MonoPitch, Gabled }
     public enum CanopyBrace { Straight, CurvedTimber, Scroll, SolidCorbel }
+    public enum BayRoofProfile { Hipped, Gabled }
+    public enum BayValleyTreatment { Flashing, None, Valley }
     [Serializable] public sealed class OpeningExtension {
+        public BayRoofProfile roofProfile;
+        public BayValleyTreatment valleyTreatment;
+        public float valleyWidth=.10f,flashingWidth=.12f;
         public bool bay,twoStoreys,flat,brackets,tileCourses,integratedRoof,followMainRoofCourses;
         public CanopyBrace brace;
         public int sideBars=-1;

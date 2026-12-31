@@ -1397,6 +1397,62 @@ namespace Aftermath.BuildingWorkshop.Editor
             BritishArchitecture();
             Debug.Log("Catalogue polish checks passed.");
         }
+        [MenuItem("Aftermath/Checks/Catalogue V1.3 bay coverage")]
+        static void CatalogueBayCoverage(){
+            var source=AssetDatabase.LoadAssetAtPath<WorkshopDesign>(WorkshopAssets.Root+"/Designs/Interwar bay-front semi.asset");
+            Check(source,"Missing R03 semi");
+            var d=Object.Instantiate(source);
+            try{
+                d.activeStorey=0;
+                var bays=WorkshopGeometry.BayRuns(d,out var issue);
+                Check(issue==null&&bays.Count>0,issue??"R03 bay missing");
+                var opt=bays[0].wall.architecturalDetail.extension;
+                opt.twoStoreys=true;opt.integratedRoof=false;
+                bool Hit(Vector3[] verts,int[] tris,Vector2 p,out float distance){
+                    var ray=new Ray(new Vector3(p.x,p.y,-30),Vector3.forward);
+                    distance=float.PositiveInfinity;
+                    for(int i=0;i<tris.Length;i+=3){
+                        var tri=new WorkshopGeometry.Triangle{a=verts[tris[i]],b=verts[tris[i+1]],c=verts[tris[i+2]]};
+                        if(tri.Hit(ray,out float t))distance=Mathf.Min(distance,t);
+                    }
+                    return !float.IsInfinity(distance);
+                }
+                using(var original=WorkshopRoof.Build(d,1)){
+                    var originalVerts=original.mesh.vertices;var originalTris=original.mesh.triangles;
+                    opt.integratedRoof=true;
+                    foreach(BayRoofProfile profile in System.Enum.GetValues(typeof(BayRoofProfile)))
+                    foreach(bool follow in new[]{false,true})
+                    foreach(BayValleyTreatment treatment in System.Enum.GetValues(typeof(BayValleyTreatment))){
+                        opt.roofProfile=profile;opt.followMainRoofCourses=follow;opt.valleyTreatment=treatment;
+                        bays=WorkshopGeometry.BayRuns(d,out issue);
+                        Check(issue==null&&bays.Count>0&&bays[0].roofJoin!=null,issue??"R03 join missing");
+                        var box=bays[0].roofJoin.patchBounds;
+                        box=Rect.MinMaxRect(box.xMin-.1f,box.yMin-.1f,box.xMax+.1f,box.yMax+.1f);
+                        using(var roof=WorkshopRoof.Build(d,1)){
+                            MeshCheck(roof.mesh);
+                            var verts=roof.mesh.vertices;var tris=roof.mesh.triangles;
+                            int checkedPoints=0;
+                            for(float x=.137f;x<d.width;x+=.25f)for(float y=.137f;y<d.depth;y+=.25f){
+                                var p=new Vector2(x,y);
+                                bool before=Hit(originalVerts,originalTris,p,out float a),after=Hit(verts,tris,p,out float c);
+                                if(box.Contains(p)){
+                                    if(!before)continue;
+                                    var join=bays[0].roofJoin;
+                                    float mainHeight=30-a-d.wallHeight-.025f;
+                                    bool nearBay=join.Height(p)>=-.0001f&&(!join.front.HasValue||join.front.Value.At(p)>=0)&&
+                                        join.Height(p)+.36f>=mainHeight;
+                                    if(nearBay)continue;
+                                }
+                                Check(before==after,"Main roof coverage changed away from bay");
+                                if(before){Near(a,c,"Main roof height changed away from bay");checkedPoints++;}
+                            }
+                            Check(checkedPoints>0,"No unaffected roof samples");
+                        }
+                    }
+                }
+                Debug.Log("Catalogue V1.3 bay coverage passed.");
+            }finally{Object.DestroyImmediate(d);}
+        }
         [MenuItem("Aftermath/Checks/Catalogue V1.2 publish and mirror")]
         static void CataloguePublishMirror(){
             var source=AssetDatabase.LoadAssetAtPath<WorkshopDesign>(WorkshopAssets.Root+"/Designs/Interwar bay-front semi.asset");
@@ -1420,7 +1476,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 var bays=WorkshopGeometry.BayRuns(d,out var issue);
                 if(bays.Count>0){
                     var opt=bays[0].wall.architecturalDetail.extension;
-                    opt.followMainRoofCourses=true;
+                    opt.followMainRoofCourses=true;opt.roofProfile=BayRoofProfile.Gabled;opt.valleyTreatment=BayValleyTreatment.Valley;
                 }
                 EditorUtility.SetDirty(d);AssetDatabase.SaveAssets();
                 AssetDatabase.ImportAsset(designPath,ImportAssetOptions.ForceUpdate|ImportAssetOptions.ForceSynchronousImport);
@@ -1559,6 +1615,32 @@ namespace Aftermath.BuildingWorkshop.Editor
                     }
                     Check(seam,"Raised roof seam missing");
                 }
+                foreach(BayRoofProfile profile in System.Enum.GetValues(typeof(BayRoofProfile)))
+                foreach(BayValleyTreatment treatment in System.Enum.GetValues(typeof(BayValleyTreatment)))
+                foreach(bool follow in new[]{false,true})
+                foreach(float lip in new[]{0f,.06f}){
+                    opt.roofProfile=profile;opt.valleyTreatment=treatment;opt.followMainRoofCourses=follow;
+                    opt.angle=55;opt.depth=originalDepth;opt.courseLip=lip;opt.pitch=16;
+                    upper.roofPitch=45;upper.roofDetail.tileCourses=true;upper.roofDetail.courseLip=lip;
+                    var runs=WorkshopGeometry.BayRuns(d,out var issue);
+                    Check(issue==null&&runs.Count==1&&runs[0].roofJoin!=null,issue??"Bay profile join missing");
+                    var join=runs[0].roofJoin;
+                    Check(join.planes.Length==(profile==BayRoofProfile.Gabled?2:3),"Bay slope count");
+                    Check(join.patches.Count>0,"Bay roof has no surface");
+                    Check((join.flashing.Count>0)==(treatment!=BayValleyTreatment.None),"Junction treatment");
+                    // A distant point on the main slope must never be removed.
+                    for(int x=0;x<=d.width;x++)for(int y=0;y<=d.depth;y++){
+                        var p=new Vector2(x,y);float height=join.main.At(p);
+                        foreach(var cut in join.cuts){
+                            bool inside=true;foreach(var edge in cut.limits)if(edge.At(p)<0){inside=false;break;}
+                            if(inside&&cut.surface.At(p)+cut.clearance>=height)
+                                Check(join.Height(p)+lip+.3f>=height,"Cut outside bay intersection");
+                        }
+                    }
+                    using(var roof=WorkshopRoof.Build(d,1))MeshCheck(roof.mesh);
+                }
+                opt.roofProfile=BayRoofProfile.Hipped;opt.valleyTreatment=BayValleyTreatment.Flashing;
+                opt.followMainRoofCourses=false;
                 first.openingWidth=originalWidth;
                 opt.angle=55;opt.courseLip=.012f;opt.depth=originalDepth;
                 // Serialize a temporary copy and regenerate both meshes.
