@@ -82,7 +82,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         readonly System.Collections.Generic.List<(int level,int section,WorkshopGeometry.Part part)> previewRoofs=new System.Collections.Generic.List<(int,int,WorkshopGeometry.Part)>();
         static bool UpperTool(Tool t)=>t==Tool.Ground||t==Tool.Interior||t==Tool.Exterior||t==Tool.Party||t==Tool.Floor||t==Tool.Window||t==Tool.Door||t==Tool.Select||t==Tool.Erase||t==Tool.Paint||t==Tool.Anchor||t==Tool.Roof||t==Tool.Corner;
         void DrawStoreyToolbar(Rect area){
-            GUI.Box(area,GUIContent.none);
+            Shade(area,Charcoal);
             Rect Button(int i)=>new Rect(area.x+3,area.yMax-30-29*i,area.width-6,27);
             for(int i=0;i<draft.StoreyCount;i++){
                 var old=GUI.backgroundColor;
@@ -94,7 +94,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             }}
 
             using(new EditorGUI.DisabledScope(draft.StoreyCount>=4||draft.FloorsAt(draft.StoreyCount-1).Count==0)){
-                if(GUI.Button(Button(draft.StoreyCount),"+ Storey")){Change("Add upper storey");draft.AddStorey().renderFloor=true;draft.activeStorey=draft.StoreyCount-1;ClearSelection();showExterior=false;previewCut=0;tool=Tool.Exterior;selectOnly=layerErase=false;GUIUtility.ExitGUI();}
+                if(GUI.Button(Button(draft.StoreyCount),"+ Storey")){Change("Add upper storey");draft.AddStorey().renderFloor=true;draft.activeStorey=draft.StoreyCount-1;ClearSelection();showExterior=false;previewCut=0;if(tool!=Tool.Paint)SwitchTool(Tool.Exterior);selectOnly=layerErase=false;GUIUtility.ExitGUI();}
             }
             using(new EditorGUI.DisabledScope(draft.activeStorey==0||draft.activeStorey!=draft.StoreyCount-1)){
                 if(GUI.Button(Button(draft.StoreyCount+1),"Remove Top",EditorStyles.miniButton)&&EditorUtility.DisplayDialog("Remove upper storey","Remove the top storey and its exterior?","Remove","Cancel")){
@@ -282,7 +282,9 @@ namespace Aftermath.BuildingWorkshop.Editor
         }
         [SerializeField] int roofSettingsTab;
         bool DrawRoofSettingsTabs(){
-            int next=SuiteNavigation.Row(Mathf.Clamp(roofSettingsTab,0,1),new[]{"Shape & courses","Fascia & gutters"},24);
+            if(!lastSections.ContainsKey("roof"))lastSections["roof"]=roofSettingsTab==1?Section.Gutters:Section.Roof;
+            int next=Tabs("roof",new System.Collections.Generic.List<Section>{Section.Roof,Section.Gutters})==Section.Gutters?1:0;
+            GUILayout.Label(next==0?"Shape & courses":"Fascia & gutters",EditorStyles.miniBoldLabel);
             if(next!=roofSettingsTab){roofSettingsTab=next;scrollRight=Vector2.zero;Repaint();}
             return next==1;
         }
@@ -463,6 +465,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(roofAction!=RoofAction.Select||layerErase)return false;
             float best=float.PositiveInfinity;int level=-1,index=-1;
             foreach(var item in previewRoofs){
+                if(item.level!=draft.activeStorey)continue;
                 var mesh=item.part.mesh;var verts=mesh.vertices;var indices=mesh.triangles;
                 var delta=Vector3.back*((item.level-draft.activeStorey)*draft.wallHeight);
                 var localRay=new Ray(ray.origin-delta,ray.direction);
@@ -473,7 +476,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             }
             if(level<0)return false;
             if(!draft.ManualRoofs&&level==draft.activeStorey&&index<0){status="Convert automatic coverage to sections before editing a roof in 3D.";ev.Use();return true;}
-            if(level!=draft.activeStorey){draft.activeStorey=level;ClearSelection();rebuild=true;previewPan=Vector3.zero;}
+            if(level!=draft.activeStorey)return false;
             selectedRoofIndex=index;ev.Use();Repaint();return true;
         }
         Vector3[] RoofHandles(RectInt rect){
@@ -538,11 +541,13 @@ namespace Aftermath.BuildingWorkshop.Editor
             }
             if(!HasOpeningSelection){status="Select an opening from the catalogue first.";return;}
             var preset=CurrentOpening(pick.face);
+            var issue=SizeIssue(preset);if(issue!=null){status=issue;return;}
             w=OpeningStart(w,preset.span,preset.width,preset.alignment);var error=WorkshopOpenings.CanPlace(draft,w,preset.span,preset.width,preset.alignment,preset.height+preset.sill);
             if(error!=null){status=error;return;}
+            var conflict=StyleLocationIssue(w,preset);if(conflict!=null){status=conflict;return;}
             Change("Place opening");
             var leader=WorkshopOpenings.Apply(draft,w,tool==Tool.Door?WallKind.Door:WallKind.Window,preset);
-            if(leader.insertPrefab!=openingPrefab){leader.openingPaint?.Clear();leader.doorColours?.Clear();leader.doorTints?.Clear();leader.doorColourSlot=leader.doorColourRenderer=-1;}leader.insertPrefab=openingPrefab;Select(leader);selectedFace=pick.face;
+            if(leader.insertPrefab!=openingPrefab){leader.openingPaint?.Clear();leader.doorColours?.Clear();leader.doorTints?.Clear();leader.doorColourSlot=leader.doorColourRenderer=-1;}leader.insertPrefab=openingPrefab;if(styleBrush)styleBrush.CopyTo(leader);Select(leader);selectedFace=pick.face;
         }
 
         void DrawSelectionBrackets(Rect r,Vector3 pos,Quaternion rot,float aspect,float ortho,WorkshopGeometry.Pick hover)
@@ -587,7 +592,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                             OpeningOverlay(w,hover.face,l,rr,low,high,new Color(1,.35f,.3f,.95f));
                         }
                     }else if(!Selecting&&(tool==Tool.Door||tool==Tool.Window)&&HasOpeningSelection){
-                        var preset=CurrentOpening(hover.face);var target=OpeningStart(hover.wall,preset.span,preset.width,preset.alignment);
+                        var preset=CurrentOpening(hover.face);if(SizeIssue(preset)!=null){Brackets(w,hover.face,Color.red);return;}var target=OpeningStart(hover.wall,preset.span,preset.width,preset.alignment);
                         var error=WorkshopOpenings.CanPlace(draft,target,preset.span,preset.width,preset.alignment,preset.height+preset.sill);
                         float width=Mathf.Min(preset.span,preset.width),low=tool==Tool.Door?0:preset.sill,high=Mathf.Min(draft.OpeningCeiling,low+preset.height);
                         OpeningOverlay(target,hover.face,(preset.span-width)*.5f+preset.alignment,(preset.span+width)*.5f+preset.alignment,low,high,error==null?new Color(.35f,.95f,.72f,.95f):new Color(1,.35f,.3f,.95f));
@@ -777,7 +782,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(EditorGUI.EndChangeCheck()){Change("Edit corner override");draft.CornerOverrides.RemoveAll(o=>o.point==p);draft.CornerOverrides.Add(c);}
             if(existing!=null&&GUILayout.Button("Reset to automatic")){Change("Reset corner override");draft.CornerOverrides.RemoveAll(o=>o.point==p);}
         }
-        void DrawOpeningDetail(WorkshopWall w){
+        void DrawOpeningDetail(WorkshopWall w,Section section){
             if((!w.exterior||w.partyWall)&&w.kind!=WallKind.Window&&w.architecturalDetail?.extension?.bay!=true)return;
             EditorGUILayout.Space();EditorGUILayout.LabelField("OPENING ARCHITECTURAL DETAIL",EditorStyles.boldLabel);
             var detail=w.architecturalDetail?.Copy()??new WorkshopOpeningDetail();
@@ -788,7 +793,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(!arch&&t.profile==WorkshopOpeningTrimProfile.SegmentalArch)t.profile=WorkshopOpeningTrimProfile.Square;
                 if(t.profile==WorkshopOpeningTrimProfile.None)return;
                 BrowseDetailMaterial(label,t.material,()=>{var d=w.architecturalDetail;return d==null?null:(label=="Stone sill"?d.sill:label=="Lintel / head"?d.lintel:d.surround).material;},m=>{
-                    Change("Paint "+label);var d=w.architecturalDetail?.Copy()??new WorkshopOpeningDetail();
+                    if(w!=styleWall)Change("Paint "+label);var d=w.architecturalDetail?.Copy()??new WorkshopOpeningDetail();
                     (label=="Stone sill"?d.sill:label=="Lintel / head"?d.lintel:d.surround).material=m;w.architecturalDetail=d;
                 });
                 t.height=EditorGUILayout.Slider(label=="Side surrounds"?"Width (m)":"Height (m)",t.height,.025f,.45f);
@@ -801,11 +806,11 @@ namespace Aftermath.BuildingWorkshop.Editor
                 t.uvAngle=EditorGUILayout.FloatField("UV rotation (°)",t.uvAngle);
                 if(GUILayout.Button("Reset "+label+" UVs")){t.uvScale=Vector2.one;t.uvOffset=Vector2.zero;t.uvAngle=0;GUI.changed=true;}
             }
-            if(w.kind==WallKind.Window&&w.insertPrefab==null)WindowFrameControls(detail.windowFrame);
-            if(w.exterior&&!w.partyWall||detail.extension.bay)ExtensionControls(w,detail.extension);
-            if(w.exterior&&w.kind==WallKind.Window&&!detail.extension.bay)Trim("Stone sill",detail.sill,false);
-            if(w.exterior&&(w.kind!=WallKind.Window||!detail.extension.bay)){Trim("Lintel / head",detail.lintel,true);Trim("Side surrounds",detail.surround,false);}
-            if(EditorGUI.EndChangeCheck()){Change("Edit opening trim");w.architecturalDetail=detail;}
+            if(section==Section.Frame||section==Section.Glazing)WindowFrameControls(detail.windowFrame,section);
+            if(section==Section.Bay||section==Section.Canopy)ExtensionControls(w,detail.extension);
+            if(section==Section.Trim&&w.exterior&&w.kind==WallKind.Window&&!detail.extension.bay)Trim("Stone sill",detail.sill,false);
+            if(section==Section.Trim&&w.exterior&&(w.kind!=WallKind.Window||!detail.extension.bay)){Trim("Lintel / head",detail.lintel,true);Trim("Side surrounds",detail.surround,false);}
+            if(EditorGUI.EndChangeCheck()){if(w!=styleWall)Change("Edit opening trim");w.architecturalDetail=detail;}
         }
         void EraseWallRun(Edge edge,Vector2 p){
             var walls=new System.Collections.Generic.List<WorkshopWall>();

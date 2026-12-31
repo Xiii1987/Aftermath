@@ -127,7 +127,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         bool DrawContextInspector(){
             var p=SelectedProp;var a=SelectedAttachment;
             if(p==null&&a==null)return false;
-            if(GUILayout.Button("Building properties")){ClearSelection();return true;}
+            if(GUILayout.Button("Building properties")){OpenBuilding();GUIUtility.ExitGUI();return true;}
             if(p!=null){
                 EditorGUILayout.LabelField("FURNITURE",EditorStyles.boldLabel);
                 EditorGUILayout.LabelField(p.piece.Label);

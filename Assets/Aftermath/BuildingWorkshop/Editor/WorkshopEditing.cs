@@ -99,7 +99,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         int targetIndex;
         Vector2 targetPoint;
         bool CyclePaint(Event ev){
-            if(tool!=Tool.Paint||!ev.alt)return false;
+            if(tool!=Tool.Paint&&tool!=Tool.Select||!ev.alt)return false;
             if((ev.mousePosition-targetPoint).sqrMagnitude>16)targetIndex=0;
             targetPoint=ev.mousePosition;
             targetIndex+=ev.delta.y>0?1:-1;
@@ -390,6 +390,20 @@ namespace Aftermath.BuildingWorkshop.Editor
                         for(int bit=1;bit<=4;bit*=2)if((k&bit)==0)
                             Line(a,matrix.MultiplyPoint3x4(BoxCorner(box,k|bit)),selected?5:2.5f);
                         if(selected||hover)Handles.DrawSolidDisc(Screen(a),Vector3.forward,selected?7:4);
+                    }
+                }
+                if(inside&&tool==Tool.Select&&globalHits.Count>0){
+                    var h=globalHits[CurrentHit(globalHits.Count)];
+                    if(h.layer==Tool.Roof&&h.index>=0&&h.index<draft.RoofSections.Count){
+                        var region=draft.RoofSections[h.index].rect;
+                        Outline(new Bounds(new Vector3(region.center.x,region.center.y,-draft.wallHeight),
+                            new Vector3(region.width,region.height,.04f)),Matrix4x4.identity,false,true);
+                    }else if(h.layer==Tool.Boundaries&&h.index>=0&&h.index<Boundaries.Count){
+                        var b=Boundaries[h.index];
+                        var mid=((Vector2)b.Start+b.End)*.5f;
+                        var dims=b.vertical?new Vector3(.15f,b.span,1):new Vector3(b.span,.15f,1);
+                        if(b.kind==BoundaryKind.Bollard){mid=(Vector2)b.Start+Vector2.one*.5f;dims=new Vector3(.3f,.3f,1);}
+                        Outline(new Bounds(new Vector3(mid.x,mid.y,-.5f),dims),Matrix4x4.identity,false,true);
                     }
                 }
                 if(Visible(Tool.Outdoor)&&draft.activeStorey==0&&draft.outdoorProps!=null)foreach(var item in draft.outdoorProps){

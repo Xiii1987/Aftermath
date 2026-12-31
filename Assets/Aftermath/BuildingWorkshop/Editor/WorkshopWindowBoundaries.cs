@@ -82,15 +82,15 @@ namespace Aftermath.BuildingWorkshop.Editor
 
         void DrawBoundaryCatalogue(){
             if(boundaryStyles.Length==0){EditorGUILayout.HelpBox("Create a Boundary Style and assign your imported models. Refresh assets to find new styles.",MessageType.Info);return;}
-            int columns=Mathf.Max(1,(int)((position.width-PaletteControlsWidth-56)/94));
+            float size=TraySize;int columns=Mathf.Max(1,(int)(PaletteGridWidth/(size+10)));
             int index=0;
             var card=new GUIStyle(GUI.skin.button){imagePosition=ImagePosition.ImageAbove,wordWrap=true,fontSize=10};
             foreach(var style in boundaryStyles){
-                if(style==null)continue;
+                if(style==null||!Matches(style.name))continue;
                 if(index%columns==0)GUILayout.BeginHorizontal();
                 var model=boundaryAction==BoundaryAction.Gate?style.gateLeaf:boundaryAction==BoundaryAction.Bollard?style.bollard:style.panel!=null?style.panel:style.twoMetrePanel;
                 var old=GUI.backgroundColor;if(style==boundaryBrush)GUI.backgroundColor=new Color(.45f,.8f,.65f);
-                if(GUILayout.Button(new GUIContent(style.name,model!=null?AssetThumbnail(model):null,style.name),card,GUILayout.Width(90),GUILayout.Height(90))){
+                if(GUILayout.Button(new GUIContent(style.name,model!=null?AssetThumbnail(model):null,style.name),card,GUILayout.Width(size),GUILayout.Height(size))){
                     boundaryBrush=style;Repaint();
                 }
                 TrackAssetHover(model,style.name,GUILayoutUtility.GetLastRect());
@@ -174,16 +174,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             RefreshAssets();GUIUtility.ExitGUI();
         }
         void DrawBoundaryControls(){
-            masonryOpen=EditorGUILayout.Foldout(masonryOpen,"Brick garden wall",true);
-            if(masonryOpen){
-                BrowseDetailMaterial("Brick",gardenBrick,()=>gardenBrick,m=>gardenBrick=m);
-                BrowseDetailMaterial("Slab / stone",gardenStone,()=>gardenStone,m=>gardenStone=m);
-                gardenWallHeight=SuiteNavigation.Slider("Height (m)",gardenWallHeight,.4f,2.4f);
-                gardenWallDepth=SuiteNavigation.Slider("Thickness (m)",gardenWallDepth,.1f,.45f);
-                pierPitch=SuiteNavigation.IntSlider("Pier spacing (m)",pierPitch,1,2);
-                using(new EditorGUI.DisabledScope(!gardenBrick||!gardenStone))
-                    if(GUILayout.Button("Save new wall style"))MakeGardenWall();
-            }
+            if(GUILayout.Button("Brick garden wall"))BeginStyle();
             boundaryBrush=(BoundaryStyle)EditorGUILayout.ObjectField("Style",boundaryBrush,typeof(BoundaryStyle),false);
             if(boundaryBrush!=null&&GUILayout.Button("Inspect style"))Selection.activeObject=boundaryBrush;
             if(GUILayout.Button("Create new style")){

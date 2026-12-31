@@ -134,19 +134,19 @@ namespace Aftermath.BuildingWorkshop.Editor
             GUI.DrawTexture(new Rect(x+4,y+4,size,size),thumb,ScaleMode.ScaleToFit);
             GUI.Label(new Rect(x+5,y+size+6,size,24),hoverLabel,EditorStyles.wordWrappedMiniLabel);
         }
-        bool HasOpeningSelection=>openingPrefab!=null||openingChoice>=0;
+        bool HasOpeningSelection=>styleBrush||openingPrefab!=null||openingChoice>=0;
         [SerializeField] int openingTileSpan=1;
         [SerializeField] Vector3 openingRotation;
         WorkshopOpenings.Preset[] OpeningPresets=>tool==Tool.Door?WorkshopOpenings.Doors:WorkshopOpenings.Windows;
         void ChooseOpeningPreset(int index){
             selectOnly=layerErase=false;
-            openingChoice=index;openingPrefab=null;var p=OpeningPresets[index];openingWidth=p.width;openingHeight=p.height;openingSill=p.sill;openingTileSpan=p.span;openingRotation=Vector3.zero;
+            styleBrush=null;openingChoice=index;openingPrefab=null;var p=OpeningPresets[index];openingWidth=p.width;openingHeight=p.height;openingSill=p.sill;openingTileSpan=p.span;openingRotation=Vector3.zero;
             status="Selected "+OpeningPresets[index].name;Repaint();
         }
         void ChooseOpeningModel(GameObject asset){
             selectOnly=layerErase=false;
             if(asset==null)return;
-            openingChoice=-1;openingPrefab=asset;
+            styleBrush=null;openingChoice=-1;openingPrefab=asset;
             var saved=WorkshopOpeningAssetSettings.Load(asset);var p=OpeningPresets[0];
             openingWidth=saved!=null?saved.width:p.width;openingHeight=saved!=null?saved.height:p.height;
             openingSill=saved!=null?saved.sill:p.sill;openingTileSpan=saved!=null?saved.span:p.span;
@@ -155,25 +155,28 @@ namespace Aftermath.BuildingWorkshop.Editor
         }
         void DrawOpeningSettings(){
             if(!HasOpeningSelection){GUILayout.Label("Choose a door or window from the catalogue.",EditorStyles.wordWrappedMiniLabel);return;}
-            GUILayout.Label(openingPrefab!=null?openingPrefab.name:OpeningPresets[openingChoice].name,EditorStyles.boldLabel);
+            GUILayout.Label(styleBrush?styleBrush.displayName:openingPrefab!=null?openingPrefab.name:OpeningPresets[openingChoice].name,EditorStyles.boldLabel);
             var preset=CurrentOpening();
-            openingTileSpan=Mathf.Clamp(EditorGUILayout.IntField("Tile span",preset.span),1,Mathf.Max(draft.width,draft.depth));
-            openingWidth=Mathf.Clamp(EditorGUILayout.DelayedFloatField("Width (m)",openingWidth>0?openingWidth:preset.width),.1f,openingTileSpan);
-            openingSill=tool==Tool.Door?0:Mathf.Clamp(EditorGUILayout.DelayedFloatField("Sill (m)",preset.sill),0,draft.wallHeight-.15f);
-            openingHeight=Mathf.Clamp(EditorGUILayout.DelayedFloatField("Height (m)",openingHeight>0?openingHeight:preset.height),.1f,Mathf.Max(.1f,draft.OpeningCeiling-openingSill));
-            if(openingHeight+openingSill>draft.wallHeight)
+            openingTileSpan=EditorGUILayout.DelayedIntField("Tile span",preset.span);
+            openingWidth=EditorGUILayout.DelayedFloatField("Width (m)",preset.width);
+            openingSill=tool==Tool.Door?0:EditorGUILayout.DelayedFloatField("Sill (m)",preset.sill);
+            openingHeight=EditorGUILayout.DelayedFloatField("Height (m)",preset.height);
+            string issue=SizeIssue(CurrentOpening());
+            if(issue!=null)EditorGUILayout.HelpBox(issue,MessageType.Warning);
+            else if(openingHeight+openingSill>draft.wallHeight)
                 EditorGUILayout.HelpBox("Cuts aligned walls above. Edit or remove the opening on this storey.",MessageType.Info);
             if(openingPrefab!=null){
                 openingRotation=EditorGUILayout.Vector3Field("Model rotation offset",openingRotation);
                 GUILayout.Label("Rotation is local to the opening. For a flat model try X = 90 or -90.",EditorStyles.wordWrappedMiniLabel);
                 if(GUILayout.Button("Save asset settings")){
+                    if(InvalidDimensions(CurrentOpening()) is string problem){status=problem;return;}
                     WorkshopOpeningAssetSettings.Save(openingPrefab,CurrentOpening());
                     status="Saved opening settings for "+openingPrefab.name;
                 }
             }
             GUILayout.Label("Width cuts the hole; span reserves wall tiles. Corners and junctions require clearance.",EditorStyles.wordWrappedMiniLabel);
             if(tool==Tool.Window)GUILayout.Label("For a bay, place a window, select it, then use Bay window under Opening Architectural Detail.",EditorStyles.wordWrappedMiniLabel);
-            if(GUILayout.Button("Clear selection")){openingChoice=-1;openingPrefab=null;}
+            if(GUILayout.Button("Clear selection")){styleBrush=null;openingChoice=-1;openingPrefab=null;}
         }
         void ChooseFurnitureModel(GameObject asset){
             if(asset==null)return;selectOnly=layerErase=false;furnitureAction=PropAction.Place;propPrefab=asset;
@@ -202,7 +205,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             propRotation=SuiteNavigation.IntSlider("Rotation (90°)",propRotation,0,3);
             if(GUILayout.Button("Clear selection")){propPrefab=null;plotBrush=null;replaceFurniture=false;}
         }
-        struct CatalogueTile{internal string name;internal Object asset;internal bool selected;internal Action choose;}
+        struct CatalogueTile{internal string name;internal Object asset;internal bool selected;internal Action choose;internal OpeningStyleAsset style;internal WorkshopOpenings.Preset preset;}
         Texture AssetThumbnail(Object asset){
             if(asset==null)return null;
             if(asset is GameObject model)return ModelThumbnail(model);
@@ -268,24 +271,20 @@ namespace Aftermath.BuildingWorkshop.Editor
             GUILayout.Label(asset.name,EditorStyles.wordWrappedMiniLabel);
         }
         void DrawCatalogue(List<CatalogueTile> tiles){
-            float size=tool==Tool.Door?doorIconSize:tool==Tool.Window?windowIconSize:furnitureIconSize;
-            using(new EditorGUILayout.HorizontalScope()){GUILayout.FlexibleSpace();GUILayout.Label(size<=28?"List":"Icon size",EditorStyles.miniLabel);size=GUILayout.HorizontalSlider(size,20,144,GUILayout.Width(110));}
-            if(tool==Tool.Door)doorIconSize=size;else if(tool==Tool.Window)windowIconSize=size;else furnitureIconSize=size;
-            if(size<=28){
-                var style=new GUIStyle(EditorStyles.miniButton){alignment=TextAnchor.MiddleLeft,imagePosition=ImagePosition.ImageLeft};
-                foreach(var t in tiles){var old=GUI.backgroundColor;if(t.selected)GUI.backgroundColor=SuiteNavigation.Selected;
-                    if(GUILayout.Button(new GUIContent(t.name,t.asset?AssetThumbnail(t.asset):null),style,GUILayout.Height(24)))t.choose();
-                    TrackAssetHover(t.asset,t.name,GUILayoutUtility.GetLastRect());GUI.backgroundColor=old;}
-                return;
-            }
-            size=Mathf.Max(36,size);
+            float size=TraySize;
+            tiles.RemoveAll(t=>!Matches(t.name));
             int columns=Mathf.Max(1,Mathf.FloorToInt(PaletteGridWidth/(size+10)));
             for(int i=0;i<tiles.Count;){
                 EditorGUILayout.BeginHorizontal();
                 for(int col=0;col<columns&&i<tiles.Count;col++,i++){
                     var t=tiles[i];EditorGUILayout.BeginVertical(GUILayout.Width(size+4));
                     var old=GUI.backgroundColor;if(t.selected)GUI.backgroundColor=new Color(.45f,.8f,.65f);
-                    if(GUILayout.Button(t.asset!=null?AssetTileContent(t.asset,t.name):new GUIContent("Procedural",t.name+" — built by Workshop, no prefab"),GUILayout.Width(size),GUILayout.Height(size*.69f)))t.choose();
+                    var tile=GUILayoutUtility.GetRect(size,size*.69f,GUILayout.Width(size),GUILayout.Height(size*.69f));
+                    if(GUI.Button(tile,t.asset!=null?AssetTileContent(t.asset,t.name):new GUIContent("",t.name)))t.choose();
+                    if(!t.asset){
+                        if(tool==Tool.Props)GUI.Label(tile,"Model",EditorStyles.centeredGreyMiniLabel);
+                        else CachedElevation(tile,t.preset,t.style);
+                    }
                     TrackAssetHover(t.asset,t.name,GUILayoutUtility.GetLastRect());GUI.backgroundColor=old;GUILayout.Label(t.name,EditorStyles.wordWrappedMiniLabel,GUILayout.Width(size));EditorGUILayout.EndVertical();
                 }
                 GUILayout.FlexibleSpace();EditorGUILayout.EndHorizontal();
@@ -295,7 +294,11 @@ namespace Aftermath.BuildingWorkshop.Editor
             GUILayout.Label("Procedural sizes and imported prefab models",EditorStyles.miniLabel);
             var list=new List<CatalogueTile>();var presets=OpeningPresets;
             for(int i=0;i<presets.Length;i++){
-                int index=i;var p=presets[i];list.Add(new CatalogueTile{name=p.name,selected=openingPrefab==null&&openingChoice==i,choose=()=>ChooseOpeningPreset(index)});
+                int index=i;var p=presets[i];list.Add(new CatalogueTile{name=p.name,preset=p,selected=openingPrefab==null&&openingChoice==i,choose=()=>ChooseOpeningPreset(index)});
+            }
+            foreach(var style in SavedStyles()){
+                if(!style||style.door!=(tool==Tool.Door)||style.schema!=1)continue;
+                list.Add(new CatalogueTile{name=style.displayName,style=style,preset=style.Preset(),selected=style==styleBrush,choose=()=>UseStyle(style)});
             }
             foreach(var prefab in FindCategoryAssets(OpeningCategoryFolder)){
                 if(prefab==null)continue;var asset=prefab;
@@ -320,6 +323,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             DrawCatalogue(list);
         }
         void ReleaseCataloguePreviews(){
+            foreach(var image in elevations.Values)if(image)DestroyImmediate(image);elevations.Clear();
             if(catalogueViewer!=null)DestroyImmediate(catalogueViewer);
             catalogueViewer=null;catalogueViewerAsset=null;
             foreach(var t in fallbackPreviews.Values)if(t!=null)DestroyImmediate(t);fallbackPreviews.Clear();

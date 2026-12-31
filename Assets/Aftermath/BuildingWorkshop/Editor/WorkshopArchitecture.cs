@@ -549,14 +549,17 @@ namespace Aftermath.BuildingWorkshop.Editor
 {
     public sealed partial class WorkshopWindow
     {
-        void WindowFrameControls(WindowFrameSettings f){
+        void WindowFrameControls(WindowFrameSettings f,Section section){
             EditorGUILayout.LabelField("Procedural frame & glazing bars",EditorStyles.boldLabel);
+            if(section==Section.Frame){
             f.profile=(WindowFrameProfile)EditorGUILayout.EnumPopup("Frame profile",f.profile);
             if(f.profile!=WindowFrameProfile.Legacy){
                 f.width=SuiteNavigation.Slider("Frame width (m)",f.width,.005f,.2f);
                 f.depth=SuiteNavigation.Slider("Frame depth (m)",f.depth,.008f,.2f);
                 f.bevel=SuiteNavigation.Slider("Profile size (m)",f.bevel,.001f,.06f);
                 f.glassRecess=SuiteNavigation.Slider("Glass recess (m)",f.glassRecess,-.05f,.08f);
+            }
+            return;
             }
             f.verticalBars=EditorGUILayout.IntSlider("Vertical bars",f.verticalBars,0,8);
             f.horizontalBars=EditorGUILayout.IntSlider("Horizontal bars",f.horizontalBars,0,8);
@@ -578,12 +581,12 @@ namespace Aftermath.BuildingWorkshop.Editor
             void Slot(string label,Func<OpeningExtension,Material> read,Action<OpeningExtension,Material> write,Material fallback){
                 BrowseDetailMaterial(label,read(opt),()=>w.architecturalDetail?.extension is OpeningExtension current?read(current):null,m=>{
                     if(w.architecturalDetail?.extension==null)return;
-                    Change("Paint "+label);write(w.architecturalDetail.extension,m);
+                    if(w!=styleWall)Change("Paint "+label);write(w.architecturalDetail.extension,m);
                 },fallback);
             }
             if(w.kind==WallKind.Window){
-                if(draft.activeStorey!=0)return;
-                string reason=WorkshopGeometry.BayEligibility(draft,w,opt);
+                if(w!=styleWall&&draft.activeStorey!=0)return;
+                string reason=w==styleWall?null:WorkshopGeometry.BayEligibility(draft,w,opt);
                 bool requested=EditorGUILayout.Toggle("Bay window",opt.bay);
                 if(requested!=opt.bay){
                     if(!requested||reason==null){opt.bay=requested;if(!requested){opt.twoStoreys=false;opt.integratedRoof=false;}}
@@ -600,7 +603,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(!opt.bay)return;
                 EditorGUILayout.HelpBox("Use Opening width, Sill and Opening height above. Allow one empty cell outside. Two storeys need solid walls above.",MessageType.Info);
                 var two=opt.Copy();two.twoStoreys=true;
-                string upperReason=WorkshopGeometry.BayEligibility(draft,w,two);
+                string upperReason=w==styleWall?null:WorkshopGeometry.BayEligibility(draft,w,two);
                 bool requestedUpper=EditorGUILayout.Toggle("Two storeys",opt.twoStoreys);
                 if(requestedUpper!=opt.twoStoreys){
                     if(!requestedUpper||upperReason==null)opt.twoStoreys=requestedUpper;
@@ -612,7 +615,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(opt.twoStoreys){
                     opt.band=EditorGUILayout.Slider("Intermediate band (m)",opt.band,.25f,1.8f);
                     var proposed=opt.Copy();proposed.integratedRoof=true;proposed.flat=false;
-                    var issue=WorkshopGeometry.BayEligibility(draft,w,proposed);
+                    var issue=w==styleWall?null:WorkshopGeometry.BayEligibility(draft,w,proposed);
                     bool integrated=EditorGUILayout.Toggle("Integrated hipped roof",opt.integratedRoof);
                     if(integrated!=opt.integratedRoof){
                         if(!integrated||issue==null){opt.integratedRoof=integrated;if(integrated)opt.flat=false;}

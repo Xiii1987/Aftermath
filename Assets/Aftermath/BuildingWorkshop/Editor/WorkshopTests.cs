@@ -1172,7 +1172,39 @@ namespace Aftermath.BuildingWorkshop.Editor
             try{ProceduralWindowRegression(material);Debug.Log("Procedural window regression passed.");}
             finally{Object.DestroyImmediate(material);}
         }
+        static void StyleRegression(Material material){
+            var design=ScriptableObject.CreateInstance<WorkshopDesign>();
+            var style=ScriptableObject.CreateInstance<OpeningStyleAsset>();
+            try{
+                design.width=design.depth=8;design.wallHeight=WorkshopDesign.StandardStoreyHeight;
+                style.width=1.8f;style.span=2;style.height=1.2f;style.sill=.9f;
+                style.detail.windowFrame.verticalBars=3;
+                style.frame=material;style.insert=material;
+                var a=new WorkshopWall{kind=WallKind.Window};
+                var b=new WorkshopWall{kind=WallKind.Window};
+                Check(WorkshopWindow.StyleFit(design,style.Preset())==null,"Ordinary opening should fit");
+                style.CopyTo(a);style.CopyTo(b);
+                a.architecturalDetail.windowFrame.verticalBars=1;
+                a.architecturalDetail.extension.bay=true;
+                Check(b.architecturalDetail.windowFrame.verticalBars==3&&!b.architecturalDetail.extension.bay&&
+                    style.detail.windowFrame.verticalBars==3&&!style.detail.extension.bay,"Opening instances share mutable data");
+                Check(b.openingFrameMaterial==material&&b.openingInsertMaterial==material,"Lost style material references");
+                style.door=true;style.sill=0;style.height=4.4f;style.width=4.6f;style.span=5;
+                style.profile=WorkshopOpeningStyle.Shutter;
+                Check(WorkshopWindow.StyleFit(design,style.Preset())!=null,"Too-tall shutter should be rejected");
+                Near(style.height,4.4f,"Rejected style changed height");
+                Check(style.Preset().style==WorkshopOpeningStyle.Shutter,"Lost shutter profile");
+                design.AddStorey();
+                design.activeStorey=0;
+                Check(WorkshopWindow.StyleFit(design,style.Preset())==null,"Two-storey headroom should fit");
+                design.activeStorey=1;
+                Check(WorkshopWindow.StyleFit(design,style.Preset())!=null&&design.activeStorey==1,"Fit changed storey");
+                style.width=float.NaN;
+                Check(WorkshopWindow.StyleFit(design,style.Preset())!=null,"Non-finite style width");
+            }finally{Object.DestroyImmediate(style);Object.DestroyImmediate(design);}
+        }
         static void ProceduralWindowRegression(Material material){
+            StyleRegression(material);
             var d=ScriptableObject.CreateInstance<WorkshopDesign>();
             GameObject imported=null;
             try{

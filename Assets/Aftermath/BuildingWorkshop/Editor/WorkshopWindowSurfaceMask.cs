@@ -40,11 +40,11 @@ namespace Aftermath.BuildingWorkshop.Editor
             void Add(UrbanSurfaceDefinition item){if(item!=null&&item!=lib.asphalt&&item!=lib.kerb&&(draft.rearGardenMask||!lib.AllowsVegetation(item)&&item!=lib.grass&&item!=lib.soil)&&!items.Contains(item))items.Add(item);}
             Add(lib.pavement);Add(lib.concrete);if(draft.rearGardenMask){Add(lib.grass);Add(lib.soil);}
             if(lib.additionalSurfaces!=null)foreach(var item in lib.additionalSurfaces)Add(item);
-            int columns=Mathf.Max(1,Mathf.FloorToInt((position.width-inspectorWidth)*.55f/92f));
+            items.RemoveAll(item=>!Matches(item.name));float size=TraySize;int columns=Mathf.Max(1,Mathf.FloorToInt(PaletteGridWidth/(size+10)));
             for(int i=0;i<items.Count;){GUILayout.BeginHorizontal();for(int j=0;j<columns&&i<items.Count;j++,i++){
                 var item=items[i];var old=GUI.backgroundColor;if(item==maskBrush)GUI.backgroundColor=new Color(.45f,.8f,.65f);
-                GUILayout.BeginVertical(GUILayout.Width(86));if(GUILayout.Button(item.texture==null?new GUIContent(item.name):new GUIContent(item.texture,item.name),GUILayout.Width(82),GUILayout.Height(64)))maskBrush=item;
-                GUILayout.Label(item.name,EditorStyles.wordWrappedMiniLabel,GUILayout.Width(82));GUILayout.EndVertical();GUI.backgroundColor=old;
+                GUILayout.BeginVertical(GUILayout.Width(size+4));if(GUILayout.Button(item.texture==null?new GUIContent(item.name):new GUIContent(item.texture,item.name),GUILayout.Width(size),GUILayout.Height(size*.7f)))maskBrush=item;
+                GUILayout.Label(item.name,EditorStyles.wordWrappedMiniLabel,GUILayout.Width(size));GUILayout.EndVertical();GUI.backgroundColor=old;
             }GUILayout.FlexibleSpace();GUILayout.EndHorizontal();}
             if(maskBrush!=null&&maskBrush.texture!=null){var rect=GUILayoutUtility.GetRect(100,90,GUILayout.ExpandWidth(true));if(Event.current.type==EventType.Repaint)GUI.DrawTexture(rect,maskBrush.texture,ScaleMode.ScaleToFit);}
         }
