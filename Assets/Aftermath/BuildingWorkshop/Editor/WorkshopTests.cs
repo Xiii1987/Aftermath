@@ -1276,6 +1276,56 @@ namespace Aftermath.BuildingWorkshop.Editor
                 }
             }finally{if(imported!=null)Object.DestroyImmediate(imported);Object.DestroyImmediate(d);}
         }
+        [MenuItem("Aftermath/Checks/Catalogue hotfixes")]
+        internal static void CatalogueHotfixes(){
+            var fresh=new WorkshopFacade();
+            Check(fresh.leftBorder==0&&fresh.rightBorder==0&&fresh.bottomBorder==0&&fresh.topBorder==0,"New borders");
+            var saved=new WorkshopFacade{enabled=true,leftBorder=.1f,rightBorder=.2f};
+            Check(saved.Copy().leftBorder==.1f&&saved.Copy().rightBorder==.2f,"Saved borders");
+            foreach(float pitch in new[]{5f,22f,45f,60f})foreach(float lip in new[]{0f,.005f,.06f}){
+                float slope=Mathf.Tan(pitch*Mathf.Deg2Rad),step=.32f*slope/Mathf.Sqrt(1+slope*slope);
+                Near(WorkshopRoof.CourseLift(0,step,lip),0,"Course start");
+                Near(WorkshopRoof.CourseLift(step*.07f,step,lip),lip,"Course peak");
+                var plane=new WorkshopRoof.Plane2(slope,0,0);
+                foreach(float t in WorkshopRoof.HipStations(Vector2.zero,Vector2.right,plane,step))
+                    Check(t>=0&&t<=1,"Hip station");
+            }
+            foreach(string name in new[]{"Terraced House Standard","Terraced House Thin","Interwar bay-front semi"}){
+                var source=AssetDatabase.LoadAssetAtPath<WorkshopDesign>(WorkshopAssets.Root+"/Designs/"+name+".asset");
+                Check(source,"Missing "+name);
+                var d=Object.Instantiate(source);
+                try{
+                    for(int level=0;level<d.StoreyCount;level++){
+                        d.activeStorey=level;
+                        var topology=new WorkshopGeometry.ExteriorTopology(d,level);
+                        foreach(var w in d.walls)if(w.partyWall&&topology.FinishOutside(w,out var normal)){
+                            var run=WorkshopGeometry.FacadeRun(d,w,topology);
+                            Check(run.Contains(w),"Exposed party run");
+                            foreach(var edge in run)WorkshopGeometry.AssignFacade(d,edge,new WorkshopFacade{enabled=true});
+                            Check(w.partyWall,"Structural party flag changed");
+                        }
+                        using(var geo=WorkshopGeometry.Build(d,d.brick))MeshCheck(geo.shell.mesh);
+                    }
+                }finally{Object.DestroyImmediate(d);}
+            }
+            var pair=ScriptableObject.CreateInstance<WorkshopDesign>();
+            try{
+                pair.width=pair.depth=6;
+                for(int i=1;i<5;i++){
+                    pair.walls.Add(new WorkshopWall{x=i,y=1});
+                    pair.walls.Add(new WorkshopWall{x=i,y=5});
+                    pair.walls.Add(new WorkshopWall{x=1,y=i,vertical=true,partyWall=true});
+                    pair.walls.Add(new WorkshopWall{x=5,y=i,vertical=true,partyWall=true});
+                }
+                var shared=new WorkshopWall{x=3,y=2,vertical=true,partyWall=true};
+                pair.walls.Add(shared);
+                var topology=new WorkshopGeometry.ExteriorTopology(pair,0);
+                var end=pair.FindWall(1,2,true);
+                Check(topology.FinishOutside(end,out var n)&&n==Vector3.left,"End terrace face");
+                Check(!topology.FinishOutside(shared,out _),"Connected party face must remain hidden");
+            }finally{Object.DestroyImmediate(pair);}
+            Debug.Log("Catalogue hotfix checks passed.");
+        }
         [MenuItem("Aftermath/Checks/Catalogue polish")]
         internal static void CataloguePolish(){
             var extent=WorkshopWindow.PaintExtent(5,7,3,4);
@@ -1369,6 +1419,18 @@ namespace Aftermath.BuildingWorkshop.Editor
                     Check(fallback.inserts.Count==1,"Invalid bay did not restore ordinary window");
                 }
                 opt.depth=originalDepth;
+                var frameSettings=first.architecturalDetail.windowFrame;
+                foreach(WindowFrameProfile profile in System.Enum.GetValues(typeof(WindowFrameProfile)))
+                foreach(float angle in new[]{30f,55f,75f})
+                foreach(int count in new[]{0,1,3}){
+                    frameSettings.profile=profile;frameSettings.width=count==1?.025f:.05f;
+                    frameSettings.barWidth=count==3?.012f:.025f;
+                    frameSettings.horizontalBars=count;frameSettings.verticalBars=count;
+                    opt.angle=angle;opt.sideBars=count==1?0:count;
+                    using(var sample=WorkshopGeometry.Build(d,wall))MeshCheck(sample.shell.mesh);
+                }
+                opt.angle=55;opt.sideBars=-1;
+                first.architecturalDetail.windowFrame=new WindowFrameSettings();
                 var upperEdge=upper.walls.Find(w=>w.x==first.x&&w.y==first.y&&!w.vertical);
                 upperEdge.exterior=false;
                 Check(WorkshopGeometry.BayEligibility(d,first,opt)!=null,"Unsupported two-storey bay accepted");
@@ -1401,6 +1463,14 @@ namespace Aftermath.BuildingWorkshop.Editor
                         Check(roof.mesh.bounds.min.y<.65f,"Integrated bay roof not emitted");
                     }
                 }
+                foreach(float pitch in new[]{35f,45f,55f})
+                foreach(float angle in new[]{30f,55f,75f})
+                foreach(float depth in new[]{.4f,.65f,.8f})
+                foreach(float lip in new[]{0f,.012f,.06f}){
+                    upper.roofPitch=pitch;opt.angle=angle;opt.courseLip=lip;opt.depth=depth;
+                    using(var sample=WorkshopRoof.Build(d,1))MeshCheck(sample.mesh);
+                }
+                opt.angle=55;opt.courseLip=.012f;opt.depth=originalDepth;
                 upper.roofPitch=10;
                 Check(WorkshopOpenings.Validate(d)!=null&&WorkshopOpenings.Validate(d,true)==null,"Unsupported join was not reported");
                 d.activeStorey=1;

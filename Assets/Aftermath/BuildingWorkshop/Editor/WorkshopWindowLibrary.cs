@@ -65,12 +65,13 @@ namespace Aftermath.BuildingWorkshop.Editor
         }
         int facadeLength=1;
         bool facadeReverse;
+        static WorkshopFacade NewFacadeTreatment()=>new WorkshopFacade{leftBorder=0,rightBorder=0,bottomBorder=0,topBorder=0};
         void DrawWallFacade(WorkshopWall wall){
             var topology=new WorkshopGeometry.ExteriorTopology(draft,draft.activeStorey);
             var run=WorkshopGeometry.FacadeRun(draft,wall,topology);
             if(run.Count==0)return;
             EditorGUILayout.Space();EditorGUILayout.LabelField("FAÇADE TREATMENT",EditorStyles.boldLabel);
-            var opt=wall.facade?.Copy()??new WorkshopFacade();
+            var opt=wall.facade?.Copy()??NewFacadeTreatment();
             EditorGUI.BeginChangeCheck();
             opt.enabled=EditorGUILayout.Toggle("Recessed façade",opt.enabled);
             if(opt.enabled){

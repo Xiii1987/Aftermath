@@ -50,8 +50,16 @@ namespace Aftermath.BuildingWorkshop.Editor
             }
         }
 
+        static void FinishRunLimits(WorkshopDesign d,WorkshopWall w,out float min,out float max){
+            if(!w.partyWall){WorkshopOpenings.RunLimits(d,w,d.Span(w),out min,out max);return;}
+            int left=0,right=d.Span(w);
+            WorkshopWall At(int i)=>d.FindWall(w.x+(w.vertical?0:i),w.y+(w.vertical?i:0),w.vertical);
+            while(At(left-1) is WorkshopWall a&&a.partyWall&&a.exterior)left--;
+            while(At(right) is WorkshopWall b&&b.partyWall&&b.exterior)right++;
+            min=left;max=right;
+        }
         static bool FacadeEligible(WorkshopDesign d,WorkshopWall w,ExteriorTopology topology)
-            =>w!=null&&topology.Outside(w,out _)&&WorkshopShopfront.Leader(d,w)==null;
+            =>w!=null&&topology.FinishOutside(w,out _)&&WorkshopShopfront.Leader(d,w)==null;
 
         // Leaders are the geometry units, including openings spanning multiple cells.
         internal static List<WorkshopWall> FacadeRun(WorkshopDesign d,WorkshopWall edge,ExteriorTopology topology)
@@ -59,7 +67,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             var result=new List<WorkshopWall>();
             var w=d.OpeningLeader(edge);
             if(!FacadeEligible(d,w,topology))return result;
-            WorkshopOpenings.RunLimits(d,w,d.Span(w),out float min,out float max);
+            FinishRunLimits(d,w,out float min,out float max);
             for(int i=Mathf.FloorToInt(min);i<Mathf.CeilToInt(max);i++){
                 var q=d.OpeningLeader(d.FindWall(w.x+(w.vertical?0:i),w.y+(w.vertical?i:0),w.vertical));
                 if(q!=null&&!result.Contains(q)&&FacadeEligible(d,q,topology))result.Add(q);
@@ -84,14 +92,14 @@ namespace Aftermath.BuildingWorkshop.Editor
         internal static FacadeInfo FacadeFor(WorkshopDesign d,WorkshopWall w,ExteriorTopology topology)
         {
             var settings=w?.facade;
-            if(settings==null||!settings.enabled||!FacadeEligible(d,w,topology)||!topology.Outside(w,out var n))return null;
+            if(settings==null||!settings.enabled||!FacadeEligible(d,w,topology)||!topology.FinishOutside(w,out var n))return null;
             var run=FacadeRun(d,w,topology);
             int at=run.IndexOf(w);if(at<0)return null;
             int first=at,last=at;
             while(first>0&&settings.Matches(run[first-1].facade))first--;
             while(last+1<run.Count&&settings.Matches(run[last+1].facade))last++;
             float origin=WorkshopOpenings.Along(w),half=d.Thickness(w)*.5f;
-            WorkshopOpenings.RunLimits(d,w,d.Span(w),out float min,out float max);
+            FinishRunLimits(d,w,out float min,out float max);
             float start=Mathf.Max(origin+min,WorkshopOpenings.Along(run[first]));
             float end=Mathf.Min(origin+max,WorkshopOpenings.Along(run[last])+d.Span(run[last]));
             float width=end-start,H=d.wallHeight;
@@ -126,7 +134,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         // Cut the core itself, including its horizontal ledges at course changes.
         static bool CladCorner(Builder b,WorkshopDesign d,Vector2Int point,WorkshopWall a,WorkshopWall c,
             ExteriorTopology topology,float h,float height,Material cap){
-            if(a.vertical==c.vertical||!topology.Outside(a,out var x)||!topology.Outside(c,out var y))return false;
+            if(a.vertical==c.vertical||!topology.FinishOutside(a,out var x)||!topology.FinishOutside(c,out var y))return false;
             var fa=FacadeFor(d,a,topology);var fc=FacadeFor(d,c,topology);
             bool Meets(WorkshopWall wall,FacadeInfo panel){
                 if(panel==null)return false;

@@ -178,7 +178,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             }
             return result;
         }
-        static void GlazingBars(Builder b,Pick pick,Material mat,WindowFrameSettings f,Vector3 origin,Vector3 dir,Vector3 up,Vector3 normal,float width,float height){
+        static void GlazingBars(Builder b,Pick pick,Material mat,WindowFrameSettings f,Vector3 origin,Vector3 dir,Vector3 up,Vector3 normal,float width,float height,float overlap=.01f){
             if(f==null||f.verticalBars+f.horizontalBars==0||width<.03f||height<.03f)return;
             float limit=Mathf.Min(width/(Mathf.Clamp(f.verticalBars,0,8)+1),height/(Mathf.Clamp(f.horizontalBars,0,8)+1))*.8f;
             float bar=Mathf.Min(Mathf.Clamp(f.barWidth,.004f,.08f),limit);
@@ -186,16 +186,11 @@ namespace Aftermath.BuildingWorkshop.Editor
             float depth=Mathf.Clamp(f.barDepth,.005f,.08f);
             var vertical=BarStations(f.verticalBars,f.verticalOffset,f.verticalBarIndex,0,width,bar);
             var horizontal=BarStations(f.horizontalBars,f.horizontalOffset,f.horizontalBarIndex,0,height,bar);
-            foreach(float x in vertical){
-                float start=0;
-                for(int i=0;i<=horizontal.Count;i++){
-                    float end=i==horizontal.Count?height:horizontal[i]-bar*.5f;
-                    WindowRail(b,pick,mat,origin+dir*x+up*start,origin+dir*x+up*end,dir,normal,bar,depth,f);
-                    if(i<horizontal.Count)start=horizontal[i]+bar*.5f;
-                }
-            }
+            foreach(float x in vertical)
+                WindowRail(b,pick,mat,origin+dir*x-up*.001f,origin+dir*x+up*(height+.001f),dir,normal,bar,depth,f);
             foreach(float z in horizontal)
-                WindowRail(b,pick,mat,origin+up*z,origin+dir*width+up*z,up,normal,bar,depth,f);
+                WindowRail(b,pick,mat,origin-dir*overlap+up*z+normal*.0005f,
+                    origin+dir*(width+overlap)+up*z+normal*.0005f,up,normal,bar,depth,f);
         }
         static float FrameWidth(WindowFrameSettings f,float width,float height,float legacy){
             if(f==null||f.profile==WindowFrameProfile.Legacy)return legacy;
@@ -387,7 +382,8 @@ namespace Aftermath.BuildingWorkshop.Editor
                     Fill(hi,H,continues?opt.bandFinish??masonry:masonry,continues);
                     Fill(lo+frameWidth,hi-frameWidth,glass,false,true);
                     var bars=wf;
-                    if(outward!=n&&opt.sideBars>=0&&wf!=null){bars=wf.Copy();bars.verticalBars=opt.sideBars;}
+                    if(wf!=null){bars=wf.Copy();bars.horizontalBars=0;
+                        if(outward!=n&&opt.sideBars>=0)bars.verticalBars=opt.sideBars;}
                     GlazingBars(b,pick,frame,bars,a+tangent*frameWidth+up*(lo+frameWidth)-outward*glassRecess,
                         tangent,up,outward,length-2*frameWidth,hi-lo-2*frameWidth);
                     faceStation+=length;
@@ -400,6 +396,26 @@ namespace Aftermath.BuildingWorkshop.Editor
                     glazingContour[i]=contour[i]-(a+c)*(glassRecess/(1+Vector3.Dot(a,c)));
                 }
                 for(int i=0;i<3;i++)FacePanel(contour[i],contour[i+1],normals[i],glazingContour[i],glazingContour[i+1]);
+                if(wf!=null){
+                    float bar=Mathf.Clamp(wf.barWidth,.004f,.08f),depthBar=Mathf.Clamp(wf.barDepth,.005f,.08f);
+                    bar=Mathf.Min(bar,(hi-lo-2*frameWidth)/(Mathf.Clamp(wf.horizontalBars,0,8)+1)*.8f);
+                    var transomStations=BarStations(wf.horizontalBars,wf.horizontalOffset,wf.horizontalBarIndex,0,hi-lo-2*frameWidth,bar);
+                    var section=WindowSection(wf.profile,bar,depthBar,wf.bevel);
+                    foreach(float station in transomStations){
+                        Vector3 Ring(int i,Vector2 q){
+                            var a=normals[Mathf.Max(0,i-1)];var c=normals[Mathf.Min(2,i)];
+                            return glazingContour[i]+up*(lo+frameWidth+station+(q.x-.5f)*bar)
+                                +(a+c)*((q.y*depthBar+.0005f)/(1+Vector3.Dot(a,c)));
+                        }
+                        for(int i=0;i<3;i++)for(int j=0;j<section.Length;j++){
+                            var p=section[j];var q=section[(j+1)%section.Length];
+                            var a=Ring(i,p);var c=Ring(i+1,p);var e=Ring(i+1,q);var g=Ring(i,q);
+                            var normal=(up*(q.y-p.y)*depthBar-normals[i]*(q.x-p.x)*bar).normalized;
+                            Vector2 UV(Vector3 v)=>new Vector2(Vector3.Dot(v,(contour[i+1]-contour[i]).normalized),-v.z);
+                            b.Quad(a,c,e,g,normal,frame,pick,UV);
+                        }
+                    }
+                }
                 Vector3 OffsetCorner(int i,float amount,bool wallJoin){
                     var a=i==0?(wallJoin?n:normals[0]):normals[i-1];
                     var c=i==3?(wallJoin?n:normals[2]):normals[i];
@@ -562,6 +578,11 @@ namespace Aftermath.BuildingWorkshop.Editor
                 var ground=new[]{new Vector2(backL.x,backL.y),new Vector2(frontL.x,frontL.y),new Vector2(frontR.x,frontR.y),new Vector2(backR.x,backR.y)};
                 var centre=(ground[0]+ground[1]+ground[2]+ground[3])*.25f;
                 float capSlope=Mathf.Tan(Mathf.Clamp(opt.pitch,5,45)*Mathf.Deg2Rad);
+                var courses=opt.Copy();
+                float mainPitch=35;
+                var mainCourses=opt.followMainRoofCourses?WorkshopRoof.MainCourses(d,w,opt.twoStoreys?1:d.activeStorey,out mainPitch):null;
+                if(mainCourses!=null){courses.tileCourses=mainCourses.tileCourses;courses.courseSpacing=mainCourses.courseSpacing;
+                    courses.courseLip=mainCourses.courseLip;courses.tiles=mainCourses.tiles;}
                 var planes=new WorkshopRoof.Plane2[3];
                 for(int i=0;i<3;i++)planes[i]=WorkshopRoof.ScalePlane(WorkshopRoof.InwardPlane(ground[i],ground[i+1],centre),capSlope);
                 var zero=new WorkshopRoof.Plane2(0,0,0);
@@ -584,13 +605,16 @@ namespace Aftermath.BuildingWorkshop.Editor
                                 b.Quad((a+c)*.5f,c,e,a,up,roof,pick,UV,shade:shade);
                             }
                         }
-                        if(low>high)WorkshopRoof.TileFace(poly,tangent,plane,first,last,row,opt.tiles,Draw);
+                        if(low>high)WorkshopRoof.TileFace(poly,tangent,plane,first,last,row,courses.tiles,Draw);
                         else Draw(poly,null);
                     }
-                    if(opt.tileCourses){
+                    if(courses.tileCourses){
                         float max=0;foreach(var p in polygon)max=Mathf.Max(max,plane.At(p));
-                        float step=Mathf.Clamp(opt.courseSpacing,.15f,.6f)/factor;
-                        for(int row=0;row<Mathf.CeilToInt(max/step);row++)foreach(var band in WorkshopRoof.CourseBands(row*step,(row+1)*step,Mathf.Clamp(opt.courseLip,.005f,.06f))){
+                        float mainSlope=Mathf.Tan(Mathf.Clamp(mainPitch,5,60)*Mathf.Deg2Rad);
+                        float step=opt.followMainRoofCourses&&mainCourses!=null?
+                            Mathf.Clamp(courses.courseSpacing,.15f,.6f)*mainSlope/Mathf.Sqrt(1+mainSlope*mainSlope):
+                            Mathf.Clamp(courses.courseSpacing,.15f,.6f)/factor;
+                        for(int row=0;row<Mathf.CeilToInt(max/step);row++)foreach(var band in WorkshopRoof.CourseBands(row*step,(row+1)*step,Mathf.Clamp(courses.courseLip,0,.06f))){
                             var poly=WorkshopRoof.Clip(WorkshopRoof.Clip(polygon,new WorkshopRoof.Plane2(0,0,band.start),plane),plane,new WorkshopRoof.Plane2(0,0,band.end));
                             Surface(poly,band.start,band.end,band.low,band.high,row);
                         }
@@ -607,7 +631,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 }
                 stations.Sort();
                 var normal2=new Vector2(n.x,n.y);
-                float lift=.004f+(opt.tileCourses?Mathf.Clamp(opt.courseLip,.005f,.06f):0);
+                float lift=.004f+(courses.tileCourses?Mathf.Clamp(courses.courseLip,0,.06f):0);
                 for(int i=0;i+1<stations.Count;i++){
                     float s=stations[i],t=stations[i+1];if(t-s<.00001f)continue;
                     Vector2 At(float u,float step){
@@ -736,9 +760,12 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(!opt.flat){
                     opt.pitch=SuiteNavigation.Slider("Bay roof pitch (°)",opt.pitch,5,45);
                     RoofPartUV("Bay roof",ref opt.roofScale,ref opt.roofOffset);
+                    opt.followMainRoofCourses=EditorGUILayout.Toggle("Follow Main Roof Courses",opt.followMainRoofCourses);
+                    using(new EditorGUI.DisabledScope(opt.followMainRoofCourses)){
                     opt.tileCourses=EditorGUILayout.Toggle("Overlapping tile courses",opt.tileCourses);
                     if(opt.tileCourses){
                         CourseControls(ref opt.courseSpacing,ref opt.courseLip,ref opt.tiles);
+                    }
                     }
                 }
                 Slot("Bay masonry",v=>v.masonry,(v,m)=>v.masonry=m,draft.brick);

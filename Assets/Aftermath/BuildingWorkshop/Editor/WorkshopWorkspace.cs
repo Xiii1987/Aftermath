@@ -229,7 +229,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(wall.kind==WallKind.Door&&outside)groups.Add(Section.Canopy);
             if(opening&&outside&&!bay)groups.Add(Section.Trim);
             groups.Add(Section.Materials);
-            if(!wall.partyWall)groups.Add(Section.Facade);
+            groups.Add(Section.Facade);
             var section=Tabs("wall."+wall.kind+(wall.insertPrefab?".imported":""),groups);
             switch(section){
                 case Section.Dimensions:

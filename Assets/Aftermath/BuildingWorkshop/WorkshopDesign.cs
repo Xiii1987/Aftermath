@@ -241,7 +241,7 @@ namespace Aftermath.BuildingWorkshop
     public enum PorchProfile { None, Slab, Bracketed, MonoPitch, Gabled }
     public enum CanopyBrace { Straight, CurvedTimber, Scroll, SolidCorbel }
     [Serializable] public sealed class OpeningExtension {
-        public bool bay,twoStoreys,flat,brackets,tileCourses,integratedRoof;
+        public bool bay,twoStoreys,flat,brackets,tileCourses,integratedRoof,followMainRoofCourses;
         public CanopyBrace brace;
         public int sideBars=-1;
         public float sillThickness=.055f,sillProjection=.075f;
@@ -338,6 +338,7 @@ namespace Aftermath.BuildingWorkshop
     {
         public WorkshopOpeningTrimProfile profile;
         public float height=.12f,projection=.08f,extension=.10f;
+        [Range(0,1)] public float contactShading=.45f;
         public Vector2 uvScale=Vector2.one,uvOffset;
         public float uvAngle;
         public Vector2 MapUV(Vector2 value){

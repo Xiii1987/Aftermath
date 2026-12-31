@@ -229,7 +229,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                         }
                     }
                 }
-                if(attached==null&&topology!=null&&source.facade?.enabled==true&&topology.Outside(source,out var shellNormal)&&shellNormal==dir){
+                if(attached==null&&topology!=null&&source.facade?.enabled==true&&topology.FinishOutside(source,out var shellNormal)&&shellNormal==dir){
                     var panel=FacadeFor(d,source,topology);
                     if(panel!=null){
                         float along=source.vertical?pos.y:pos.x;
@@ -463,7 +463,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                     float sign=Vector3.Dot(n,Normal(w));
                     if(profiled)glassInset-=sign*Mathf.Clamp(wf.glassRecess,-depth*.75f,depth*.75f);
                     var barOrigin=Point(w,l+frame,glassInset+sign*.004f,bottom);
-                    GlazingBars(b,new Pick{wall=w,surface=Surface.Frame},frameMat,wf,barOrigin,Direction(w),Vector3.back,n,r-l-2*frame,high-frame-bottom);
+                    GlazingBars(b,new Pick{wall=w,surface=Surface.Frame},frameMat,wf,barOrigin,Direction(w),Vector3.back,n,r-l-2*frame,high-frame-bottom,frame*.7f);
                 }
                 bool glass=w.kind==WallKind.Window||w.openingStyle==WorkshopOpeningStyle.GlassDouble;
                 bool doubleDoor=w.kind==WallKind.Door&&(w.openingStyle==WorkshopOpeningStyle.Double||w.openingStyle==WorkshopOpeningStyle.GlassDouble);
@@ -549,6 +549,11 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(interior.Count==0)foreach(var f in data.floors)if(f!=null)interior.Add(new Vector2Int(f.x,f.y));
             }
             WorkshopWall Get(int x,int y,bool vertical){walls.TryGetValue(new Vector3Int(x,y,vertical?1:0),out var w);return w;}
+            internal bool FinishOutside(WorkshopWall w,out Vector3 normal){
+                bool a=interior.Contains(w.Start),z=interior.Contains(w.Start-(w.vertical?Vector2Int.right:Vector2Int.up));
+                normal=Normal(w)*(w.vertical?(a?1:-1):(a?-1:1));
+                return w.exterior&&a!=z;
+            }
             internal bool Outside(WorkshopWall w,out Vector3 normal){
                 bool a=interior.Contains(w.Start),z=interior.Contains(w.Start-(w.vertical?Vector2Int.right:Vector2Int.up));
                 normal=Normal(w)*(w.vertical?(a?1:-1):(a?-1:1));
@@ -1354,7 +1359,14 @@ namespace Aftermath.BuildingWorkshop.Editor
                     b.detailAnchor=DetailAnchor(w,n,baseDepth,min,max);
                     for(int i=0;i<4;i++){float amount=bevel&&(i==0||i==1)?depth*.55f:depth;front[i]=P(quad[i],baseDepth+amount);back[i]=P(quad[i],baseDepth);}
                     // Point is in canonical along/up space so winding is fixed by desired normal.
-                    b.Quad(front[0],front[1],front[2],front[3],n,mat,default,UV,false);
+                    Color32 Shade(Vector3 p){
+                        float y=-p.z;
+                        float upper=Mathf.Max(quad[2].y,quad[3].y);
+                        float fade=Mathf.InverseLerp(hi,Mathf.Max(hi+.0001f,upper),y);
+                        byte v=(byte)Mathf.RoundToInt(128*(1-Mathf.Clamp01(t.contactShading)*fade));
+                        return new Color32(v,0,173,57);
+                    }
+                    b.Quad(front[0],front[1],front[2],front[3],n,mat,default,UV,false,infill?(System.Func<Vector3,Color32>)Shade:null);
                     for(int i=0;i<4;i++){
                         if(infill&&i!=0)continue;
                         if(i==1&&!capEnd||i==3&&!capStart)continue;

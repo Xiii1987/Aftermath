@@ -137,7 +137,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(GUILayout.Button("Concrete")){spacing=.33f;lip=.03f;GUI.changed=true;}
             }
             spacing=SuiteNavigation.Slider("Course spacing (m)",spacing,.15f,.6f);
-            lip=SuiteNavigation.Slider("Lip (m)",lip,.005f,.06f);
+            lip=SuiteNavigation.Slider("Lip (m)",lip,0,.06f);
             TileControls(ref tiles);
         }
         static void TileControls(ref WorkshopTileFinish finish){
@@ -801,6 +801,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                     (label=="Stone sill"?d.sill:label=="Lintel / head"?d.lintel:d.surround).material=m;w.architecturalDetail=d;
                 });
                 t.height=EditorGUILayout.Slider(label=="Side surrounds"?"Width (m)":"Height (m)",t.height,.025f,.45f);
+                if(t.profile==WorkshopOpeningTrimProfile.SegmentalArch)t.contactShading=SuiteNavigation.Slider("Arch contact shading",t.contactShading,0,1);
                 if(label=="Stone sill")t.verticalOffset=EditorGUILayout.Slider("Vertical Offset (m)",t.verticalOffset,-.1f,.15f);
                 t.projection=SuiteNavigation.Slider("Projection (m)",t.projection,.003f,.2f);
                 t.extension=SuiteNavigation.Slider("Extension (m)",t.extension,0,.35f);
