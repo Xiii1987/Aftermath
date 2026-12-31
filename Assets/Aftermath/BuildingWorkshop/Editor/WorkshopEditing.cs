@@ -154,6 +154,11 @@ namespace Aftermath.BuildingWorkshop.Editor
             Repaint();
         }
         readonly System.Collections.Generic.List<WorkshopGeometry.Pick> stroke=new System.Collections.Generic.List<WorkshopGeometry.Pick>();
+        readonly HashSet<object> paintCells=new HashSet<object>();
+        bool InStroke(WorkshopGeometry.Pick p)=>p.wall!=null?stroke.Exists(q=>SamePaint(p,q)):
+            paintCells.Contains((object)p.floor??p.ground);
+        internal static RectInt PaintExtent(int x,int y,int u,int v)=>
+            new RectInt(Math.Min(x,u),Math.Min(y,v),Math.Abs(u-x)+1,Math.Abs(v-y)+1);
         WorkshopGeometry.Pick strokeTarget;
         int strokeControl;
         WorkshopGeometry.ExteriorTopology paintTopology;
@@ -186,7 +191,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                     foreach(var p in stroke){Paint(p);if(p.wall!=null)selectedFace=p.face;}
                     Undo.SetCurrentGroupName("Paint stroke");
                 }finally{recordingPaint=false;Undo.CollapseUndoOperations(group);}
-            }finally{stroke.Clear();Repaint();}
+            }finally{stroke.Clear();paintCells.Clear();Repaint();}
         }
         void PaintLabel(Rect r,WorkshopGeometry.Pick p){
             if(p.wall==null&&p.floor==null&&p.ground==null&&!paintingStroke)return;
@@ -238,16 +243,36 @@ namespace Aftermath.BuildingWorkshop.Editor
             var picks=paintingStroke?stroke:new List<WorkshopGeometry.Pick>{hover};
             GUI.BeginGroup(r);Handles.BeginGUI();
             try{
+                // Group the selected tile triangles once, even for a full plot drag.
+                var byCell=new Dictionary<object,List<WorkshopGeometry.Triangle>>();
+                if(picks.Count>0&&picks[0].wall==null)foreach(var t in geometry.picks){
+                    var key=(object)t.pick.floor??t.pick.ground;
+                    if(key==null||(paintingStroke?!paintCells.Contains(key):!SamePaint(t.pick,hover)))continue;
+                    if(!byCell.TryGetValue(key,out var list))byCell[key]=list=new List<WorkshopGeometry.Triangle>();
+                    list.Add(t);
+                }
                 foreach(var pick in picks){
                     if(pick.wall==null&&pick.floor==null&&pick.ground==null)continue;
-                    Vector2 lo=new Vector2(float.PositiveInfinity,float.PositiveInfinity),hi=-lo;
-                    foreach(var t in geometry.picks){
-                        if(t.pick.cap||!SamePaint(t.pick,pick))continue;
-                        foreach(var v in new[]{t.a,t.b,t.c}){
-                            var p=(Vector2)project(v)-r.position;lo=Vector2.Min(lo,p);hi=Vector2.Max(hi,p);
-                        }
+                    // Count shared coplanar edges in model space. Keep creases and perimeter edges.
+                    var edges=new Dictionary<(Vector3,Vector3),Vector3>();
+                    void Edge(Vector3 a,Vector3 b,Vector3 normal){
+                        if(edges.TryGetValue((b,a),out var other)&&Vector3.Dot(other,normal)>.9999f)
+                            edges.Remove((b,a));
+                        else edges[(a,b)]=normal;
                     }
-                    if(!float.IsInfinity(lo.x))PaintRect(Rect.MinMaxRect(lo.x,lo.y,hi.x,hi.y),false);
+                    var triangles=geometry.picks;
+                    if(pick.wall==null&&!byCell.TryGetValue((object)pick.floor??pick.ground,out triangles))continue;
+                    foreach(var t in triangles){
+                        if(t.pick.cap||!SamePaint(t.pick,pick))continue;
+                        var n=Vector3.Cross(t.b-t.a,t.c-t.a).normalized;
+                        Edge(t.a,t.b,n);Edge(t.b,t.c,n);Edge(t.c,t.a,n);
+                    }
+                    var previous=Handles.color;Handles.color=Color.cyan;
+                    foreach(var edge in edges.Keys){
+                        Vector2 a=(Vector2)project(edge.Item1)-r.position,b=(Vector2)project(edge.Item2)-r.position;
+                        Handles.DrawAAPolyLine(2.5f,(Vector3)a,(Vector3)b);
+                    }
+                    Handles.color=previous;
                 }
             }finally{Handles.EndGUI();GUI.EndGroup();}
         }
@@ -265,7 +290,21 @@ namespace Aftermath.BuildingWorkshop.Editor
                     strokeTarget=pick;paintingStroke=true;
                     paintTopology=new WorkshopGeometry.ExteriorTopology(draft,draft.activeStorey);
                 }
-                if(!stroke.Exists(p=>SamePaint(p,pick)))stroke.Add(pick);
+                if(strokeTarget.wall==null){
+                    int x=strokeTarget.floor?.x??strokeTarget.ground.x,y=strokeTarget.floor?.y??strokeTarget.ground.y;
+                    int u=pick.floor?.x??pick.ground.x,v=pick.floor?.y??pick.ground.y;
+                    var extent=PaintExtent(x,y,u,v);
+                    bool Inside(int i,int j)=>extent.Contains(new Vector2Int(i,j));
+                    stroke.Clear();
+                    if(strokeTarget.floor!=null){
+                        foreach(var f in draft.floors)if(f!=null&&Inside(f.x,f.y)&&draft.HasFloorPanel(f))
+                            stroke.Add(new WorkshopGeometry.Pick{floor=f});
+                    }else foreach(var g in draft.plotItems)
+                        if(g?.piece&&g.piece.layer==BuildingLayer.Ground&&Inside(g.x,g.y))
+                            stroke.Add(new WorkshopGeometry.Pick{ground=g});
+                    paintCells.Clear();
+                    foreach(var cell in stroke)paintCells.Add((object)cell.floor??cell.ground);
+                }else if(!stroke.Exists(p=>SamePaint(p,pick)))stroke.Add(pick);
             }
             e.Use();Repaint();
         }
@@ -443,7 +482,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                     return;
                 }
                 if(inside&&tool==Tool.Outdoor&&propAction==PropAction.Place&&!selectOnly&&!layerErase&&gardenBrush.prefab&&gardenHover==null&&
-                    draft.GardenRect.Contains(Vector2Int.FloorToInt(point))){
+                    FreeOutdoor(HalfCell(point))){
                     var ghost=gardenBrush.Copy();SnapOutdoor(ghost,HalfCell(point));
                     Outline(ModelBox(ghost.prefab),GardenPose(ghost),false,true);
                 }
@@ -490,7 +529,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 dragEdge=tool==Tool.Boundaries?BoundaryTarget(point):NearestEdge(point);
                 dragFace=dragEdge.face;dragCell=grabCell=Cell(point);boundaryStart=point;boundaryShift=ev.shift;
                 dragErase=!Selecting&&(layerErase||(ev.shift&&!box&&tool!=Tool.Outdoor)||tool==Tool.Erase);
-                grabbedOutdoor=gardenHover;
+                grabbedOutdoor=priorBrush!=null&&tool==Tool.Outdoor?null:gardenHover;
                 if(tool==Tool.Outdoor&&propAction==PropAction.Move&&grabbedOutdoor!=null){
                     ClearSelection();gardenSelection=grabbedOutdoor;
                 }

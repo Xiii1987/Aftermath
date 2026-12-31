@@ -1276,6 +1276,57 @@ namespace Aftermath.BuildingWorkshop.Editor
                 }
             }finally{if(imported!=null)Object.DestroyImmediate(imported);Object.DestroyImmediate(d);}
         }
+        [MenuItem("Aftermath/Checks/Catalogue polish")]
+        internal static void CataloguePolish(){
+            var extent=WorkshopWindow.PaintExtent(5,7,3,4);
+            Check(extent.width==3&&extent.height==4&&extent.Contains(new Vector2Int(5,7)),"Reverse rectangle");
+            var fresh=new WorkshopFacade();
+            Check(fresh.leftBorder==0&&fresh.rightBorder==0&&fresh.topBorder==0&&fresh.bottomBorder==0,"New façade borders");
+            foreach(float degrees in new[]{25f,53.8f,85f,90f}){
+                var a=Vector2.right;var b=(Vector2)(Quaternion.Euler(0,0,degrees)*Vector3.right);
+                foreach(float distance in new[]{0f,.012f,.108f,.12f}){
+                    var v=WorkshopRoof.GutterOffset(a,b,.09f+distance,distance);
+                    Near(Vector2.Dot(v,a),.09f+distance,"Main gutter mitre");
+                    Near(Vector2.Dot(v,b),distance,"Bay gutter mitre");
+                }
+            }
+            foreach(string name in new[]{"Terraced House Standard","Terraced House Thin","Interwar bay-front semi"}){
+                var source=AssetDatabase.LoadAssetAtPath<WorkshopDesign>(WorkshopAssets.Root+"/Designs/"+name+".asset");
+                Check(source,"Missing catalogue fixture "+name);
+                var d=Object.Instantiate(source);
+                try{
+                    d.activeStorey=0;
+                    if(name.StartsWith("Interwar")){
+                        var bays=WorkshopGeometry.BayRuns(d,out var issue);
+                        Check(issue==null&&bays.Count>0,issue??"R03 missing bay");
+                        var leader=bays[0].wall;
+                        var run=WorkshopGeometry.FacadeRun(d,leader,new WorkshopGeometry.ExteriorTopology(d,0));
+                        Check(run.Contains(leader),"Bay excluded from façade run");
+                        var treatment=new WorkshopFacade{enabled=true,recess=.05f,material=d.plaster};
+                        foreach(var piece in run)WorkshopGeometry.AssignFacade(d,piece,treatment);
+                        var retained=WorkshopGeometry.BayRuns(d,out var problem);
+                        Check(problem==null&&retained.Count==bays.Count&&retained[0].wall==leader,"Façade removed bay");
+                        Near(retained[0].l,bays[0].l,"Moved left cut");Near(retained[0].r,bays[0].r,"Moved right cut");
+                        var detail=leader.architecturalDetail;
+                        var opt=detail.extension;
+                        opt.sideBars=0;opt.hangingTiles=true;opt.sillThickness=.09f;opt.sillProjection=.15f;
+                        detail.windowFrame.verticalBars=2;detail.windowFrame.horizontalBars=1;
+                        var copy=detail.Copy();copy.extension.sideBars=3;
+                        Check(opt.sideBars==0&&copy.extension.hangingTiles,"Bay style alias");
+                    }
+                    for(int level=0;level<d.StoreyCount;level++){
+                        d.activeStorey=level;
+                        using(var geo=WorkshopGeometry.Build(d,d.brick)){
+                            MeshCheck(geo.shell.mesh);
+                            if(name.StartsWith("Interwar"))Check(Array.Exists(geo.shell.mesh.colors32,c=>c.a==57),"Hanging tile shading");
+                        }
+                        using(var part=WorkshopRoof.Build(d,level))if(part?.mesh&&part.mesh.vertexCount>0)MeshCheck(part.mesh);
+                    }
+                }finally{Object.DestroyImmediate(d);}
+            }
+            BritishArchitecture();
+            Debug.Log("Catalogue polish checks passed.");
+        }
         [MenuItem("Aftermath/Checks/British architecture")]
         static void BritishArchitecture(){
             var d=ScriptableObject.CreateInstance<WorkshopDesign>();
@@ -1396,7 +1447,9 @@ namespace Aftermath.BuildingWorkshop.Editor
                 var second=Bay(6);second.architecturalDetail.extension.flat=true;
                 var door=d.FindWall(4,1,false);door.kind=WallKind.Door;
                 door.architecturalDetail=new WorkshopOpeningDetail();
+                foreach(CanopyBrace brace in Enum.GetValues(typeof(CanopyBrace)))
                 foreach(var profile in new[]{PorchProfile.Gabled,PorchProfile.Slab,PorchProfile.Bracketed,PorchProfile.MonoPitch})foreach(bool courses in new[]{false,true}){
+                    door.architecturalDetail.extension.brace=brace;
                     door.architecturalDetail.extension.tileCourses=courses;
                     door.architecturalDetail.extension.brackets=true;
                     door.architecturalDetail.extension.flashing=trim;

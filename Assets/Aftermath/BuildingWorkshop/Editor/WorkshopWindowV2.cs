@@ -150,9 +150,11 @@ namespace Aftermath.BuildingWorkshop.Editor
             Shade(new Rect(0,SuiteNavigation.HeaderHeight,position.width,position.height-SuiteNavigation.HeaderHeight),new Color32(21,27,25,255));
             if(roofPalette!=0&&tool==Tool.Paint)tool=Tool.Select;if(draft.activeStorey>0&&!UpperTool(tool))tool=Tool.Select;
             var e=Event.current;
+            OutdoorKeys(e);
             if((paintingStroke||maskStroke||!EditorGUIUtility.editingTextField)&&e.type==EventType.KeyDown&&e.keyCode==KeyCode.Escape){
                 if(dragging||maskStroke||turningProp||resizeRoofEdge>=0)GUIUtility.hotControl=0;
                 turningProp=turnRecorded=false;
+                if(priorBrush!=null)PropMode(PropAction.Select);
                 resizeRoofEdge=-1;
                 dragging=maskStroke=false;maskPreview.Clear();EndStroke();GUI.FocusControl(null);
                 ReleaseMaterialInspector();ClearSelection();
@@ -273,6 +275,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         bool OverlayContains(Vector2 p,Rect r)=>WorkspaceContains(p,r)||LayerRect(r).Contains(p)||SaveRect(r).Contains(p)||ControlRect(r).Contains(p)||CameraRect(r).Contains(p);
         void SwitchTool(Tool t){
             fromGlobal=buildingOpen=false;
+            if(tool==Tool.Outdoor&&t!=tool&&priorBrush!=null)PropMode(PropAction.Select);
             if(t!=tool){styleBrush=null;importOpen=false;toolScroll=Vector2.zero;trayQuery="";materialScroll=Vector2.zero;}
             if(tool!=t){EndStroke();toolsCollapsed=false;}
             hiddenLayers&=~(1<<(int)t);rebuild=true;
@@ -569,7 +572,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             var verts=new List<Vector3>();var indices=new List<int>();
             foreach(var t in geometry.picks){
                 bool same=diagram?t.pick.wall==p.wall&&t.pick.surface==p.surface:
-                    tool==Tool.Paint?!t.pick.cap&&(SamePaint(t.pick,p)||stroke.Exists(q=>SamePaint(t.pick,q))):
+                    tool==Tool.Paint?!t.pick.cap&&(!paintingStroke&&SamePaint(t.pick,p)||InStroke(t.pick)):
                     p.wall!=null?t.pick.wall==p.wall:p.floor!=null?t.pick.floor==p.floor:t.pick.ground==p.ground;
                 if(!same)continue;
                 var n=Vector3.Cross(t.b-t.a,t.c-t.a).normalized*.003f;int k=verts.Count;

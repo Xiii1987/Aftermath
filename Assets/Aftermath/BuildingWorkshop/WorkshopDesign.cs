@@ -12,6 +12,7 @@ namespace Aftermath.BuildingWorkshop
         public bool enabled;
         public PlinthProfile profile;
         public float height=.15f, offset, projection=.025f;
+        public float startExtension,endExtension;
         public Material material;
         public PlinthOptions Copy()=>(PlinthOptions)MemberwiseClone();
         public float Bottom=>Mathf.Clamp(offset,0,1.5f);
@@ -161,7 +162,7 @@ namespace Aftermath.BuildingWorkshop
     {
         public bool enabled;
         public WorkshopFacadeStyle style;
-        public float recess=.05f,leftBorder=.10f,rightBorder=.10f,bottomBorder=.10f,topBorder=.10f;
+        public float recess=.05f,leftBorder,rightBorder,bottomBorder,topBorder;
         public bool courses;
         public WorkshopTileFinish tiles=WorkshopTileFinish.Slate;
         public float courseSpacing=.20f,courseLip=.012f;
@@ -238,8 +239,16 @@ namespace Aftermath.BuildingWorkshop
     }
     public enum WorkshopRoofType { Flat, Hipped, GabledTerrace, MonoPitch, None, SingleHip }
     public enum PorchProfile { None, Slab, Bracketed, MonoPitch, Gabled }
+    public enum CanopyBrace { Straight, CurvedTimber, Scroll, SolidCorbel }
     [Serializable] public sealed class OpeningExtension {
         public bool bay,twoStoreys,flat,brackets,tileCourses,integratedRoof;
+        public CanopyBrace brace;
+        public int sideBars=-1;
+        public float sillThickness=.055f,sillProjection=.075f;
+        public bool hangingTiles;
+        public float bandSpacing=.2f,bandLip=.012f;
+        public WorkshopTileFinish bandTiles=WorkshopTileFinish.Slate,tiles=WorkshopTileFinish.Slate;
+        public Vector2 roofScale=Vector2.one,roofOffset;
         public Vector2 masonryUVScale=Vector2.one,masonryUVOffset,bandUVScale=Vector2.one,bandUVOffset;
         public float courseSpacing=.32f,courseLip=.02f;
         public PorchProfile porch;
@@ -249,6 +258,7 @@ namespace Aftermath.BuildingWorkshop
     }
     [Serializable] public sealed class RoofStack {
         public Vector2 center=new Vector2(1.5f,1.5f);
+        public Vector2 brickScale=Vector2.one,brickOffset;
         public float width=.85f,depth=.5f,height=1.1f,coping=.08f;
         public int pots=2;
         public Material brick,cap,lead,clay;
@@ -369,10 +379,11 @@ namespace Aftermath.BuildingWorkshop
         public bool corners,plinth,stringCourse;
         public PlinthProfile plinthProfile;
         public float plinthOffset,plinthProjection;
+        public float plinthStart,plinthEnd;
         public PlinthOptions PlinthFor(WorkshopWall wall){
             if(wall!=null&&wall.overridePlinth&&wall.localPlinth!=null)return wall.localPlinth;
             return new PlinthOptions{enabled=plinth,profile=plinthProfile,height=plinthHeight,
-                offset=plinthOffset,projection=plinthProjection>0?plinthProjection:projection,material=plinthMaterial};
+                startExtension=plinthStart,endExtension=plinthEnd,offset=plinthOffset,projection=plinthProjection>0?plinthProjection:projection,material=plinthMaterial};
         }
         public float cornerWidth=.18f,plinthHeight=.15f,courseHeight=.10f,projection=.025f;
         public Material cornerMaterial,plinthMaterial,courseMaterial;

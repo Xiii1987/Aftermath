@@ -156,6 +156,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         void DrawOpeningSettings(){
             if(!HasOpeningSelection){GUILayout.Label("Choose a door or window from the catalogue.",EditorStyles.wordWrappedMiniLabel);return;}
             GUILayout.Label(styleBrush?styleBrush.displayName:openingPrefab!=null?openingPrefab.name:OpeningPresets[openingChoice].name,EditorStyles.boldLabel);
+            if(styleBrush&&GUILayout.Button("Edit Design"))EditDesign();
             var preset=CurrentOpening();
             openingTileSpan=EditorGUILayout.DelayedIntField("Tile span",preset.span);
             openingWidth=EditorGUILayout.DelayedFloatField("Width (m)",preset.width);

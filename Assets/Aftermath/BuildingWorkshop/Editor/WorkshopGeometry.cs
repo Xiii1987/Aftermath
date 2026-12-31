@@ -198,6 +198,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         {
             if(node.edges.Count<2||StraightJoin(d,pos,node))return;float h=node.half,H=d.wallHeight;var c=new Vector3(pos.x,pos.y,0);Vector3 Q(float x,float y,float z)=>c+new Vector3(x,y,-z);
             var first=node.edges[0];var cap=Cap(d,first);
+            if(topology!=null&&node.edges.Count==2&&CladCorner(b,d,pos,node.edges[0],node.edges[1],topology,h,H,cap))return;
             b.Quad(Q(-h,-h,H),Q(h,-h,H),Q(h,h,H),Q(-h,h,H),Vector3.back,cap,P(first,WallFace.A,true),HorizontalUV);
             b.Quad(Q(-h,-h,0),Q(h,-h,0),Q(h,h,0),Q(-h,h,0),Vector3.forward,cap,P(first,WallFace.A,true),HorizontalUV);
             foreach(var dir in new[]{Vector3.right,Vector3.up,Vector3.left,Vector3.down}){
@@ -400,7 +401,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             foreach(var w in d.walls){if(w.openingOffset>0)continue;var n0=nodes[w.Start];var n1=nodes[End(w)];bool open0=n0.edges.Count==1,open1=n1.edges.Count==1;float s=open0||StraightJoin(d,w.Start,n0)?0:n0.half,e=open1||StraightJoin(d,End(w),n1)?d.Span(w):d.Span(w)-n1.half;float h=d.Thickness(w)*.5f,H=d.wallHeight;var a=Face(d,w,WallFace.A);var other=Face(d,w,WallFace.B);var cap=Cap(d,w);
                 var facade=FacadeFor(d,w,facadeTopology);
                 if(facade!=null)
-                    BuildFacadeStrip(b,w,s,e,h,H,a,other,cap,open0,open1,StraightJoin(d,w.Start,n0),StraightJoin(d,End(w),n1),holesByLine.TryGetValue(Key(w),out var facadeHoles)?facadeHoles:null,facade);
+                    BuildFacadeStrip(b,w,s,e,h,H,a,other,cap,open0,open1,StraightJoin(d,w.Start,n0),StraightJoin(d,End(w),n1),holesByLine.TryGetValue(Key(w),out var facadeHoles)?facadeHoles:null,facade,false,bays);
                 else if(holesByLine.TryGetValue(Key(w),out var lineHoles))
                     CutStrip(b,w,s,e,h,H,a,other,cap,open0,open1,StraightJoin(d,w.Start,n0),StraightJoin(d,End(w),n1),lineHoles);
                 else Strip(b,w,s,e,h,0,H,a,other,cap,open0,open1,true,true);
@@ -461,8 +462,8 @@ namespace Aftermath.BuildingWorkshop.Editor
                     var n=WindowNormal(w);
                     float sign=Vector3.Dot(n,Normal(w));
                     if(profiled)glassInset-=sign*Mathf.Clamp(wf.glassRecess,-depth*.75f,depth*.75f);
-                    var barOrigin=Point(w,left,glassInset+sign*.004f,lo);
-                    GlazingBars(b,new Pick{wall=w,surface=Surface.Frame},frameMat,wf,barOrigin,Direction(w),Vector3.back,n,right-left,hi-lo);
+                    var barOrigin=Point(w,l+frame,glassInset+sign*.004f,bottom);
+                    GlazingBars(b,new Pick{wall=w,surface=Surface.Frame},frameMat,wf,barOrigin,Direction(w),Vector3.back,n,r-l-2*frame,high-frame-bottom);
                 }
                 bool glass=w.kind==WallKind.Window||w.openingStyle==WorkshopOpeningStyle.GlassDouble;
                 bool doubleDoor=w.kind==WallKind.Door&&(w.openingStyle==WorkshopOpeningStyle.Double||w.openingStyle==WorkshopOpeningStyle.GlassDouble);
@@ -1195,6 +1196,36 @@ namespace Aftermath.BuildingWorkshop.Editor
                     foreach(float upper in cuts){
                         if(upper<=lower)continue;
                         foreach(var span in Solid(w,0,1,lower,upper,reveal)){
+                            float BayTurn(float t,bool end){
+                                foreach(var bay in validBays){
+                                    if(!WorkshopOpenings.SameLine(w,bay.wall))continue;
+                                    float station=WorkshopOpenings.Along(w)+t;
+                                    float jamb=WorkshopOpenings.Along(bay.wall)+(end?bay.l:bay.r);
+                                    if(Mathf.Abs(station-jamb)>reveal+.0001f)continue;
+                                    var path=BayContour(d,bay,d.activeStorey);
+                                    var side=end?path[1]-path[0]:path[2]-path[3];
+                                    return Mathf.Tan(.5f*Mathf.Deg2Rad*Vector2.Angle(side,end?(Vector2)dir:-(Vector2)dir));
+                                }
+                                return -1;
+                            }
+                            float startTurn=BayTurn(span.x,false),endTurn=BayTurn(span.y,true);
+                            float Extra(bool end){
+                                if((end?opt.endExtension:opt.startExtension)<=0)return 0;
+                                var pt=end?w.End:w.Start;
+                                var neighbor=d.FindWall(pt.x-(!end&&!w.vertical?1:0),pt.y-(!end&&w.vertical?1:0),w.vertical);
+                                if(neighbor!=null&&Outside(neighbor,out var adjacent)&&adjacent==n&&settings.PlinthFor(neighbor).enabled)return 0;
+                                float extra=end?opt.endExtension:opt.startExtension;
+                                // Stop at the shared plane so mirrored halves cannot double up.
+                                float axis=w.vertical?pt.y:pt.x;
+                                if(axis==0||axis==(w.vertical?d.depth:d.width)){
+                                    var across=d.FindWall(pt.x,pt.y,!w.vertical);
+                                    var reverse=d.FindWall(pt.x-(w.vertical?1:0),pt.y-(w.vertical?0:1),!w.vertical);
+                                    if(across?.partyWall==true||reverse?.partyWall==true)
+                                        extra=Mathf.Min(extra,Mathf.Abs(Vector3.Dot(new BoundaryFit(d).Map((Vector2)pt),dir)-axis));
+                                }
+                                return extra;
+                            }
+                            float extraStart=Extra(false),extraEnd=Extra(true);
                             float Join(Vector2Int point,float fraction){
                                 if(!Corner(point,out var horizontal,out var vertical))return 0;
                                 var other=w.vertical?horizontal:vertical;
@@ -1209,8 +1240,10 @@ namespace Aftermath.BuildingWorkshop.Editor
                                 span.y+(span.y>.9999f?Join(w.End,0):0));
                             Vector3 At(bool end,float fraction,float height){
                                 float t=end?span.y:span.x;
-                                if(end&&t>.9999f)t+=Join(w.End,fraction);
-                                if(!end&&t<.0001f)t-=Join(w.Start,fraction);
+                                float turn=end?endTurn:startTurn;
+                                if(turn>=0)t+=(end?1:-1)*(reveal-depth*fraction*turn);
+                                else if(end&&t>.9999f)t+=Join(w.End,fraction)+extraEnd;
+                                else if(!end&&t<.0001f)t-=Join(w.Start,fraction)+extraStart;
                                 return origin+dir*t+n*(half+depth*fraction)+Vector3.back*height;
                             }
                             Vector2 Face(Vector3 p)=>new Vector2(Vector3.Dot(p,dir),-p.z/WorkshopDesign.StandardStoreyHeight);
@@ -1234,8 +1267,8 @@ namespace Aftermath.BuildingWorkshop.Editor
                                 var lt=At(false,c,hi);var rt=At(true,c,hi);
                                 var outward=(n*(hi-lo)+Vector3.back*((a-c)*depth)).normalized;
                                 b.Quad(l,r,rt,lt,outward,mat,default,Face,false);
-                                b.Quad(At(false,0,lo),l,lt,At(false,0,hi),-dir,mat,default,EndUV,false);
-                                b.Quad(At(true,0,lo),r,rt,At(true,0,hi),dir,mat,default,EndUV,false);
+                                if(startTurn<0)b.Quad(At(false,0,lo),l,lt,At(false,0,hi),-dir,mat,default,EndUV,false);
+                                if(endTurn<0)b.Quad(At(true,0,lo),r,rt,At(true,0,hi),dir,mat,default,EndUV,false);
                                 last=c;
                             }
                             Ledge(last,0,upper);
@@ -1311,7 +1344,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 float Depth(WorkshopOpeningTrim t){
                     return Mathf.Clamp(t.projection,.003f,.2f);
                 }
-                void Panel(Vector2[] quad,WorkshopOpeningTrim t,float depth,bool capStart=true,bool bevel=false,bool capEnd=true){
+                void Panel(Vector2[] quad,WorkshopOpeningTrim t,float depth,bool capStart=true,bool bevel=false,bool capEnd=true,bool infill=false){
                     var mat=t.material??d.cap??d.brick;var dir=Direction(w);
                     Vector3 P(Vector2 v,float side)=>Point(w,v.x,0,v.y)+n*side;
                     Vector2 UV(Vector3 p)=>t.MapUV(new Vector2(Vector3.Dot(p,dir),-p.z));
@@ -1323,6 +1356,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                     // Point is in canonical along/up space so winding is fixed by desired normal.
                     b.Quad(front[0],front[1],front[2],front[3],n,mat,default,UV,false);
                     for(int i=0;i<4;i++){
+                        if(infill&&i!=0)continue;
                         if(i==1&&!capEnd||i==3&&!capStart)continue;
                         int j=(i+1)%4;var desired=Vector3.Cross(front[j]-front[i],back[i]-front[i]);
                         // Orient from the panel centre, regardless of exterior wall side.
@@ -1349,14 +1383,22 @@ namespace Aftermath.BuildingWorkshop.Editor
                     float a=Mathf.Max(left,l-Mathf.Clamp(t.extension,0,.35f)),z=Mathf.Min(right,r+Mathf.Clamp(t.extension,0,.35f));
                     if(z-a<.004f)return;
                     if(lintel&&t.profile==WorkshopOpeningTrimProfile.SegmentalArch){
-                        float available=H-hi,rise=Mathf.Min(h*.85f,available*.55f),thick=Mathf.Min(h,available-rise);
+                        float available=H-hi,rise=Mathf.Min(h*.85f,available*.55f,(z-a)*.49f),thick=Mathf.Min(h,available-rise);
                         if(thick<=.004f)return;
                         const int count=12;
-                        float Curve(float u)=>hi+rise*4*u*(1-u);
+                        float radius=((z-a)*(z-a)*.25f+rise*rise)/(2*rise);
+                        float Curve(float u){
+                            float x=(u-.5f)*(z-a);
+                            return hi+rise-x*x/(radius+Mathf.Sqrt(Mathf.Max(0,radius*radius-x*x)));
+                        }
                         for(int i=0;i<count;i++){
                             float u0=i/(float)count,u1=(i+1)/(float)count,x0=Mathf.Lerp(a,z,u0),x1=Mathf.Lerp(a,z,u1);
                             float y0=Curve(u0),y1=Curve(u1);
-                            Panel(new[]{new Vector2(x0,hi),new Vector2(x1,hi),new Vector2(x1,y1+thick),new Vector2(x0,y0+thick)},t,dep,i==0,false,i==count-1);
+                            Panel(new[]{new Vector2(x0,y0),new Vector2(x1,y1),new Vector2(x1,y1+thick),new Vector2(x0,y0+thick)},t,dep,i==0,false,i==count-1);
+                            var fill=new[]{new Vector2(x0,hi),new Vector2(x1,hi),new Vector2(x1,y1),new Vector2(x0,y0)};
+                            if(i==0)fill[0]=(fill[1]+fill[3])*.5f;
+                            if(i==count-1)fill[2]=(fill[1]+fill[3])*.5f;
+                            Panel(fill,t,.0015f,false,false,false,true);
                         }
                     }else if(t.profile==WorkshopOpeningTrimProfile.Stepped){
                         float mid=Mathf.Lerp(bottom,top,.35f);Box(a,z,bottom,mid,t,dep*.7f);Box(a,z,mid,top,t,dep);

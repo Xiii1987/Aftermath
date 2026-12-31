@@ -36,8 +36,8 @@ namespace Aftermath.BuildingWorkshop.Editor
                 var opt=w?.architecturalDetail?.extension;
                 if(w==null||w.kind!=WallKind.Window||w.openingOffset!=0||opt?.bay!=true)continue;
                 if(w.insertPrefab!=null){Reject(w,"Imported window requires explicit conversion to a procedural window.");continue;}
-                if(!topology.Outside(w,out var n)||w.hasShop||w.facade?.enabled==true){
-                    Reject(w,"Use an exterior non-party wall without a shop or recessed panel.");continue;
+                if(!topology.Outside(w,out var n)||w.hasShop){
+                    Reject(w,"Use an exterior non-party wall without a shop.");continue;
                 }
                 if(float.IsNaN(opt.depth)||float.IsInfinity(opt.depth)||float.IsNaN(opt.angle)||float.IsInfinity(opt.angle)||opt.angle<25||opt.angle>85||float.IsNaN(opt.band)||float.IsInfinity(opt.band)||float.IsNaN(opt.pitch)||float.IsInfinity(opt.pitch)){
                     Reject(w,"Enter a finite projection, side angle (25–85°) and band height.");continue;
@@ -186,15 +186,16 @@ namespace Aftermath.BuildingWorkshop.Editor
             float depth=Mathf.Clamp(f.barDepth,.005f,.08f);
             var vertical=BarStations(f.verticalBars,f.verticalOffset,f.verticalBarIndex,0,width,bar);
             var horizontal=BarStations(f.horizontalBars,f.horizontalOffset,f.horizontalBarIndex,0,height,bar);
-            foreach(float x in vertical)WindowRail(b,pick,mat,origin+dir*x,origin+dir*x+up*height,dir,normal,bar,depth,f);
-            foreach(float z in horizontal){
+            foreach(float x in vertical){
                 float start=0;
-                for(int i=0;i<=vertical.Count;i++){
-                    float end=i==vertical.Count?width:vertical[i]-bar*.5f;
-                    WindowRail(b,pick,mat,origin+dir*start+up*z,origin+dir*end+up*z,up,normal,bar,depth,f);
-                    if(i<vertical.Count)start=vertical[i]+bar*.5f;
+                for(int i=0;i<=horizontal.Count;i++){
+                    float end=i==horizontal.Count?height:horizontal[i]-bar*.5f;
+                    WindowRail(b,pick,mat,origin+dir*x+up*start,origin+dir*x+up*end,dir,normal,bar,depth,f);
+                    if(i<horizontal.Count)start=horizontal[i]+bar*.5f;
                 }
             }
+            foreach(float z in horizontal)
+                WindowRail(b,pick,mat,origin+up*z,origin+dir*width+up*z,up,normal,bar,depth,f);
         }
         static float FrameWidth(WindowFrameSettings f,float width,float height,float legacy){
             if(f==null||f.profile==WindowFrameProfile.Legacy)return legacy;
@@ -326,7 +327,28 @@ namespace Aftermath.BuildingWorkshop.Editor
                     if(opt.brackets||opt.porch==PorchProfile.Bracketed)foreach(int sign in new[]{-1,1}){
                         float x=sign*(half-.085f)-.03f;
                         var a=P(x,0,z-.38f);var c=P(x,depth*.78f,z-.05f);
-                        Beam(a,c,dir*.06f,up*.05f,opt.support??trim);
+                        var support=opt.support??trim;
+                        if(opt.brace==CanopyBrace.Straight)Beam(a,c,dir*.06f,up*.05f,support);
+                        else{
+                            int steps=opt.brace==CanopyBrace.SolidCorbel?1:14;
+                            var side=dir*.06f;
+                            Vector3 Lower(float t){
+                                float bow=opt.brace==CanopyBrace.Scroll?.065f*Mathf.Sin(2*Mathf.PI*t):.085f*Mathf.Sin(Mathf.PI*t);
+                                return Vector3.Lerp(a,c,t)+up*bow;
+                            }
+                            Vector3 Upper(float t)=>opt.brace==CanopyBrace.SolidCorbel?P(x,depth*.78f*t,z-.05f):Lower(t)+up*.05f;
+                            for(int j=0;j<steps;j++){
+                                float t=j/(float)steps,u=(j+1f)/steps;
+                                var a0=Lower(t);var a1=Lower(u);var b0=Upper(t);var b1=Upper(u);
+                                if(opt.brace==CanopyBrace.SolidCorbel){
+                                    Triangle(a0,a1,b0,support,-dir);Triangle(a0+side,a1+side,b0+side,support,dir);
+                                }else{
+                                    Panel(a0,a1,b1,b0,support,-dir);Panel(a0+side,a1+side,b1+side,b0+side,support,dir);
+                                }
+                                Panel(a0,a1,a1+side,a0+side,support,-up);
+                                if(opt.brace!=CanopyBrace.SolidCorbel)Panel(b0,b1,b1+side,b0+side,support,up);
+                            }
+                        }
                         Beam(P(x,0,z-.05f),P(x,depth*.86f,z-.05f),dir*.06f,up*.05f,opt.support??trim);
                     }
                     return;
@@ -364,7 +386,9 @@ namespace Aftermath.BuildingWorkshop.Editor
                     Fill(0,lo,upper?opt.bandFinish??masonry:masonry,upper);
                     Fill(hi,H,continues?opt.bandFinish??masonry:masonry,continues);
                     Fill(lo+frameWidth,hi-frameWidth,glass,false,true);
-                    GlazingBars(b,pick,frame,wf,a+tangent*frameWidth+up*(lo+frameWidth)-outward*glassRecess,
+                    var bars=wf;
+                    if(outward!=n&&opt.sideBars>=0&&wf!=null){bars=wf.Copy();bars.verticalBars=opt.sideBars;}
+                    GlazingBars(b,pick,frame,bars,a+tangent*frameWidth+up*(lo+frameWidth)-outward*glassRecess,
                         tangent,up,outward,length-2*frameWidth,hi-lo-2*frameWidth);
                     faceStation+=length;
                 }
@@ -376,6 +400,47 @@ namespace Aftermath.BuildingWorkshop.Editor
                     glazingContour[i]=contour[i]-(a+c)*(glassRecess/(1+Vector3.Dot(a,c)));
                 }
                 for(int i=0;i<3;i++)FacePanel(contour[i],contour[i+1],normals[i],glazingContour[i],glazingContour[i+1]);
+                Vector3 OffsetCorner(int i,float amount,bool wallJoin){
+                    var a=i==0?(wallJoin?n:normals[0]):normals[i-1];
+                    var c=i==3?(wallJoin?n:normals[2]):normals[i];
+                    return contour[i]+(a+c)*(amount/(1+Vector3.Dot(a,c)));
+                }
+                // Both storeys use the lower head as their common course datum.
+                if(opt.hangingTiles&&(upper||continues)){
+                    float low=upper?0:hi,high=upper?lo:H;
+                    float datum=upper?bay.high-H:hi;
+                    float spacing=Mathf.Clamp(opt.bandSpacing,.08f,.6f),lip=Mathf.Clamp(opt.bandLip,.003f,.06f);
+                    var finish=opt.bandFinish??masonry;
+                    const float baseLift=.001f;
+                    for(int row=Mathf.FloorToInt((low-datum)/spacing);datum+row*spacing<high;row++){
+                        float foot=datum+row*spacing;
+                        foreach(var band in WorkshopRoof.CourseBands(foot,foot+spacing,lip)){
+                            float bottom=Mathf.Max(low,band.start),top=Mathf.Min(high,band.end);
+                            if(top-bottom<.00001f)continue;
+                            float station=0;
+                            for(int i=0;i<3;i++){
+                                float length=Vector3.Distance(contour[i],contour[i+1]);
+                                Vector3 At(float distance,float z){
+                                    float amount=baseLift+Mathf.Lerp(band.low,band.high,Mathf.InverseLerp(band.start,band.end,z));
+                                    return Vector3.Lerp(OffsetCorner(i,amount,false),OffsetCorner(i+1,amount,false),(distance-station)/length)+up*z;
+                                }
+                                foreach(var tile in TileSpan.Across(opt.bandTiles,row,station,station+length)){
+                                    var a=At(tile.left,bottom);var c=At(tile.right,bottom);
+                                    var e=At(tile.right,top);var g=At(tile.left,top);
+                                    Vector2 UV(Vector3 p)=>Vector2.Scale(new Vector2(p==a||p==g?tile.left:tile.right,
+                                        (-p.z-datum)/WorkshopDesign.StandardStoreyHeight),opt.bandUVScale==Vector2.zero?Vector2.one:opt.bandUVScale)+opt.bandUVOffset;
+                                    b.Quad(a,c,e,g,(normals[i]*(top-bottom)+up*Vector3.Dot(a-g,normals[i])).normalized,finish,pick,UV,
+                                        shade:p=>tile.Tint((-p.z-foot)/spacing));
+                                }
+                                if(i==0)Panel(contour[0]+up*bottom,At(0,bottom),At(0,top),contour[0]+up*top,finish,-dir);
+                                if(i==2)Panel(contour[3]+up*bottom,At(station+length,bottom),At(station+length,top),contour[3]+up*top,finish,dir);
+                                if(!upper&&bottom==low)Panel(contour[i]+up*low,contour[i+1]+up*low,At(station+length,low),At(station,low),finish,-up);
+                                if(upper&&top==high)Panel(contour[i]+up*high,contour[i+1]+up*high,At(station+length,high),At(station,high),finish,up);
+                                station+=length;
+                            }
+                        }
+                    }
+                }
                 // Continuous open contour. Offset the shared joints by the
                 // intersection of the adjacent parallel lines, not two caps.
                 void MitredBand(float z,float height,float projection,Material material,bool posts=false,bool profileFrame=false){
@@ -453,9 +518,34 @@ namespace Aftermath.BuildingWorkshop.Editor
                         station+=length;
                     }
                 }
+                var plinth=d.WallDetail.PlinthFor(host);
+                if(plinth.enabled){
+                    float top=Mathf.Min(plinth.Top,lo-(opt.sillThickness>0?opt.sillThickness:.055f));
+                    float projection=Mathf.Clamp(plinth.projection,.003f,.12f);
+                    var material=plinth.material??d.cap??d.brick;
+                    for(int i=0;i<3&&top>plinth.Bottom;i++){
+                        Vector3 At(int j,float z,float fraction)=>OffsetCorner(j,projection*fraction,true)+up*z;
+                        var along=(contour[i+1]-contour[i]).normalized;
+                        Vector2 UV(Vector3 p)=>new Vector2(Vector3.Dot(p,along),-p.z/WorkshopDesign.StandardStoreyHeight);
+                        void Shelf(float a,float c,float z){
+                            if(a==c)return;
+                            b.Quad(At(i,z,a),At(i+1,z,a),At(i+1,z,c),At(i,z,c),a>c?up:-up,material,default,HorizontalUV,false);
+                        }
+                        float last=0;
+                        foreach(var seg in PlinthSegments(plinth.profile)){
+                            float bottom=Mathf.Lerp(plinth.Bottom,top,seg.x),end=Mathf.Lerp(plinth.Bottom,top,seg.y);
+                            Shelf(last,seg.z,bottom);
+                            b.Quad(At(i,bottom,seg.z),At(i+1,bottom,seg.z),At(i+1,end,seg.w),At(i,end,seg.w),
+                                (normals[i]*(end-bottom)+up*((seg.z-seg.w)*projection)).normalized,material,default,UV,false);
+                            last=seg.w;
+                        }
+                        Shelf(last,0,top);
+                    }
+                }
                 foreach(float z in new[]{lo,hi-frameWidth})MitredBand(z,frameWidth,frameDepth,frame,false,true);
                 if(hi-lo>2*frameWidth)MitredBand(lo+frameWidth,hi-lo-2*frameWidth,frameDepth,frame,true);
-                MitredBand(lo-.055f,.055f,.075f,opt.sill??trim);
+                float sillDepth=Mathf.Min(lo,opt.sillThickness>0?opt.sillThickness:.055f);
+                MitredBand(lo-sillDepth,sillDepth,opt.sillProjection>0?opt.sillProjection:.075f,opt.sill??trim);
                 Panel(backL,backR,frontR,frontL,d.floor,up);
                 Panel(backL,backR,backR-n*face,backL-n*face,d.floor,up);
                 Panel(backL+up*H,backR+up*H,frontR+up*H,frontL+up*H,d.plaster,-up);
@@ -483,21 +573,26 @@ namespace Aftermath.BuildingWorkshop.Editor
                     if(polygon.Count<3)continue;
                     var normal=plane.n.normalized;var tangent=new Vector2(normal.y,-normal.x);
                     float factor=Mathf.Sqrt(1+capSlope*capSlope)/capSlope;
-                    Vector2 UV(Vector3 p)=>new Vector2(Vector2.Dot(p,tangent),plane.At(p)*factor);
-                    void Surface(List<Vector2> poly,float first,float last,float low,float high){
+                    Vector2 UV(Vector3 p)=>Vector2.Scale(new Vector2(Vector3.Dot(p,tangent),plane.At(p)*factor),
+                        opt.roofScale==Vector2.zero?Vector2.one:opt.roofScale)+opt.roofOffset;
+                    void Surface(List<Vector2> poly,float first,float last,float low,float high,int row=0){
                         Vector3 At(Vector2 p)=>RoofPoint(p,Mathf.Lerp(low,high,Mathf.InverseLerp(first,last,plane.At(p))));
-                        for(int j=2;j<poly.Count;j++){
-                            var a=At(poly[0]);var c=At(poly[j-1]);var e=At(poly[j]);
-                            if(Vector3.Cross(c-a,e-a).sqrMagnitude<1e-12f)continue;
-                            b.Quad((a+c)*.5f,c,e,a,up,roof,pick,UV);
+                        void Draw(List<Vector2> points,Func<Vector3,Color32> shade){
+                            for(int j=2;j<points.Count;j++){
+                                var a=At(points[0]);var c=At(points[j-1]);var e=At(points[j]);
+                                if(Vector3.Cross(c-a,e-a).sqrMagnitude<1e-12f)continue;
+                                b.Quad((a+c)*.5f,c,e,a,up,roof,pick,UV,shade:shade);
+                            }
                         }
+                        if(low>high)WorkshopRoof.TileFace(poly,tangent,plane,first,last,row,opt.tiles,Draw);
+                        else Draw(poly,null);
                     }
                     if(opt.tileCourses){
                         float max=0;foreach(var p in polygon)max=Mathf.Max(max,plane.At(p));
                         float step=Mathf.Clamp(opt.courseSpacing,.15f,.6f)/factor;
                         for(int row=0;row<Mathf.CeilToInt(max/step);row++)foreach(var band in WorkshopRoof.CourseBands(row*step,(row+1)*step,Mathf.Clamp(opt.courseLip,.005f,.06f))){
                             var poly=WorkshopRoof.Clip(WorkshopRoof.Clip(polygon,new WorkshopRoof.Plane2(0,0,band.start),plane),plane,new WorkshopRoof.Plane2(0,0,band.end));
-                            Surface(poly,band.start,band.end,band.low,band.high);
+                            Surface(poly,band.start,band.end,band.low,band.high,row);
                         }
                     }else Surface(polygon,0,1,0,0);
                 }
@@ -577,7 +672,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 Offset("Horizontal",f.horizontalBars,ref f.horizontalBarIndex,ref f.horizontalOffset);
             }
         }
-        void ExtensionControls(WorkshopWall w,OpeningExtension opt){
+        void ExtensionControls(WorkshopWall w,OpeningExtension opt,WindowFrameSettings frame){
             void Slot(string label,Func<OpeningExtension,Material> read,Action<OpeningExtension,Material> write,Material fallback){
                 BrowseDetailMaterial(label,read(opt),()=>w.architecturalDetail?.extension is OpeningExtension current?read(current):null,m=>{
                     if(w.architecturalDetail?.extension==null)return;
@@ -602,6 +697,14 @@ namespace Aftermath.BuildingWorkshop.Editor
                 }
                 if(!opt.bay)return;
                 EditorGUILayout.HelpBox("Use Opening width, Sill and Opening height above. Allow one empty cell outside. Two storeys need solid walls above.",MessageType.Info);
+                int centre=EditorGUILayout.IntSlider("Centre vertical bars",frame.verticalBars,0,8);
+                if(centre!=frame.verticalBars){
+                    if(opt.sideBars<0)opt.sideBars=frame.verticalBars;
+                    frame.verticalBars=centre;
+                }
+                opt.sideBars=EditorGUILayout.IntSlider("Side bars (-1 links centre)",opt.sideBars,-1,8);
+                opt.sillThickness=SuiteNavigation.Slider("Sill thickness (m)",opt.sillThickness,.01f,.25f);
+                opt.sillProjection=SuiteNavigation.Slider("Sill projection (m)",opt.sillProjection,.01f,.3f);
                 var two=opt.Copy();two.twoStoreys=true;
                 string upperReason=w==styleWall?null:WorkshopGeometry.BayEligibility(draft,w,two);
                 bool requestedUpper=EditorGUILayout.Toggle("Two storeys",opt.twoStoreys);
@@ -614,6 +717,12 @@ namespace Aftermath.BuildingWorkshop.Editor
                 opt.angle=EditorGUILayout.Slider("Side angle (°)",opt.angle,25,85);
                 if(opt.twoStoreys){
                     opt.band=EditorGUILayout.Slider("Intermediate band (m)",opt.band,.25f,1.8f);
+                    opt.hangingTiles=EditorGUILayout.Toggle("Hanging tiles",opt.hangingTiles);
+                    if(opt.hangingTiles){
+                        opt.bandSpacing=SuiteNavigation.Slider("Band course (m)",opt.bandSpacing,.08f,.6f);
+                        opt.bandLip=SuiteNavigation.Slider("Band lip (m)",opt.bandLip,.003f,.06f);
+                        TileControls(ref opt.bandTiles);
+                    }
                     var proposed=opt.Copy();proposed.integratedRoof=true;proposed.flat=false;
                     var issue=w==styleWall?null:WorkshopGeometry.BayEligibility(draft,w,proposed);
                     bool integrated=EditorGUILayout.Toggle("Integrated hipped roof",opt.integratedRoof);
@@ -626,10 +735,10 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(!opt.integratedRoof)opt.flat=EditorGUILayout.Toggle("Flat cap",opt.flat);
                 if(!opt.flat){
                     opt.pitch=SuiteNavigation.Slider("Bay roof pitch (°)",opt.pitch,5,45);
+                    RoofPartUV("Bay roof",ref opt.roofScale,ref opt.roofOffset);
                     opt.tileCourses=EditorGUILayout.Toggle("Overlapping tile courses",opt.tileCourses);
                     if(opt.tileCourses){
-                        opt.courseSpacing=SuiteNavigation.Slider("Course spacing (m)",opt.courseSpacing,.15f,.6f);
-                        opt.courseLip=SuiteNavigation.Slider("Course lip (m)",opt.courseLip,.005f,.06f);
+                        CourseControls(ref opt.courseSpacing,ref opt.courseLip,ref opt.tiles);
                     }
                 }
                 Slot("Bay masonry",v=>v.masonry,(v,m)=>v.masonry=m,draft.brick);
@@ -658,6 +767,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                     }
                 }
                 if(opt.porch!=PorchProfile.Bracketed)opt.brackets=EditorGUILayout.Toggle("Brackets",opt.brackets);
+                if(opt.brackets||opt.porch==PorchProfile.Bracketed)opt.brace=(CanopyBrace)EditorGUILayout.EnumPopup("Bracket profile",opt.brace);
                 Slot("Fascia",v=>v.fascia,(v,m)=>v.fascia=m,draft.cap);
                 if(opt.brackets||opt.porch==PorchProfile.Bracketed)Slot("Brackets",v=>v.support,(v,m)=>v.support=m,opt.fascia??draft.cap);
             }
@@ -688,6 +798,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 stack.height=EditorGUILayout.Slider("Above roof",stack.height,.3f,3);
                 stack.coping=EditorGUILayout.Slider("Coping thickness",stack.coping,.025f,.2f);
                 stack.pots=EditorGUILayout.IntSlider("Pots",stack.pots,0,6);
+                RoofPartUV("Brick faces",ref stack.brickScale,ref stack.brickOffset);
                 if(!areas.Exists(area=>WorkshopRoof.StackFits(area,stack)))
                     EditorGUILayout.HelpBox("Move the stack and flashing fully onto one roof area to generate it.",MessageType.Warning);
                 RoofStack Current(){

@@ -13,8 +13,13 @@ namespace Aftermath.BuildingWorkshop.Editor
         string detailMaterialLabel;
         void ClearDetailMaterialPicker(){detailMaterialAssign=null;detailMaterialRead=null;detailMaterialLabel=null;}
         void BrowseDetailMaterial(string label,Material current,Func<Material> read,Action<Material> assign,Material inherited=null){
+            MaterialCard(label,current,inherited,()=>{
+                detailMaterialLabel=label;detailMaterialRead=read;detailMaterialAssign=assign;Repaint();
+            });
+        }
+        void MaterialCard(string label,Material current,Material inherited,Action browse,string button="Browse materials",string fallback="Default"){
             var material=current?current:inherited;
-            var caption=material?material.name+(current?"":" (inherited)"):"Default";
+            var caption=material?material.name+(current?"":" (inherited)"):fallback;
             using(new EditorGUILayout.HorizontalScope(EditorStyles.helpBox)){
                 var rect=GUILayoutUtility.GetRect(48,48,GUILayout.Width(48),GUILayout.Height(48));
                 var thumb=AssetThumbnail(material);
@@ -29,9 +34,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 using(new EditorGUILayout.VerticalScope()){
                     GUILayout.Label(label,EditorStyles.miniBoldLabel);
                     GUILayout.Label(new GUIContent(caption,caption),EditorStyles.wordWrappedMiniLabel);
-                    if(GUILayout.Button("Browse materials")){
-                        detailMaterialLabel=label;detailMaterialRead=read;detailMaterialAssign=assign;Repaint();
-                    }
+                    if(browse!=null&&GUILayout.Button(button))browse();
                 }
             }
         }
@@ -42,6 +45,8 @@ namespace Aftermath.BuildingWorkshop.Editor
             p.height=SuiteNavigation.Slider("Plinth height (m)",p.height,.03f,.9f);
             p.offset=SuiteNavigation.Slider("Plinth offset (m)",p.offset,0,1.5f);
             p.projection=SuiteNavigation.Slider("Plinth projection (m)",p.projection,.003f,.12f);
+            p.startExtension=SuiteNavigation.Slider("Start extension (m)",p.startExtension,0,1);
+            p.endExtension=SuiteNavigation.Slider("End extension (m)",p.endExtension,0,1);
             BrowseDetailMaterial("Plinth",p.material,()=>wall!=null?wall.localPlinth.material:draft.WallDetail.plinthMaterial,m=>{
                 Change("Paint plinth");if(wall!=null){wall.localPlinth.material=m;}else{var detail=draft.WallDetail.Copy();detail.plinthMaterial=m;draft.WallDetail=detail;}
             });
@@ -58,6 +63,8 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(local)wall.localPlinth=p;
             }
         }
+        int facadeLength=1;
+        bool facadeReverse;
         void DrawWallFacade(WorkshopWall wall){
             var topology=new WorkshopGeometry.ExteriorTopology(draft,draft.activeStorey);
             var run=WorkshopGeometry.FacadeRun(draft,wall,topology);
@@ -93,6 +100,24 @@ namespace Aftermath.BuildingWorkshop.Editor
                 EditorGUILayout.HelpBox("Apply to a straight run for a single continuous panel. Existing openings are cut out; the inner wall and plot stay fixed. Presets change geometry only; choose a suitable material.",MessageType.None);
             }
             if(EditorGUI.EndChangeCheck()){Change("Edit façade treatment");WorkshopGeometry.AssignFacade(draft,wall,opt);}
+            if(run.Count>1){
+                int at=run.IndexOf(draft.OpeningLeader(wall));
+                if(at>=0){
+                    facadeReverse=EditorGUILayout.Toggle("Reverse direction",facadeReverse);
+                    int limit=facadeReverse?at+1:run.Count-at;
+                    facadeLength=limit==1?1:SuiteNavigation.IntSlider("Run length",Mathf.Clamp(facadeLength,1,limit),1,limit);
+                    var chosen=run.GetRange(facadeReverse?at+1-facadeLength:at,facadeLength);
+                    var first=chosen[0];var last=chosen[chosen.Count-1];
+                    var rect=GUILayoutUtility.GetRect(1,14);
+                    for(int i=0;i<run.Count;i++)
+                        EditorGUI.DrawRect(new Rect(rect.x+rect.width*i/run.Count,rect.y,Mathf.Max(1,rect.width/run.Count-1),12),
+                            chosen.Contains(run[i])?new Color(.22f,.8f,.53f):Color.gray);
+                    GUILayout.Label($"({first.x}, {first.y}) to ({last.x}, {last.y}) • {chosen.Count} pieces");
+                    if(GUILayout.Button(opt.enabled?"Apply façade to length":"Disable façade on length")){
+                        Change("Set façade length");foreach(var piece in chosen)WorkshopGeometry.AssignFacade(draft,piece,opt);
+                    }
+                }
+            }
             if(run.Count>1&&GUILayout.Button(opt.enabled?"Apply façade to straight run":"Disable façade on straight run")){
                 Change("Set façade across wall run");foreach(var w in run)WorkshopGeometry.AssignFacade(draft,w,opt);
             }
@@ -220,6 +245,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             settings.plinthProfile=plinth.profile;
             settings.plinthHeight=plinth.height;
             settings.plinthProjection=plinth.projection;
+            settings.plinthStart=plinth.startExtension;settings.plinthEnd=plinth.endExtension;
             settings.plinthOffset=plinth.offset;
             settings.plinthMaterial=plinth.material;
             if(draft.activeStorey+1<draft.StoreyCount){

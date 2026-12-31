@@ -9,6 +9,16 @@ namespace Aftermath.BuildingWorkshop.Editor
         [SerializeField] OpeningStyleAsset styleBrush;
         OpeningStyleAsset[] savedOpenings;
         OpeningStyleAsset pendingStyle;
+        OpeningStyleAsset editingStyle;
+        void EditDesign(){
+            editingStyle=styleBrush;
+            var a=pendingStyle=Instantiate(editingStyle);
+            a.hideFlags=HideFlags.HideAndDontSave;
+            styleWall=new WorkshopWall{kind=a.door?WallKind.Door:WallKind.Window,exterior=true};
+            a.CopyTo(styleWall);a.detail=styleWall.architecturalDetail;
+            styleScroll=Vector2.zero;ClearDetailMaterialPicker();GUI.FocusControl(null);ResetStyleCamera();
+            GUIUtility.ExitGUI();
+        }
         WorkshopWall styleWall;
         Vector2 styleScroll;
         bool StyleOpen=>pendingStyle||masonryOpen;
@@ -55,6 +65,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             gardenWallHeight=previousGardenHeight;gardenWallDepth=previousGardenDepth;pierPitch=previousPierPitch;
         }
         void BeginStyle(){
+            editingStyle=null;
             styleScroll=Vector2.zero;ClearDetailMaterialPicker();GUI.FocusControl(null);ResetStyleCamera();
             if(tool==Tool.Boundaries){
                 previousGardenBrick=gardenBrick;previousGardenStone=gardenStone;
@@ -84,10 +95,22 @@ namespace Aftermath.BuildingWorkshop.Editor
         void CloseStyle(){
             if(masonryOpen)RestoreWallStyle();
             if(pendingStyle&&!EditorUtility.IsPersistent(pendingStyle))DestroyImmediate(pendingStyle);
-            pendingStyle=null;styleWall=null;masonryOpen=false;ReleaseStylePreview();ClearDetailMaterialPicker();GUI.FocusControl(null);
+            editingStyle=null;pendingStyle=null;styleWall=null;masonryOpen=false;ReleaseStylePreview();ClearDetailMaterialPicker();GUI.FocusControl(null);
         }
         void SaveOpeningStyle(){
             var a=pendingStyle;
+            if(editingStyle){
+                var target=editingStyle;
+                Undo.RecordObject(target,"Edit opening design");
+                target.displayName=a.displayName.Trim();target.span=a.span;target.profile=a.profile;
+                target.width=a.width;target.height=a.height;target.sill=a.sill;
+                target.frame=a.frame;target.insert=a.insert;target.detail=a.detail.Copy();
+                EditorUtility.SetDirty(target);AssetDatabase.SaveAssetIfDirty(target);
+                if(elevations.TryGetValue(target.stableId,out var old)){
+                    elevations.Remove(target.stableId);if(old)DestroyImmediate(old);
+                }
+                CloseStyle();UseStyle(target);GUIUtility.ExitGUI();return;
+            }
             var folder=WorkshopAssets.Root+"/OpeningStyles";
             WorkshopAssets.Folder(folder);
             string file=AssetDatabase.GenerateUniqueAssetPath(folder+"/"+a.displayName.Trim()+".asset");
@@ -103,7 +126,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 ev.Use();if(detailMaterialAssign!=null)ClearDetailMaterialPicker();else CloseStyle();GUIUtility.ExitGUI();
             }
             using(new EditorGUILayout.HorizontalScope(EditorStyles.toolbar)){
-                GUILayout.Label("Create Style   /   "+(masonryOpen?"Brick garden wall":ToolName(tool)),EditorStyles.boldLabel);
+                GUILayout.Label((editingStyle?"Edit Design   /   ":"Create Style   /   ")+(masonryOpen?"Brick garden wall":ToolName(tool)),EditorStyles.boldLabel);
                 GUILayout.FlexibleSpace();
                 if(GUILayout.Button("Cancel",EditorStyles.toolbarButton)){CloseStyle();GUIUtility.ExitGUI();}
             }
@@ -167,10 +190,10 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(issue!=null)EditorGUILayout.HelpBox(issue,MessageType.Warning);
             else if(SizeIssue(a.Preset()) is string fit)EditorGUILayout.HelpBox(fit,MessageType.Info);
             if(GUILayout.Button("Update Mockup"))UpdateStyleMockup();
-            using(new EditorGUI.DisabledScope(issue!=null))if(GUILayout.Button("Create Style",GUILayout.Height(30)))SaveOpeningStyle();
+            using(new EditorGUI.DisabledScope(issue!=null))if(GUILayout.Button(editingStyle?"Save Design":"Create Style",GUILayout.Height(30)))SaveOpeningStyle();
         }
         PreviewRenderUtility styleRenderer;
-        WorkshopGeometry.Result styleGeometry;
+        WorkshopGeometry.Result styleGeometry,styleUpper;
         WorkshopGeometry.Part styleRoof;
         Mesh styleWallMesh,stylePierMesh;
         string styleSignature,stylePreviewIssue;
@@ -180,6 +203,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         void ResetStyleCamera(){styleYaw=28;stylePitch=17;styleZoom=1;}
         void ReleaseStylePreview(){
             styleGeometry?.Dispose();styleGeometry=null;
+            styleUpper?.Dispose();styleUpper=null;
             styleRoof?.Dispose();styleRoof=null;
             if(styleWallMesh)DestroyImmediate(styleWallMesh);
             if(stylePierMesh)DestroyImmediate(stylePierMesh);
@@ -199,7 +223,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 : EditorJsonUtility.ToJson(pendingStyle);
             if(signature==styleSignature)return;
             styleSignature=signature;stylePreviewIssue=null;
-            WorkshopGeometry.Result next=null;
+            WorkshopGeometry.Result next=null,nextUpper=null;
             WorkshopGeometry.Part roof=null;
             WorkshopDesign fixture=null;
             Mesh wallMesh=null,pierMesh=null;
@@ -237,13 +261,23 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(a.detail?.extension?.bay==true&&a.detail.extension.twoStoreys){
                     var upper=fixture.AddStorey();
                     foreach(var w in fixture.walls)upper.walls.Add(new WorkshopWall{x=w.x,y=w.y,vertical=w.vertical});
+                    if(a.detail.extension.integratedRoof){
+                        upper.roofEnabled=true;upper.roofType=WorkshopRoofType.GabledTerrace;
+                        upper.roofDirection=WorkshopRoofDirection.North;
+                        upper.roofPitch=Mathf.Max(35,a.detail.extension.pitch+5);
+                    }
                 }
                 var lead=WorkshopOpenings.Apply(fixture,fixture.FindWall(2,2,false),a.door?WallKind.Door:WallKind.Window,preset);
                 a.CopyTo(lead);
                 var error=WorkshopOpenings.Validate(fixture);
                 if(error!=null)throw new InvalidOperationException(error);
                 next=WorkshopGeometry.Build(fixture,fixture.brick);
-                if(a.detail?.extension?.bay==true&&a.detail.extension.twoStoreys)roof=WorkshopRoof.Build(fixture,0);
+                if(a.detail?.extension?.bay==true&&a.detail.extension.twoStoreys){
+                    fixture.activeStorey=1;
+                    nextUpper=WorkshopGeometry.Build(fixture,fixture.brick);
+                    if(a.detail.extension.integratedRoof)roof=WorkshopRoof.Build(fixture,1);
+                }
+                styleUpper?.Dispose();styleUpper=nextUpper;nextUpper=null;
                 styleGeometry?.Dispose();styleRoof?.Dispose();
                 styleGeometry=next;styleRoof=roof;next=null;roof=null;
                 styleTarget=new Vector3(2+preset.span*.5f,2,-(preset.sill+preset.height*.5f));
@@ -255,7 +289,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 stylePreviewIssue=ex.Message;
                 if(!(ex is InvalidOperationException))Debug.LogException(ex);
             }finally{
-                next?.Dispose();roof?.Dispose();
+                nextUpper?.Dispose();next?.Dispose();roof?.Dispose();
                 if(fixture)DestroyImmediate(fixture);
                 Repaint();
             }
@@ -294,11 +328,11 @@ namespace Aftermath.BuildingWorkshop.Editor
             styleRenderer.BeginPreview(area,GUIStyle.none);
             Texture image=null;
             try{
-                void DrawPart(WorkshopGeometry.Part p){
+                void DrawPart(WorkshopGeometry.Part p,bool upper=false){
                     if(p?.mesh==null)return;
                     for(int i=0;i<p.mesh.subMeshCount;i++){
                         var mat=p.materials!=null&&i<p.materials.Length?p.materials[i]:null;
-                        if(mat)styleRenderer.DrawMesh(p.mesh,p.matrix,mat,i);
+                        if(mat)styleRenderer.DrawMesh(p.mesh,upper?Matrix4x4.Translate(Vector3.back*WorkshopDesign.StandardStoreyHeight)*p.matrix:p.matrix,mat,i);
                     }
                 }
                 if(masonryOpen){
@@ -312,7 +346,11 @@ namespace Aftermath.BuildingWorkshop.Editor
                 }else{
                     DrawPart(styleGeometry.shell);DrawPart(styleGeometry.ground);
                     foreach(var p in styleGeometry.inserts)DrawPart(p);
-                    DrawPart(styleRoof);
+                    if(styleUpper!=null){
+                        DrawPart(styleUpper.shell,true);
+                        foreach(var part in styleUpper.inserts)DrawPart(part,true);
+                    }
+                    DrawPart(styleRoof,true);
                 }
                 styleRenderer.Render(true);
             }finally{image=styleRenderer.EndPreview();}

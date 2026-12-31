@@ -12,11 +12,30 @@ namespace Aftermath.BuildingWorkshop.Editor
         OutdoorProp gardenBrush=new OutdoorProp(),gardenSelection;
         enum PropAction { Place, Select, Move, Rotate, Erase }
         PropAction propAction;
+        OutdoorProp clipboardProp,priorBrush;
+        void OutdoorKeys(Event e){
+            if(tool!=Tool.Outdoor||draft.activeStorey!=0||EditorGUIUtility.editingTextField||
+                GUIUtility.hotControl!=0||e.type!=EventType.KeyDown||e.alt||e.shift)return;
+            if(e.control||e.command){
+                if(e.keyCode==KeyCode.C&&gardenSelection?.prefab)clipboardProp=gardenSelection.Copy();
+                else if(e.keyCode==KeyCode.V&&clipboardProp?.prefab){
+                    PropMode(PropAction.Place);priorBrush=gardenBrush;
+                    gardenBrush=clipboardProp.Copy();gardenSelection=null;
+                }else return;
+            }else switch(e.keyCode){
+                case KeyCode.G:PropMode(PropAction.Move);break;
+                case KeyCode.R:PropMode(PropAction.Rotate);break;
+                case KeyCode.W:PropMode(PropAction.Select);break;
+                default:return;
+            }
+            e.Use();Repaint();
+        }
         bool turningProp;
         float turnStart,turnYaw;
         const float TurnRadius=56;
         bool RotatingProp=>tool==Tool.Outdoor&&propAction==PropAction.Rotate;
         void PropMode(PropAction mode){
+            if(priorBrush!=null){gardenBrush=priorBrush;priorBrush=null;}
             propAction=mode;
             selectOnly=mode==PropAction.Select;
             layerErase=mode==PropAction.Erase;
@@ -54,7 +73,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             GUI.Label(new Rect(centre.x-28,centre.y+TurnRadius+5,56,20),
                 Mathf.RoundToInt(gardenSelection.rotation.y)+"°",EditorStyles.helpBox);
         }
-        void ResetOutdoor(){propAction=PropAction.Place;gardenSelection=null;gardenBrush=new OutdoorProp();}
+        void ResetOutdoor(){priorBrush=null;propAction=PropAction.Place;gardenSelection=null;gardenBrush=new OutdoorProp();}
         void ChooseOutdoor(GameObject asset){
             PropMode(PropAction.Place);gardenSelection=null;gardenBrush=new OutdoorProp{prefab=asset};
         }
@@ -72,6 +91,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(draft.activeStorey!=0){GUILayout.Label("Switch to the ground floor to edit garden props.");return;}
             if(gardenSelection!=null&&draft.outdoorProps?.Contains(gardenSelection)!=true)gardenSelection=null;
             var item=gardenSelection??gardenBrush;
+            GUILayout.Label("W Select   G Move   R Rotate   Ctrl+C / Ctrl+V",EditorStyles.miniLabel);
             GUILayout.Label(propAction switch {
                 PropAction.Select=>"SELECT • Click a prop to inspect it.",
                 PropAction.Move=>"MOVE • Hold and drag a prop to a free position.",
@@ -113,6 +133,11 @@ namespace Aftermath.BuildingWorkshop.Editor
                 HalfCell((Vector2)item.cell+Vector2.one*.5f+delta):
                 Slot(item)+Vector2Int.RoundToInt(delta*2);
         }
+        bool FreeOutdoor(Vector2Int half,OutdoorProp ignore=null){
+            var cell=Vector2Int.FloorToInt((Vector2)half*.5f);
+            return draft.GardenRect.Contains(cell)&&draft.FindFloor(cell.x,cell.y)==null&&
+                draft.outdoorProps?.Exists(p=>p!=null&&p!=ignore&&p.quadrant!=Vector2Int.zero&&Slot(p)==half)!=true;
+        }
         void ApplyOutdoor(Vector2 point,OutdoorProp found=null){
             if(draft.activeStorey!=0)return;
             var items=draft.outdoorProps??(draft.outdoorProps=new List<OutdoorProp>());
@@ -127,9 +152,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(propAction!=PropAction.Move||delta==Vector2Int.zero)return;
                 half=MoveSlot(found,point);
             }else if(propAction!=PropAction.Place||!gardenBrush.prefab)return;
-            var end=Vector2Int.FloorToInt((Vector2)half*.5f);
-            if(!draft.GardenRect.Contains(end)||draft.FindFloor(end.x,end.y)!=null||
-                items.Exists(p=>p!=null&&p!=found&&p.quadrant!=Vector2Int.zero&&Slot(p)==half)){
+            if(!FreeOutdoor(half,found)){
                 status="Choose a free half-metre position inside the plot.";return;
             }
             Change(found==null?"Place outdoor prop":"Move outdoor prop");
@@ -137,6 +160,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             SnapOutdoor(placed,half);
             if(found==null)items.Add(placed);
             gardenSelection=placed;
+            if(priorBrush!=null)PropMode(PropAction.Select);
         }
         void DrawOutdoorPreview(){
             if(draft.outdoorProps==null)return;

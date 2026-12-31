@@ -122,9 +122,72 @@ namespace Aftermath.BuildingWorkshop.Editor
             return -f.sign*Mathf.Min(f.recess-f.lip,Mathf.Max(0,half-depth-.002f));
         }
 
+        // Cross-sections of the junction core in the two outward normal axes.
+        // Cut the core itself, including its horizontal ledges at course changes.
+        static bool CladCorner(Builder b,WorkshopDesign d,Vector2Int point,WorkshopWall a,WorkshopWall c,
+            ExteriorTopology topology,float h,float height,Material cap){
+            if(a.vertical==c.vertical||!topology.Outside(a,out var x)||!topology.Outside(c,out var y))return false;
+            var fa=FacadeFor(d,a,topology);var fc=FacadeFor(d,c,topology);
+            bool Meets(WorkshopWall wall,FacadeInfo panel){
+                if(panel==null)return false;
+                float s=wall.vertical?point.y:point.x;
+                return wall.Start==point?panel.settings.leftBorder==0&&Mathf.Abs(panel.left-s-h)<.0001f:
+                    panel.settings.rightBorder==0&&Mathf.Abs(panel.right-s+h)<.0001f;
+            }
+            if(!Meets(a,fa)||!Meets(c,fc))return false;
+            var origin=new Vector3(point.x,point.y,0);
+            bool convex=Vector3.Dot(Direction(a)*(a.Start==point?1:-1),y)<0;
+            float from=convex?-h:h;
+            var cuts=new SortedSet<float>{0,height};
+            foreach(var f in new[]{fa,fc}){
+                cuts.Add(f.bottom);cuts.Add(f.top);
+                if(f.settings.courses)for(int i=1;f.bottom+i*f.spacing<f.top-.00001f;i++)cuts.Add(f.bottom+i*f.spacing);
+            }
+            Vector3 Q(float u,float v,float z)=>origin+x*u+y*v+Vector3.back*z;
+            void Ledge(float l,float r,float bottom,float top,float z,Vector3 normal){
+                if(Mathf.Abs(l-r)<.00001f||Mathf.Abs(bottom-top)<.00001f)return;
+                b.Quad(Q(l,bottom,z),Q(r,bottom,z),Q(r,top,z),Q(l,top,z),normal,cap,P(a,WallFace.A,true),HorizontalUV);
+            }
+            float lastX=convex?from:h,lastY=convex?from:h,lo=0;
+            foreach(float hi in cuts){
+                if(hi<=lo)continue;
+                float mid=(lo+hi)*.5f;
+                bool Active(FacadeInfo f)=>mid>=f.bottom&&mid<=f.top;
+                float X(float z)=>fa.Depth(h,Active(fa),z,mid);
+                float Y(float z)=>fc.Depth(h,Active(fc),z,mid);
+                void Side(WorkshopWall wall,FacadeInfo f,Vector3 n,Vector3 p,Vector3 q,Vector3 r,Vector3 s){
+                    var face=f.sign>0?WallFace.A:WallFace.B;
+                    var mat=Face(d,wall,face);
+                    var pick=Active(f)?new Pick{wall=wall,face=face,surface=Surface.Facade}:P(wall,face);
+                    if(Active(f))mat=f.settings.material??mat;
+                    if((q-p).sqrMagnitude+(r-s).sqrMagnitude<1e-12f)return;
+                    b.Quad(p,q,r,s,(n*(hi-lo)+Vector3.back*Vector3.Dot(p-s,n)).normalized,mat,pick,v=>WallUV(wall,v));
+                }
+                Side(a,fa,x,Q(X(lo),from,lo),Q(X(lo),Y(lo),lo),Q(X(hi),Y(hi),hi),Q(X(hi),from,hi));
+                Side(c,fc,y,Q(from,Y(lo),lo),Q(X(lo),Y(lo),lo),Q(X(hi),Y(hi),hi),Q(from,Y(hi),hi));
+                float bridge=X(lo)>lastX?Mathf.Min(lastY,Y(lo)):Mathf.Max(lastY,Y(lo));
+                if(!convex)bridge=X(lo)>lastX?Mathf.Max(lastY,Y(lo)):Mathf.Min(lastY,Y(lo));
+                if(convex||lo>0)Ledge(lastX,X(lo),from,bridge,lo,X(lo)>lastX?Vector3.forward:Vector3.back);
+                if(convex||lo>0)Ledge(from,bridge==lastY?X(lo):lastX,lastY,Y(lo),lo,Y(lo)>lastY?Vector3.forward:Vector3.back);
+                lastX=X(hi);lastY=Y(hi);lo=hi;
+            }
+            if(convex)Ledge(from,lastX,from,lastY,height,Vector3.back);
+            if(!convex){
+                float x0=fa.bottom>0?h:fa.Depth(h,true,0,0),y0=fc.bottom>0?h:fc.Depth(h,true,0,0);
+                Ledge(-h,x0,-h,h,0,Vector3.forward);Ledge(x0,h,-h,y0,0,Vector3.forward);
+                Ledge(-h,lastX,-h,h,height,Vector3.back);Ledge(lastX,h,-h,lastY,height,Vector3.back);
+                foreach(var wall in new[]{a,c}){
+                    var n=wall==a?-x:-y;var tangent=wall==a?y:x;
+                    var face=Vector3.Dot(n,Normal(wall))>0?WallFace.A:WallFace.B;
+                    var p=origin+n*h-tangent*h;var q=p+tangent*(2*h);
+                    b.Quad(p,q,q+Vector3.back*height,p+Vector3.back*height,n,Face(d,wall,face),P(wall,face),v=>WallUV(wall,v));
+                }
+            }
+            return true;
+        }
         static void BuildFacadeStrip(Builder b,WorkshopWall w,float start,float end,float half,float H,
             Material a,Material other,Material cap,bool openStart,bool openEnd,bool straightStart,bool straightEnd,
-            List<(float l,float r,float low,float high)> holes,FacadeInfo f,bool outsideOnly=false)
+            List<(float l,float r,float low,float high)> holes,FacadeInfo f,bool outsideOnly=false,List<BayRun> bays=null)
         {
             if(end-start<.0001f)return;
             float origin=WorkshopOpenings.Along(w);
@@ -187,7 +250,16 @@ namespace Aftermath.BuildingWorkshop.Editor
                     if(p0<=q0+.00001f&&p1<=q1+.00001f)return;
                     if(!solid&&(!edge||!(leftSide?openStart:openEnd))){
                         var normal=dir*(leftSide?-1:1);
-                        b.Quad(At(t,0,lo),At(t,p0,lo),At(t,p1,hi),At(t,0,hi),normal,panel?f.settings.material??outerMat:outerMat,capPick,RevealUV);
+                        // A cut through a recessed finish has a deeper jamb than a normal opening.
+                        bool bayEdge=bays!=null&&bays.Exists(run=>WorkshopOpenings.SameLine(w,run.wall)&&
+                            Mathf.Abs(origin+t-WorkshopOpenings.Along(run.wall)-(leftSide?run.r:run.l))<.0001f);
+                        var reveal=panel?f.settings.material??outerMat:outerMat;
+                        if(bayEdge&&(p0<half||p1<half)){
+                            // Split at the real course depths. The outer leg meets the bay's rear edge.
+                            b.Quad(At(t,p0,lo),At(t,half,lo),At(t,half,hi),At(t,p1,hi),-normal,reveal,capPick,RevealUV);
+                            b.Quad(At(t,p0,lo),At(t,half,lo),At(t,half,hi),At(t,p1,hi),normal,innerMat,capPick,RevealUV);
+                        }
+                        b.Quad(At(t,0,lo),At(t,p0,lo),At(t,p1,hi),At(t,0,hi),normal,reveal,capPick,RevealUV);
                         b.Quad(At(t,-half,lo),At(t,0,lo),At(t,0,hi),At(t,-half,hi),normal,innerMat,capPick,RevealUV);
                     }else b.Quad(At(t,q0,lo),At(t,p0,lo),At(t,p1,hi),At(t,q1,hi),
                         dir*(leftSide?-1:1),solid?outerMat:cap,capPick,RevealUV);

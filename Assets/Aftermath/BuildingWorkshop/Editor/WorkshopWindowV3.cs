@@ -125,17 +125,20 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(type==WorkshopRoofType.GabledTerrace||type==WorkshopRoofType.MonoPitch||type==WorkshopRoofType.SingleHip){
                 detail.tileCourses=EditorGUILayout.Toggle("Overlapping courses",detail.tileCourses);
                 if(detail.tileCourses){
-                    using(new EditorGUILayout.HorizontalScope()){
-                        if(GUILayout.Button("Slate")){detail.courseSpacing=.2f;detail.courseLip=.01f;GUI.changed=true;}
-                        if(GUILayout.Button("Clay")){detail.courseSpacing=.28f;detail.courseLip=.02f;GUI.changed=true;}
-                        if(GUILayout.Button("Concrete")){detail.courseSpacing=.33f;detail.courseLip=.03f;GUI.changed=true;}
-                    }
-                    detail.courseSpacing=SuiteNavigation.Slider("Course spacing (m)",detail.courseSpacing,.15f,.6f);
-                    detail.courseLip=SuiteNavigation.Slider("Lip (m)",detail.courseLip,.005f,.06f);
-                    TileControls(ref detail.tiles);
+                    CourseControls(ref detail.courseSpacing,ref detail.courseLip,ref detail.tiles);
                 }
             }
             if(EditorGUI.EndChangeCheck()){Change("Edit roof tile courses");if(section!=null)section.detail=detail;else draft.RoofDetail=detail;}
+        }
+        static void CourseControls(ref float spacing,ref float lip,ref WorkshopTileFinish tiles){
+            using(new EditorGUILayout.HorizontalScope()){
+                if(GUILayout.Button("Slate")){spacing=.2f;lip=.01f;GUI.changed=true;}
+                if(GUILayout.Button("Clay")){spacing=.28f;lip=.02f;GUI.changed=true;}
+                if(GUILayout.Button("Concrete")){spacing=.33f;lip=.03f;GUI.changed=true;}
+            }
+            spacing=SuiteNavigation.Slider("Course spacing (m)",spacing,.15f,.6f);
+            lip=SuiteNavigation.Slider("Lip (m)",lip,.005f,.06f);
+            TileControls(ref tiles);
         }
         static void TileControls(ref WorkshopTileFinish finish){
             finish.width=SuiteNavigation.Slider("Tile width (m)",finish.width,.12f,.8f);
@@ -201,7 +204,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             }
             if(type!=WorkshopRoofType.None){
                 detail.topFlashing=EditorGUILayout.Toggle("Wall abutment flashing",detail.topFlashing);
-                if(detail.topFlashing){detail.flashingWidth=SuiteNavigation.Slider("Flashing width (m)",detail.flashingWidth,.04f,.5f);detail.flashingHeight=SuiteNavigation.Slider("Flashing upstand (m)",detail.flashingHeight,.03f,.4f);detail.flashingThickness=SuiteNavigation.Slider("Flashing thickness (m)",detail.flashingThickness,.002f,.08f);detail.flashingStartExtension=SuiteNavigation.Slider("Start extension (m)",detail.flashingStartExtension,0,.5f);detail.flashingEndExtension=SuiteNavigation.Slider("End extension (m)",detail.flashingEndExtension,0,.5f);RoofPartUV("Flashing",ref detail.flashingUVScale,ref detail.flashingUVOffset);if(GUILayout.Button("Browse flashing materials"))roofPalette=7;}
+                if(detail.topFlashing){detail.flashingWidth=SuiteNavigation.Slider("Flashing width (m)",detail.flashingWidth,.04f,.5f);detail.flashingHeight=SuiteNavigation.Slider("Flashing upstand (m)",detail.flashingHeight,.03f,.4f);detail.flashingThickness=SuiteNavigation.Slider("Flashing thickness (m)",detail.flashingThickness,.002f,.08f);detail.flashingStartExtension=SuiteNavigation.Slider("Start extension (m)",detail.flashingStartExtension,0,.5f);detail.flashingEndExtension=SuiteNavigation.Slider("End extension (m)",detail.flashingEndExtension,0,.5f);RoofPartUV("Flashing",ref detail.flashingUVScale,ref detail.flashingUVOffset);MaterialCard("Flashing",detail.flashingMaterial,null,()=>roofPalette=7,"Browse flashing materials");}
             }
             if(detail.edgeStyle!=WorkshopRoofEdgeStyle.None){
                 detail.edgeWidth=SuiteNavigation.Slider("Edge width (m)",detail.edgeWidth,.02f,.5f);
@@ -211,10 +214,10 @@ namespace Aftermath.BuildingWorkshop.Editor
                     detail.edgeDrop=SuiteNavigation.Slider("Drop below roof (m)",detail.edgeDrop,0,.3f);
                 }
                 RoofPartUV("Fascia",ref detail.edgeUVScale,ref detail.edgeUVOffset);
-                EditorGUILayout.LabelField("Edge material",detail.edgeMaterial!=null?detail.edgeMaterial.name:"Default");if(GUILayout.Button("Browse edge materials"))roofPalette=3;
+                MaterialCard("Edge material",detail.edgeMaterial,null,()=>roofPalette=3,"Browse edge materials","Default");
                 if(detail.edgeStyle==WorkshopRoofEdgeStyle.FasciaAndSoffit){
                     RoofPartUV("Soffit",ref detail.soffitUVScale,ref detail.soffitUVOffset);
-                    EditorGUILayout.LabelField("Soffit material",detail.soffitMaterial!=null?detail.soffitMaterial.name:"Default");if(GUILayout.Button("Browse soffit materials"))roofPalette=6;
+                    MaterialCard("Soffit material",detail.soffitMaterial,null,()=>roofPalette=6,"Browse soffit materials","Default");
                     EditorGUILayout.HelpBox("Soffit fills the remaining overhang beyond the fascia width.",MessageType.None);
                 }
             }
@@ -232,7 +235,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                     detail.ridgeHeight=SuiteNavigation.Slider("Ridge height (m)",detail.ridgeHeight,.02f,.4f);EditorGUILayout.EndVertical();}
                     detail.ridgeUVScale=EditorGUILayout.Vector2Field("Ridge UV tiling",detail.ridgeUVScale);
                     detail.ridgeUVOffset=EditorGUILayout.Vector2Field("Ridge UV offset",detail.ridgeUVOffset);
-                    EditorGUILayout.LabelField("Ridge material",detail.ridgeMaterial!=null?detail.ridgeMaterial.name:"Default");if(GUILayout.Button("Browse ridge materials"))roofPalette=4;
+                    MaterialCard("Ridge material",detail.ridgeMaterial,null,()=>roofPalette=4,"Browse ridge materials","Default");
                 }
             }
             if(type!=WorkshopRoofType.Flat){
@@ -247,7 +250,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                         detail.downpipeStoreys=SuiteNavigation.IntSlider("Storeys to descend (0 = ground)",Mathf.Clamp(detail.downpipeStoreys,0,levels),0,levels);
                     }
                     RoofPartUV("Gutter",ref detail.gutterUVScale,ref detail.gutterUVOffset);
-                    EditorGUILayout.LabelField("Gutter material",detail.gutterMaterial!=null?detail.gutterMaterial.name:"Default");if(GUILayout.Button("Browse gutter materials"))roofPalette=5;
+                    MaterialCard("Gutter material",detail.gutterMaterial,null,()=>roofPalette=5,"Browse gutter materials","Default");
                 }
             }
             StackControls(section,detail,type);
@@ -324,8 +327,8 @@ namespace Aftermath.BuildingWorkshop.Editor
             var type=(WorkshopRoofType)EditorGUILayout.EnumPopup("Roof type",draft.roofEnabled?draft.RoofType:WorkshopRoofType.None);
             bool hipHigh=draft.RoofDetail.hipHigh;
             var direction=DrawRoofOrientation(type,draft.RoofDirection,ref hipHigh);
-            EditorGUILayout.LabelField("Roof surface",draft.roofMaterial!=null?draft.roofMaterial.name:"Default");if(GUILayout.Button("Browse roof surfaces"))roofPalette=1;
-            EditorGUILayout.LabelField("Roof wall",draft.RoofWallMaterial!=null?draft.RoofWallMaterial.name:"UV checker (default)");if(GUILayout.Button("Browse roof wall materials"))roofPalette=2;
+            MaterialCard("Roof surface",draft.roofMaterial,null,()=>roofPalette=1,"Browse roof surfaces","Default");
+            MaterialCard("Roof wall",draft.RoofWallMaterial,null,()=>roofPalette=2,"Browse roof wall materials","UV checker (default)");
             var uvScale=EditorGUILayout.Vector2Field("Roof UV tiling",draft.RoofUVScale);
             uvScale=new Vector2(Mathf.Max(.01f,uvScale.x),Mathf.Max(.01f,uvScale.y));
             var uvOffset=EditorGUILayout.Vector2Field("Roof UV offset",draft.RoofUVOffset);
@@ -728,8 +731,8 @@ namespace Aftermath.BuildingWorkshop.Editor
             // instead of ?.name, which bypasses it and can abort the inspector.
             var surfaceMaterial=s!=null?s.material:draft.roofMaterial;
             var wallMaterial=s!=null?s.wallMaterial:draft.RoofWallMaterial;
-            EditorGUILayout.LabelField("Roof surface",surfaceMaterial!=null?surfaceMaterial.name:"Default");if(GUILayout.Button("Browse roof surfaces"))roofPalette=1;
-            EditorGUILayout.LabelField("Roof wall",wallMaterial!=null?wallMaterial.name:"UV checker (default)");if(GUILayout.Button("Browse roof wall materials"))roofPalette=2;
+            MaterialCard("Roof surface",surfaceMaterial,null,()=>roofPalette=1,"Browse roof surfaces","Default");
+            MaterialCard("Roof wall",wallMaterial,null,()=>roofPalette=2,"Browse roof wall materials","UV checker (default)");
             if(s!=null&&s.type==WorkshopRoofType.GabledTerrace){
                 EditorGUI.BeginChangeCheck();
                 bool show=EditorGUILayout.Toggle("Valley flashing",s.valleyFlashing);
@@ -738,6 +741,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(show){
                     width=SuiteNavigation.Slider("Strip on this slope (m)",width,.03f,.5f);
                     metal=(Material)EditorGUILayout.ObjectField("Valley material",metal,typeof(Material),false);
+                    if(metal)MaterialCard("Valley",metal,null,null);
                     RoofPartUV("Valley",ref tiling,ref shift);
                 }
                 if(EditorGUI.EndChangeCheck()){Change("Edit valley flashing");s.valleyFlashing=show;s.valleyWidth=width;s.valleyMaterial=metal;s.valleyUVScale=tiling;s.valleyUVOffset=shift;}
@@ -807,7 +811,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(GUILayout.Button("Reset "+label+" UVs")){t.uvScale=Vector2.one;t.uvOffset=Vector2.zero;t.uvAngle=0;GUI.changed=true;}
             }
             if(section==Section.Frame||section==Section.Glazing)WindowFrameControls(detail.windowFrame,section);
-            if(section==Section.Bay||section==Section.Canopy)ExtensionControls(w,detail.extension);
+            if(section==Section.Bay||section==Section.Canopy)ExtensionControls(w,detail.extension,detail.windowFrame);
             if(section==Section.Trim&&w.exterior&&w.kind==WallKind.Window&&!detail.extension.bay)Trim("Stone sill",detail.sill,false);
             if(section==Section.Trim&&w.exterior&&(w.kind!=WallKind.Window||!detail.extension.bay)){Trim("Lintel / head",detail.lintel,true);Trim("Side surrounds",detail.surround,false);}
             if(EditorGUI.EndChangeCheck()){if(w!=styleWall)Change("Edit opening trim");w.architecturalDetail=detail;}

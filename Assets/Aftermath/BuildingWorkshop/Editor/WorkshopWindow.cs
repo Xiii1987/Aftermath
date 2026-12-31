@@ -34,7 +34,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         void OnDestroy(){if(characterLab)DestroyImmediate(characterLab);if(lab)DestroyImmediate(lab);if(world)DestroyImmediate(world);if(sandbox)DestroyImmediate(sandbox);if(draft!=null&&!EditorUtility.IsPersistent(draft))DestroyImmediate(draft);}
         public override void SaveChanges(){if(lab&&lab.Modified)lab.SaveChanges();if(dirty&&!SaveDraft())throw new OperationCanceledException("Workshop design was not saved.");base.SaveChanges();}
         public override void DiscardChanges(){dirty=false;hasUnsavedChanges=false;base.DiscardChanges();}
-        void OnUndo(){publishCheckDirty=true;ReleasePropPreview();if(draft!=null){draft.activeStorey=Mathf.Clamp(draft.activeStorey,0,draft.StoreyCount-1);ClearSelection();dirty=true;hasUnsavedChanges=true;}rebuild=true;Repaint();}
+        void OnUndo(){publishCheckDirty=true;foreach(var icon in elevations.Values)if(icon)DestroyImmediate(icon);elevations.Clear();ReleasePropPreview();if(draft!=null){draft.activeStorey=Mathf.Clamp(draft.activeStorey,0,draft.StoreyCount-1);ClearSelection();dirty=true;hasUnsavedChanges=true;}rebuild=true;Repaint();}
         bool recordingPaint,paintRecorded;
         void Change(string name){publishCheckDirty=true;
             if(!recordingPaint||!paintRecorded)Undo.RegisterCompleteObjectUndo(draft,recordingPaint?"Paint stroke":name);
@@ -157,7 +157,21 @@ namespace Aftermath.BuildingWorkshop.Editor
         void DrawPlan(Rect outer){if(outer.width<20||outer.height<20)return;EditorGUI.DrawRect(outer,new Color(.18f,.20f,.21f));HandlePlanNavigation(outer);int margin=MaskVisible?BuildingSurfaceMaskCell.Margin:0;float size=Mathf.Min((outer.width-30)/(draft.width+2*margin),(outer.height-30)/(draft.depth+2*margin))*planZoom;if(size<1)return;Rect b=new Rect(outer.center.x+planPan.x-draft.width*size*.5f,outer.center.y+planPan.y-draft.depth*size*.5f,draft.width*size,draft.depth*size);
             Rect FloorRect(int x,int y)=>new Rect(b.x+x*size,b.yMax-(y+1)*size,size,size);
             void EdgeLine(Edge e,Color c,float width,float offset=0,float from=0,float to=1){var start=PlanPos(b,size,e.x,e.y);var dir=e.vertical?Vector2.up*-1:Vector2.right;var normal=e.vertical?Vector2.left:Vector2.up*-1;Handles.color=c;Handles.DrawAAPolyLine(width,start+dir*size*from+normal*offset,start+dir*size*to+normal*offset);}
-            var ev=Event.current;if(ev.type==EventType.MouseMove||ev.type==EventType.MouseLeaveWindow)Repaint();int control=GUIUtility.GetControlID(FocusType.Passive,outer);if(ev.type==EventType.Repaint){if(Visible(Tool.SurfaceMask)&&MaskVisible)DrawMaskGrid(b,size,outer);EditorGUI.DrawRect(b,new Color(.28f,.31f,.31f));if(Visible(Tool.Floor)&&draft.activeStorey>0){foreach(var lower in draft.FloorsAt(draft.activeStorey-1))EditorGUI.DrawRect(FloorRect(lower.x,lower.y),new Color(.4f,.46f,.42f));}if(Visible(Tool.Ground))foreach(var item in draft.plotItems)if(item!=null&&item.piece!=null&&item.piece.layer==BuildingLayer.Ground)EditorGUI.DrawRect(FloorRect(item.x,item.y),item.piece.placeholderColor);if(Visible(Tool.Floor))foreach(var f in draft.floors)if(f!=null)EditorGUI.DrawRect(FloorRect(f.x,f.y),tool==Tool.Ground&&f.surface!=null?f.surface.placeholderColor:!draft.HasFloorPanel(f)?new Color(.15f,.26f,.33f):ColorOf(f.material!=null?f.material:draft.floor,new Color(.6f,.5f,.4f)));
+            var ev=Event.current;if(ev.type==EventType.MouseMove||ev.type==EventType.MouseLeaveWindow)Repaint();int control=GUIUtility.GetControlID(FocusType.Passive,outer);if(ev.type==EventType.Repaint){if(Visible(Tool.SurfaceMask)&&MaskVisible)DrawMaskGrid(b,size,outer);EditorGUI.DrawRect(b,new Color(.28f,.31f,.31f));if(Visible(Tool.Floor)&&draft.activeStorey>0){foreach(var lower in draft.FloorsAt(draft.activeStorey-1))EditorGUI.DrawRect(FloorRect(lower.x,lower.y),new Color(.4f,.46f,.42f));}var swatches=new Dictionary<Material,(Texture tex,Color tint)>();
+                if(Visible(Tool.Ground))foreach(var item in draft.plotItems)if(item!=null&&item.piece!=null&&item.piece.layer==BuildingLayer.Ground){
+                    var rect=FloorRect(item.x,item.y);var mat=item.material;
+                    if(!mat)EditorGUI.DrawRect(rect,item.piece.placeholderColor);
+                    else{
+                        if(!swatches.TryGetValue(mat,out var sample)){
+                            sample=(mat.HasProperty("_BaseMap")?mat.GetTexture("_BaseMap"):mat.mainTexture,ColorOf(mat,Color.white));
+                            swatches.Add(mat,sample);
+                        }
+                        var (tex,tint)=sample;
+                        if(tex){var old=GUI.color;GUI.color=old*tint;GUI.DrawTexture(rect,tex,ScaleMode.StretchToFill,false);GUI.color=old;}
+                        else EditorGUI.DrawRect(rect,tint);
+                    }
+                }
+                if(Visible(Tool.Floor))foreach(var f in draft.floors)if(f!=null)EditorGUI.DrawRect(FloorRect(f.x,f.y),tool==Tool.Ground&&f.surface!=null?f.surface.placeholderColor:!draft.HasFloorPanel(f)?new Color(.15f,.26f,.33f):ColorOf(f.material!=null?f.material:draft.floor,new Color(.6f,.5f,.4f)));
                 if(Visible(Tool.Props))foreach(var item in draft.plotItems)if(item!=null&&item.piece!=null&&item.piece.layer==BuildingLayer.Props){var rr=FloorRect(item.x,item.y);rr.x+=size*.15f;rr.y+=size*.15f;rr.width*=.7f;rr.height*=.7f;EditorGUI.DrawRect(rr,item.piece.placeholderColor);if(item==SelectedProp)EditorGUI.DrawRect(new Rect(rr.x,rr.y,rr.width,3),Color.cyan);}
                 if(Visible(Tool.Outdoor)&&draft.activeStorey==0&&draft.outdoorProps!=null)foreach(var outdoor in draft.outdoorProps){
                     if(outdoor==null)continue;
@@ -503,10 +517,18 @@ namespace Aftermath.BuildingWorkshop.Editor
             int depth=Mathf.Clamp(EditorGUILayout.DelayedIntField("Plot depth",draft.depth),1,40);
             if(width!=draft.width||depth!=draft.depth){
                 bool CellFits(int x,int y)=>x>=0&&y>=0&&x<width&&y<depth;
-                bool clips=WorkshopBoundaryModels.Validate(draft,draft.boundaries,width,depth)!=null||draft.floors.Exists(f=>f==null||!CellFits(f.x,f.y))||
-                    draft.plotItems.Exists(item=>item==null||!CellFits(item.x,item.y))||
+                var garden=BuildingSurfaceMaskCell.GardenRect(width,depth,draft.roadFrontage,draft.rearGardenMask);
+                bool clips=draft.outdoorProps?.Exists(p=>p!=null&&!garden.Contains(p.cell))==true||WorkshopBoundaryModels.Validate(draft,draft.boundaries,width,depth)!=null||draft.floors.Exists(f=>f==null||!CellFits(f.x,f.y))||
+                    draft.Snapshot(0).plotItems.Exists(item=>item==null||!CellFits(item.x,item.y))||
                     (draft.surfaceMask!=null&&draft.surfaceMask.Exists(cell=>cell==null||!BuildingSurfaceMaskCell.Contains(cell.x,cell.y,width,depth)))||
                     draft.walls.Exists(w=>w==null||w.x<0||w.y<0||(w.vertical?w.x>width||w.y>=depth:w.x>=width||w.y>depth));
+                if(!clips){
+                    int selected=draft.activeStorey;
+                    try{
+                        draft.activeStorey=0;
+                        foreach(var run in WorkshopGeometry.BayRuns(draft,out _))clips|=run.cells.Exists(p=>!CellFits(p.x,p.y));
+                    }finally{draft.activeStorey=selected;}
+                }
                 for(int level=0;level<draft.StoreyCount;level++){
                     var data=draft.Snapshot(level);
                     clips|=data.floors.Exists(f=>f==null||!CellFits(f.x,f.y))||data.walls.Exists(w=>w==null||w.x<0||w.y<0||(w.vertical?w.x>width||w.y>=depth:w.x>=width||w.y>depth))
@@ -655,8 +677,8 @@ namespace Aftermath.BuildingWorkshop.Editor
                 case Section.General:
                     EditorGUILayout.LabelField("BUILDING PROPERTIES",EditorStyles.boldLabel);EditorGUI.BeginChangeCheck();string name=EditorGUILayout.TextField("Name",draft.buildingName);float H=WorkshopDesign.StandardStoreyHeight;EditorGUILayout.LabelField("Storey height","2.5 m (standard)");float ext=SuiteNavigation.Slider("Exterior thickness",draft.exteriorThickness,.04f,.4f);float intr=SuiteNavigation.Slider("Interior thickness",draft.interiorThickness,.04f,.4f);float dw=draft.doorWidth,dh=draft.doorHeight,ww=draft.windowWidth,wh=draft.windowHeight,sill=draft.windowSill;if(EditorGUI.EndChangeCheck()){Change("Change module dimensions");draft.buildingName=name;draft.wallHeight=H;draft.exteriorThickness=ext;draft.interiorThickness=intr;draft.doorWidth=dw;draft.doorHeight=Mathf.Clamp(dh,.2f,H-.05f);draft.windowWidth=ww;draft.windowHeight=Mathf.Max(.2f,wh);draft.windowSill=Mathf.Clamp(sill,.05f,H-.2f);}
 
-                    if(draft.activeStorey==0){DrawPlotDimensions();}
-                    else{
+                    DrawPlotDimensions();
+                    if(draft.activeStorey!=0){
                         bool render=EditorGUILayout.Toggle("Render upper floor",draft.RenderFloor);
                         if(render!=draft.RenderFloor){Change("Toggle upper floor surface");draft.upperStoreys[draft.activeStorey-1].renderFloor=render;}
                     }
