@@ -41,8 +41,21 @@ namespace Aftermath.BuildingWorkshop.Editor
             }
         }
 
+        internal sealed class BayPatch {
+            internal int face,row;
+            internal float start,end,low,high;
+            internal Plane2 surface,mainSurface;
+            internal List<Vector2> polygon;
+        }
+        internal sealed class FlashPatch {
+            internal Plane2 surface;
+            internal List<Vector2> polygon;
+        }
         internal sealed class BayRoofJoin {
             internal float mainCourseStep;
+            internal readonly List<BayPatch> patches=new List<BayPatch>();
+            internal readonly List<FlashPatch> flashing=new List<FlashPatch>();
+            internal Rect patchBounds;
             internal WorkshopGeometry.BayRun bay;
             internal WorkshopRoofSection section;
             internal RectInt rect;
@@ -161,13 +174,17 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(Area(overlap)>.0001f){reason="Bay roof would intersect a chimney stack.";return false;}
             }
             float spacing=Mathf.Clamp(detail.courseSpacing,.15f,.6f)/Mathf.Sqrt(1+mainSlope*mainSlope);
-            float maxHeight=0;
-            foreach(var p in new[]{bounds.min,new Vector2(bounds.xMax,bounds.yMin),bounds.max,new Vector2(bounds.xMin,bounds.yMax)})
-                maxHeight=Mathf.Max(maxHeight,mainPlane.At(p));
+            // The main generator anchors its courses to the clipped wall face.
+            var mainFace=Rectangle(bounds);
+            for(int i=0;i<main.Length;i++)if(i!=facing)mainFace=Clip(mainFace,main[facing],main[i]);
+            float minHeight=float.PositiveInfinity,maxHeight=float.NegativeInfinity;
+            foreach(var p in mainFace){float h=mainPlane.At(p);minHeight=Mathf.Min(minHeight,h);maxHeight=Mathf.Max(maxHeight,h);}
             float step=spacing*mainSlope;
-            if(type!=WorkshopRoofType.SingleHip&&maxHeight>.0001f)
-                step=maxHeight/Mathf.Max(1,Mathf.RoundToInt(maxHeight/step));
+            if(type!=WorkshopRoofType.SingleHip&&maxHeight>minHeight+.0001f)
+                step=(maxHeight-minHeight)/Mathf.Max(1,Mathf.RoundToInt((maxHeight-minHeight)/step));
             join=new BayRoofJoin{bay=bay,section=section,rect=rect,contour=contour,planes=planes,main=mainPlane,domain=domain,mainCourseStep=step};
+            var mainDetail=section?.detail??data.roofDetail;
+            BuildBayPatches(join,opt,mainDetail,type,new Rect(0,0,d.width,d.depth),minHeight,main,facing);
             return true;
         }
         internal static Vector2[] RidgeProfile(WorkshopRoofDetail detail){
@@ -290,6 +307,85 @@ namespace Aftermath.BuildingWorkshop.Editor
                 }
             }
             return cuts;
+        }
+        static Plane2 CoursePlane(Plane2 p,float start,float end,float low,float high){
+            if(end-start<.000001f)return new Plane2(p.n.x,p.n.y,p.c+low);
+            float m=(high-low)/(end-start);
+            return new Plane2(p.n.x*(1+m),p.n.y*(1+m),p.c+(p.c-start)*m+low);
+        }
+        static IEnumerable<(List<Vector2> poly,Plane2 height,float start,float end,float low,float high,int row)> Bands(
+            List<Vector2> poly,Plane2 plane,bool enabled,float step,float lip,float origin){
+            if(poly.Count<3)yield break;
+            if(!enabled||step<.00001f){
+                yield return (poly,plane,0,1,0,0,0);yield break;
+            }
+            float min=float.PositiveInfinity,max=float.NegativeInfinity;
+            foreach(var p in poly){min=Mathf.Min(min,plane.At(p));max=Mathf.Max(max,plane.At(p));}
+            int first=Mathf.FloorToInt((min-origin)/step),last=Mathf.CeilToInt((max-origin)/step);
+            for(int row=first;row<last;row++)foreach(var band in CourseBands(origin+row*step,origin+(row+1)*step,lip)){
+                var part=Clip(Clip(poly,new Plane2(0,0,band.start),plane),plane,new Plane2(0,0,band.end));
+                if(part.Count<3||Area(part)<.00000001f)continue;
+                yield return (part,CoursePlane(plane,band.start,band.end,band.low,band.high),
+                    band.start,band.end,band.low,band.high,row);
+            }
+        }
+        static void BuildBayPatches(BayRoofJoin join,OpeningExtension authored,WorkshopRoofDetail main,WorkshopRoofType type,Rect limits,float mainOrigin,Plane2[] mainPlanes,int facing){
+            bool bayCourses=authored.followMainRoofCourses&&main!=null?main.tileCourses:authored.tileCourses;
+            float bayLip=bayCourses?Mathf.Clamp(authored.followMainRoofCourses&&main!=null?main.courseLip:authored.courseLip,0,.06f):0;
+            bool mainCourses=main!=null&&main.tileCourses&&(type==WorkshopRoofType.SingleHip||type==WorkshopRoofType.GabledTerrace||type==WorkshopRoofType.MonoPitch);
+            float mainLip=mainCourses?Mathf.Clamp(main.courseLip,0,.06f):0;
+            // Include the possible raised bay surface beyond the unraised seam.
+            var domain=Rectangle(limits);
+            foreach(var p in join.planes){
+                domain=Clip(domain,Zero,p);
+                domain=Clip(domain,join.main,new Plane2(p.n.x,p.n.y,p.c+bayLip+.35f));
+            }
+            for(int i=0;i<mainPlanes.Length;i++)if(i!=facing)domain=Clip(domain,mainPlanes[facing],mainPlanes[i]);
+            if(domain.Count<3)return;
+            var mains=new List<(List<Vector2> poly,Plane2 height,float start,float end,float low,float high,int row)>();
+            foreach(var band in Bands(domain,join.main,mainCourses,join.mainCourseStep,mainLip,
+                type==WorkshopRoofType.SingleHip?0:mainOrigin))mains.Add(band);
+            for(int i=0;i<3;i++){
+                var plane=join.planes[i];var face=new List<Vector2>(domain);
+                for(int j=0;j<3;j++)if(i!=j)face=Clip(face,plane,join.planes[j]);
+                float scale=Mathf.Sqrt(1+plane.n.sqrMagnitude)/Mathf.Max(.001f,plane.n.magnitude);
+                float step=authored.followMainRoofCourses&&main!=null?join.mainCourseStep:
+                    Mathf.Clamp(authored.courseSpacing,.15f,.6f)/scale;
+                foreach(var band in Bands(face,plane,bayCourses,step,bayLip,0)){
+                    foreach(var m in mains){
+                        var poly=new List<Vector2>(band.poly);
+                        // Clip to the main band before comparing the two heights.
+                        var centre=Vector2.zero;foreach(var p in m.poly)centre+=p;centre/=m.poly.Count;
+                        for(int k=0;k<m.poly.Count&&poly.Count>=3;k++)
+                            poly=Clip(poly,Zero,InwardPlane(m.poly[k],m.poly[(k+1)%m.poly.Count],centre));
+                        var delta=new Plane2(band.height.n.x-m.height.n.x,band.height.n.y-m.height.n.y,band.height.c-m.height.c);
+                        var visible=Clip(poly,m.height,band.height);
+                        if(visible.Count>=3&&Area(visible)>=.00000001f){
+                            join.patches.Add(new BayPatch{face=i,row=band.row,start=band.start,end=band.end,
+                                low=band.low,high=band.high,surface=band.height,mainSurface=m.height,polygon=visible});
+                        }
+                        // Fold both halves of the lead onto the actual course surfaces.
+                        // The seam is delta=0, including the raised lap geometry.
+                        float width=.12f*(plane.n-join.main.n).magnitude;
+                        if(width>.00001f){
+                            var bayLead=Clip(Clip(poly,Zero,delta),delta,new Plane2(0,0,width));
+                            var mainLead=Clip(Clip(poly,delta,Zero),new Plane2(-delta.n.x,-delta.n.y,-width-delta.c),Zero);
+                            mainLead=Clip(mainLead,Zero,join.main);
+                            if(bayLead.Count>=3&&Area(bayLead)>=.00000001f)
+                                join.flashing.Add(new FlashPatch{surface=band.height,polygon=bayLead});
+                            if(mainLead.Count>=3&&Area(mainLead)>=.00000001f)
+                                join.flashing.Add(new FlashPatch{surface=m.height,polygon=mainLead});
+                        }
+                    }
+                }
+            }
+            if(join.patches.Count>0){
+                float x0=float.PositiveInfinity,y0=float.PositiveInfinity,x1=float.NegativeInfinity,y1=float.NegativeInfinity;
+                foreach(var patch in join.patches)foreach(var p in patch.polygon){
+                    x0=Mathf.Min(x0,p.x);y0=Mathf.Min(y0,p.y);x1=Mathf.Max(x1,p.x);y1=Mathf.Max(y1,p.y);
+                }
+                join.patchBounds=Rect.MinMaxRect(x0,y0,x1,y1);
+            }
         }
         internal static float CourseLift(float height,float step,float lip){
             if(step<=0||lip<=0)return 0;
@@ -675,16 +771,64 @@ namespace Aftermath.BuildingWorkshop.Editor
                     }
                     var join=bayJoins[index];
                     var centre=Vector2.zero;foreach(var x in join.domain)centre+=x;centre/=join.domain.Count;
-                    for(int k=0;k<join.domain.Count;k++){
+                    for(int k=0;triangles!=roof&&k<join.domain.Count;k++){
                         var edge=InwardPlane(join.domain[k],join.domain[(k+1)%join.domain.Count],centre);
                         if(edge.At(p)<0&&edge.At(q)<0&&edge.At(r)<0){CutBays(p,q,r,u,v,w,index+1);return;}
                     }
                     var inside=new List<(Vector3 pt,Vector2 tex)>{(p,u),(q,v),(r,w)};
-                    // Subtract the convex plan of the new higher roof.
-                    Vector3 Snap(Vector3 pt){
-                        if(triangles!=roof||Mathf.Abs(join.Height(pt)-join.main.At(pt))>.0002f||join.Height(pt)<-.0002f)return pt;
-                        pt.z=-d.wallHeight-.025f-tilePlane.At(pt)*slope;
-                        return pt;
+                    if(triangles==roof){
+                        // Subtract the union of the visible, raised bay patches.
+                        // The same polygons are emitted below as the bay roof.
+                        var box=join.patchBounds;
+                        if(join.patches.Count==0||Mathf.Max(p.x,Mathf.Max(q.x,r.x))<box.xMin||
+                           Mathf.Min(p.x,Mathf.Min(q.x,r.x))>box.xMax||
+                           Mathf.Max(p.y,Mathf.Max(q.y,r.y))<box.yMin||
+                           Mathf.Min(p.y,Mathf.Min(q.y,r.y))>box.yMax){
+                            CutBays(p,q,r,u,v,w,index+1);return;
+                        }
+                        var pieces=new List<List<(Vector3 pt,Vector2 tex)>>{
+                            new List<(Vector3 pt,Vector2 tex)>{(p,u),(q,v),(r,w)}};
+                        foreach(var patch in join.patches){
+                            var polygon=patch.polygon;
+                            var patchCentre=Vector2.zero;foreach(var vtx in polygon)patchCentre+=vtx;patchCentre/=polygon.Count;
+                            var edges=new List<Plane2>();
+                            bool miss=false;
+                            for(int k=0;k<polygon.Count;k++){
+                                var edge=InwardPlane(polygon[k],polygon[(k+1)%polygon.Count],patchCentre);
+                                if(edge.At(p)<0&&edge.At(q)<0&&edge.At(r)<0){miss=true;break;}
+                                edges.Add(edge);
+                            }
+                            if(miss)continue;
+                            var next=new List<List<(Vector3 pt,Vector2 tex)>>();
+                            foreach(var piece in pieces){
+                                bool outside=false;
+                                foreach(var edge in edges){
+                                    bool allOut=true;foreach(var vtx in piece)if(edge.At(vtx.pt)>=0){allOut=false;break;}
+                                    if(allOut){outside=true;break;}
+                                }
+                                if(outside){next.Add(piece);continue;}
+                                var remainder=piece;
+                                foreach(var edge in edges){
+                                    if(remainder.Count<3)break;
+                                    var kept=new List<(Vector3 pt,Vector2 tex)>();var outPart=new List<(Vector3 pt,Vector2 tex)>();
+                                    for(int j=0;j<remainder.Count;j++){
+                                        var s=remainder[j];var e=remainder[(j+1)%remainder.Count];
+                                        float ds=edge.At(s.pt),de=edge.At(e.pt);
+                                        if(ds>=0)kept.Add(s);else outPart.Add(s);
+                                        if((ds>=0)==(de>=0))continue;
+                                        float t=ds/(ds-de);
+                                        var cut=(Vector3.Lerp(s.pt,e.pt,t),Vector2.Lerp(s.tex,e.tex,t));
+                                        kept.Add(cut);outPart.Add(cut);
+                                    }
+                                    if(outPart.Count>=3)next.Add(outPart);
+                                    remainder=kept;
+                                }
+                            }
+                            pieces=next;if(pieces.Count==0)return;
+                        }
+                        foreach(var piece in pieces)for(int j=2;j<piece.Count;j++)
+                            CutBays(piece[0].pt,piece[j-1].pt,piece[j].pt,piece[0].tex,piece[j-1].tex,piece[j].tex,index+1);
+                        return;
                     }
                     for(int k=0;k<join.domain.Count&&inside.Count>=3;k++){
                         var edge=InwardPlane(join.domain[k],join.domain[(k+1)%join.domain.Count],centre);
@@ -696,7 +840,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                             if((ds>=0)==(de>=0))continue;
                             float t=ds/(ds-de);
                             var cut=(Vector3.Lerp(start.pt,end.pt,t),Vector2.Lerp(start.tex,end.tex,t));
-                            cut.Item1=Snap(cut.Item1);
+
                             kept.Add(cut);outside.Add(cut);
                         }
                         for(int j=2;j<outside.Count;j++)CutBays(outside[0].pt,outside[j-1].pt,outside[j].pt,outside[0].tex,outside[j-1].tex,outside[j].tex,index+1);
@@ -1082,7 +1226,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                         // Split along the pitch. A short steep return creates a hard lower tile edge.
                         var plane=planes[i];
                         float spacing=Mathf.Clamp(detail.courseSpacing,.15f,.6f)/Mathf.Sqrt(1+slope*slope);
-                        float lip=Mathf.Clamp(detail.courseLip,.005f,.06f);
+                        float lip=Mathf.Clamp(detail.courseLip,0,.06f);
                         float min=float.PositiveInfinity,max=float.NegativeInfinity;
                         foreach(var pt in poly){min=Mathf.Min(min,plane.At(pt));max=Mathf.Max(max,plane.At(pt));}
                         void Strip(float start,float finish,float low,float high,int rowIndex){
@@ -1529,31 +1673,16 @@ namespace Aftermath.BuildingWorkshop.Editor
                     float scale=Mathf.Sqrt(1+plane.n.sqrMagnitude)/Mathf.Max(.001f,plane.n.magnitude);
                     Vector2 UV(Vector2 p)=>Vector2.Scale(Vector2.Scale(new Vector2(Vector2.Dot(p,tangent),plane.At(p)*scale),roofUVScale)+roofUVOffset,
                         opt.roofScale==Vector2.zero?Vector2.one:opt.roofScale)+opt.roofOffset;
-                    void BaySurface(List<Vector2> poly,float start,float end,float low,float high,int row=0){
-                        Vector3 P(Vector2 p){
-                            float lip=Mathf.Lerp(low,high,Mathf.InverseLerp(start,end,plane.At(p)));
-                            // Exact shared valley remains at the base height on
-                            // both roofs even when course profiles differ.
-                            lip*=Mathf.Clamp01((join.Height(p)-join.main.At(p))/Mathf.Max(.001f,opt.courseLip));
-                            return Point(p,lip);
-                        }
+                    foreach(var patch in join.patches){
+                        if(patch.face!=i)continue;
                         void Draw(List<Vector2> points,System.Func<Vector3,Color32> shade){
+                            Vector3 P(Vector2 p)=>new Vector3(p.x,p.y,-H-patch.surface.At(p));
                             for(int j=2;j<points.Count;j++)Emit(P(points[0]),P(points[j-1]),P(points[j]),Vector3.back,bayRoof,
                                 UV(points[0]),UV(points[j-1]),UV(points[j]),shade);
                         }
-                        if(low>high)TileFace(poly,tangent,plane,start,end,row,opt.tiles,Draw);
-                        else Draw(poly,null);
+                        if(patch.low>patch.high)TileFace(patch.polygon,tangent,plane,patch.start,patch.end,patch.row,opt.tiles,Draw);
+                        else Draw(patch.polygon,null);
                     }
-                    if(opt.tileCourses){
-                        float step=opt.followMainRoofCourses?
-                            join.mainCourseStep:
-                            Mathf.Clamp(opt.courseSpacing,.15f,.6f)/scale,max=0;
-                        foreach(var p in face)max=Mathf.Max(max,plane.At(p));
-                        for(int row=0;row<Mathf.CeilToInt(max/step);row++)foreach(var band in CourseBands(row*step,(row+1)*step,Mathf.Clamp(opt.courseLip,.005f,.06f))){
-                            var poly=Clip(Clip(face,new Plane2(0,0,band.start),plane),plane,new Plane2(0,0,band.end));
-                            BaySurface(poly,band.start,band.end,band.low,band.high,row);
-                        }
-                    }else BaySurface(face,0,1,0,0);
                     if(detail.ridge)for(int j=0;j<face.Count;j++){
                         var a=face[j];var c=face[(j+1)%face.Count];
                         for(int k=i+1;k<3;k++)if(Vector2.Distance(a,c)>.005f&&Mathf.Abs(plane.At(a)-join.planes[k].At(a))<.0002f&&Mathf.Abs(plane.At(c)-join.planes[k].At(c))<.0002f){
@@ -1590,40 +1719,15 @@ namespace Aftermath.BuildingWorkshop.Editor
                     }
                 }
 
-                // Close any differential lift at a true hip. Sample both sides at
-                // the course breaks along the clipped intersection.
-                if(opt.tileCourses&&opt.courseLip>0){
-                    float factor=Mathf.Sqrt(1+join.planes[0].n.sqrMagnitude)/Mathf.Max(.001f,join.planes[0].n.magnitude);
-                    float step=opt.followMainRoofCourses?
-                        join.mainCourseStep:
-                        Mathf.Clamp(opt.courseSpacing,.15f,.6f)/factor;
-                    for(int i=0;i<3;i++)for(int k=i+1;k<3;k++){
-                        var face=new List<Vector2>(join.domain);
-                        for(int j=0;j<3;j++)if(i!=j)face=Clip(face,join.planes[i],join.planes[j]);
-                        for(int e=0;e<face.Count;e++){
-                            var a=face[e];var c=face[(e+1)%face.Count];
-                            if(Mathf.Abs(join.planes[i].At(a)-join.planes[k].At(a))>.0002f||
-                               Mathf.Abs(join.planes[i].At(c)-join.planes[k].At(c))>.0002f)continue;
-                            Vector3 At(Vector2 p,Plane2 plane){
-                                float lift=CourseLift(plane.At(p),step,opt.courseLip);
-                                lift*=Mathf.Clamp01((join.Height(p)-join.main.At(p))/Mathf.Max(.001f,opt.courseLip));
-                                return Point(p,lift);
-                            }
-                            var cuts=new SortedSet<float>(HipStations(a,c,join.planes[i],step));
-                            cuts.UnionWith(HipStations(a,c,join.planes[k],step));
-                            float prior=0;
-                            foreach(float t in cuts){
-                                var p=Vector2.Lerp(a,c,prior);var q=Vector2.Lerp(a,c,t);
-                                var p0=At(p,join.planes[i]);var p1=At(q,join.planes[i]);
-                                var q0=At(p,join.planes[k]);var q1=At(q,join.planes[k]);
-                                var normal=Vector3.Cross(p1-p0,q0-p0);
-                                if(normal.sqrMagnitude>1e-12f)Quad(p0,p1,q1,q0,bayRoof,normal.normalized);
-                                else if(Vector3.Cross(q1-p0,q0-p0).sqrMagnitude>1e-12f)
-                                    Face(p0,q1,q0,Vector3.Cross(q1-p0,q0-p0).normalized,bayRoof,Vector2.zero,Vector2.right,Vector2.up);
-                                prior=t;
-                            }
-                        }
-                    }
+                // Hip vertices come from the same height planes on both faces.
+                // Lead follows the clipped course surfaces on either side of the seam.
+                var bayLead=new List<int>();
+                cornerBuckets.Add((opt.flashing??detail.flashingMaterial??d.cap,bayLead));
+                foreach(var patch in join.flashing){
+                    Vector2 ScaleUV(Vector2 p)=>Vector2.Scale(p,detail.flashingUVScale==Vector2.zero?Vector2.one:detail.flashingUVScale)+detail.flashingUVOffset;
+                    Vector3 Metal(Vector2 p)=>new Vector3(p.x,p.y,-H-patch.surface.At(p)-.003f);
+                    for(int j=2;j<patch.polygon.Count;j++)Face(Metal(patch.polygon[0]),Metal(patch.polygon[j-1]),Metal(patch.polygon[j]),
+                        Vector3.back,bayLead,ScaleUV(patch.polygon[0]),ScaleUV(patch.polygon[j-1]),ScaleUV(patch.polygon[j]));
                 }
                 // Only the three exposed authored eaves receive trim; the
                 // cut main roof supplies none beneath the new bay.

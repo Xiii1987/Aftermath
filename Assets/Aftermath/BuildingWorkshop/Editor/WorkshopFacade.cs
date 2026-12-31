@@ -139,13 +139,16 @@ namespace Aftermath.BuildingWorkshop.Editor
             bool Meets(WorkshopWall wall,FacadeInfo panel){
                 if(panel==null)return false;
                 float s=wall.vertical?point.y:point.x;
-                return wall.Start==point?panel.settings.leftBorder==0&&Mathf.Abs(panel.left-s-h)<.0001f:
-                    panel.settings.rightBorder==0&&Mathf.Abs(panel.right-s+h)<.0001f;
+                // Run limits are on the wall centreline, while strips stop at
+                // the junction's trim distance. Test coverage at that cut.
+                return wall.Start==point?panel.settings.leftBorder==0&&panel.left<=s+h+.0001f&&panel.right>=s+h-.0001f:
+                    panel.settings.rightBorder==0&&panel.right>=s-h-.0001f&&panel.left<=s-h+.0001f;
             }
             if(!Meets(a,fa)||!Meets(c,fc))return false;
             var origin=new Vector3(point.x,point.y,0);
             bool convex=Vector3.Dot(Direction(a)*(a.Start==point?1:-1),y)<0;
             float from=convex?-h:h;
+            float ha=d.Thickness(a)*.5f,hc=d.Thickness(c)*.5f;
             var cuts=new SortedSet<float>{0,height};
             foreach(var f in new[]{fa,fc}){
                 cuts.Add(f.bottom);cuts.Add(f.top);
@@ -156,13 +159,13 @@ namespace Aftermath.BuildingWorkshop.Editor
                 if(Mathf.Abs(l-r)<.00001f||Mathf.Abs(bottom-top)<.00001f)return;
                 b.Quad(Q(l,bottom,z),Q(r,bottom,z),Q(r,top,z),Q(l,top,z),normal,cap,P(a,WallFace.A,true),HorizontalUV);
             }
-            float lastX=convex?from:h,lastY=convex?from:h,lo=0;
+            float lastX=convex?from:ha,lastY=convex?from:hc,lo=0;
             foreach(float hi in cuts){
                 if(hi<=lo)continue;
                 float mid=(lo+hi)*.5f;
                 bool Active(FacadeInfo f)=>mid>=f.bottom&&mid<=f.top;
-                float X(float z)=>fa.Depth(h,Active(fa),z,mid);
-                float Y(float z)=>fc.Depth(h,Active(fc),z,mid);
+                float X(float z)=>fa.Depth(ha,Active(fa),z,mid);
+                float Y(float z)=>fc.Depth(hc,Active(fc),z,mid);
                 void Side(WorkshopWall wall,FacadeInfo f,Vector3 n,Vector3 p,Vector3 q,Vector3 r,Vector3 s){
                     var face=f.sign>0?WallFace.A:WallFace.B;
                     var mat=Face(d,wall,face);
@@ -181,13 +184,13 @@ namespace Aftermath.BuildingWorkshop.Editor
             }
             if(convex)Ledge(from,lastX,from,lastY,height,Vector3.back);
             if(!convex){
-                float x0=fa.bottom>0?h:fa.Depth(h,true,0,0),y0=fc.bottom>0?h:fc.Depth(h,true,0,0);
+                float x0=fa.bottom>0?ha:fa.Depth(ha,true,0,0),y0=fc.bottom>0?hc:fc.Depth(hc,true,0,0);
                 Ledge(-h,x0,-h,h,0,Vector3.forward);Ledge(x0,h,-h,y0,0,Vector3.forward);
                 Ledge(-h,lastX,-h,h,height,Vector3.back);Ledge(lastX,h,-h,lastY,height,Vector3.back);
                 foreach(var wall in new[]{a,c}){
                     var n=wall==a?-x:-y;var tangent=wall==a?y:x;
                     var face=Vector3.Dot(n,Normal(wall))>0?WallFace.A:WallFace.B;
-                    var p=origin+n*h-tangent*h;var q=p+tangent*(2*h);
+                    var p=origin+n*(wall==a?ha:hc)-tangent*h;var q=p+tangent*(2*h);
                     b.Quad(p,q,q+Vector3.back*height,p+Vector3.back*height,n,Face(d,wall,face),P(wall,face),v=>WallUV(wall,v));
                 }
             }

@@ -1323,6 +1323,26 @@ namespace Aftermath.BuildingWorkshop.Editor
                 var end=pair.FindWall(1,2,true);
                 Check(topology.FinishOutside(end,out var n)&&n==Vector3.left,"End terrace face");
                 Check(!topology.FinishOutside(shared,out _),"Connected party face must remain hidden");
+                // Both handed corners, with either leg classified as a party wall.
+                foreach(bool partyOnSide in new[]{false,true}){
+                    foreach(var w in pair.walls){
+                        if(w==shared)continue;
+                        w.partyWall=w.vertical==partyOnSide;
+                        w.facade=new WorkshopFacade{enabled=true,recess=w.partyWall?.035f:.05f,
+                            material=pair.plaster};
+                    }
+                    using(var geo=WorkshopGeometry.Build(pair,pair.brick)){
+                        foreach(float x in new[]{.98f,5.02f}){
+                            Check(geo.Raycast(new Ray(new Vector3(x,0,-1.2f),Vector3.up),out var hit)&&
+                                hit.surface==WorkshopGeometry.Surface.Facade,"Mixed corner has exposed masonry");
+                            Check(geo.Raycast(new Ray(new Vector3(x,6,-1.2f),Vector3.down),out hit)&&
+                                hit.surface==WorkshopGeometry.Surface.Facade,"Reverse mixed corner has exposed masonry");
+                        }
+                        MeshCheck(geo.shell.mesh);
+                    }
+                    Check(shared.partyWall,"Shared structure changed");
+                }
+
             }finally{Object.DestroyImmediate(pair);}
             Debug.Log("Catalogue hotfix checks passed.");
         }
@@ -1376,6 +1396,52 @@ namespace Aftermath.BuildingWorkshop.Editor
             }
             BritishArchitecture();
             Debug.Log("Catalogue polish checks passed.");
+        }
+        [MenuItem("Aftermath/Checks/Catalogue V1.2 publish and mirror")]
+        static void CataloguePublishMirror(){
+            var source=AssetDatabase.LoadAssetAtPath<WorkshopDesign>(WorkshopAssets.Root+"/Designs/Interwar bay-front semi.asset");
+            Check(source,"Missing semi-detached fixture");
+            string name="__Catalogue12_"+Guid.NewGuid().ToString("N");
+            string folder=WorkshopAssets.Root+"/"+name;
+            string guid=AssetDatabase.CreateFolder(WorkshopAssets.Root,name);
+            Check(!string.IsNullOrEmpty(guid),"Could not create temporary test folder");
+            GameObject left=null,right=null;
+            try{
+                var d=Object.Instantiate(source);
+                d.hideFlags=HideFlags.None;d.worldTemplate=null;d.lastBakedPrefab=null;
+                string designPath=folder+"/Design.asset";
+                AssetDatabase.CreateAsset(d,designPath);
+                var template=ScriptableObject.CreateInstance<Aftermath.Buildings.BuildingTemplate>();
+                AssetDatabase.CreateAsset(template,folder+"/Template.asset");
+                d.worldTemplate=template;d.activeStorey=0;
+                var topology=new WorkshopGeometry.ExteriorTopology(d,0);
+                foreach(var w in d.walls)if(topology.FinishOutside(w,out _))
+                    w.facade=new WorkshopFacade{enabled=true,recess=w.partyWall?.035f:.05f,material=d.plaster};
+                var bays=WorkshopGeometry.BayRuns(d,out var issue);
+                if(bays.Count>0){
+                    var opt=bays[0].wall.architecturalDetail.extension;
+                    opt.followMainRoofCourses=true;
+                }
+                EditorUtility.SetDirty(d);AssetDatabase.SaveAssets();
+                AssetDatabase.ImportAsset(designPath,ImportAssetOptions.ForceUpdate|ImportAssetOptions.ForceSynchronousImport);
+                d=AssetDatabase.LoadAssetAtPath<WorkshopDesign>(designPath);
+                var prefab=WorkshopAssets.Bake(d,false,folder,p=>WorkshopWorldLibrary.Publish(d,p));
+                Check(prefab&&d.worldTemplate&&d.worldTemplate.visualPrefab==prefab,"Published prefab binding missing");
+                left=PrefabUtility.InstantiatePrefab(prefab) as GameObject;
+                right=PrefabUtility.InstantiatePrefab(prefab) as GameObject;
+                Check(left&&right,"Published prefab could not be instantiated");
+                right.transform.localScale=new Vector3(-1,1,1);
+                right.transform.position=new Vector3(2*d.width,0,0);
+                foreach(var filter in left.GetComponentsInChildren<MeshFilter>(true))if(filter.sharedMesh)MeshCheck(filter.sharedMesh);
+                foreach(var filter in right.GetComponentsInChildren<MeshFilter>(true))if(filter.sharedMesh)MeshCheck(filter.sharedMesh);
+                var join=new Vector3(d.width,0,0);
+                Near(right.transform.TransformPoint(join).x,join.x,"Mirrored plot join");
+                Debug.Log("Catalogue V1.2 temporary publish and mirror check passed.");
+            }finally{
+                if(left)Object.DestroyImmediate(left);
+                if(right)Object.DestroyImmediate(right);
+                AssetDatabase.DeleteAsset(folder);
+            }
         }
         [MenuItem("Aftermath/Checks/British architecture")]
         static void BritishArchitecture(){
@@ -1470,7 +1536,40 @@ namespace Aftermath.BuildingWorkshop.Editor
                     upper.roofPitch=pitch;opt.angle=angle;opt.courseLip=lip;opt.depth=depth;
                     using(var sample=WorkshopRoof.Build(d,1))MeshCheck(sample.mesh);
                 }
+                // Compare the actual raised surfaces, including the seam on both
+                // sides of the inheritance switch. Exercise different opening widths.
+                float originalWidth=first.openingWidth;
+                upper.roofDetail.tileCourses=true;
+                upper.roofDetail.courseLip=.045f;
+                foreach(float width in new[]{1.4f,1.8f})
+                foreach(float pitch in new[]{35f,50f})
+                foreach(float angle in new[]{30f,55f,75f})
+                foreach(float lip in new[]{0f,.012f,.06f})
+                foreach(bool follow in new[]{false,true}){
+                    first.openingWidth=width;upper.roofPitch=pitch;
+                    opt.angle=angle;opt.courseLip=lip;opt.followMainRoofCourses=follow;
+                    var runs=WorkshopGeometry.BayRuns(d,out var issue);
+                    Check(issue==null&&runs.Count==1&&runs[0].roofJoin!=null,issue??"Course join missing");
+                    var join=runs[0].roofJoin;bool seam=false;
+                    Check(join.patches.Count>0&&join.flashing.Count>0,"Missing bay or lead surface");
+                    foreach(var patch in join.patches)foreach(var p in patch.polygon){
+                        float difference=patch.surface.At(p)-patch.mainSurface.At(p);
+                        Check(difference>=-.0003f,"Bay surface below main");
+                        if(Mathf.Abs(difference)<.0003f)seam=true;
+                    }
+                    Check(seam,"Raised roof seam missing");
+                }
+                first.openingWidth=originalWidth;
                 opt.angle=55;opt.courseLip=.012f;opt.depth=originalDepth;
+                // Serialize a temporary copy and regenerate both meshes.
+                var reopened=Object.Instantiate(d);
+                try{
+                    EditorJsonUtility.FromJsonOverwrite(EditorJsonUtility.ToJson(d),reopened);
+                    using(var roof=WorkshopRoof.Build(reopened,1))MeshCheck(roof.mesh);
+                    reopened.activeStorey=0;
+                    using(var shell=WorkshopGeometry.Build(reopened,wall))MeshCheck(shell.shell.mesh);
+                }finally{Object.DestroyImmediate(reopened);}
+                opt.followMainRoofCourses=false;
                 upper.roofPitch=10;
                 Check(WorkshopOpenings.Validate(d)!=null&&WorkshopOpenings.Validate(d,true)==null,"Unsupported join was not reported");
                 d.activeStorey=1;
