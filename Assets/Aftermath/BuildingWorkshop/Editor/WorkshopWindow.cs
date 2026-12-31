@@ -30,7 +30,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         struct Edge {internal int x,y;internal bool vertical;internal WallFace face;}
         public static void Open(){Navigate(Page.Workshop);}
         void OnEnable(){titleContent=new GUIContent("Aftermath Suite");minSize=new Vector2(850,550);wantsMouseMove=true;wantsMouseEnterLeaveWindow=true;Undo.undoRedoPerformed+=OnUndo;saveChangesMessage="Save changed Suite drafts before closing? Materials are saved as new copies.";hasUnsavedChanges=dirty||(lab&&lab.Modified);rebuild=true;}
-        void OnDisable(){if(StyleOpen){if(pendingStyle&&!EditorUtility.IsPersistent(pendingStyle))DestroyImmediate(pendingStyle);pendingStyle=null;masonryOpen=false;styleWall=null;ClearDetailMaterialPicker();}EndStroke();ReleaseCompanion();if(characterLab)characterLab.PausePreview();ReleasePropPreview();ReleaseLightingEditors();ReleaseStoreyPreview();Undo.undoRedoPerformed-=OnUndo;geometry?.Dispose();geometry=null;lastValidPreview=null;previewGeometryError=null;preview?.Cleanup();preview=null;ReleaseV2Preview();}
+        void OnDisable(){ReleaseStylePreview();if(masonryOpen)RestoreWallStyle();if(StyleOpen){if(pendingStyle&&!EditorUtility.IsPersistent(pendingStyle))DestroyImmediate(pendingStyle);pendingStyle=null;masonryOpen=false;styleWall=null;ClearDetailMaterialPicker();}EndStroke();ReleaseCompanion();if(characterLab)characterLab.PausePreview();ReleasePropPreview();ReleaseLightingEditors();ReleaseStoreyPreview();Undo.undoRedoPerformed-=OnUndo;geometry?.Dispose();geometry=null;lastValidPreview=null;previewGeometryError=null;preview?.Cleanup();preview=null;ReleaseV2Preview();}
         void OnDestroy(){if(characterLab)DestroyImmediate(characterLab);if(lab)DestroyImmediate(lab);if(world)DestroyImmediate(world);if(sandbox)DestroyImmediate(sandbox);if(draft!=null&&!EditorUtility.IsPersistent(draft))DestroyImmediate(draft);}
         public override void SaveChanges(){if(lab&&lab.Modified)lab.SaveChanges();if(dirty&&!SaveDraft())throw new OperationCanceledException("Workshop design was not saved.");base.SaveChanges();}
         public override void DiscardChanges(){dirty=false;hasUnsavedChanges=false;base.DiscardChanges();}
@@ -498,8 +498,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             DrawEditFeedback(r,v=>ProjectPreview(v,r,pos,rot,aspect,ortho),point,inside);
             if(!showExterior){DrawSelectionBrackets(r,pos,rot,aspect,ortho,pickHover);DrawObjectFeedback(r,pos,rot,aspect,ortho,pickHover);}
             }catch(Exception ex){status="Preview: "+ex.Message;Debug.LogException(ex);ReleaseSignPreview();ReleaseCompanion();lastValidPreview=null;preview?.Cleanup();preview=null;}}
-        void DrawAllocation(){
-            EditorGUILayout.Space();allocationOpen=EditorGUILayout.Foldout(allocationOpen,"WORLD GENERATION",true);if(!allocationOpen)return;
+        void DrawPlotDimensions(){
             int width=Mathf.Clamp(EditorGUILayout.DelayedIntField("Plot width",draft.width),1,40);
             int depth=Mathf.Clamp(EditorGUILayout.DelayedIntField("Plot depth",draft.depth),1,40);
             if(width!=draft.width||depth!=draft.depth){
@@ -521,6 +520,10 @@ namespace Aftermath.BuildingWorkshop.Editor
                     if(!BuildingTemplate.OnFrontage(draft.roadAccessCell,width,depth,draft.roadFrontage))draft.roadAccessCell=new Vector2Int(-1,-1);
                 }
             }
+        }
+        void DrawAllocation(bool includeDimensions=true){
+            EditorGUILayout.Space();allocationOpen=EditorGUILayout.Foldout(allocationOpen,"WORLD GENERATION",true);if(!allocationOpen)return;
+            if(includeDimensions)DrawPlotDimensions();
             EditorGUI.BeginChangeCheck();
             var category=(BuildingCategory)EditorGUILayout.EnumPopup("Category",draft.category);
             var frontage=(Frontage)EditorGUILayout.EnumPopup("Road frontage",draft.roadFrontage);
@@ -647,5 +650,42 @@ namespace Aftermath.BuildingWorkshop.Editor
                 foreach(var attachment in draft.anchors)if(GUILayout.Button(attachment.label+" ("+attachment.x+","+attachment.y+")"))SelectAnchor(attachment);
                 EditorGUILayout.Space();EditorGUILayout.LabelField("BAKE",EditorStyles.boldLabel);EditorGUILayout.LabelField("Visual-only prefab (no workshop colliders)",EditorStyles.miniLabel);EditorGUILayout.LabelField(draft.activeStorey>0?"Road entrance belongs to ground floor":draft.hasEntrance?"Road entrance assigned":"Road entrance not assigned",EditorStyles.miniLabel);using(new EditorGUI.DisabledScope(true))EditorGUILayout.ObjectField("Last prefab",draft.lastBakedPrefab,typeof(GameObject),false);}
         }
+        void DrawBuildingSection(Section section){
+            switch(section){
+                case Section.General:
+                    EditorGUILayout.LabelField("BUILDING PROPERTIES",EditorStyles.boldLabel);EditorGUI.BeginChangeCheck();string name=EditorGUILayout.TextField("Name",draft.buildingName);float H=WorkshopDesign.StandardStoreyHeight;EditorGUILayout.LabelField("Storey height","2.5 m (standard)");float ext=SuiteNavigation.Slider("Exterior thickness",draft.exteriorThickness,.04f,.4f);float intr=SuiteNavigation.Slider("Interior thickness",draft.interiorThickness,.04f,.4f);float dw=draft.doorWidth,dh=draft.doorHeight,ww=draft.windowWidth,wh=draft.windowHeight,sill=draft.windowSill;if(EditorGUI.EndChangeCheck()){Change("Change module dimensions");draft.buildingName=name;draft.wallHeight=H;draft.exteriorThickness=ext;draft.interiorThickness=intr;draft.doorWidth=dw;draft.doorHeight=Mathf.Clamp(dh,.2f,H-.05f);draft.windowWidth=ww;draft.windowHeight=Mathf.Max(.2f,wh);draft.windowSill=Mathf.Clamp(sill,.05f,H-.2f);}
+
+                    if(draft.activeStorey==0){DrawPlotDimensions();}
+                    else{
+                        bool render=EditorGUILayout.Toggle("Render upper floor",draft.RenderFloor);
+                        if(render!=draft.RenderFloor){Change("Toggle upper floor surface");draft.upperStoreys[draft.activeStorey-1].renderFloor=render;}
+                    }
+                    if(GUILayout.Button(showExterior?"Hide roof":"Show roof")){threeD=true;SetRoofPreview(!showExterior);}
+                    break;
+                case Section.World:
+                    if(draft.activeStorey==0)DrawAllocation(false);
+                    else EditorGUILayout.HelpBox("World generation settings belong to the ground storey.",MessageType.Info);
+                    break;
+                case Section.WallDetail:
+                                    if(GUILayout.Button("Replace legacy wall placeholders")&&EditorUtility.DisplayDialog("UV checker","Replace missing faces and faces using the original Brick/Plaster placeholder assets on all storeys of this draft? Any deliberately painted faces using those same assets will also change. Other materials, openings, floors and roofs are untouched.","Replace","Cancel")){
+                    var checker=WorkshopAssets.WallUVChecker();Change("Replace legacy wall placeholders");
+                    int count=WorkshopAssets.ReplaceLegacyWallPlaceholders(draft,checker);
+                    status=count+" wall faces set to UV checker.";RefreshAssets();
+                }
+
+                    DrawWallDetailSettings();break;
+                case Section.Bands:DrawWallDetailSettings(true);break;
+                case Section.Attachments:
+                                     EditorGUILayout.Space();EditorGUILayout.LabelField("ATTACHMENTS",EditorStyles.boldLabel);
+                foreach(var attachment in draft.anchors)if(GUILayout.Button(attachment.label+" ("+attachment.x+","+attachment.y+")"))SelectAnchor(attachment);
+
+                    break;
+                case Section.Validation:
+                                    EditorGUILayout.Space();EditorGUILayout.LabelField("BAKE",EditorStyles.boldLabel);EditorGUILayout.LabelField("Visual-only prefab (no workshop colliders)",EditorStyles.miniLabel);EditorGUILayout.LabelField(draft.activeStorey>0?"Road entrance belongs to ground floor":draft.hasEntrance?"Road entrance assigned":"Road entrance not assigned",EditorStyles.miniLabel);using(new EditorGUI.DisabledScope(true))EditorGUILayout.ObjectField("Last prefab",draft.lastBakedPrefab,typeof(GameObject),false);
+
+                    break;
+            }
+        }
+
     }
 }

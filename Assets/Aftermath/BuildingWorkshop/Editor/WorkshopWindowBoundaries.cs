@@ -165,7 +165,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 AssetDatabase.CreateAsset(style,path);created.Add(path);
                 AssetDatabase.SaveAssetIfDirty(style);
                 boundaryBrush=style;boundaryAction=BoundaryAction.Draw;layerErase=false;
-                preferTwoMetres=pierPitch==2;ClearDetailMaterialPicker();masonryOpen=false;
+                preferTwoMetres=pierPitch==2;ClearDetailMaterialPicker();masonryOpen=false;ReleaseStylePreview();
                 status="Created "+style.name;
             }catch(Exception ex){
                 for(int i=created.Count-1;i>=0;i--)AssetDatabase.DeleteAsset(created[i]);

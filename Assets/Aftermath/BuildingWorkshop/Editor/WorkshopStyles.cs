@@ -47,9 +47,20 @@ namespace Aftermath.BuildingWorkshop.Editor
                 return WorkshopGeometry.BayEligibility(probe,leader,leader.architecturalDetail.extension);
             }finally{DestroyImmediate(probe);}
         }
+        Material previousGardenBrick,previousGardenStone;
+        float previousGardenHeight,previousGardenDepth;
+        int previousPierPitch;
+        void RestoreWallStyle(){
+            gardenBrick=previousGardenBrick;gardenStone=previousGardenStone;
+            gardenWallHeight=previousGardenHeight;gardenWallDepth=previousGardenDepth;pierPitch=previousPierPitch;
+        }
         void BeginStyle(){
-            styleScroll=Vector2.zero;ClearDetailMaterialPicker();GUI.FocusControl(null);
-            if(tool==Tool.Boundaries)masonryOpen=true;
+            styleScroll=Vector2.zero;ClearDetailMaterialPicker();GUI.FocusControl(null);ResetStyleCamera();
+            if(tool==Tool.Boundaries){
+                previousGardenBrick=gardenBrick;previousGardenStone=gardenStone;
+                previousGardenHeight=gardenWallHeight;previousGardenDepth=gardenWallDepth;previousPierPitch=pierPitch;
+                masonryOpen=true;
+            }
             else{
                 var a=pendingStyle=CreateInstance<OpeningStyleAsset>();
                 a.hideFlags=HideFlags.HideAndDontSave;a.door=tool==Tool.Door;
@@ -71,8 +82,9 @@ namespace Aftermath.BuildingWorkshop.Editor
             GUIUtility.ExitGUI();
         }
         void CloseStyle(){
+            if(masonryOpen)RestoreWallStyle();
             if(pendingStyle&&!EditorUtility.IsPersistent(pendingStyle))DestroyImmediate(pendingStyle);
-            pendingStyle=null;styleWall=null;masonryOpen=false;ClearDetailMaterialPicker();GUI.FocusControl(null);
+            pendingStyle=null;styleWall=null;masonryOpen=false;ReleaseStylePreview();ClearDetailMaterialPicker();GUI.FocusControl(null);
         }
         void SaveOpeningStyle(){
             var a=pendingStyle;
@@ -95,16 +107,26 @@ namespace Aftermath.BuildingWorkshop.Editor
                 GUILayout.FlexibleSpace();
                 if(GUILayout.Button("Cancel",EditorStyles.toolbarButton)){CloseStyle();GUIUtility.ExitGUI();}
             }
-            if(detailMaterialAssign!=null){TrayHeader();materialScroll=EditorGUILayout.BeginScrollView(materialScroll);try{DrawTrayAssets();}finally{EditorGUILayout.EndScrollView();}return;}
+            if(detailMaterialAssign!=null){if(GUILayout.Button("Return to style",EditorStyles.toolbarButton)){ClearDetailMaterialPicker();GUIUtility.ExitGUI();}TrayHeader();materialScroll=EditorGUILayout.BeginScrollView(materialScroll);try{DrawTrayAssets();}finally{EditorGUILayout.EndScrollView();}return;}
+            EnsureStylePreview();
             using(new EditorGUILayout.HorizontalScope()){
-                GUILayout.FlexibleSpace();
-                using(new EditorGUILayout.VerticalScope("box",GUILayout.Width(Mathf.Min(680,position.width-40)))){
+                float left=Mathf.Clamp(position.width*.36f,260,440);
+                using(new EditorGUILayout.VerticalScope("box",GUILayout.Width(left),GUILayout.ExpandHeight(true))){
                     styleScroll=EditorGUILayout.BeginScrollView(styleScroll);
                     try{
                         if(masonryOpen)WallStyleForm();else OpeningStyleForm(pendingStyle);
                     }finally{EditorGUILayout.EndScrollView();}
                 }
-                GUILayout.FlexibleSpace();
+                using(new EditorGUILayout.VerticalScope("box",GUILayout.ExpandWidth(true),GUILayout.ExpandHeight(true))){
+                    using(new EditorGUILayout.HorizontalScope()){
+                        GUILayout.Label("Live 3D preview",EditorStyles.boldLabel);
+                        GUILayout.FlexibleSpace();
+                        if(GUILayout.Button("Reset camera",GUILayout.Width(100))){ResetStyleCamera();Repaint();}
+                    }
+                    var area=GUILayoutUtility.GetRect(80,100,GUILayout.ExpandWidth(true),GUILayout.ExpandHeight(true));
+                    DrawLiveStylePreview(area);
+                    GUILayout.Label("Drag to orbit  ·  Scroll to zoom",EditorStyles.miniLabel);
+                }
             }
         }
         void WallStyleForm(){
@@ -113,23 +135,13 @@ namespace Aftermath.BuildingWorkshop.Editor
             gardenWallHeight=SuiteNavigation.Slider("Height (m)",gardenWallHeight,.4f,2.4f);
             gardenWallDepth=SuiteNavigation.Slider("Thickness (m)",gardenWallDepth,.1f,.45f);
             pierPitch=SuiteNavigation.IntSlider("Pier spacing (m)",pierPitch,1,2);
-            var area=GUILayoutUtility.GetRect(200,145,GUILayout.ExpandWidth(true));
-            float scale=Mathf.Min(130/(gardenWallHeight+.3f),area.width/(pierPitch+.5f));
-            float h=scale*gardenWallHeight,w=scale*pierPitch,d=(gardenWallDepth+.12f)*scale;
-            float x=area.center.x-w*.5f;
-            var brick=ColorOf(gardenBrick,new Color(.6f,.32f,.22f));var stone=ColorOf(gardenStone,Color.grey);
-            Shade(new Rect(x,area.yMax-h,w,h),brick);Shade(new Rect(x,area.yMax-h-4,w,4),stone);
-            for(int i=0;i<2;i++){
-                Shade(new Rect(x+i*w-d/2,area.yMax-h-10,d,h+10),brick*.9f);
-                Shade(new Rect(x+i*w-d/2-1,area.yMax-h-14,d+2,4),stone);
-            }
-            using(new EditorGUI.DisabledScope(!gardenBrick||!gardenStone))
+            if(stylePreviewIssue!=null)EditorGUILayout.HelpBox(stylePreviewIssue,MessageType.Warning);
+            using(new EditorGUI.DisabledScope(!gardenBrick||!gardenStone||stylePreviewIssue!=null))
                 if(GUILayout.Button("Save new wall style"))MakeGardenWall();
         }
         void OpeningStyleForm(OpeningStyleAsset a){
             a.detail=styleWall.architecturalDetail;
             a.displayName=EditorGUILayout.TextField("Style name",a.displayName);
-            StylePreview(GUILayoutUtility.GetRect(180,128,GUILayout.ExpandWidth(true)),a.Preset(),a);
             var tabs=new List<Section>{Section.Dimensions};
             if(a.door)tabs.Add(Section.Canopy);
             else{tabs.Add(Section.Frame);tabs.Add(Section.Glazing);tabs.Add(Section.Bay);}
@@ -148,11 +160,156 @@ namespace Aftermath.BuildingWorkshop.Editor
             }else{
                 DrawOpeningDetail(styleWall,section);a.detail=styleWall.architecturalDetail;
             }
-            string issue=InvalidDimensions(a.Preset());
+            EnsureStylePreview();
+            string issue=InvalidDimensions(a.Preset())??stylePreviewIssue;
             if(string.IsNullOrWhiteSpace(a.displayName)||a.displayName.IndexOfAny(System.IO.Path.GetInvalidFileNameChars())>=0||a.displayName.IndexOfAny("\\:*?\"<>|/".ToCharArray())>=0)issue="Enter a valid style name.";
             if(issue!=null)EditorGUILayout.HelpBox(issue,MessageType.Warning);
             else if(SizeIssue(a.Preset()) is string fit)EditorGUILayout.HelpBox(fit,MessageType.Info);
             using(new EditorGUI.DisabledScope(issue!=null))if(GUILayout.Button("Create Style",GUILayout.Height(30)))SaveOpeningStyle();
+        }
+        PreviewRenderUtility styleRenderer;
+        WorkshopGeometry.Result styleGeometry;
+        WorkshopGeometry.Part styleRoof;
+        Mesh styleWallMesh,stylePierMesh;
+        string styleSignature,stylePreviewIssue;
+        Vector3 styleTarget;
+        float styleRadius=2,styleYaw=28,stylePitch=17,styleZoom=1;
+        int styleOrbitControl;
+        void ResetStyleCamera(){styleYaw=28;stylePitch=17;styleZoom=1;}
+        void ReleaseStylePreview(){
+            styleGeometry?.Dispose();styleGeometry=null;
+            styleRoof?.Dispose();styleRoof=null;
+            if(styleWallMesh)DestroyImmediate(styleWallMesh);
+            if(stylePierMesh)DestroyImmediate(stylePierMesh);
+            styleWallMesh=stylePierMesh=null;
+            styleRenderer?.Cleanup();styleRenderer=null;
+            styleSignature=stylePreviewIssue=null;styleOrbitControl=0;
+        }
+        void EnsureStylePreview(){
+            if(!StyleOpen)return;
+            string signature=masonryOpen
+                ? $"wall:{gardenWallHeight:R}:{gardenWallDepth:R}:{pierPitch}"
+                : EditorJsonUtility.ToJson(pendingStyle);
+            if(signature==styleSignature)return;
+            styleSignature=signature;stylePreviewIssue=null;
+            WorkshopGeometry.Result next=null;
+            WorkshopGeometry.Part roof=null;
+            WorkshopDesign fixture=null;
+            Mesh wallMesh=null,pierMesh=null;
+            try{
+                if(masonryOpen){
+                    wallMesh=WallModule(pierPitch,gardenWallHeight,gardenWallDepth,false);
+                    pierMesh=WallModule(0,gardenWallHeight,gardenWallDepth,true);
+                    if(styleWallMesh)DestroyImmediate(styleWallMesh);
+                    if(stylePierMesh)DestroyImmediate(stylePierMesh);
+                    styleWallMesh=wallMesh;stylePierMesh=pierMesh;
+                    styleTarget=new Vector3(0,gardenWallHeight*.5f,0);styleRadius=Mathf.Max(1,pierPitch*.8f);
+                    return;
+                }
+                var a=pendingStyle;
+                var preset=a.Preset();
+                var invalid=InvalidDimensions(preset);
+                if(invalid!=null)throw new InvalidOperationException(invalid);
+                if(preset.span>36)throw new InvalidOperationException("The preview supports up to 36 tiles.");
+                fixture=CreateInstance<WorkshopDesign>();
+                fixture.hideFlags=HideFlags.HideAndDontSave;
+                fixture.width=preset.span+4;fixture.depth=6;
+                fixture.brick=draft.brick;fixture.plaster=draft.plaster;fixture.cap=draft.cap;
+                fixture.floor=draft.floor;fixture.frame=draft.frame;fixture.door=draft.door;fixture.glass=draft.glass;
+                fixture.roofMaterial=draft.roofMaterial;fixture.RoofWallMaterial=draft.RoofWallMaterial;
+                int right=preset.span+3;
+                for(int x=1;x<right;x++){
+                    fixture.walls.Add(new WorkshopWall{x=x,y=2});
+                    fixture.walls.Add(new WorkshopWall{x=x,y=4});
+                    for(int y=2;y<4;y++)fixture.floors.Add(new WorkshopFloor{x=x,y=y});
+                }
+                for(int y=2;y<4;y++){
+                    fixture.walls.Add(new WorkshopWall{x=1,y=y,vertical=true});
+                    fixture.walls.Add(new WorkshopWall{x=right,y=y,vertical=true});
+                }
+                if(a.detail?.extension?.bay==true&&a.detail.extension.twoStoreys){
+                    var upper=fixture.AddStorey();
+                    foreach(var w in fixture.walls)upper.walls.Add(new WorkshopWall{x=w.x,y=w.y,vertical=w.vertical});
+                }
+                var lead=WorkshopOpenings.Apply(fixture,fixture.FindWall(2,2,false),a.door?WallKind.Door:WallKind.Window,preset);
+                a.CopyTo(lead);
+                var error=WorkshopOpenings.Validate(fixture);
+                if(error!=null)throw new InvalidOperationException(error);
+                next=WorkshopGeometry.Build(fixture,fixture.brick);
+                if(a.detail?.extension?.bay==true&&a.detail.extension.twoStoreys)roof=WorkshopRoof.Build(fixture,0);
+                styleGeometry?.Dispose();styleRoof?.Dispose();
+                styleGeometry=next;styleRoof=roof;next=null;roof=null;
+                styleTarget=new Vector3(2+preset.span*.5f,2,-(preset.sill+preset.height*.5f));
+                styleRadius=Mathf.Max(1.2f,Mathf.Max(preset.width,preset.height)*.85f);
+                if(a.detail?.extension?.bay==true&&a.detail.extension.twoStoreys){
+                    styleTarget.z=-2.5f;styleRadius=Mathf.Max(styleRadius,3.6f);
+                }
+            }catch(Exception ex){
+                stylePreviewIssue=ex.Message;
+                if(!(ex is InvalidOperationException))Debug.LogException(ex);
+            }finally{
+                next?.Dispose();roof?.Dispose();
+                if(fixture)DestroyImmediate(fixture);
+                Repaint();
+            }
+        }
+        void DrawLiveStylePreview(Rect area){
+            var e=Event.current;
+            int id=GUIUtility.GetControlID(FocusType.Passive,area);
+            if(e.type==EventType.MouseDown&&e.button==0&&area.Contains(e.mousePosition)&&GUIUtility.hotControl==0){
+                GUIUtility.hotControl=id;styleOrbitControl=id;e.Use();
+            }else if(GUIUtility.hotControl==id&&styleOrbitControl==id){
+                if(e.type==EventType.MouseDrag){
+                    styleYaw+=e.delta.x*.6f;stylePitch=Mathf.Clamp(stylePitch+e.delta.y*.5f,-75,75);e.Use();Repaint();
+                }else if(e.type==EventType.MouseUp){GUIUtility.hotControl=0;styleOrbitControl=0;e.Use();}
+            }
+            if(e.type==EventType.ScrollWheel&&area.Contains(e.mousePosition)){
+                styleZoom=Mathf.Clamp(styleZoom*Mathf.Exp(e.delta.y*.08f),.35f,4);e.Use();Repaint();
+            }
+            if(e.type!=EventType.Repaint||area.width<2||area.height<2)return;
+            if(masonryOpen?styleWallMesh==null:styleGeometry==null){EditorGUI.DrawRect(area,Charcoal);return;}
+            if(styleRenderer==null){
+                styleRenderer=new PreviewRenderUtility();
+                styleRenderer.ambientColor=new Color(.65f,.65f,.65f);
+                styleRenderer.lights[0].intensity=1.25f;
+                styleRenderer.lights[0].transform.rotation=Quaternion.Euler(35,25,0);
+                styleRenderer.lights[1].intensity=.8f;
+            }
+            var camera=styleRenderer.camera;
+            camera.clearFlags=CameraClearFlags.Color;camera.backgroundColor=new Color(.16f,.18f,.19f);
+            camera.orthographic=true;camera.nearClipPlane=.05f;camera.farClipPlane=500;
+            camera.orthographicSize=styleRadius*styleZoom*Mathf.Max(1,area.height/area.width);
+            var up=masonryOpen?Vector3.up:Vector3.back;
+            var direction=masonryOpen?Quaternion.Euler(-stylePitch,styleYaw,0)*Vector3.back:
+                Quaternion.AngleAxis(styleYaw,up)*Quaternion.AngleAxis(stylePitch,Vector3.right)*new Vector3(0,-1,0);
+            camera.transform.position=styleTarget+direction.normalized*20;
+            camera.transform.rotation=Quaternion.LookRotation(styleTarget-camera.transform.position,up);
+            styleRenderer.BeginPreview(area,GUIStyle.none);
+            Texture image=null;
+            try{
+                void DrawPart(WorkshopGeometry.Part p){
+                    if(p?.mesh==null)return;
+                    for(int i=0;i<p.mesh.subMeshCount;i++){
+                        var mat=p.materials!=null&&i<p.materials.Length?p.materials[i]:null;
+                        if(mat)styleRenderer.DrawMesh(p.mesh,p.matrix,mat,i);
+                    }
+                }
+                if(masonryOpen){
+                    var mats=new[]{gardenBrick?gardenBrick:draft.brick,gardenStone?gardenStone:draft.cap};
+                    void Module(Mesh mesh,float x){
+                        if(!mesh)return;
+                        for(int i=0;i<mesh.subMeshCount;i++)if(mats[i])
+                            styleRenderer.DrawMesh(mesh,Matrix4x4.Translate(Vector3.right*x),mats[i],i);
+                    }
+                    Module(styleWallMesh,0);Module(stylePierMesh,-pierPitch*.5f);Module(stylePierMesh,pierPitch*.5f);
+                }else{
+                    DrawPart(styleGeometry.shell);DrawPart(styleGeometry.ground);
+                    foreach(var p in styleGeometry.inserts)DrawPart(p);
+                    DrawPart(styleRoof);
+                }
+                styleRenderer.Render(true);
+            }finally{image=styleRenderer.EndPreview();}
+            if(image)GUI.DrawTexture(area,image,ScaleMode.StretchToFill,false);
         }
         readonly Dictionary<string,Texture2D> elevations=new Dictionary<string,Texture2D>();
         void CachedElevation(Rect tile,WorkshopOpenings.Preset p,OpeningStyleAsset a){

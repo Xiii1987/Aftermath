@@ -167,13 +167,14 @@ namespace Aftermath.BuildingWorkshop.Editor
             materialEditor=null;inspectedMaterial=null;
         }
         bool wallDetailOpen=true;
-        void DrawWallDetailSettings(){
+        void DrawWallDetailSettings(bool bandsOnly=false){
             EditorGUILayout.Space();
             wallDetailOpen=EditorGUILayout.Foldout(wallDetailOpen,"ARCHITECTURAL WALL DETAILING",true);
             if(!wallDetailOpen)return;
             var settings=draft.WallDetail.Copy();
             EditorGUI.BeginChangeCheck();
             EditorGUILayout.LabelField("Walls · "+(draft.activeStorey==0?"Ground":"Storey "+draft.activeStorey),EditorStyles.boldLabel);
+            if(!bandsOnly){
             bool custom=EditorGUILayout.Toggle("Override thickness",settings.overrideThickness);
             if(custom&&!settings.overrideThickness){
                 settings.exteriorThickness=draft.exteriorThickness;
@@ -200,6 +201,8 @@ namespace Aftermath.BuildingWorkshop.Editor
             }
             DrawBand("Top edge trim",settings.topBand);
             DrawBand("Bottom edge trim",settings.bottomBand);
+            }
+            if(!bandsOnly){
             settings.corners=EditorGUILayout.Toggle("Corner trim",settings.corners);
             if(settings.corners){
                 using(new EditorGUILayout.HorizontalScope()){DrawProfileIcon(CornerIcon(settings.cornerProfile));settings.cornerProfile=(WorkshopCornerProfile)EditorGUILayout.EnumPopup("Corner profile",settings.cornerProfile);}
@@ -209,6 +212,8 @@ namespace Aftermath.BuildingWorkshop.Editor
                 settings.cornerWidth=SuiteNavigation.Slider("Corner width (m)",settings.cornerWidth,.06f,.45f);
                 settings.cornerMaterial=WorkshopMaterialField("Corner material",settings.cornerMaterial);
             }
+            }
+            if(bandsOnly){
             var plinth=settings.PlinthFor(null);
             DrawPlinth(plinth);
             settings.plinth=plinth.enabled;
@@ -228,6 +233,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                         Change("Paint storey band");draft.WallDetail.courseMaterial=m;
                     },draft.cap??draft.brick);
                 }
+            }
             }
             settings.projection=SuiteNavigation.Slider("Corner / band projection (m)",settings.projection,.003f,.12f);
             if(EditorGUI.EndChangeCheck()){Change("Edit wall detailing");draft.WallDetail=settings;}

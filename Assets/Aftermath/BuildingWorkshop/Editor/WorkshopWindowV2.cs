@@ -175,9 +175,17 @@ namespace Aftermath.BuildingWorkshop.Editor
             EditorGUILayout.BeginHorizontal();
             if(WorkspaceButton("2D",!threeD))SwitchView(false);
             if(WorkspaceButton("3D",threeD))SwitchView(true);
-            if(WorkspaceButton("Paint",tool==Tool.Paint)&&tool!=Tool.Paint)SwitchTool(Tool.Paint);
-            if(tool==Tool.Paint&&GUILayout.Button("Build"))EnterGlobal();
-            using(new EditorGUI.DisabledScope(tool==Tool.Paint))
+            bool paint=tool==Tool.Paint;
+            var oldMode=GUI.backgroundColor;
+            if(!paint)GUI.backgroundColor=Forest;
+            bool buildClick=GUILayout.Button("Build",GUILayout.Width(78),GUILayout.Height(28));
+            GUI.backgroundColor=oldMode;
+            if(buildClick&&paint)EnterGlobal();
+            if(paint)GUI.backgroundColor=Forest;
+            bool paintClick=GUILayout.Button("Paint",GUILayout.Width(78),GUILayout.Height(28));
+            GUI.backgroundColor=oldMode;
+            if(paintClick&&!paint)SwitchTool(Tool.Paint);
+            using(new EditorGUI.DisabledScope(paint))
                 if(WorkspaceButton("Global Select",GlobalActive))EnterGlobal();
             GUILayout.FlexibleSpace();
             if(GUILayout.Button("Undo",GUILayout.Width(58),GUILayout.Height(28)))Undo.PerformUndo();
@@ -458,12 +466,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         }
         void DrawTrayAssets(){
             if(detailMaterialAssign!=null){
-                GUILayout.Label(detailMaterialLabel+" — material library",EditorStyles.boldLabel);
-                if(GUILayout.Button("Back to tool assets"))ClearDetailMaterialPicker();
-                else{
-                    if(GUILayout.Button("Materials Lab"))MaterialLabWindow.Open(detailMaterialAssign,detailMaterialRead());
-                    DrawAssetGrid(materials,detailMaterialRead(),m=>detailMaterialAssign?.Invoke(m),"Default");
-                }
+                DrawAssetGrid(materials,detailMaterialRead(),m=>{detailMaterialAssign?.Invoke(m);ClearDetailMaterialPicker();},"Default");
             }else if(tool==Tool.Roof){
                 DrawAssetGrid(materials,RoofPaletteMaterial(),AssignRoofPaletteMaterial,"Default");
                 using(new EditorGUI.DisabledScope(RoofPaletteMaterial()==null))if(GUILayout.Button("Edit selected roof material"))InspectMaterial(RoofPaletteMaterial());
