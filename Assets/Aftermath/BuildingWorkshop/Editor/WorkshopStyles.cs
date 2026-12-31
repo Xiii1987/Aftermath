@@ -136,6 +136,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             gardenWallDepth=SuiteNavigation.Slider("Thickness (m)",gardenWallDepth,.1f,.45f);
             pierPitch=SuiteNavigation.IntSlider("Pier spacing (m)",pierPitch,1,2);
             if(stylePreviewIssue!=null)EditorGUILayout.HelpBox(stylePreviewIssue,MessageType.Warning);
+            if(GUILayout.Button("Update Mockup"))UpdateStyleMockup();
             using(new EditorGUI.DisabledScope(!gardenBrick||!gardenStone||stylePreviewIssue!=null))
                 if(GUILayout.Button("Save new wall style"))MakeGardenWall();
         }
@@ -165,6 +166,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(string.IsNullOrWhiteSpace(a.displayName)||a.displayName.IndexOfAny(System.IO.Path.GetInvalidFileNameChars())>=0||a.displayName.IndexOfAny("\\:*?\"<>|/".ToCharArray())>=0)issue="Enter a valid style name.";
             if(issue!=null)EditorGUILayout.HelpBox(issue,MessageType.Warning);
             else if(SizeIssue(a.Preset()) is string fit)EditorGUILayout.HelpBox(fit,MessageType.Info);
+            if(GUILayout.Button("Update Mockup"))UpdateStyleMockup();
             using(new EditorGUI.DisabledScope(issue!=null))if(GUILayout.Button("Create Style",GUILayout.Height(30)))SaveOpeningStyle();
         }
         PreviewRenderUtility styleRenderer;
@@ -184,6 +186,11 @@ namespace Aftermath.BuildingWorkshop.Editor
             styleWallMesh=stylePierMesh=null;
             styleRenderer?.Cleanup();styleRenderer=null;
             styleSignature=stylePreviewIssue=null;styleOrbitControl=0;
+        }
+        void UpdateStyleMockup(){
+            styleSignature=null;
+            EnsureStylePreview();
+            Repaint();
         }
         void EnsureStylePreview(){
             if(!StyleOpen)return;

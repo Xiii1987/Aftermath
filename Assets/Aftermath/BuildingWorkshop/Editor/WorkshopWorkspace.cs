@@ -67,27 +67,37 @@ namespace Aftermath.BuildingWorkshop.Editor
             EditorPrefs.SetFloat(key+".x",offset.x);EditorPrefs.SetFloat(key+".y",offset.y);
         }
         void TrayHeader(){
-            var header=EditorGUILayout.BeginHorizontal(GUILayout.Height(28));
+            var header=GUILayoutUtility.GetRect(1,28,GUILayout.ExpandWidth(true));
             Shade(header,HeaderGreen);
-            try{
-                GUILayout.FlexibleSpace();
-                GUILayout.Label(MaterialTray?"Materials":ToolName(tool),EditorStyles.boldLabel,GUILayout.Width(105));
-                if(!MaterialTray&&(tool==Tool.Window||tool==Tool.Door||tool==Tool.Boundaries))
-                    if(GUILayout.Button("+ New Style",GUILayout.Width(100)))BeginStyle();
-                var query=EditorGUILayout.TextField(trayQuery,EditorStyles.toolbarSearchField,GUILayout.Width(Mathf.Clamp(position.width*.19f,100,320)));
-                if(query!=trayQuery){trayQuery=query;materialScroll=Vector2.zero;}
-                if(GUILayout.Button("Refresh Assets",GUILayout.Width(110)))RefreshAssets();
-                GUILayout.Label("Icon Size",GUILayout.Width(60));
-                EditorGUI.BeginChangeCheck();
-                float size=GUILayout.HorizontalSlider(TraySize,36,144,GUILayout.Width(108));
-                if(EditorGUI.EndChangeCheck()){
-                    if(MaterialTray)materialIconSize=size;
-                    else if(tool==Tool.Door)doorIconSize=size;
-                    else if(tool==Tool.Window)windowIconSize=size;
-                    else furnitureIconSize=size;
-                }
-                GUILayout.FlexibleSpace();
-            }finally{EditorGUILayout.EndHorizontal();}
+            float y=header.y+(header.height-20)*.5f;
+            float right=header.xMax-8;
+            Rect Take(float width){
+                right-=width;
+                var rect=new Rect(right,y,width,20);
+                right-=6;
+                return rect;
+            }
+            var slider=Take(108);
+            var iconLabel=Take(60);
+            var refresh=Take(110);
+            bool newStyle=!MaterialTray&&(tool==Tool.Window||tool==Tool.Door||tool==Tool.Boundaries);
+            float searchWidth=Mathf.Clamp(Mathf.Min(position.width*.19f,right-header.x-125-(newStyle?106:0)),60,320);
+            var search=Take(searchWidth);
+            var create=newStyle?Take(100):default;
+            GUI.Label(new Rect(header.x+8,y,105,20),MaterialTray?"Materials":ToolName(tool),EditorStyles.boldLabel);
+            if(newStyle&&GUI.Button(create,"+ New Style"))BeginStyle();
+            var query=GUI.TextField(search,trayQuery,EditorStyles.toolbarSearchField);
+            if(query!=trayQuery){trayQuery=query;materialScroll=Vector2.zero;}
+            if(GUI.Button(refresh,"Refresh Assets"))RefreshAssets();
+            GUI.Label(iconLabel,"Icon Size");
+            EditorGUI.BeginChangeCheck();
+            float size=GUI.HorizontalSlider(slider,TraySize,36,144);
+            if(EditorGUI.EndChangeCheck()){
+                if(MaterialTray)materialIconSize=size;
+                else if(tool==Tool.Door)doorIconSize=size;
+                else if(tool==Tool.Window)windowIconSize=size;
+                else furnitureIconSize=size;
+            }
         }
         static void Shade(Rect rect,Color color){if(Event.current.type==EventType.Repaint)EditorGUI.DrawRect(rect,color);}
         static void PanelFrame(Rect rect){
@@ -103,7 +113,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         Rect SettingsArea(Rect view){
             if(tool==Tool.Select)return default;
             float left=LayerRect(view).xMax+6;
-            float end=Mathf.Min(HasInspector?InspectorArea(view).x-7:view.xMax,CameraRect(view).x-7);
+            float end=Mathf.Min(HasInspector?view.xMax-Mathf.Min(inspectorWidth,view.width-420)-13:view.xMax,CameraRect(view).x-7);
             float width=Mathf.Min(420,end-left);
             float height=toolsCollapsed?28:Mathf.Min(view.height-14,30+settingsContentHeight);
             return PlacePanel(new Rect(left,view.yMax-height-6,width,height),view,true);
@@ -133,8 +143,11 @@ namespace Aftermath.BuildingWorkshop.Editor
                 PanelFrame(settings);
                 GUILayout.BeginArea(settings);
                 try{
-                    if(GUILayout.Button((toolsCollapsed?"▸ ":"▾ ")+ToolName(tool)+"  /  Tool Settings",EditorStyles.whiteBoldLabel,GUILayout.Height(24))){
-                        toolsCollapsed=!toolsCollapsed;GUIUtility.ExitGUI();
+                    using(new EditorGUILayout.HorizontalScope(GUILayout.Height(24))){
+                        if(GUILayout.Button(toolsCollapsed?"▸":"▾",GUILayout.Width(24),GUILayout.Height(22))){
+                            toolsCollapsed=!toolsCollapsed;GUIUtility.ExitGUI();
+                        }
+                        GUILayout.Label(ToolName(tool)+"  /  Tool Settings",EditorStyles.whiteBoldLabel,GUILayout.Height(22));
                     }
                     if(!toolsCollapsed){
                         toolScroll=EditorGUILayout.BeginScrollView(toolScroll);
@@ -148,7 +161,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                         }finally{EditorGUILayout.EndScrollView();}
                     }
                 }finally{GUILayout.EndArea();}
-                GUI.DragWindow(new Rect(0,0,settings.width,24));
+                GUI.DragWindow(new Rect(26,0,Mathf.Max(0,settings.width-26),24));
         }
         void InspectorWindow(Rect inspector){
                 PanelFrame(inspector);
