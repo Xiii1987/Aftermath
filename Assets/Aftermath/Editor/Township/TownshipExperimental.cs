@@ -1947,7 +1947,18 @@ namespace Aftermath.Prototype.Editor
                     tileBanks.Add((l,r));
                 }
             }
-            bool Cross(List<Vector2> path,Use use){
+            // Map coordinates are centred on zero. Test the actual polyline,
+            // including the interior of each segment, against 15% of full width.
+            bool PassesCentre(List<Vector2> path){
+                float radius=tileMapSize*.15f;
+                for(int i=1;i<path.Count;i++){
+                    var a=path[i-1];var d=path[i]-a;
+                    float t=d.sqrMagnitude>0?Mathf.Clamp01(-Vector2.Dot(a,d)/d.sqrMagnitude):0;
+                    if((a+d*t).sqrMagnitude<=radius*radius)return true;
+                }
+                return false;
+            }
+            bool Cross(List<Vector2> path,Use use,bool requireCentre=false){
                 if(!tileWater)return true;
                 var dense=new List<Vector2>{path[0]+tileOrigin};
                 for(int i=1;i<path.Count;i++){
@@ -1974,6 +1985,9 @@ namespace Aftermath.Prototype.Editor
                 while(last<path.Count-1&&Vector2.Dot(path[last]-to,(to-from).normalized)<=0)last++;
                 if(first>=last)return false;
                 path.RemoveRange(first+1,last-first-1);path.Insert(first+1,from);path.Insert(first+2,to);
+                // Bridge straightening can move the route. Reject before reserving
+                // any geometry if the finished first trunk misses the centre.
+                if(requireCentre&&!PassesCentre(path))return false;
                 tileBridges.Add(deck);tileSpace.Add(deck);v3Roads.Add(deck);if(use==Use.Arterial)v3Arterials.Add(deck);return true;
             }
             bool Inside(Vector2 p)=>Mathf.Abs(p.x)<=mapHalf&&Mathf.Abs(p.y)<=mapHeight;
@@ -2003,9 +2017,15 @@ namespace Aftermath.Prototype.Editor
                 // Choose opposite edges independently of the bearing. Prefer the
                 // other axis for the second route; retry if river/bridge geometry rejects it.
                 bool vertical=m==1&&trunks.Count>0?Mathf.Abs(trunks[0][0].x)>=mapHalf-.01f:rng.Next(2)==0;
+                bool requireCentre=trunks.Count==0;
                 for(int attempt=0;attempt<48;attempt++){
                     bool ns=attempt<24?vertical:!vertical;
-                    float start=Range(-mapHalf*.86f,mapHalf*.86f),end=Range(-mapHalf*.86f,mapHalf*.86f);
+                    float edge=mapHalf*.86f;
+                    float start=Range(-edge,edge);
+                    // Bias only the first trunk's endpoint sampling toward the
+                    // centre; bearing, edge pair and curve remain seeded.
+                    float corridor=tileMapSize*.15f;
+                    float end=requireCentre?Range(Mathf.Max(-edge,-start-2*corridor),Mathf.Min(edge,-start+2*corridor)):Range(-edge,edge);
                     var a=ns?new Vector2(start,-mapHalf):new Vector2(-mapHalf,start);
                     var b=ns?new Vector2(end,mapHalf):new Vector2(mapHalf,end);
                     var dir=(b-a).normalized;
@@ -2023,7 +2043,7 @@ namespace Aftermath.Prototype.Editor
                     }
                     bool crossesBridge=false;
                     for(int j=1;j<path.Count;j++)if(tileBridges.Exists(deck=>deck.Hits(V3Strip(path[j-1],path[j],10)))){crossesBridge=true;break;}
-                    if(crossesBridge||!Cross(path,Use.Arterial))continue;
+                    if(crossesBridge||(requireCentre&&!PassesCentre(path))||!Cross(path,Use.Arterial,requireCentre))continue;
                     trunks.Add(path);Path(path,3);v3MainCount++;break;
                 }
             }
