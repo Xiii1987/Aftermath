@@ -552,7 +552,8 @@ namespace Aftermath.Prototype.Editor
                 Handles.color=c;
                 Handles.DrawAAPolyLine(width,new Vector3[]{a,b});
             }
-            if(tab==12){
+            if(tab==14&&V6CountDiagram(title,Mathf.RoundToInt(value))){}
+            else if(tab==12){
                 for(int y=0;y<72;y++){
                     float x=36+Mathf.Sin(y*.09f)*(title.StartsWith("Meander")?t*19:7);
                     float w=title.StartsWith("River")?value:14;

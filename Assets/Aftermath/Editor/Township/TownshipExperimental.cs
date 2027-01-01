@@ -225,6 +225,7 @@ namespace Aftermath.Prototype.Editor
             readonly int[,] tiles;
             readonly System.Random rng;
             internal int pairs;
+            internal int v6Roots,v6Offshoots;
             internal Vector2 World(Vector2 p) => centre + axis*p.x + down*p.y;
             internal Vector2 Local(Vector2 p) => new Vector2(Vector2.Dot(p-centre,axis),Vector2.Dot(p-centre,down));
 
@@ -363,6 +364,10 @@ namespace Aftermath.Prototype.Editor
                     if((p.width*p.min+2*p.gap)*p.depth<(sample.width*sample.min+2*sample.gap)*sample.depth)sample=p;
                 int sampleWidth=sample.width*sample.min+2*sample.gap;
 
+                bool RootRoom()=>cfg.branchGrowth?v6Roots<cfg.v6StreetTarget:roads.Count<cfg.tileArms;
+                var offshootParents=new HashSet<int>();
+                bool ChildRoom(int depth,int segments=1,int parent=-1)=>depth<cfg.tileDepth&&
+                    (cfg.branchGrowth?v6Offshoots<v6Roots&&!offshootParents.Contains(parent):roads.Count+segments<=cfg.tileArms);
                 bool Clear(Vector2 a,Vector2 b,bool junction){
                     if((b-a).magnitude<1)return false;
                     var d=(b-a).normalized;
@@ -429,7 +434,7 @@ namespace Aftermath.Prototype.Editor
                     return count==0?-1:count*sampleWidth/(float)length;
                 }
                 bool TryStreet(Vector2 a,Vector2 direction,int target,int depth,int parent=-1){
-                    if(roads.Count>=cfg.tileArms||depth>cfg.tileDepth||
+                    if((parent<0 ? !RootRoom() : !ChildRoom(depth-1,parent:parent))||depth>cfg.tileDepth||
                         !HookAllowed(direction,parent))return false;
                     cfg.v4GreyTrials++;
                     for(int length=target;length>=minimum+2*reserve+8;length-=Math.Max(5,minimum/3)){
@@ -441,7 +446,7 @@ namespace Aftermath.Prototype.Editor
                         var end=b-direction*reserve;
                         int gapHalf=Math.Max(reserve+1,(minimum+1)/2),gapStation=0,gapSide=0;
                         int safe=minimum+reserve+gapHalf+7;
-                        if(depth<cfg.tileDepth&&roads.Count+1<cfg.tileArms&&length>2*safe&&
+                        if(depth<cfg.tileDepth&&(cfg.branchGrowth||roads.Count+1<cfg.tileArms)&&length>2*safe&&
                             rng.Next(100)<cfg.v51BranchChance/2){
                             gapStation=rng.Next(safe,length-safe+1);gapSide=rng.Next(2)*2-1;
                         }
@@ -452,6 +457,7 @@ namespace Aftermath.Prototype.Editor
                             }else Pack(a,end,side,patterns);
                         }
                         if(cfg.v3Lots.Count>first){
+                            if(cfg.branchGrowth){if(parent<0)v6Roots++;else{v6Offshoots++;offshootParents.Add(parent);}}
                             Accept(a,b,false);cfg.V5Lots(first,cfg.v3Lots.Count);
                             int index=roads.Count-1;
                             if(gapSide!=0)junctionGaps[index]=(gapStation,gapSide,gapHalf);
@@ -479,7 +485,7 @@ namespace Aftermath.Prototype.Editor
                     return TryStreet(new Vector2(station,0),Vector2.up*sign,target,1);
                 }
                 bool Pocket((int road,int first,int end,int depth) source,bool preferTurn){
-                    if(source.depth>=cfg.tileDepth||roads.Count>=cfg.tileArms)return false;
+                    if(!ChildRoom(source.depth,parent:source.road))return false;
                     var stem=roads[source.road];
                     var along=(stem.b-stem.a).normalized;var normal=V3Normal(along);
                     int span=Mathf.RoundToInt((stem.b-stem.a).magnitude);
@@ -526,7 +532,7 @@ namespace Aftermath.Prototype.Editor
                 // Rows are derived from the actual full-depth rear edges, including
                 // the authored mask. Different rear depths create separate runs.
                 bool Extend((int road,int first,int end,int depth) source,bool preferTurn){
-                    if(cfg.tileDepth<2||roads.Count>=cfg.tileArms)return false;
+                    if(cfg.tileDepth<2||(!RootRoom()&&!ChildRoom(source.depth,parent:source.road)))return false;
                     var stem=roads[source.road];
                     var heading=(stem.b-stem.a).normalized;
                     var normal=V3Normal(heading);
@@ -543,7 +549,7 @@ namespace Aftermath.Prototype.Editor
                             runs.Add((Mathf.RoundToInt(y),Mathf.RoundToInt(Mathf.Min(x,end)),Mathf.RoundToInt(Mathf.Max(x,end))));
                         }
                         runs.Sort((a,b)=>a.rear!=b.rear?a.rear.CompareTo(b.rear):a.lo.CompareTo(b.lo));
-                        for(int i=0;i<runs.Count&&roads.Count<cfg.tileArms;){
+                        for(int i=0;i<runs.Count&&(RootRoom()||ChildRoom(source.depth,parent:source.road));){
                             var run=runs[i++];
                             while(i<runs.Count&&runs[i].rear==run.rear&&runs[i].lo<=run.hi+2*maxGap){
                                 run.hi=Mathf.Max(run.hi,runs[i].hi);i++;
@@ -570,9 +576,9 @@ namespace Aftermath.Prototype.Editor
                                 // legal direct connection as an alternative.
                                 bool preferWrap=preferTurn;
                                 foreach(bool wrap in new[]{preferWrap,!preferWrap}){
-                                    if(!wrap&&(rearStreets.Contains(source.road)||Mathf.Abs(heading.y)<.99f||
+                                    if(!wrap&&(!RootRoom()||(cfg.branchGrowth&&source.depth!=1)||rearStreets.Contains(source.road)||Mathf.Abs(heading.y)<.99f||
                                         Mathf.Abs(feeder.x)>spineHalf-reserve))continue;
-                                    if(wrap&&(source.depth>=cfg.tileDepth||roads.Count+2>cfg.tileArms))continue;
+                                    if(wrap&&!ChildRoom(source.depth,2,source.road))continue;
                                     var start=wrap?heading*Vector2.Dot(stem.b,heading)+outward*line:feeder;
                                     var end=wrap?lo:(Mathf.Abs(lo.y)>Mathf.Abs(hi.y)?lo:hi);
                                     end+=(end-start).normalized*reserve;
@@ -600,6 +606,7 @@ namespace Aftermath.Prototype.Editor
                                         cfg.tileSpace.Restore(space);cfg.v3Roads.Restore(road);cfg.v3LocalRoads.Restore(local);
                                         cfg.V3Reject("V5 rear row: no matching unit");continue;
                                     }
+                                    if(cfg.branchGrowth){if(wrap){v6Offshoots++;offshootParents.Add(source.road);}else v6Roots++;}
                                     if(wrap){
                                         Accept(stem.b,start,false);
                                         // The connector is already useful, and any
@@ -636,11 +643,11 @@ namespace Aftermath.Prototype.Editor
                     int j=rng.Next(i+1);var swap=stations[i];stations[i]=stations[j];stations[j]=swap;
                 }
                 foreach(var spot in stations){
-                    if(roads.Count>=cfg.tileArms)break;
+                    if(!RootRoom())break;
                     if(FirstStreet(spot.x,spot.sign))
                         while(pending.Count>0){
                             var source=pending.Dequeue();
-                            if(roads.Count<cfg.tileArms){
+                            if(RootRoom()||ChildRoom(source.depth,parent:source.road)){
                                 bool reserved=junctionGaps.ContainsKey(source.road);
                                 bool branch=reserved||rng.Next(100)<cfg.v51BranchChance;
                                 bool turn=rng.Next(100)<cfg.v51TurnChance;
@@ -1187,8 +1194,14 @@ namespace Aftermath.Prototype.Editor
             // Single-precision rotated coordinates need a millimetre seam
             // tolerance at kilometre offsets. V2.1 keeps its original epsilon.
             tileSpace=new EstateSpace(.001f);v3Roads=new EstateSpace(.001f);v3Water=new EstateSpace(.001f);v3Plots=new EstateSpace(.001f);v3EarlierEstatePlots=new EstateSpace(.001f);v3Arterials=new EstateSpace(-.01f);v3LocalRoads=new EstateSpace(.001f);
+            if(branchGrowth){
+                v6EarlyFrontage.Clear();
+                v6PreviewMain=v6MainTarget;v6PreviewYellow=v6YellowTarget;
+                v6PreviewBlue=v6BlueTarget;v6PreviewStreet=v6StreetTarget;
+            }
             v3Used=0;v3Developable=0;v3AcceptedOverlaps=0;v3MainCount=0;v3SecondaryCount=0;tileV3Notice=null;
             var opt=setup?.catalogue!=null&&setup.catalogue.Length>0?setup:baked?baked.settings:setup;
+            if(branchGrowth)opt=V6ExperimentalOptions(opt);
             tilePatterns.Clear();tilePatterns.AddRange(TownshipPlanner.EstatePatterns(opt,tileAssigned,tileCatalogueAudit,productionGroups));
             var missing=new List<string>();
             for(int i=0;i<4;i++){
@@ -1286,7 +1299,8 @@ namespace Aftermath.Prototype.Editor
                 }
             }
             var trunks=new List<List<Vector2>>();
-            for(int m=0;m<tileMains;m++){
+            int mainTarget=branchGrowth?v6MainTarget:tileMains;
+            for(int m=0;m<mainTarget;m++){
                 // Choose opposite edges independently of the bearing. Prefer the
                 // other axis for the second route; retry if river/bridge geometry rejects it.
                 bool vertical=m==1&&trunks.Count>0?Mathf.Abs(trunks[0][0].x)>=mapHalf-.01f:rng.Next(2)==0;
@@ -1320,7 +1334,7 @@ namespace Aftermath.Prototype.Editor
                     trunks.Add(path);Path(path,3);v3MainCount++;break;
                 }
             }
-            if(v3MainCount<tileMains)tileV3Notice=(tileV3Notice??"")+" Some A-roads could not find a valid boundary/bridge alignment.";
+            if(v3MainCount<mainTarget)tileV3Notice=(tileV3Notice??"")+" Some A-roads could not find a valid boundary/bridge alignment.";
             bool Intersection(Vector2 a,Vector2 b,Vector2 c,Vector2 d,out float t){
                 var u=b-a;var v=d-c;
                 float cross=u.x*v.y-u.y*v.x;
@@ -1354,11 +1368,42 @@ namespace Aftermath.Prototype.Editor
             // bearings and connections at the first genuine geometric intersection.
             var secondaries=new List<List<Vector2>>();
             if(experimentalV4)v4YellowRoads=new EstateSpace(-.001f);
-            if(trunks.Count>0)for(int j=0;j<tileCount*2;j++){
-                int target=j/2;var trunk=trunks[target%trunks.Count];
+            // Legacy station order remains unchanged. V6 retries alternate
+            // stations and bearings, round-robin across accepted main routes.
+            var branchStations=new List<(int main,int station,int side)>();
+            if(branchGrowth){
+                v6YellowAccepted=new int[trunks.Count];
+                var perMain=new List<List<(int main,int station,int side)>>();
+                for(int m=0;m<trunks.Count;m++){
+                    var nodes=new List<int>();
+                    for(int n=1;n<trunks[m].Count-1;n++)nodes.Add(n);
+                    int count=trunks[m].Count;
+                    float Priority(int n){
+                        float at=n/(float)(count-1),best=1;
+                        for(int k=0;k<v6YellowTarget;k++)
+                            best=Mathf.Min(best,Mathf.Abs(at-(k+.5f)/Math.Max(1,v6YellowTarget)));
+                        return best;
+                    }
+                    nodes.Sort((x,y)=>{int c=Priority(x).CompareTo(Priority(y));return c!=0?c:x.CompareTo(y);});
+                    var tries=new List<(int main,int station,int side)>();
+                    // Two alternative bearings per station/side, in deterministic
+                    // order, with preferred stations distributed along the trunk.
+                    for(int pass=0;pass<4;pass++)for(int n=0;n<nodes.Count;n++)
+                        tries.Add((m,nodes[n],(n+pass)%2==0?1:-1));
+                    perMain.Add(tries);
+                }
+                int longest=0;foreach(var list in perMain)longest=Math.Max(longest,list.Count);
+                for(int i=0;i<longest;i++)foreach(var list in perMain)if(i<list.Count)branchStations.Add(list[i]);
+            }else if(trunks.Count>0)for(int j=0;j<tileCount*2;j++){
+                int target=j/2;int owner=target%trunks.Count;var trunk=trunks[owner];
                 int station=Mathf.Clamp(Mathf.RoundToInt((trunk.Count-1)*(.08f+.84f*((target/trunks.Count+.5f+(j%2==0?-.16f:.16f))/(Mathf.Ceil(tileCount/(float)trunks.Count))))),1,trunk.Count-2);
+                branchStations.Add((owner,station,j%2==0?1:-1));
+            }
+            foreach(var candidate in branchStations){
+                if(branchGrowth&&v6YellowAccepted[candidate.main]>=v6YellowTarget)continue;
+                var trunk=trunks[candidate.main];int station=candidate.station;
                 var start=trunk[station];var tangent=(trunk[station+1]-trunk[station-1]).normalized;
-                int side=j%2==0?1:-1;
+                int side=candidate.side;
                 float angle=Range(tileAngleMin,tileAngleMax)*Mathf.Deg2Rad;
                 var dir=tangent*Mathf.Cos(angle)+V3Normal(tangent)*(side*Mathf.Sin(angle));
                 // Prefer an outward approach if the first developable station
@@ -1381,8 +1426,10 @@ namespace Aftermath.Prototype.Editor
                     float score=Clearance(alternative);
                     if(score>bestExit&&Exit(start,alternative)>70){dir=alternative;bestExit=score;}
                 }
-                float reach=Mathf.Min(tileReach*Range(.75f,1.15f),Exit(start,dir)-8);
-                if(reach<58)continue;
+                float wanted=tileReach*Range(.75f,1.15f),boundary=Exit(start,dir);
+                float reach=branchGrowth?(boundary<=wanted*1.35f?boundary:Mathf.Min(wanted,boundary)):
+                    Mathf.Min(wanted,boundary-8);
+                if(reach<58){if(branchGrowth)V3Reject("V6 secondary: insufficient forward length");continue;}
                 var path=new List<Vector2>{start};
                 int steps=Mathf.Max(2,Mathf.CeilToInt(reach/42));
                 float bend=Range(-45,45)*tileYellowCurve;
@@ -1391,6 +1438,8 @@ namespace Aftermath.Prototype.Editor
                 for(int k=1;k<=steps;k++){
                     float t=k/(float)steps;
                     var p=start+dir*(reach*t)+V3Normal(dir)*(bend*Mathf.Sin(t*Mathf.PI));
+                    if(branchGrowth&&k==steps&&Mathf.Abs(reach-boundary)<.001f)
+                        p=new Vector2(Mathf.Clamp(p.x,-mapHalf,mapHalf),Mathf.Clamp(p.y,-mapHeight,mapHeight));
                     if(!Inside(p))break;
                     var last=path[path.Count-1];float nearest=2;
                     foreach(var line in localLinks){
@@ -1401,23 +1450,24 @@ namespace Aftermath.Prototype.Editor
                     if(nearest<=1){path.Add(Vector2.Lerp(last,p,nearest));break;}
                     path.Add(p);
                 }
-                if(path.Count<2||(path[path.Count-1]-start).magnitude<55)continue;
+                if(path.Count<2||(path[path.Count-1]-start).magnitude<55){if(branchGrowth)V3Reject("V6 secondary: blocked or too short");continue;}
                 // If a through crossing fails bridge validation, retain the valid dry approach.
-                if(secondaries.Exists(p=>(p[0]-start).magnitude<Mathf.Max(22,tileSpacing*.13f)&&Vector2.Dot((p[1]-p[0]).normalized,(path[1]-start).normalized)>.75f))continue;
+                if(!branchGrowth&&secondaries.Exists(p=>(p[0]-start).magnitude<Mathf.Max(22,tileSpacing*.13f)&&Vector2.Dot((p[1]-p[0]).normalized,(path[1]-start).normalized)>.75f))continue;
                 bool YellowClear(){
                     if(!experimentalV4)return true;
-                    if(organicGrowth&&v51YellowSeparation>0){
-                        float minimum=(float)v51YellowSeparation*v51YellowSeparation;
+                    int separation=branchGrowth?v6YellowSeparation:v51YellowSeparation;
+                    if(organicGrowth&&separation>0){
+                        float minimum=(float)separation*separation;
                         foreach(var existing in secondaries)
                             for(int k=1;k<path.Count;k++)
                                 for(int n=1;n<existing.Count;n++)
                                     if(V51SegmentDistanceSquared(path[k-1],path[k],existing[n-1],existing[n])<minimum){
-                                        V3Reject("V5.1 secondary: minimum separation");return false;
+                                        V3Reject(branchGrowth?"V6 secondary: minimum separation":"V5.1 secondary: minimum separation");return false;
                                     }
                     }
                     for(int k=1;k<path.Count;k++){
                         var strip=V3Strip(path[k-1],path[k],7.05f,.05f);
-                        if(v4YellowRoads.Check(strip))return false;
+                        if(v4YellowRoads.Check(strip)){if(branchGrowth)V3Reject("V6 secondary: yellow junction or overlap");return false;}
                     }
                     for(int k=1;k+1<path.Count;k++)
                         if(V3JoinBox(path[k-1],path[k],path[k+1],7.05f,out var join)&&v4YellowRoads.Check(join))return false;
@@ -1428,7 +1478,7 @@ namespace Aftermath.Prototype.Editor
                 if(!Cross(path,Use.Secondary)){
                     int k=1;while(k<path.Count&&!v3Water.Check(V3Strip(path[k-1],path[k],7,1)))k++;
                     path.RemoveRange(k,path.Count-k);
-                    if(path.Count<2||(path[path.Count-1]-start).magnitude<55)continue;
+                    if(path.Count<2||(path[path.Count-1]-start).magnitude<55){if(branchGrowth)V3Reject("V6 secondary: river crossing unavailable");continue;}
                 }
                 if(!YellowClear()){
                     tileBridges.RemoveRange(bridgeCount,tileBridges.Count-bridgeCount);
@@ -1441,8 +1491,12 @@ namespace Aftermath.Prototype.Editor
                         if(V3JoinBox(path[k-1],path[k],path[k+1],7.05f,out var join))v4YellowRoads.Add(join);
                     for(int k=bridgeCount;k<tileBridges.Count;k++)v4YellowRoads.Add(tileBridges[k]);
                 }
+                int firstLink=localLinks.Count;
                 secondaries.Add(path);Path(path,2);v3SecondaryCount++;
+                if(branchGrowth){v6YellowAccepted[candidate.main]++;V5Feeder(firstLink);}
             }
+            if(branchGrowth)foreach(int count in v6YellowAccepted)if(count<v6YellowTarget)
+                V3Reject("V6 main: available legal secondary routes exhausted");
             // Reserve commercial and industrial frontage first, using existing templates
             // or clearly marked diagnostic placeholders when a category is absent.
             var housing=tilePatterns.FindAll(p=>p.use==Use.Housing);
@@ -1518,6 +1572,7 @@ namespace Aftermath.Prototype.Editor
                     if(productionRoutes!=null)productionRoutes.RemoveRange(paths,productionRoutes.Count-paths);
                     return false;
                 }
+                if(branchGrowth){V5Feeder(links);V5Lots(first,v3Lots.Count);}
                 zone.anchor=centre+dir*(reach*.5f);
                 for(int i=first;i<v3Lots.Count;i++)zone.lots.Add(v3Lots[i]);
                 return zone.lots.Count>0;
@@ -1557,6 +1612,7 @@ namespace Aftermath.Prototype.Editor
                                 int before=v3Lots.Count;
                                 V3Pack(l.a,l.b,side,7.7f,pool,rng,-1,null,null,100,true,use);
                                 if(v3Lots.Count==before)continue;
+                                if(branchGrowth)V5Lots(before,v3Lots.Count);
                                 zoneLines.Add((l.a,l.b,side));
                                 if(zone.lots.Count==0)zone.anchor=centre;
                                 float added=0;
@@ -1579,7 +1635,7 @@ namespace Aftermath.Prototype.Editor
             Zone(Use.Industry,tileIndustrySites,tileIndustryDensity,tileIndustryFrontage,tileIndustryRadius);
 
             if(experimentalV4){
-                GrowCoupledEstates(yellow,housing,rng);
+                GrowCoupledEstates(yellow,housing,rng,branchGrowth?secondaries:null);
             }else{
             // Grow independent local grids from the accessible side of distributors.
             // Roads are reserved before frontage packing so every junction stays clear.
@@ -1699,6 +1755,7 @@ namespace Aftermath.Prototype.Editor
             // Roadside percentage remains a frontage target, with no density-ratio cap.
             foreach(var l in yellow){
                 for(int side=-1;side<=1;side+=2){
+                    if(branchGrowth&&v6EarlyFrontage.Contains((l.a,l.b,side)))continue;
                     if(housing.Count==0){
                         V3AddMetric(v3Eligible,side>0?"Yellow left":"Yellow right",(l.b-l.a).magnitude);
                         continue;
@@ -1783,6 +1840,34 @@ namespace Aftermath.Prototype.Editor
         EstateSpace v4YellowRoads;
         bool v4SettingsLoaded;
         bool organicGrowth;
+        bool branchGrowth;
+        [SerializeField] bool v6Experiment=true,v6Advanced;
+        [SerializeField] int v6MainTarget=1,v6YellowTarget=6,v6BlueTarget=4,v6StreetTarget=3;
+        [SerializeField] int v6YellowSeparation=120;
+        // Accepted continuous routes, not polyline segments. Through roads
+        // belong to their originating parent once, even if they link another.
+        int[] v6YellowAccepted=Array.Empty<int>(),v6BlueAccepted=Array.Empty<int>();
+        int v6PreviewMain,v6PreviewYellow,v6PreviewBlue,v6PreviewStreet;
+        readonly HashSet<(Vector2,Vector2,int)> v6EarlyFrontage=new();
+        [SerializeField] List<Options.Weight> v6Weights=new();
+        [SerializeField] string[] v6Groups;
+        bool v6FoldWeights,v6FoldParents;
+        BuildingTemplate[] v6WeightCatalogue;
+        Options V6ExperimentalOptions(Options basis){
+            var copy=new Options();
+            if(basis!=null){
+                copy.catalogue=basis.catalogue;copy.depth=basis.depth;copy.fill=basis.fill;
+                if(basis.weights!=null)foreach(var w in basis.weights)
+                    if(w!=null&&w.template)copy.weights.Add(new Options.Weight{template=w.template,amount=w.amount,maximum=w.maximum});
+            }
+            if(v6Weights!=null)foreach(var w in v6Weights)if(w!=null&&w.template){
+                copy.weights.RemoveAll(x=>x.template==w.template);
+                copy.weights.Add(new Options.Weight{template=w.template,amount=w.amount,maximum=w.maximum});
+            }
+            return copy;
+        }
+
+
         // Playback owns only reveal indices. The completed geometry and seed
         // remain untouched, so stepping cannot consume random numbers.
         bool organicExperiment=true;
@@ -1854,14 +1939,26 @@ namespace Aftermath.Prototype.Editor
         // A feeder owns a rotated metre grid; every trial street reserves its true
         // corridor, packs against it, and is removed if no complete unit fits.
         void GrowCoupledEstates(List<(Vector2 a,Vector2 b,int kind)> yellow,
-            List<TownshipPlanner.EstatePattern> housing,System.Random rng)
+            List<TownshipPlanner.EstatePattern> housing,System.Random rng,List<List<Vector2>> routes=null)
         {
             v4FeederCount=v4GreyCount=v4FeederTrials=v4GreyTrials=0;
-            if(tileDensity<=0||tileResidentialDensity<=0||housing.Count==0)return;
+            if(branchGrowth)v6BlueAccepted=new int[routes?.Count??0];
+            if((!branchGrowth&&tileDensity<=0)||tileResidentialDensity<=0||housing.Count==0){
+                if(branchGrowth)V3Reject("V6 estate: no eligible housing or residential density is zero");
+                return;
+            }
+            if(branchGrowth&&v6BlueTarget==0)return;
             float Range(float a,float b)=>a+(b-a)*(float)rng.NextDouble();
-            var stations=new List<(Vector2 p,Vector2 tangent,int side,float score)>();
+            var stations=new List<(Vector2 p,Vector2 tangent,int side,float score,int owner,Vector2 a,Vector2 b)>();
             var entries=new List<(Vector2 point,Vector2 heading)>();
             int pitch=Mathf.RoundToInt(Mathf.Lerp(100,30,tileDensity/100f));
+            if(branchGrowth){
+                int unit=int.MaxValue;foreach(var p in housing)unit=Math.Min(unit,p.width*p.min+2*p.gap);
+                pitch=Mathf.Clamp(unit+12,24,45);
+            }
+            var owners=new Dictionary<(Vector2,Vector2),int>();
+            if(routes!=null)for(int i=0;i<routes.Count;i++)
+                for(int k=1;k<routes[i].Count;k++)owners[(routes[i][k-1],routes[i][k])]=i;
             bool YellowHit(EstateBox box)=>v4YellowRoads.Check(box);
             bool Dry(EstateBox box)=>V3Inside(box)&&!v3Water.Check(box)&&!v3Arterials.Check(box)&&!v3Plots.Check(box);
             bool GreyHit(EstateBox box)=>districts.Exists(e=>e.roads.Exists(r=>
@@ -1884,17 +1981,36 @@ namespace Aftermath.Prototype.Editor
                 float len=(line.b-line.a).magnitude;
                 if(len<12)continue;
                 var tan=(line.b-line.a)/len;
+                int owner=owners.TryGetValue((line.a,line.b),out int routeOwner)?routeOwner:-1;
+                if(branchGrowth&&owner<0)continue;
                 int count=Math.Max(1,Mathf.FloorToInt(len/pitch));
                 for(int i=0;i<count;i++){
                     var at=line.a+tan*(len*(i+.5f)/count);
                     for(int side=-1;side<=1;side+=2)
-                        stations.Add((at,tan,side,Capacity(at,V3Normal(tan)*side)+Range(0,.5f)));
+                        stations.Add((at,tan,side,Capacity(at,V3Normal(tan)*side)+Range(0,.5f),owner,line.a,line.b));
                 }
             }
             stations.Sort((a,b)=>b.score.CompareTo(a.score));
+            if(branchGrowth){
+                // Keep the best entrance opportunities clear, and grow the
+                // other yellow frontage now. The final pass fills held sides
+                // after the actual estate spines have been accepted.
+                var held=new HashSet<(Vector2,Vector2,int)>();
+                var counts=new int[v6BlueAccepted.Length];
+                foreach(var station in stations)
+                    if(counts[station.owner]<v6BlueTarget*3&&held.Add((station.a,station.b,station.side)))counts[station.owner]++;
+                foreach(var l in yellow)for(int side=-1;side<=1;side+=2){
+                    if(held.Contains((l.a,l.b,side)))continue;
+                    int first=v3Lots.Count;
+                    V3Pack(l.a,l.b,side,7.7f,housing,rng,-1,null,side>0?"Yellow left":"Yellow right",
+                        tileFrontage*tileResidentialDensity/100);
+                    v6EarlyFrontage.Add((l.a,l.b,side));V5Lots(first,v3Lots.Count);
+                }
+            }
             foreach(var station in stations){
+                if(branchGrowth&&v6BlueAccepted[station.owner]>=v6BlueTarget)continue;
                 if(entries.Exists(p=>(p.point-station.p).magnitude<pitch&&Vector2.Dot(p.heading,V3Normal(station.tangent)*station.side)>.2f))continue;
-                if(rng.Next(100)>=tileDensity)continue;
+                if(!branchGrowth&&rng.Next(100)>=tileDensity)continue;
                 // Try a weighted group, then alternatives if its authored dimensions
                 // cannot fit. Do not substitute non-residential or ineligible assets.
                 var preferred=V3Group(rng);
@@ -1937,7 +2053,7 @@ namespace Aftermath.Prototype.Editor
                     }
                     if(!clear)continue;
                     int size=rng.Next(tileMin,tileMax+1);
-                    int max=Math.Min(size-24,Math.Max(60,tileLength+60)),reach=0;
+                    int max=branchGrowth?Math.Max(24,size-24):Math.Min(size-24,Math.Max(60,tileLength+60)),reach=0;
                     // Find a real receiving yellow centreline, if any, in this heading.
                     float hit=float.PositiveInfinity;
                     foreach(var line in yellow){
@@ -2015,10 +2131,16 @@ namespace Aftermath.Prototype.Editor
                                 CaptureRoute(new List<Vector2>{estate.World(street.a),estate.World(street.b)},Use.Local,street.turn);
                         }
                         districts.Add(estate);entries.Add((start,dir));v4FeederCount++;
+                        if(branchGrowth)v6BlueAccepted[station.owner]++;
                         for(int i=initial;i<v3Lots.Count;i++)v3EarlierEstatePlots.Add(v3Lots[i].Box);
                         accepted=true;break;
                     }
                 }
+                if(branchGrowth&&!accepted)V3Reject("V6 spine: no legal access or viable frontage");
+            }
+            if(branchGrowth){
+                foreach(int count in v6BlueAccepted)if(count<v6BlueTarget)V3Reject("V6 secondary: available legal estate entrances exhausted");
+                foreach(var estate in districts)if(estate.v6Roots<v6StreetTarget)V3Reject("V6 spine: available legal street frontage exhausted");
             }
             if(v4GreyCount==0)tileV3Notice+=" No residential grey branch accepted; see coupled trial and frontage rejection diagnostics.";
         }
@@ -2171,17 +2293,131 @@ namespace Aftermath.Prototype.Editor
             tileSeed=draft.seed;tileWater=draft.enableRiver;tileWidth=draft.riverWidth;tileMeander=draft.meanderStrength;
         }
 
+        string[] V6Groups(){
+            if(v6Groups==null||v6Groups.Length!=4){
+                var groups=draft.local?.groups;
+                v6Groups=groups!=null&&groups.Length==4?(string[])groups.Clone():new EstateOptions().groups;
+            }
+            return v6Groups;
+        }
+        void V6BuildingControls(){
+            if(! (v6FoldWeights=EditorGUILayout.Foldout(v6FoldWeights,"Estate Types & Building Weights",true)))return;
+            EditorGUILayout.HelpBox("Experiment only. Inherited Workshop group weights and Township catalogue limits are read without changing the production town.",MessageType.None);
+            var db=WorkshopGroups.Load();
+            var groups=V6Groups();
+            if(db){
+                var choices=db.groups.FindAll(g=>g!=null).ConvertAll(g=>g.title.Trim());
+                for(int i=0;i<groups.Length;i++){
+                    if(!choices.Contains(groups[i]))choices.Add(groups[i]);
+                    using(var check=new EditorGUI.ChangeCheckScope()){
+                        int index=EditorGUILayout.Popup("Estate group "+(i+1),choices.IndexOf(groups[i]),choices.ToArray());
+                        if(check.changed&&!Array.Exists(groups,n=>n==choices[index]))groups[i]=choices[index];
+                    }
+                    var g=db.groups.Find(x=>x!=null&&x.title.Trim()==groups[i]);
+                    if(g!=null)GUILayout.Label($"Workshop weight {g.weight} · {g.members.Count} assigned",EditorStyles.miniLabel);
+                }
+            }
+            bool refresh=GUILayout.Button("Refresh published templates");
+            if(v6WeightCatalogue==null||refresh){
+                var ids=AssetDatabase.FindAssets("t:BuildingTemplate",new[]{"Assets"});
+                Array.Sort(ids,StringComparer.Ordinal);
+                var assets=new List<BuildingTemplate>();
+                foreach(var id in ids){
+                    var asset=AssetDatabase.LoadAssetAtPath<BuildingTemplate>(AssetDatabase.GUIDToAssetPath(id));
+                    if(asset&&asset.visualPrefab)assets.Add(asset);
+                }
+                v6WeightCatalogue=assets.ToArray();
+            }
+            if(v6Weights==null)v6Weights=new List<Options.Weight>();
+            if(GUILayout.Button("Reset experimental groups and weights")){
+                v6Groups=null;v6Weights.Clear();GUIUtility.ExitGUI();
+            }
+            var basis=setup?.catalogue!=null&&setup.catalogue.Length>0?setup:baked?baked.settings:setup;
+            foreach(var template in v6WeightCatalogue){
+                if(!template)continue;
+                var local=v6Weights.Find(w=>w!=null&&w.template==template);
+                int amount=local!=null?local.amount:basis?.WeightOf(template)??template.placementWeight;
+                int maximum=local!=null?local.maximum:basis?.weights?.Find(w=>w!=null&&w.template==template)?.maximum??0;
+                using(var check=new EditorGUI.ChangeCheckScope()){
+                    amount=IntCard(template.name,amount,0,Math.Max(100,amount));
+                    maximum=Math.Max(0,EditorGUILayout.IntField("Town limit (0 = unlimited)",maximum));
+                    if(check.changed){
+                        if(local==null){local=new Options.Weight{template=template};v6Weights.Add(local);}
+                        local.amount=amount;local.maximum=maximum;
+                    }
+                }
+            }
+        }
+
+        // Draw inside the existing Township Diagram group: same 72 x 72 aid,
+        // background, outline, padding and native slider, only the glyph differs.
+        bool V6CountDiagram(string title,int count){
+            if(!v6Experiment)return false;
+            bool mains=title=="Main Roads",yellow=title=="Secondary Road Branches",
+                blue=title=="Estate Spine Branches",grey=title=="Street Branches";
+            if(!mains&&!yellow&&!blue&&!grey)return false;
+            var orange=new Color(1,.52f,.09f);
+            var secondary=new Color(1,.8f,.33f);
+            var spine=new Color(.47f,.67f,.88f);
+            var street=new Color(.79f,.79f,.73f);
+            void Line(float x,float y,float x2,float y2,float width,Color colour){
+                Handles.color=colour;
+                Handles.DrawAAPolyLine(width,new Vector3[]{new Vector3(x,y,0),new Vector3(x2,y2,0)});
+            }
+            if(mains){
+                for(int i=0;i<count;i++){
+                    float y=72f*(i+1)/(count+1);
+                    Line(3,y,69,y,4,orange);
+                }
+            }else{
+                Line(4,36,68,36,5,yellow?orange:blue?secondary:spine);
+                for(int i=0;i<count;i++){
+                    float x=5+62f*(i+.5f)/Math.Max(1,count);
+                    float end=i%2==0?8:64;
+                    Line(x,36,x,end,Mathf.Min(4,50f/Math.Max(1,count)),yellow?secondary:blue?spine:street);
+                }
+            }
+            return true;
+        }
+
+        void V6Counts(){
+            int roots=0,children=0;
+            foreach(var estate in districts){roots+=estate.v6Roots;children+=estate.v6Offshoots;}
+            GUILayout.Label("Accepted / target",EditorStyles.boldLabel);
+            GUILayout.Label($"Main roads: {v3MainCount} / {v6PreviewMain}");
+            GUILayout.Label($"Secondary branches: {v3SecondaryCount} / {v3MainCount*v6PreviewYellow}");
+            GUILayout.Label($"Estate spines: {v4FeederCount} / {v3SecondaryCount*v6PreviewBlue}");
+            GUILayout.Label($"Street branches: {roots} / {v4FeederCount*v6PreviewStreet} (+{children} grey offshoots)");
+            if(v6FoldParents=EditorGUILayout.Foldout(v6FoldParents,"Counts by parent",true)){
+                for(int i=0;i<v6YellowAccepted.Length;i++)GUILayout.Label($"Main {i+1}: {v6YellowAccepted[i]} / {v6PreviewYellow} secondary branches");
+                for(int i=0;i<v6BlueAccepted.Length;i++)GUILayout.Label($"Secondary {i+1}: {v6BlueAccepted[i]} / {v6PreviewBlue} spines");
+                for(int i=0;i<districts.Count;i++)GUILayout.Label($"Spine {i+1}: {districts[i].v6Roots} / {v6PreviewStreet} streets (+{districts[i].v6Offshoots})");
+            }
+            if(v3MainCount<v6PreviewMain||v3SecondaryCount<v3MainCount*v6PreviewYellow||
+                v4FeederCount<v3SecondaryCount*v6PreviewBlue||roots<v4FeederCount*v6PreviewStreet)
+                EditorGUILayout.HelpBox("Growth limited by available stations, road separation, river or plot clearance, or eligible frontage. See Diagnostics for rejection reasons.",MessageType.Info);
+        }
+
         void ExperimentControls()
         {
             if(!v4SettingsLoaded){ReadExperimentalDefaults();v4SettingsLoaded=true;}
             {
                 GUILayout.Label("Road & Estate Layout",EditorStyles.boldLabel);
-                int experiment=GUILayout.Toolbar(organicExperiment?1:0,new[]{"V4 baseline","V5.1 British estates"});
-                if((experiment==1)!=organicExperiment){
-                    organicExperiment=experiment==1;V5Reset();tileSpace=null;
-                    GUIUtility.ExitGUI();
+                int selectedExperiment=v6Experiment?2:organicExperiment?1:0;
+                int experiment=GUILayout.Toolbar(selectedExperiment,new[]{"V4","V5.1","V6 Growth"});
+                if(experiment!=selectedExperiment){
+                    v6Experiment=experiment==2;organicExperiment=experiment!=0;
+                    V5Reset();tileSpace=null;GUIUtility.ExitGUI();
                 }
-                int Slide(string name,int value,int lo,int hi)=>EditorGUILayout.IntSlider(name,value,lo,hi);
+                int Slide(string name,int value,int lo,int hi)=>v6Experiment?IntCard(name,value,lo,hi):EditorGUILayout.IntSlider(name,value,lo,hi);
+                float FloatSlide(string name,float value,float lo,float hi)=>v6Experiment?Card(name,value,lo,hi):EditorGUILayout.Slider(name,value,lo,hi);
+                if(v6Experiment){
+                    v6MainTarget=IntCard("Main Roads",v6MainTarget,1,3);
+                    v6YellowTarget=IntCard("Secondary Road Branches",v6YellowTarget,0,12);
+                    v6BlueTarget=IntCard("Estate Spine Branches",v6BlueTarget,0,10);
+                    v6StreetTarget=IntCard("Street Branches",v6StreetTarget,0,10);
+                    GUILayout.Label("Secondary per main · spines per secondary · streets per spine",EditorStyles.miniLabel);
+                }
                 if(foldWorld=EditorGUILayout.Foldout(foldWorld,"World",true)){
                     tileSeed=EditorGUILayout.IntField("Seed",tileSeed);
                     int size=EditorGUILayout.Popup("Map size",tileMapSize==500?0:tileMapSize==1000?1:2,
@@ -2192,47 +2428,52 @@ namespace Aftermath.Prototype.Editor
                 bool regenerate=GUILayout.Button("Regenerate estates",GUILayout.Height(27));
                 if(regenerate||tileSpace==null){
 
-                    productionGroups=draft.local?.groups;
+                    productionGroups=v6Experiment?V6Groups():draft.local?.groups;
                     if(productionGroups==null||productionGroups.Length!=4)productionGroups=null;
                     V5Reset();
                     productionRules=draft;
-                    organicGrowth=organicExperiment;
+                    organicGrowth=organicExperiment||v6Experiment;branchGrowth=v6Experiment;
                     int density=tileResidentialDensity;
                     try{
                         tileResidentialDensity=density*setup.fill/100;
                         GenerateLocalEstatesV3(true);
                         v5Generated=organicGrowth;
                         v5Step=v5Total;
-                    }finally{tileResidentialDensity=density;organicGrowth=false;}
+                    }finally{tileResidentialDensity=density;organicGrowth=false;branchGrowth=false;}
                     if(regenerate)GUIUtility.ExitGUI();
                 }
                 if(organicExperiment)V5PlaybackControls();
+                if(v6Experiment&&v5Generated)V6Counts();
+                if(v6Experiment)v6Advanced=EditorGUILayout.Foldout(v6Advanced,"Advanced",true);
+                if(!v6Experiment||v6Advanced){
+                if(v6Experiment)GUILayout.Label("Branch targets replace legacy count, feeder-density and street-budget gates. V5.1 retains those settings.",EditorStyles.wordWrappedMiniLabel);
                 if(foldRiver=EditorGUILayout.Foldout(foldRiver,"River",true)){
                     tileWater=EditorGUILayout.Toggle("Enable River",tileWater);
-                    tileWidth=EditorGUILayout.Slider("River width (m)",tileWidth,8,36);
-                    tileMeander=EditorGUILayout.Slider("Meander strength",tileMeander,0,1);
-                    tileBankClearance=EditorGUILayout.Slider("Bank clearance (m)",tileBankClearance,0,12);
+                    tileWidth=FloatSlide("River width (m)",tileWidth,8,36);
+                    tileMeander=FloatSlide("Meander strength",tileMeander,0,1);
+                    tileBankClearance=FloatSlide("Bank clearance (m)",tileBankClearance,0,12);
                     if(tileRiver!=null)GUILayout.Label($"{tileBridges.Count} bridges");
                 }
                 if(foldRoads=EditorGUILayout.Foldout(foldRoads,"Roads",true)){
                     GUILayout.Label("Main A-roads",EditorStyles.boldLabel);
-                    tileMains=Slide("Count",tileMains,1,3);
-                    tileMainCurve=EditorGUILayout.Slider("A-road curvature",tileMainCurve,0,1);
+                    if(!v6Experiment)tileMains=Slide("Count",tileMains,1,3);
+                    tileMainCurve=FloatSlide("A-road curvature",tileMainCurve,0,1);
                     GUILayout.Label("Secondary routes",EditorStyles.boldLabel);
-                    tileYellowCurve=EditorGUILayout.Slider("Yellow curvature",tileYellowCurve,0,1);
-                    tileCount=Slide("Count (branch stations)",tileCount,5,16);
+                    tileYellowCurve=FloatSlide("Yellow curvature",tileYellowCurve,0,1);
+                    if(!v6Experiment)tileCount=Slide("Count (branch stations)",tileCount,5,16);
                     tileAngleMin=Slide("Min bearing (°)",tileAngleMin,40,125);
                     tileAngleMax=Slide("Max bearing (°)",Math.Max(tileAngleMin,tileAngleMax),tileAngleMin,140);
-                    tileSpacing=Slide("Spacing (m)",tileSpacing,240,490);
-                    if(organicExperiment)
+                    if(!v6Experiment)tileSpacing=Slide("Spacing (m)",tileSpacing,240,490);
+                    if(v6Experiment)v6YellowSeparation=Slide("Secondary Separation (m)",v6YellowSeparation,0,400);
+                    else if(organicExperiment)
                         v51YellowSeparation=Slide("Minimum Secondary Road Separation (m)",v51YellowSeparation,0,400);
                     tileReach=Slide("Length (m)",tileReach,300,640);
                     GUILayout.Label("Blue spines and estates",EditorStyles.boldLabel);
-                    tileBlueCurve=EditorGUILayout.Slider("Blue curvature",tileBlueCurve,0,1);
-                    tileDensity=Slide("Feeder density",tileDensity,0,100);
+                    tileBlueCurve=FloatSlide("Blue curvature",tileBlueCurve,0,1);
+                    if(!v6Experiment)tileDensity=Slide("Feeder density",tileDensity,0,100);
                     tileConnect=Slide("Connect (%)",tileConnect,0,100);
-                    tileMin=Slide("Min size (m)",tileMin,140,340);
-                    tileMax=Slide("Max size (m)",Math.Max(tileMin,tileMax),tileMin,440);
+                    tileMin=Slide(v6Experiment?"Min spine reach (m)":"Min size (m)",tileMin,140,340);
+                    tileMax=Slide(v6Experiment?"Max spine reach (m)":"Max size (m)",Math.Max(tileMin,tileMax),tileMin,440);
                     tileTilt=Slide("Rotation ± (°)",tileTilt,0,28);
                     tileSetback=Slide("Setback (m)",tileSetback,0,10);
                     tileSeparation=Slide("Separation (m)",tileSeparation,0,24);
@@ -2240,7 +2481,7 @@ namespace Aftermath.Prototype.Editor
                 if(foldResidential=EditorGUILayout.Foldout(foldResidential,"Residential",true)){
                     tileResidentialDensity=Slide("Residential density (%)",tileResidentialDensity,0,100);
                     tileLength=Slide("Length (m)",tileLength,45,190);
-                    tileArms=Slide("Branch budget",tileArms,2,12);
+                    if(!v6Experiment)tileArms=Slide("Branch budget",tileArms,2,12);
                     tileDepth=Slide("Depth",tileDepth,1,2);
                     if(organicExperiment){
                         v51BranchChance=Slide("Extra grey-to-grey branches (%)",v51BranchChance,0,100);
@@ -2262,9 +2503,11 @@ namespace Aftermath.Prototype.Editor
                     tileIndustryFrontage=Slide("Frontage per site (m)",tileIndustryFrontage,40,800);
                     tileIndustryRadius=Slide("Site radius (m)",tileIndustryRadius,60,350);
                 }
+                if(v6Experiment)V6BuildingControls();
                 if(foldVegetation=EditorGUILayout.Foldout(foldVegetation,"Vegetation",true)){
                     tileBelt=Slide("Belt width (m)",tileBelt,0,55);
                     tileTrees=Slide("Tree density (%)",tileTrees,0,100);
+                }
                 }
                 if(foldDiagnostics=EditorGUILayout.Foldout(foldDiagnostics,"Diagnostics",true)){
                 tileGrid=GUILayout.Toggle(tileGrid,"Local grid · 1 m when zoomed");
@@ -2472,12 +2715,14 @@ namespace Aftermath.Prototype.Editor
                     }
                     if(V5Complete&&tileEdges)foreach(var edge in v3Seams)Line(edge.a,edge.b,.35f,Color.yellow);
                     if(tileEstateOutlines)foreach(var zone in v3Zones){
+                        if(v6Experiment&&!V5Complete)continue;
                         foreach(var edge in zone.outline)Line(edge.a,edge.b,.65f,ZoneColour(zone.use));
                         foreach(var lot in zone.lots)if(lot.Box.Contains(hover))
                             hoverText=$"{zone.name} · {(zone.use==Use.Shops?"Commercial":"Industrial")} · {zone.lots.Count} plots";
                     }
                 }finally{Handles.color=saved;Handles.EndGUI();}
                 foreach(var zone in v3Zones){
+                    if(v6Experiment&&!V5Complete&&!zone.lots.Exists(l=>V5Visible(l)))continue;
                     var point=Screen(zone.anchor);
                     var label=new Rect(point.x-70,point.y-12,140,23);
                     EditorGUI.DrawRect(label,new Color(.08f,.12f,.10f,.91f));
