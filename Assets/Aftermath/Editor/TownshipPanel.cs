@@ -437,13 +437,20 @@ namespace Aftermath.Prototype.Editor
             GUIUtility.ExitGUI();
         }
         bool TabIcon(string title,string icon,bool active,float width,float height){
-            // Reserve explicit space for both elements instead of relying on the
-            // mini-button's single-line content layout.
             Rect rect=GUILayoutUtility.GetRect(width,height,GUILayout.Width(width),GUILayout.Height(height));
-            var old=GUI.backgroundColor;
-            if(active)GUI.backgroundColor=new Color(.3f,.96f,.58f);
-            bool click=GUI.Button(rect,new GUIContent("",title),EditorStyles.miniButton);
-            GUI.backgroundColor=old;
+            if(Event.current.type==EventType.Repaint){
+                // Draw directly into the same rectangle used for input. Unity's
+                // mini-button style has a fixed single-line height.
+                bool dark=EditorGUIUtility.isProSkin;
+                bool hover=rect.Contains(Event.current.mousePosition);
+                var border=dark?new Color(.16f,.16f,.16f):new Color(.45f,.45f,.45f);
+                var face=active?new Color(.3f,.75f,.45f):
+                    hover?(dark?new Color(.36f,.36f,.36f):new Color(.78f,.78f,.78f)):
+                    (dark?new Color(.27f,.27f,.27f):new Color(.85f,.85f,.85f));
+                EditorGUI.DrawRect(rect,border);
+                EditorGUI.DrawRect(new Rect(rect.x+1,rect.y+1,rect.width-2,rect.height-2),face);
+            }
+            bool click=GUI.Button(rect,new GUIContent("",title),GUIStyle.none);
 
             if(Event.current.type==EventType.Repaint){
                 var image=EditorGUIUtility.IconContent(icon).image;
