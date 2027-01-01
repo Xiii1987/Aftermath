@@ -14,9 +14,9 @@ namespace Aftermath.Prototype.Editor
         [SerializeField] TownshipPlan plan;
         [SerializeField] int selected = 119;
         [SerializeField] int tab=0;
-        bool grid, boundaries=true, labels=true, roadsOnly;
-        float zoom=1;
-        Vector2 focus=new Vector2(.5f,.5f);
+        [SerializeField] bool grid, boundaries=true, labels=true, roadsOnly;
+        [SerializeField] float zoom=1;
+        [SerializeField] Vector2 focus=new Vector2(.5f,.5f);
         int Across=>draft.Across;
         int Total=>draft.Total;
         int Width=>Across*Cells;
@@ -79,19 +79,10 @@ namespace Aftermath.Prototype.Editor
         }
 
 
-        static readonly string[] Sections={"World","Roads","Estates","Buildings","Surfaces","Decals",
-            "Vegetation","Lighting","Generation","Town review","Diagnostics","Boundaries","Rivers"};
+        static readonly string[] Sections={"Town","Roads","Estates","Buildings","Surfaces","Decals",
+            "Vegetation","Lighting","Generation","Town review","Diagnostics","Boundaries","Rivers","Info","Experimental"};
 
-        void Switch(int page)
-        {
-            if(layerPreview!=0&&OverlayPage(page)!=OverlayPage(tab)){
-                if(preview)DestroyImmediate(preview);
-            }
-            tab=page; scroll=Vector2.zero;
-            if (page==9) zoom=1;
-        }
-
-        bool legacyRoadControls,legacyEstateControls,estateOverlay,groupOverlay,landOverlay;
+        [SerializeField] bool estateOverlay,groupOverlay,landOverlay;
         string layoutHint;
         int hintTier;
         bool SectionOpen(string label,bool initial=true){
@@ -103,23 +94,23 @@ namespace Aftermath.Prototype.Editor
             return after;
         }
         void Hint(string label,float value,int tier,string explanation){
-            if(Event.current.type!=EventType.Repaint||!GUILayoutUtility.GetLastRect().Contains(Event.current.mousePosition))return;
+            if(Event.current.type!=EventType.MouseMove||!GUILayoutUtility.GetLastRect().Contains(Event.current.mousePosition))return;
             layoutHint=$"{label}  {value:0.##}   {explanation}";
             hintTier=tier;
         }
         void EstateLayoutControls(bool roads){
             var cfg=draft.local??=new EstateOptions();
             if(cfg.groups==null||cfg.groups.Length!=4)cfg.groups=new EstateOptions().groups;
-            int Slide(string label,int value,int min,int max)=>EditorGUILayout.IntSlider(label,value,min,max);
+            int Slide(string label,int value,int min,int max)=>IntCard(label,value,min,max);
             if(roads){
-                    if(SectionOpen("Main A-roads")){
+                    if(roadTab==0){
                     cfg.tileMains=Slide("Count",cfg.tileMains,1,3);
                     Hint("Count",cfg.tileMains,3,"The first crosses the central 15% radius. Higher counts add independent routes.");
-                    cfg.tileMainCurve=EditorGUILayout.Slider("A-road curvature",cfg.tileMainCurve,0,1);
+                    cfg.tileMainCurve=Card("A-road curvature",cfg.tileMainCurve,0,1);
                     Hint("A-road curvature",cfg.tileMainCurve,3,"Higher values bend the orange backbone more.");
                     }
-                    if(SectionOpen("Secondary routes")){
-                    cfg.tileYellowCurve=EditorGUILayout.Slider("Yellow curvature",cfg.tileYellowCurve,0,1);
+                    if(roadTab==1){
+                    cfg.tileYellowCurve=Card("Yellow curvature",cfg.tileYellowCurve,0,1);
                     Hint("Yellow curvature",cfg.tileYellowCurve,2,"Higher values increase the bow of secondary roads.");
                     cfg.tileCount=Slide("Branch stations",cfg.tileCount,5,16);
                     Hint("Branch stations",cfg.tileCount,2,"More stations allow more secondary junctions.");
@@ -132,15 +123,15 @@ namespace Aftermath.Prototype.Editor
                     cfg.tileReach=Slide("Length (m)",cfg.tileReach,300,640);
                     Hint("Length (m)",cfg.tileReach,2,"Higher targets extend secondary roads until blocked.");
                     }
-                    if(SectionOpen("Blue feeder connections")){
-                    cfg.tileBlueCurve=EditorGUILayout.Slider("Blue curvature",cfg.tileBlueCurve,0,1);
+                    if(roadTab==2){
+                    cfg.tileBlueCurve=Card("Blue curvature",cfg.tileBlueCurve,0,1);
                     Hint("Blue curvature",cfg.tileBlueCurve,1,"Higher values curve the feeder approach more.");
                     cfg.tileDensity=Slide("Feeder density",cfg.tileDensity,0,100);
                     Hint("Feeder density",cfg.tileDensity,1,"Higher percentages try more feeder entrances.");
                     cfg.tileConnect=Slide("Connect (%)",cfg.tileConnect,0,100);
                     Hint("Connect (%)",cfg.tileConnect,1,"Higher percentages favour through links where space permits.");
                     }
-                    if(SectionOpen("Estate size and orientation")){
+                    if(roadTab==3){
                     cfg.tileMin=Slide("Min size (m)",cfg.tileMin,140,340);
                     Hint("Min size (m)",cfg.tileMin,1,"Raises the smallest rotated grid size.");
                     cfg.tileMax=Slide("Max size (m)",Math.Max(cfg.tileMin,cfg.tileMax),cfg.tileMin,440);
@@ -153,7 +144,7 @@ namespace Aftermath.Prototype.Editor
                     Hint("Separation (m)",cfg.tileSeparation,4,"Higher values leave wider gaps between estates.");
                     }
             }else{
-                if(SectionOpen("Residential",false)){
+                if(estateTab==0){
                     cfg.tileResidentialDensity=Slide("Residential density (%)",cfg.tileResidentialDensity,0,100);
                     Hint("Residential density (%)",cfg.tileResidentialDensity,4,"Higher percentages retain more fitting homes.");
                     cfg.tileLength=Slide("Length (m)",cfg.tileLength,45,190);
@@ -169,7 +160,7 @@ namespace Aftermath.Prototype.Editor
                     cfg.tileFrontage=Slide("Roadside (%)",cfg.tileFrontage,0,100);
                     Hint("Roadside (%)",cfg.tileFrontage,2,"Higher values fill more accessible roadside frontage.");
                 }
-                if(SectionOpen("Catalogue groups and weights",false)){
+                if(estateTab==1){
                     var db=WorkshopGroups.Load();
                     if(db){
                         var choices=db.groups.FindAll(g=>g!=null).ConvertAll(g=>g.title.Trim());
@@ -186,7 +177,7 @@ namespace Aftermath.Prototype.Editor
                         foreach(var line in plan.estateAudit)EditorGUILayout.HelpBox(line,MessageType.Info);
                     cfg.tileAssigned=GUILayout.Toggle(cfg.tileAssigned,"Include published group / zone assets");
                 }
-                if(SectionOpen("Commercial",false)){
+                if(estateTab==2){
                     cfg.tileShopDensity=Slide("Shop density (%)",cfg.tileShopDensity,0,100);
                     Hint("Shop density (%)",cfg.tileShopDensity,5,"Higher values reserve more high-street frontage.");
                     cfg.tileShopFrontage=Slide("High-street frontage (m)",cfg.tileShopFrontage,60,800);
@@ -194,7 +185,7 @@ namespace Aftermath.Prototype.Editor
                     cfg.tileShopRadius=Slide("High-street radius (m)",cfg.tileShopRadius,60,350);
                     Hint("High-street radius (m)",cfg.tileShopRadius,5,"Allows shops farther from the high street.");
                 }
-                if(SectionOpen("Industrial",false)){
+                if(estateTab==3){
                     cfg.tileIndustryDensity=Slide("Industry density (%)",cfg.tileIndustryDensity,0,100);
                     Hint("Industry density (%)",cfg.tileIndustryDensity,6,"Higher values fill more available yard frontage.");
                     cfg.tileIndustrySites=Slide("Industrial sites",cfg.tileIndustrySites,1,6);
@@ -204,7 +195,7 @@ namespace Aftermath.Prototype.Editor
                     cfg.tileIndustryRadius=Slide("Site radius (m)",cfg.tileIndustryRadius,60,350);
                     Hint("Site radius (m)",cfg.tileIndustryRadius,6,"Increases the reach of internal industrial streets.");
                 }
-                if(SectionOpen("Vegetation",false)){
+                if(estateTab==4){
                     cfg.tileBelt=Slide("Belt width (m)",cfg.tileBelt,0,55);
                     Hint("Belt width (m)",cfg.tileBelt,0,"Extends the band of woodland near development.");
                     cfg.tileTrees=Slide("Tree density (%)",cfg.tileTrees,0,100);
@@ -219,7 +210,7 @@ namespace Aftermath.Prototype.Editor
             // the previous town's surface library from a temporary session.
             if(tab>=1 && tab<=7 && UnsavedTerrain && EditorUtility.IsPersistent(setup.surfaces))
                 setup.surfaces=TownshipSettings.CopyLibrary(setup.surfaces,settings);
-            if(Event.current.type==EventType.Repaint){layoutHint=null;hintTier=0;}
+            if(Event.current.type==EventType.MouseMove){layoutHint=null;hintTier=0;}
             if((tab==1||tab==2)&&EditorWindow.mouseOverWindow){
                 EditorWindow.mouseOverWindow.wantsMouseMove=true;
                 if(Event.current.type==EventType.MouseMove)EditorWindow.mouseOverWindow.Repaint();
@@ -227,50 +218,18 @@ namespace Aftermath.Prototype.Editor
             switch(tab)
             {
                 case 0: World(); break;
+                case 13:
+                    GUILayout.Label(settings.name,EditorStyles.boldLabel);
+                    GUILayout.Label($"{Size} × {Size} m   /   Seed {draft.seed}");
+                    GUILayout.Label($"{Across} × {Across}  •  {Total} chunks of 125 m");
+                    break;
+                case 14: ExperimentControls(); break;
                 case 1:
                     draft.seed=EditorGUILayout.IntField("Layout seed",draft.seed);
                     EstateLayoutControls(true);
-                    if(legacyRoadControls=EditorGUILayout.Foldout(legacyRoadControls,"Legacy road settings (inactive)",true)){
-                        using(new EditorGUI.DisabledScope(true)){
-                    draft.layout=(Layout)EditorGUILayout.EnumPopup("Street layout",draft.layout);
-                    draft.mains=EditorGUILayout.IntSlider("Main roads",draft.mains,1,5);
-                    draft.feeders=EditorGUILayout.IntSlider("Secondary target",draft.feeders,0,24);
-                    draft.links=EditorGUILayout.IntSlider("B-road target",draft.links,0,28);
-                    draft.streets=EditorGUILayout.IntSlider("Side street target",draft.streets,0,360);
-                    draft.bend=EditorGUILayout.Slider("Curvature",draft.bend,.1f,1);
-                    draft.spacing=EditorGUILayout.Slider("Spacing (m)",draft.spacing,45,115);
-                    draft.length=EditorGUILayout.Slider("Street length (m)",draft.length,100,360);
-                    draft.closes=EditorGUILayout.Slider("Cul-de-sac bias",draft.closes,0,1);
-                    EditorGUILayout.HelpBox("Targets depend on available space and density.",MessageType.None);
-
-                        }
-                    }
                     RoadSettings(); break;
                 case 2:
                     EstateLayoutControls(false);
-                    if(legacyEstateControls=EditorGUILayout.Foldout(legacyEstateControls,"Legacy estate settings (inactive)",true)){
-                        using(new EditorGUI.DisabledScope(true)){
-                    GUILayout.Label("Housing estates",EditorStyles.boldLabel);
-                    draft.density=EditorGUILayout.Slider("Density",draft.density,0,1);
-                    draft.falloff=EditorGUILayout.Slider("Edge falloff",draft.falloff,0,1.5f);
-                    draft.plotBuffer=EditorGUILayout.Slider("Map edge buffer (m)",draft.plotBuffer,0,50);
-                    GUILayout.Label("Garden search settings are in Boundaries.",EditorStyles.miniLabel);
-                    draft.housing=EditorGUILayout.IntSlider("Housing weight",draft.housing,0,100);
-                    draft.frontage=EditorGUILayout.Slider("Frontage (m)",draft.frontage,7,16);
-                    draft.gardenDepth=EditorGUILayout.Slider("Plot depth (m)",draft.gardenDepth,12,30);
-                    GUILayout.Label("Commercial areas",EditorStyles.boldLabel);
-                    draft.shops=EditorGUILayout.IntSlider("Retail weight",draft.shops,0,100);
-                    draft.centres=EditorGUILayout.IntSlider("High streets",draft.centres,0,8);
-                    draft.retailRadius=EditorGUILayout.Slider("Reach (m)",draft.retailRadius,50,300);
-                    draft.mixed=EditorGUILayout.Slider("Scattered shops",draft.mixed,0,.25f);
-                    GUILayout.Label("Industrial estates",EditorStyles.boldLabel);
-                    draft.industry=EditorGUILayout.IntSlider("Industry weight",draft.industry,0,100);
-                    draft.estates=EditorGUILayout.IntSlider("Trading estates",draft.estates,0,8);
-                    draft.industrialRadius=EditorGUILayout.Slider("Reach (m)",draft.industrialRadius,75,360);
-                    EditorGUILayout.HelpBox("Weights adjust district reach relative to housing. Zero disables a use.",MessageType.None);
-
-                        }
-                    }
                     break;
                 case 3: Buildings(); break;
                 case 4: Surfaces(); break;
@@ -284,15 +243,15 @@ namespace Aftermath.Prototype.Editor
                     EditorGUI.BeginChangeCheck();
                     draft.enableRiver=EditorGUILayout.Toggle("Enable River",draft.enableRiver);
                     draft.local??=new EstateOptions();
-                    draft.local.tileBankClearance=EditorGUILayout.Slider("Bank clearance (m)",draft.local.tileBankClearance,0,12);
-                    draft.riverWidth=EditorGUILayout.Slider("River width (m)",draft.riverWidth,8,36);
-                    draft.meanderStrength=EditorGUILayout.Slider("Meander strength",draft.meanderStrength,0,1);
+                    draft.local.tileBankClearance=Card("Bank clearance (m)",draft.local.tileBankClearance,0,12);
+                    draft.riverWidth=Card("River width (m)",draft.riverWidth,8,36);
+                    draft.meanderStrength=Card("Meander strength",draft.meanderStrength,0,1);
                     if(EditorGUI.EndChangeCheck()){
                         Invalidate(1);
                         settings.start=-1;
-                        notice="River layout changed. Update Roads to rebuild crossings.";
+                        notice="River layout changed. Update Mockup to rebuild crossings.";
                     }
-                    EditorGUILayout.HelpBox("Click Update Roads to preview the river and crossings.",MessageType.Info);
+
                     EditorGUI.BeginChangeCheck();
                     setup.bridgeParapet=(Material)EditorGUILayout.ObjectField("Bridge Wall Material",setup.bridgeParapet,typeof(Material),false);
                     if(EditorGUI.EndChangeCheck()){settings.completed&=~1;Remember();}
@@ -324,13 +283,13 @@ namespace Aftermath.Prototype.Editor
             }
             if(!settings.terrain)
             {
-                EditorGUILayout.HelpBox("Create or open a town in World first.",MessageType.Info);
+                EditorGUILayout.HelpBox("Create or open a town in Main first.",MessageType.Info);
                 return;
             }
             if(UnsavedTerrain){ SavePrompt(); return; }
-            if(!baked || baked.plan!=plan || settings.stage!=3)
+            if(!plan || !baked || baked.plan!=plan || settings.stage!=3 || plan.localEstates&&!CurrentMockup)
             {
-                EditorGUILayout.HelpBox("Update the mockup in Buildings first.",MessageType.Info);
+                EditorGUILayout.HelpBox("Update Mockup first.",MessageType.Info);
                 return;
             }
             GUILayout.Label($"{settings.name}   •   {Total} chunks",EditorStyles.boldLabel);
@@ -369,26 +328,52 @@ namespace Aftermath.Prototype.Editor
             }
             Initialise();
             tab=Mathf.Clamp(tab,0,Sections.Length-1);
-            using var row=new EditorGUILayout.HorizontalScope();
-            using (new EditorGUILayout.VerticalScope(GUILayout.Width(110)))
-            {
-                GUILayout.Label("TOWNSHIP",EditorStyles.boldLabel);
-                GUILayout.Label($"{Across} × {Across}  •  125 m",EditorStyles.miniLabel);
-                foreach(int i in new[]{0,12,1,2,3,4,5,6,7,8,9,10,11})
-                {
-                    if (i==8) GUILayout.Space(12);
-                    if (SuiteNavigation.Button(Sections[i],!experimentOpen && tab==i,GUILayout.Height(28))) { experimentOpen=false; Switch(i); }
-                }
-                if(SuiteNavigation.Button("Experimental",experimentOpen,GUILayout.Height(28))) experimentOpen=true;
+            if(catalogueTown!=settings && !TownshipQueue.Busy && !TownshipOutput.Busy){
+                catalogueTown=settings;
+                v4SettingsLoaded=false;
+                tileSpace=null;
+                failedUpdate=false;
+                Discover(true);
+                externalChanges=plan&&plan.localEstates&&plan.layoutInputs!=EstateInputs(setup);
             }
-            if(experimentOpen){ DrawExperiment(); return; }
+            using var row=new EditorGUILayout.HorizontalScope();
+            using(new EditorGUILayout.VerticalScope(GUILayout.Width(90),GUILayout.ExpandHeight(true))){
+                for(int i=0;i<Pages.Length;i++){
+                    if(i==5)GUILayout.FlexibleSpace();
+                    bool active=Array.IndexOf(Pages[i],tab)>=0;
+                    if(active)lastPage[i]=tab;
+                    var old=GUI.backgroundColor;
+                    if(i==5)GUI.backgroundColor=new Color(.22f,1,.46f);
+                    if(SuiteNavigation.Button(Layers[i],active,GUILayout.Height(42)))Navigate(lastPage[i]);
+                    GUI.backgroundColor=old;
+                }
+            }
             EditorGUI.BeginChangeCheck();
-            using (var controls=new EditorGUILayout.ScrollViewScope(scroll,GUILayout.Width(panelWidth)))
-            {
+            var area=GUILayoutUtility.GetRect(1,10000,1,10000,GUILayout.ExpandWidth(true),GUILayout.ExpandHeight(true));
+            if(tab==14)ExperimentMap(area);
+            else if(plan){
+                if(!preview&&Event.current.type==EventType.Repaint)Bake();
+                float size=Mathf.Min(area.width,area.height);
+                if(size>1&&preview)Map(new Rect(area.center.x-size*.5f,area.center.y-size*.5f,size,size));
+            }else GUI.Label(area,"Create or open a town in Main, then update the mockup.",EditorStyles.centeredGreyMiniLabel);
+            if(EditorGUI.EndChangeCheck()&&tab!=14)Remember();
+            Splitter();
+            using var dock=new EditorGUILayout.VerticalScope(GUILayout.Width(panelWidth),GUILayout.ExpandHeight(true));
+            int layer=Array.FindIndex(Pages,p=>Array.IndexOf(p,tab)>=0);
+            GUILayout.Label(Layers[layer],EditorStyles.boldLabel);
+            if(Pages[layer].Length>1){
+                using var tabs=new EditorGUILayout.HorizontalScope();
+                foreach(int page in Pages[layer])
+                    if(TabIcon(Sections[page],Icons[page],tab==page,false))Navigate(page);
+            }
+            if(tab==1)Submenu(ref roadTab,RoadTabs);
+            if(tab==2)Submenu(ref estateTab,EstateTabs);
+            if(tab==3)Submenu(ref buildingCategory,BuildingTabs);
+            bool busy=TownshipOutput.Busy||TownshipQueue.Busy;
+            EditorGUI.BeginChangeCheck();
+            using(var controls=new EditorGUILayout.ScrollViewScope(scroll,GUILayout.ExpandHeight(true))){
                 scroll=controls.scrollPosition;
-                GUILayout.Label(Sections[tab],EditorStyles.boldLabel);
-                using (new EditorGUI.DisabledScope(TownshipOutput.Busy || TownshipQueue.Busy))
-                {
+                using(new EditorGUI.DisabledScope(busy)){
                     string before=Inputs();
                     string roadRules=tab==1 && before.Length>0?JsonUtility.ToJson(draft):null;
                     EditorGUI.BeginChangeCheck();
@@ -403,22 +388,159 @@ namespace Aftermath.Prototype.Editor
                         }
                         else Invalidate(tab);
                     }
-                    if(tab!=11)Actions();
+
+                    if(tab>=3&&tab<=7)Actions();
+                    if(tab==9&&plan)Inspector();
                 }
-                TownshipQueue.Draw(settings,tab==8);
-                if (tab!=8 && !string.IsNullOrEmpty(notice)) EditorGUILayout.HelpBox(notice,MessageType.None);
-                if (plan && tab!=8) Inspector();
+                if(tab==8||TownshipQueue.Busy)TownshipQueue.Draw(settings,tab==8);
+                if(!string.IsNullOrEmpty(notice))EditorGUILayout.HelpBox(notice,failedUpdate?MessageType.Error:MessageType.None);
             }
-            Splitter();
-            if (plan)
-            {
-                if (!preview && Event.current.type==EventType.Repaint) Bake();
-                var area=GUILayoutUtility.GetRect(1,10000,1,10000,GUILayout.ExpandWidth(true),GUILayout.ExpandHeight(true));
-                float size=Mathf.Min(area.width,area.height);
-                if (size>1 && preview) Map(new Rect(area.center.x-size*.5f,area.y,size,size));
+            if(EditorGUI.EndChangeCheck()&&tab!=14)Remember();
+            bool current=CurrentMockup;
+            var tint=GUI.contentColor;
+            GUI.contentColor=failedUpdate?new Color(1,.42f,.35f):current?new Color(.47f,1,.63f):new Color(1,.75f,.24f);
+            GUILayout.Label(failedUpdate?"Mockup update failed":current?"Mockup up to date":"Pending layout changes",EditorStyles.boldLabel);
+            GUI.contentColor=tint;
+
+            using(new EditorGUI.DisabledScope(busy||!settings.terrain)){
+                if(GUILayout.Button("Update Mockup",GUILayout.Height(38))){
+                    GUI.FocusControl(null);
+                    failedUpdate=true;
+                    try{
+                        failedUpdate=!PreviewBuildings(fullLayout:true);
+                        if(!failedUpdate)externalChanges=false;
+                    }
+                    catch(Exception ex){notice=ex.Message;Debug.LogException(ex);}
+                    GUIUtility.ExitGUI();
+                }
             }
-            else EditorGUILayout.HelpBox("Create or load a town in World, then update the road mockup.",MessageType.Info);
-            if (EditorGUI.EndChangeCheck() && tab!=0 && tab!=8 && tab!=11) Remember();
+        }
+
+        bool CurrentMockup=>!failedUpdate&&plan&&plan.localEstates&&settings.stage==3&&baked&&baked.plan==plan&&
+            plan.layoutInputs!=null&&plan.layoutInputs.StartsWith("TownshipV2|",StringComparison.Ordinal)&&!externalChanges;
+        bool externalChanges;
+        TownshipSettings catalogueTown;
+        bool failedUpdate;
+        [SerializeField] int roadTab,estateTab;
+        [SerializeField] int[] lastPage={0,12,2,4,7,8,10};
+        static readonly int[][] Pages={new[]{0,13},new[]{12,1},new[]{2,3},new[]{4,5,6},new[]{7},new[]{8,9},new[]{10,11,14}};
+        static readonly string[] Layers={"Main","World","Buildings","Surfaces","Lighting","Generate","Debug"};
+        static readonly string[] Icons={"SceneAsset Icon","Grid Icon","Prefab Icon","GameObject Icon","Material Icon","Texture Icon","Terrain Icon","Light Icon","PlayButton","ViewToolZoom","console.infoicon","RectTool","Terrain Icon","console.infoicon","Settings"};
+        static readonly string[] RoadTabs={"A-roads","Secondary","Feeders","Estate","Widths","Markings"};
+        static readonly string[] EstateTabs={"Housing","Groups","Shops","Industry","Greenbelt"};
+        static readonly string[] BuildingTabs={"Housing","Shops","Industry"};
+        void Navigate(int page){
+            if(tab==page)return;
+            GUI.FocusControl(null);
+            layoutHint=null;tab=page;scroll=Vector2.zero;
+            GUIUtility.ExitGUI();
+        }
+        bool TabIcon(string title,string icon,bool active,bool square){
+            var style=new GUIStyle(EditorStyles.miniButton){imagePosition=ImagePosition.ImageAbove,fontSize=10,padding=new RectOffset(1,1,3,3)};
+            var old=GUI.backgroundColor;
+            if(active)GUI.backgroundColor=new Color(.3f,.96f,.58f);
+            float side=Mathf.Min(62,(panelWidth-20)/6);
+            var size=EditorGUIUtility.GetIconSize();
+            EditorGUIUtility.SetIconSize(new Vector2(18,18));
+            bool click=GUILayout.Button(new GUIContent(title,EditorGUIUtility.IconContent(icon).image,title),style,
+                GUILayout.Height(square?side:42),square?GUILayout.Width(side):GUILayout.ExpandWidth(true));
+            EditorGUIUtility.SetIconSize(size);
+            GUI.backgroundColor=old;
+            return click;
+        }
+        void Submenu(ref int index,string[] labels){
+            using var row=new EditorGUILayout.HorizontalScope();
+            for(int i=0;i<labels.Length;i++){
+                string icon=labels==RoadTabs?RoadIcons[i]:CategoryIcons[i];
+                if(TabIcon(labels[i],icon,index==i,true)&&index!=i){
+                    GUI.FocusControl(null);index=i;scroll=Vector2.zero;GUIUtility.ExitGUI();
+                }
+            }
+            GUILayout.Label(labels[index],EditorStyles.boldLabel);
+        }
+        static readonly string[] RoadIcons={"MoveTool","RotateTool","Grid Icon","RectTool","ScaleTool","Settings"};
+        static readonly string[] CategoryIcons={"Prefab Icon","Folder Icon","GameObject Icon","Settings","Terrain Icon"};
+
+        int IntCard(string title,int value,int min,int max)=>Mathf.RoundToInt(Card(title,value,min,max,true));
+        float Card(string title,float value,float min,float max,bool integer=false){
+            var frame=EditorGUILayout.GetControlRect(false,88);
+            var aid=new Rect(frame.xMax-80,frame.y+8,72,72);
+            var left=new Rect(frame.x+10,frame.center.y-22,frame.width-101,19);
+            EditorGUI.LabelField(left,title,EditorStyles.boldLabel);
+            left.y+=25;
+            value=integer?EditorGUI.IntSlider(left,(int)value,(int)min,(int)max):EditorGUI.Slider(left,value,min,max);
+            if(Event.current.type==EventType.Repaint){
+                var green=new Color(.28f,.77f,.48f);
+                EditorGUI.DrawRect(new Rect(frame.x,frame.y,frame.width,1),green);
+                EditorGUI.DrawRect(new Rect(frame.x,frame.yMax-1,frame.width,1),green);
+                EditorGUI.DrawRect(new Rect(frame.x,frame.y,1,frame.height),green);
+                EditorGUI.DrawRect(new Rect(frame.xMax-1,frame.y,1,frame.height),green);
+                Diagram(aid,title,Mathf.InverseLerp(min,max,value),value);
+            }
+            return value;
+        }
+
+        void Diagram(Rect box,string title,float t,float value){
+            GUI.BeginGroup(box);
+            EditorGUI.DrawRect(new Rect(0,0,72,72),new Color(.08f,.16f,.15f));
+            var colour=tab==12?new Color(.23f,.66f,.92f):tab!=1?new Color(.52f,.84f,.6f):
+                roadTab==0?new Color(1,.52f,.19f):roadTab==1?new Color(1,.84f,.29f):new Color(.4f,.74f,1);
+            var old=Handles.color;
+            void Line(Vector2 a,Vector2 b,float width,Color c){
+                Handles.color=c;
+                Handles.DrawAAPolyLine(width,new Vector3[]{a,b});
+            }
+            if(tab==12){
+                for(int y=0;y<72;y++){
+                    float x=36+Mathf.Sin(y*.09f)*(title.StartsWith("Meander")?t*19:7);
+                    float w=title.StartsWith("River")?value:14;
+                    float bank=title.StartsWith("Bank")?value:3;
+                    EditorGUI.DrawRect(new Rect(x-w/2-bank,y,w+2*bank,1),new Color(.44f,.69f,.36f));
+                    EditorGUI.DrawRect(new Rect(x-w/2,y,w,1),colour);
+                }
+            }else if(title.Contains("curvature")||title=="Count"){
+                int n=title=="Count"?(int)value:1;
+                for(int k=0;k<n;k++){
+                    float y=72f*(k+1)/(n+1);
+                    var p=new Vector2(2,y);
+                    for(int x=3;x<=70;x+=2){
+                        var q=new Vector2(x,y+Mathf.Sin((x-2)*.09f)*(n==1?t*22:4));
+                        Line(p,q,4,colour);p=q;
+                    }
+                }
+            }else if(title.Contains("bearing")||title.Contains("Rotation")){
+                Line(new Vector2(3,57),new Vector2(69,57),4,Color.gray);
+                float a=value*Mathf.Deg2Rad;
+                Line(new Vector2(36,57),new Vector2(36,57)+new Vector2(Mathf.Cos(a),-Mathf.Sin(a))*32,4,colour);
+            }else if(title.Contains("Spacing")||title.Contains("Separation")||title.Contains("Setback")){
+                float gap=5+21*t;
+                for(int sign=-1;sign<=1;sign+=2)
+                    Line(new Vector2(36+sign*gap,5),new Vector2(36+sign*gap,67),7,colour);
+                Line(new Vector2(36-gap,36),new Vector2(36+gap,36),2,Color.white);
+            }else if(title.Contains("size")||title.Contains("radius")||title.Contains("depth")){
+                float side=14+46*t;
+                EditorGUI.DrawRect(new Rect(36-side/2,36-side/2,side,side),colour);
+            }else if(title.Contains("rounding")){
+                float radius=2+28*t;
+                Line(new Vector2(8,0),new Vector2(8,62-radius),6,colour);
+                Line(new Vector2(8+radius,62),new Vector2(72,62),6,colour);
+                var centre=new Vector2(8+radius,62-radius);
+                Vector2 Arc(float a)=>centre+radius*new Vector2(-Mathf.Cos(a),Mathf.Sin(a));
+                for(int i=0;i<16;i++)Line(Arc(i*Mathf.PI/32),Arc((i+1)*Mathf.PI/32),6,colour);
+            }else if(tab==1&&roadTab==4){
+                Line(new Vector2(36,0),new Vector2(36,72),26,Color.gray);
+                Line(new Vector2(36,0),new Vector2(36,72),6+18*t,colour);
+            }else{
+                Line(new Vector2(4,58),new Vector2(68,58),5,Color.gray);
+                bool count=title.Contains("stations")||title.Contains("budget")||title.Contains("sites");
+                int n=count?(int)value:title.Contains("%")||title.Contains("density")?Mathf.RoundToInt(t*6):3;
+                for(int i=0;i<n;i++){
+                    float x=36+(i-(n-1)*.5f)*(n>3?62f/n:14+10*t);
+                    Line(new Vector2(x,56),new Vector2(x,45-38*t),Mathf.Min(5,48f/n),colour);
+                }
+            }
+            Handles.color=old;
+            GUI.EndGroup();
         }
 
         void Inspector()
@@ -446,7 +568,7 @@ namespace Aftermath.Prototype.Editor
                         estateOverlay=GUILayout.Toggle(estateOverlay,"Estate outlines and hover");
                         if(!string.IsNullOrEmpty(plan.layoutNotice))EditorGUILayout.HelpBox(plan.layoutNotice,MessageType.Warning);
                     }
-                    if(OverlayPage(tab)&&baked&&baked.plan==plan&&settings.stage==3){
+                    if(baked&&baked.plan==plan&&settings.stage==3){
                         GUILayout.Label("Preview layers",EditorStyles.miniBoldLabel);
                         roadsOnly=!GUILayout.Toggle(!roadsOnly,"Building footprints");
                         ToggleLayer(4,"Surface colours");
@@ -481,9 +603,9 @@ namespace Aftermath.Prototype.Editor
                 }
 
             }
-        int layerPreview;
-        static bool OverlayPage(int page)=>page>=3&&page<=7;
-        bool VisibleLayer(int page)=>OverlayPage(tab)&&baked&&baked.plan==plan&&settings.stage==3&&
+        [SerializeField] int layerPreview;
+
+        bool VisibleLayer(int page)=>baked&&baked.plan==plan&&settings.stage==3&&
             (layerPreview&(1<<page))!=0;
         void ToggleLayer(int page,string label){
             int bit=1<<page;
@@ -642,7 +764,7 @@ namespace Aftermath.Prototype.Editor
             var e=Event.current;
             var offset=e.mousePosition/size-new Vector2(.5f,.5f);
             offset.y=-offset.y;
-            if (bounds.Contains(e.mousePosition))
+            if (GUIUtility.hotControl==0 && bounds.Contains(e.mousePosition))
             {
                 if (e.type==EventType.ScrollWheel)
                 {

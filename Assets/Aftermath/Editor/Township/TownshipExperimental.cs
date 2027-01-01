@@ -139,11 +139,6 @@ namespace Aftermath.Prototype.Editor
 
     internal sealed partial class TownshipPanel
     {
-        [NonSerialized] bool experimentOpen;
-        void DrawExperiment(){
-            using var content=new EditorGUILayout.HorizontalScope();
-            DrawLocalEstates();
-        }
         // World-space clearance for independently rotated grids and the freeform roads.
         readonly struct EstateBox
         {
@@ -332,6 +327,14 @@ namespace Aftermath.Prototype.Editor
                 int minLength=Math.Max(18,width+10);
                 bool TryStreet(int x,int y,int dx,int dy,int max,int junction){
                     if(roads.Count>=cfg.tileArms)return false;
+                    // Opposing stems at one feeder junction must not both turn
+                    // with the same handedness. The caller already tries the reverse.
+                    if(dy==0 && y!=0 && roads.Exists(r=>
+                        Mathf.Abs(r.a.x-x)<=2*Half && r.a.y*y<0 &&
+                        r.a.y==r.b.y && (r.b.x-r.a.x)*dx<0)){
+                        cfg.V3Reject("Opposing hooked branches");
+                        return false;
+                    }
                     cfg.v4GreyTrials++;
                     var a=World(new Vector2(x,y));var heading=axis*dx+down*dy;
                     int reach=0;
@@ -521,15 +524,15 @@ namespace Aftermath.Prototype.Editor
         int tileLength=111,tileArms=7,tileDepth=2,tileHeads=12,tileMix=58,tileFrontage=83,tileBelt=26,tileTrees=82;
         float tileZoom=1,mapHalf,mapHeight;
         bool tileGrid,tileHierarchy=true,tileOwners,tileEdges;
-        Vector2 tilePan,tileScroll;
+        Vector2 tilePan;
         readonly List<LocalEstate> districts=new();
         readonly List<(Vector2 a,Vector2 b,int kind)> localLinks=new();
         readonly List<(Vector2 p,float size)> woods=new();
         EstateSpace tileSpace;
 
-        // Shared V1.1 state; V4 generation is selected only by the experimental preview.
+        // Shared layout controls for the production and diagnostic views.
         bool tileZones=true,tileGroupOverlay,tileEstateOutlines=true,tileAssigned=true;
-        int tileMapSize=1000,tileGeneratedSize;
+        int tileMapSize=1000;
         int tileResidentialDensity=100,tileShopDensity=100,tileIndustryDensity=100;
         int tileShopFrontage=240,tileIndustryFrontage=160,tileIndustrySites=2;
         int tileShopRadius=115,tileIndustryRadius=145;
@@ -647,7 +650,7 @@ namespace Aftermath.Prototype.Editor
             float length=(b-a).magnitude;
             if(length<4)return;
             if(productionRules!=null){
-                var roadUse=estate==null?(roadKind==1?Use.Link:roadKind==3?Use.Arterial:Use.Secondary):roadHalf==6?Use.Link:Use.Local;
+                var roadUse=estate==null?(roadKind==4?Use.Local:roadKind==1?Use.Link:roadKind==3?Use.Arterial:Use.Secondary):roadHalf==6?Use.Link:Use.Local;
                 float outside=Asphalt(productionRules,roadUse)*.5f+productionRules.pavement;
                 if(outside>roadHalf)offset+=Mathf.Ceil(outside-roadHalf);
             }
@@ -799,7 +802,7 @@ namespace Aftermath.Prototype.Editor
             if(points.Count>1)productionRoutes.Add(route);
         }
 
-        void GenerateLocalEstatesV3(bool experimentalV4=false)
+        void GenerateLocalEstatesV3(bool experimentalV4)
         {
             localLinks.Clear();woods.Clear();districts.Clear();tileBanks.Clear();tileBridges.Clear();
             v3Lots.Clear();v3Zones.Clear();tileCatalogueAudit.Clear();v3Seams.Clear();v3Rejects.Clear();v3Eligible.Clear();v3Filled.Clear();v3Usable.Clear();v3Counts.Clear();
@@ -896,7 +899,7 @@ namespace Aftermath.Prototype.Editor
                 if(kind==1||kind==4)v3LocalRoads.Add(box);
             }
             void Path(List<Vector2> path,int kind){
-                CaptureRoute(path,kind==3?Use.Arterial:kind==2?Use.Secondary:Use.Link);
+                CaptureRoute(path,kind==3?Use.Arterial:kind==2?Use.Secondary:kind==4?Use.Local:Use.Link);
                 for(int i=1;i<path.Count;i++)Link(path[i-1],path[i],kind);
                 float half=kind==3?10:kind==2?7:kind==4?5:6;
                 for(int i=1;i+1<path.Count;i++)if(V3JoinBox(path[i-1],path[i],path[i+1],half,out var join)){
@@ -1539,6 +1542,12 @@ namespace Aftermath.Prototype.Editor
                             localLinks.RemoveRange(links,localLinks.Count-links);
                             continue;
                         }
+                        // Export only committed candidates, including the curved approach and through tail.
+                        if(productionRoutes!=null){
+                            CaptureRoute(approach,Use.Link);
+                            foreach(var street in estate.roads)
+                                CaptureRoute(new List<Vector2>{estate.World(street.a),estate.World(street.b)},Use.Local,street.turn);
+                        }
                         districts.Add(estate);entries.Add((start,dir));v4FeederCount++;
                         for(int i=initial;i<v3Lots.Count;i++)v3EarlierEstatePlots.Add(v3Lots[i].Box);
                         accepted=true;break;
@@ -1549,7 +1558,7 @@ namespace Aftermath.Prototype.Editor
         }
 
         static string EstateInputs(Options options){
-            var key=new System.Text.StringBuilder("V1.1|");
+            var key=new System.Text.StringBuilder("TownshipV2|");
             key.Append(options.depth).Append('|').Append(options.fill);
             string Id(UnityEngine.Object asset)=>asset?AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(asset)):"-";
             if(options.catalogue!=null)foreach(var asset in options.catalogue)
@@ -1578,7 +1587,7 @@ namespace Aftermath.Prototype.Editor
                 worker.tileWater=rules.enableRiver;worker.tileWidth=rules.riverWidth;worker.tileMeander=rules.meanderStrength;
                 worker.ReadEstateControls(cfg);
                 worker.tileResidentialDensity=worker.tileResidentialDensity*options.fill/100;
-                worker.GenerateLocalEstatesV3();
+                worker.GenerateLocalEstatesV3(true);
                 output.layoutInputs=EstateInputs(options);
                 worker.WriteEstatePlan(output);
             }finally{DestroyImmediate(worker);}
@@ -1610,7 +1619,7 @@ namespace Aftermath.Prototype.Editor
             }
             foreach(var lot in v3Lots){
                 if(!lot.asset)continue; // Diagnostic reservations have no spawnable member.
-                var use=lot.estate==null?(lot.roadKind==1?Use.Link:lot.roadKind==3?Use.Arterial:Use.Secondary):
+                var use=lot.estate==null?(lot.roadKind==4?Use.Local:lot.roadKind==1?Use.Link:lot.roadKind==3?Use.Arterial:Use.Secondary):
                     (lot.sourceHalf>5.5f?Use.Link:Use.Local);
                 var station=lot.p+lot.along*(lot.width*.5f)-lot.rear*lot.offset+shift;
                 int id=-1;
@@ -1696,11 +1705,10 @@ namespace Aftermath.Prototype.Editor
             tileSeed=draft.seed;tileWater=draft.enableRiver;tileWidth=draft.riverWidth;tileMeander=draft.meanderStrength;
         }
 
-        void DrawLocalEstates()
+        void ExperimentControls()
         {
             if(!v4SettingsLoaded){ReadExperimentalDefaults();v4SettingsLoaded=true;}
-            using(var panel=new EditorGUILayout.ScrollViewScope(tileScroll,GUILayout.Width(270))){
-                tileScroll=panel.scrollPosition;
+            {
                 GUILayout.Label("Road & Estate Layout V4",EditorStyles.boldLabel);
                 int Slide(string name,int value,int lo,int hi)=>EditorGUILayout.IntSlider(name,value,lo,hi);
                 if(foldWorld=EditorGUILayout.Foldout(foldWorld,"World",true)){
@@ -1710,11 +1718,16 @@ namespace Aftermath.Prototype.Editor
                     tileMapSize=size==0?500:size==1?1000:2000;
                     GUILayout.Label($"{tileMapSize/125} × {tileMapSize/125} chunks · 125 m");
                 }
-                if(GUILayout.Button("Regenerate estates",GUILayout.Height(27))||tileSpace==null||tileGeneratedSize!=tileMapSize){
-                    tileGeneratedSize=tileMapSize;
+                if(GUILayout.Button("Regenerate estates",GUILayout.Height(27))||tileSpace==null){
+
                     productionGroups=draft.local?.groups;
                     if(productionGroups==null||productionGroups.Length!=4)productionGroups=null;
-                    GenerateLocalEstatesV3(true);
+                    productionRules=draft;
+                    int density=tileResidentialDensity;
+                    try{
+                        tileResidentialDensity=density*setup.fill/100;
+                        GenerateLocalEstatesV3(true);
+                    }finally{tileResidentialDensity=density;}
                 }
                 if(foldRiver=EditorGUILayout.Foldout(foldRiver,"River",true)){
                     tileWater=EditorGUILayout.Toggle("Enable River",tileWater);
@@ -1832,12 +1845,15 @@ namespace Aftermath.Prototype.Editor
                 if(GUILayout.Button("Fit map")){tileZoom=1;tilePan=Vector2.zero;}
                 }
             }
-            var area=GUILayoutUtility.GetRect(1,10000,1,10000,GUILayout.ExpandWidth(true),GUILayout.ExpandHeight(true));
+        }
+
+        void ExperimentMap(Rect area){
+            if(tileSpace==null)return;
             GUI.BeginGroup(area);
             try{
                 var centre=area.size*.5f;
                 var ev=Event.current;
-                if(new Rect(Vector2.zero,area.size).Contains(ev.mousePosition)){
+                if(GUIUtility.hotControl==0&&new Rect(Vector2.zero,area.size).Contains(ev.mousePosition)){
                     if(tileEstateOutlines&&EditorWindow.mouseOverWindow)EditorWindow.mouseOverWindow.wantsMouseMove=true;
                     if(ev.type==EventType.ScrollWheel){
                         float old=tileZoom;

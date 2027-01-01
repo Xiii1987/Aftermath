@@ -41,9 +41,9 @@ namespace Aftermath.Prototype.Editor
             notice="Baseline copied. Generate a mockup to apply the new road dimensions.";
         }
 
-        void Discover()
+        void Discover(bool merge=false)
         {
-            var ids=AssetDatabase.FindAssets("t:BuildingTemplate",new[]{"Assets/Aftermath"});
+            var ids=AssetDatabase.FindAssets("t:BuildingTemplate",new[]{"Assets"});
             Array.Sort(ids,StringComparer.Ordinal);
             var available=new List<BuildingTemplate>();
             foreach(string id in ids)
@@ -51,7 +51,15 @@ namespace Aftermath.Prototype.Editor
                 var t=AssetDatabase.LoadAssetAtPath<BuildingTemplate>(AssetDatabase.GUIDToAssetPath(id));
                 if (UrbanBuildingVisuals.ValidPrefab(t) && DesignerPlotPacker.TownshipGeometryValid(t)) available.Add(t);
             }
+            setup.weights??=new List<TownshipBake.Options.Weight>();
+            if(merge && setup.catalogue!=null){
+                var combined=new List<BuildingTemplate>(setup.catalogue);
+                foreach(var asset in available)if(!combined.Contains(asset))combined.Add(asset);
+                if(combined.Count==setup.catalogue.Length)return;
+                available=combined;
+            }
             setup.catalogue=available.ToArray();
+            if(merge&&plan)Invalidate(3);
             notice=available.Count+" eligible Workshop templates found.";
         }
 
@@ -110,7 +118,7 @@ namespace Aftermath.Prototype.Editor
 
         void World()
         {
-            GUILayout.Label($"{Size} × {Size} m   /   {Total} chunks   /   125 m",EditorStyles.boldLabel);
+
             TownControls();
             setup.palette=(UrbanTilePalette)EditorGUILayout.ObjectField("Tile palette",setup.palette,typeof(UrbanTilePalette),false);
             if (EditorUtility.IsPersistent(settings) && GUILayout.Button("Locate Township settings")) EditorGUIUtility.PingObject(settings);
@@ -118,38 +126,36 @@ namespace Aftermath.Prototype.Editor
 
         void RoadSettings()
         {
-                if(SectionOpen("Asphalt and pavements")){
-                draft.arterialWidth=Aftermath.BuildingWorkshop.Editor.SuiteNavigation.Slider("A-road",draft.arterialWidth,3,10);
+                if(roadTab==4){
+                draft.arterialWidth=Card("A-road",draft.arterialWidth,3,10);
                 Hint("A-road (m)",draft.arterialWidth,3,"Higher values widen the rendered strip.");
-                draft.secondaryWidth=Aftermath.BuildingWorkshop.Editor.SuiteNavigation.Slider("Secondary",draft.secondaryWidth,3,9);
+                draft.secondaryWidth=Card("Secondary",draft.secondaryWidth,3,9);
                 Hint("Secondary (m)",draft.secondaryWidth,2,"Higher values widen the rendered strip.");
-                draft.linkWidth=Aftermath.BuildingWorkshop.Editor.SuiteNavigation.Slider("B-road",draft.linkWidth,3,8);
+                draft.linkWidth=Card("B-road",draft.linkWidth,3,8);
                 Hint("B-road (m)",draft.linkWidth,1,"Higher values widen the rendered strip.");
-                draft.localWidth=Aftermath.BuildingWorkshop.Editor.SuiteNavigation.Slider("Residential",draft.localWidth,2,7);
+                draft.localWidth=Card("Residential",draft.localWidth,2,7);
                 Hint("Residential (m)",draft.localWidth,4,"Higher values widen the rendered strip.");
-                draft.pavement=Aftermath.BuildingWorkshop.Editor.SuiteNavigation.Slider("Pavement",draft.pavement,.5f,2.5f);
+                draft.pavement=Card("Pavement",draft.pavement,.5f,2.5f);
                 Hint("Pavement (m)",draft.pavement,2,"Higher values widen the rendered strip.");
-                draft.rounding=Aftermath.BuildingWorkshop.Editor.SuiteNavigation.Slider("Junction rounding",draft.rounding,0,4);
+                draft.rounding=Card("Junction rounding",draft.rounding,0,4);
                 Hint("Junction rounding (m)",draft.rounding,1,"Higher values soften junction corners.");
                 }
-            if(SectionOpen("Mesh spacing and markings",false))
+            if(roadTab==5)
                 UrbanSurfaceEditor.DrawRoadSettings(setup.surfaces,ref markings);
         }
 
-        int buildingCategory;
+        [SerializeField] int buildingCategory;
         void Buildings()
         {
-                setup.depth=Aftermath.BuildingWorkshop.Editor.SuiteNavigation.IntSlider("Maximum depth",setup.depth,8,100);
-                setup.fill=Aftermath.BuildingWorkshop.Editor.SuiteNavigation.IntSlider("Plot fill %",setup.fill,0,100);
-                if(plan&&plan.localEstates)EditorGUILayout.HelpBox("Estate group weights and street setbacks are set in Estates and Roads. The following three controls apply to legacy plans.",MessageType.Info);
-                using(new EditorGUI.DisabledScope(plan&&plan.localEstates)){
-                setup.terraceChance=Aftermath.BuildingWorkshop.Editor.SuiteNavigation.IntSlider("Terrace bias %",setup.terraceChance,0,100);
-                setup.setback=Aftermath.BuildingWorkshop.Editor.SuiteNavigation.Slider("Setback (m)",setup.setback,.25f,4);
-                setup.tolerance=Aftermath.BuildingWorkshop.Editor.SuiteNavigation.Slider("Bend tolerance (m)",setup.tolerance,.1f,4);
+                setup.depth=IntCard("Maximum depth",setup.depth,8,100);
+                setup.fill=IntCard("Plot fill %",setup.fill,0,100);
+                if(plan&&!plan.localEstates){
+                setup.terraceChance=IntCard("Terrace bias %",setup.terraceChance,0,100);
+                setup.setback=Card("Setback (m)",setup.setback,.25f,4);
+                setup.tolerance=Card("Bend tolerance (m)",setup.tolerance,.1f,4);
                 }
-                Illustration();
                 if (GUILayout.Button("Find published Workshop templates")) { Discover(); Invalidate(3); }
-                buildingCategory=GUILayout.Toolbar(buildingCategory,new[]{"Housing","Shops","Industry"});
+
                 GUILayout.Label("Township spawn weights",EditorStyles.boldLabel);
                 TemplateControls();
                 if(GUILayout.Button("Reset to Workshop weights")) { setup.weights.Clear(); Invalidate(3); }
@@ -278,17 +284,7 @@ namespace Aftermath.Prototype.Editor
         {
             bool capture=EditorGUILayout.Toggle("Capture plot diagnostics",settings.capturePlotDiagnostics);
             if(capture!=settings.capturePlotDiagnostics){settings.capturePlotDiagnostics=capture;Remember();}
-            bool ready=plan && settings.stage>=2 && plan.routes!=null && plan.routes.Length>0;
-            if(!ready) EditorGUILayout.HelpBox("Update Roads and Estates first.",MessageType.Info);
-            using(new EditorGUI.DisabledScope(!ready))
-                if(GUILayout.Button("Update Mockup",GUILayout.Height(30)))
-                {
-                    PreviewBuildings();
-                    GUIUtility.ExitGUI();
-                }
-            if(baked && settings.stage<3)
-                EditorGUILayout.HelpBox("Showing the previous building mix. Update Mockup to apply your changes.",MessageType.Info);
-            else if(baked) GUILayout.Label("Click a plot to identify its building.",EditorStyles.miniLabel);
+            if(baked)GUILayout.Label("Click a plot to identify its building.",EditorStyles.miniLabel);
         }
 
         // Publish a copy only when the user saves or starts construction.
@@ -346,12 +342,12 @@ namespace Aftermath.Prototype.Editor
             return true;
         }
 
-        bool PreviewBuildings(bool repack=false)
+        bool PreviewBuildings(bool repack=false,bool fullLayout=false)
         {
             if (!setup.surfaces) { notice="Township surface library is missing."; return false; }
             if (setup.catalogue.Length==0) Discover();
             EnsureBoundarySettings();
-            bool layoutChanged=plan.localEstates&&plan.layoutInputs!=EstateInputs(setup);
+            bool layoutChanged=fullLayout||plan.localEstates&&plan.layoutInputs!=EstateInputs(setup);
             bool preserve=!layoutChanged&&!repack&&baked&&baked.partyFenceVersion==2&&baked.plan==plan&&settings.stage==3&&baked.rows!=null&&
                 !Array.Exists(baked.rows,TownshipPlanner.RepeatedTerrace)&&!Array.Exists(baked.rows,row=>{
                     for(int j=0;j<row.count;j++)if(row.At(j).rearGardenMask!=(TownshipGardenDressing.Outline(row,j)!=null&&Array.Exists(TownshipGardenDressing.Outline(row,j),v=>v.y>TownshipBake.Row.DepthOf(row.At(j))+.001f)))return true;
@@ -359,7 +355,8 @@ namespace Aftermath.Prototype.Editor
                 });
             var result=preserve?Instantiate(baked):CreateInstance<TownshipBake>();
             result.boundarySettings=settings.boundarySettings;
-            result.plan=Instantiate(plan);
+            result.plan=fullLayout?CreateInstance<TownshipPlan>():Instantiate(plan);
+            if(fullLayout)result.plan.rules=JsonUtility.FromJson<TownshipPlan.Rules>(JsonUtility.ToJson(draft));
             result.plan.hideFlags=HideFlags.None;
             result.plan.name="Resolved township";
             result.settings=JsonUtility.FromJson<TownshipBake.Options>(JsonUtility.ToJson(setup));
@@ -368,8 +365,17 @@ namespace Aftermath.Prototype.Editor
             {
                 // Refresh the entire dependent layout on an explicit repack or a catalogue edit.
                 // Ordinary bakes keep the persisted assignments and route indices.
-                if(result.plan.localEstates&&!preserve&&(repack||layoutChanged))
+                if(fullLayout||result.plan.localEstates&&!preserve&&(repack||layoutChanged))
                     BuildEstatePlan(result.plan,result.settings);
+                if(fullLayout && result.plan.placements.Length==0){
+                    // An empty catalogue can still preview the road network and eligibility warnings.
+                    Show(result.plan);
+                    DestroyImmediate(result);
+                    settings.stage=2;settings.completed=0;settings.start=-1;
+                    Recount();Remember();
+                    notice="Roads only. No eligible placements. Check Estates / Groups before baking.";
+                    return false;
+                }
                 var planner=new TownshipPlanner(result.plan.rules);
                 if(preserve)planner.RebuildBoundaries(result,settings.capturePlotDiagnostics);
                 else planner.Resolve(result,buildDetails:false,captureDiagnostics:settings.capturePlotDiagnostics);

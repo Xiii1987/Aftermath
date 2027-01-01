@@ -54,7 +54,7 @@ namespace Aftermath.Prototype.Editor
             if(GUIUtility.hotControl!=id) return;
             if(e.type==EventType.MouseDrag)
             {
-                panelWidth=Mathf.Clamp(panelWidth+e.delta.x,315,800);
+                panelWidth=Mathf.Clamp(panelWidth-e.delta.x,340,800);
                 e.Use();
                 EditorWindow.focusedWindow?.Repaint();
             }
@@ -65,6 +65,59 @@ namespace Aftermath.Prototype.Editor
         {
             var next=(TownshipSettings)EditorGUILayout.ObjectField("Town data",EditorUtility.IsPersistent(settings)?settings:null,typeof(TownshipSettings),false);
             if(next && next!=settings && next.options!=null && next.options.surfaces) OpenTown(next);
+            GUILayout.Label($"Current seed   {draft.seed}");
+            using(new EditorGUI.DisabledScope(UnsavedTerrain)){
+                if(GUILayout.Button("Create New Town",GUILayout.Height(32))){
+                    var dialog=CreateInstance<NewTownDialog>();
+                    dialog.owner=this;
+                    dialog.titleContent=new GUIContent("Create New Town");
+                    dialog.minSize=new Vector2(415,490);
+                    var previous=(townName,newSeed,newAcross,height,splat,resolution,patch,windSpeed,windAmount,
+                        windStrength,terrainMaterial,newGrass,newRepeat,grassSource,seedSource);
+                    dialogConfirmed=false;
+                    dialog.ShowModalUtility();
+                    if(!dialogConfirmed)
+                        (townName,newSeed,newAcross,height,splat,resolution,patch,windSpeed,windAmount,
+                            windStrength,terrainMaterial,newGrass,newRepeat,grassSource,seedSource)=previous;
+                    if(dialogConfirmed){
+                        dialogConfirmed=false;
+                        Flush();
+                        SpawnTerrain();
+                    }
+                    GUIUtility.ExitGUI();
+                }
+            }
+            if(UnsavedTerrain){townName=EditorGUILayout.TextField("Town name",townName);SavePrompt();}
+
+            var terrain=ActiveTerrain();
+            if(settings.terrain && !terrain && GUILayout.Button(UnsavedTerrain?"Place temporary terrain":"Place saved terrain")) Place(settings.terrain);
+            using(new EditorGUI.DisabledScope(!terrain))
+                if(GUILayout.Button("Set Aftermath Shader"))
+                    notice=Aftermath.Stylise.EditorTools.TerrainLightingSetup.Apply(terrain,false);
+        }
+
+        bool dialogConfirmed;
+        sealed class NewTownDialog : EditorWindow
+        {
+            internal TownshipPanel owner;
+            void OnGUI(){
+                if(!owner){Close();return;}
+                owner.CreationFields();
+                GUILayout.FlexibleSpace();
+                string safe=System.Text.RegularExpressions.Regex.Replace(owner.townName.Trim(),@"[^a-zA-Z0-9 _-]","_");
+                bool exists=AssetDatabase.IsValidFolder(Output+"/"+safe);
+                if(exists)EditorGUILayout.HelpBox("Choose an unused town name.",MessageType.Warning);
+                using var row=new EditorGUILayout.HorizontalScope();
+                if(GUILayout.Button("Cancel"))Close();
+                using(new EditorGUI.DisabledScope(exists||safe.Length==0))
+                    if(GUILayout.Button("Confirm")){
+                        owner.dialogConfirmed=true;
+                        Close();
+                    }
+            }
+        }
+
+        void CreationFields(){
             townName=EditorGUILayout.TextField("New town name",townName);
             if(seedSource!=settings){ seedSource=settings; newSeed=draft.seed; }
             newSeed=EditorGUILayout.IntField("New town seed",newSeed);
@@ -82,15 +135,7 @@ namespace Aftermath.Prototype.Editor
             GrassDefaults();
             newGrass=(Texture2D)EditorGUILayout.ObjectField("Grass on save",newGrass,typeof(Texture2D),false);
             newRepeat=EditorGUILayout.Slider("Grass repeat (m)",newRepeat,.1f,32);
-            using(new EditorGUI.DisabledScope(string.IsNullOrWhiteSpace(townName)))
-                if(GUILayout.Button("Create New Town",GUILayout.Height(32))) SpawnTerrain();
-            if(UnsavedTerrain) SavePrompt();
-            if(!newGrass) EditorGUILayout.HelpBox("No grass texture selected. Terrain will start blank.",MessageType.Info);
-            var terrain=ActiveTerrain();
-            if(settings.terrain && !terrain && GUILayout.Button(UnsavedTerrain?"Place temporary terrain":"Place saved terrain")) Place(settings.terrain);
-            using(new EditorGUI.DisabledScope(!terrain))
-                if(GUILayout.Button("Set Aftermath Shader"))
-                    notice=Aftermath.Stylise.EditorTools.TerrainLightingSetup.Apply(terrain,false);
+            if(!newGrass)EditorGUILayout.HelpBox("Terrain will start without grass.",MessageType.Info);
         }
 
         void OpenTown(TownshipSettings next)
@@ -131,7 +176,7 @@ namespace Aftermath.Prototype.Editor
             return data;
         }
 
-        // No database calls, texture layers, painting or streaming on this button.
+        // Create the flat terrain before publishing the new settings and grass layer.
         void SpawnTerrain()
         {
             var data=FlatTerrain(newAcross*ChunkSize);
@@ -154,7 +199,8 @@ namespace Aftermath.Prototype.Editor
             radius=session.radius;
             Show(null);
             Recount();
-            notice="Temporary terrain created. No assets written.";
+            notice="Temporary terrain created.";
+            SaveTown(false);
             GUIUtility.ExitGUI();
         }
 
@@ -186,7 +232,7 @@ namespace Aftermath.Prototype.Editor
             if(AssetDatabase.IsValidFolder(Output+"/"+safe))
             {
                 var existing=AssetDatabase.LoadAssetAtPath<TownshipSettings>(Output+"/"+safe+"/"+safe+".asset");
-                if(copy || !existing || !existing.terrain || existing.options==null || !existing.options.surfaces || existing.rules==null)
+                if(UnsavedTerrain || copy || !existing || !existing.terrain || existing.options==null || !existing.options.surfaces || existing.rules==null)
                 {
                     notice="That town folder already exists. Choose a different name for Save As.";
                     return;
@@ -298,6 +344,10 @@ namespace Aftermath.Prototype.Editor
             }
             else Place(data);
             Debug.Log($"Township created {safe} in {elapsed.ElapsedMilliseconds} ms with {data.terrainLayers.Length} terrain layers.",data);
+            if(temporary){
+                try{Aftermath.Stylise.EditorTools.TerrainLightingSetup.Apply(temporary,false);}
+                catch(Exception ex){Debug.LogException(ex);EditorUtility.DisplayDialog("Town saved","Shader setup failed. "+ex.Message,"OK");}
+            }
             OpenTown(next);
         }
 
@@ -319,6 +369,7 @@ namespace Aftermath.Prototype.Editor
 
         void Invalidate(int page)
         {
+            if(page<=3)failedUpdate=false;
             if(layerPreview!=0){
                 if(page<=3)layerPreview=0;
                 if(preview)DestroyImmediate(preview);
@@ -352,23 +403,6 @@ namespace Aftermath.Prototype.Editor
             else if(File.Exists(path)) throw new IOException("Unexpected asset at "+path);
             else AssetDatabase.CreateAsset(next,path);
             return next;
-        }
-
-        void LayoutPreview()
-        {
-            var next=CreateInstance<TownshipPlan>();
-            next.rules=JsonUtility.FromJson<Rules>(JsonUtility.ToJson(draft));
-            if(setup.catalogue==null||setup.catalogue.Length==0)Discover();
-            try{BuildEstatePlan(next,setup);}
-            catch(Exception ex){DestroyImmediate(next);notice=ex.Message;Debug.LogException(ex);return;}
-            roadsOnly=tab==1;
-            if(!UnsavedTerrain) next=SaveLayout(next,Folder);
-            Show(next);
-            Recount();
-            settings.stage=tab; settings.completed=0; settings.start=-1;
-            notice=UnsavedTerrain?"Temporary mockup updated.":tab==1?"Roads saved. Continue to Estates.":"Estates and frontage saved.";
-            Remember();
-            GUIUtility.ExitGUI();
         }
 
         void AssignTerrainSurfaces()
@@ -412,25 +446,10 @@ namespace Aftermath.Prototype.Editor
 
         void Actions()
         {
-            if(tab<1 || tab>7) return;
-            if(!settings.terrain){ EditorGUILayout.HelpBox("Create a town in World first.",MessageType.Info); return; }
+            if(tab<3 || tab>7) return;
+            if(!settings.terrain){ EditorGUILayout.HelpBox("Create a town in Main first.",MessageType.Info); return; }
             if(UnsavedTerrain && tab>=3){ SavePrompt(); return; }
-            if(tab<=2)
-            {
-                Illustration();
-                bool ready=tab==1 || plan && settings.stage>=tab-1;
-                bool riverChanged=plan&&(plan.rules.enableRiver!=draft.enableRiver||
-                    plan.rules.riverWidth!=draft.riverWidth||plan.rules.meanderStrength!=draft.meanderStrength);
-                if(riverChanged&&settings.stage>0){Invalidate(1);ready=tab==1;}
-                bool current=settings.stage>=tab && plan && !Event.current.shift;
-                if(!ready) EditorGUILayout.HelpBox("Update "+Sections[tab-1]+" first.",MessageType.Info);
-                using(new EditorGUI.DisabledScope(!ready || current))
-                    if(GUILayout.Button(current?"Up to date • Shift to rebuild":tab==1?"Update Roads":"Update Mockup",GUILayout.Height(30)))
-                    {
-                        LayoutPreview();
-                    }
-            }
-            if(tab<3) return;
+
             if(tab>=4&&baked&&baked.plan==plan&&settings.stage==3){
                 if(GUILayout.Button((VisibleLayer(tab)?"Refresh ":"Preview ")+Sections[tab]+(tab==5?" • selected chunk":""))){
                     layerPreview|=1<<tab;
@@ -446,7 +465,7 @@ namespace Aftermath.Prototype.Editor
                     if(GUILayout.Button("Assign Surfaces to Terrain")) AssignTerrainSurfaces();
             int pass=tab-3;
             EnsureBoundarySettings();
-            bool available=baked && settings.stage==3 && (pass==0 || (settings.completed&1)!=0&&!BoundarySettingsChanged());
+            bool available=baked && plan && (!plan.localEstates || CurrentMockup) && settings.stage==3 && (pass==0 || (settings.completed&1)!=0&&!BoundarySettingsChanged());
             if(BoundarySettingsChanged())EditorGUILayout.HelpBox("Boundary settings changed. Bake Roads and Buildings before updating further layers.",MessageType.Warning);
             if(!available) EditorGUILayout.HelpBox(pass==0?"Update building preview first.":"Bake roads and buildings first.",MessageType.Info);
             using(new EditorGUI.DisabledScope(!available))
@@ -628,12 +647,12 @@ namespace Aftermath.Prototype.Editor
             if(GUILayout.Button("Save town data")){ KeepBuildingPreview(); Remember(); Flush(); notice="Town data saved."; }
             townName=EditorGUILayout.TextField("Copy name",townName);
             if(GUILayout.Button("Save As • new terrain and layout")) SaveTown(true);
-            EditorGUILayout.HelpBox("Open towns in World. Copies require a fresh bake.",MessageType.None);
+            EditorGUILayout.HelpBox("Open towns in Main. Copies require a fresh bake.",MessageType.None);
             if(!plan || plan.routes==null) return;
             double metres=0;
             foreach(var road in plan.routes)
                 for(int i=1;i<road.points.Length;i++) metres+=Vector2.Distance(road.points[i],road.points[i-1]);
-            GUILayout.Label($"{metres/1000:0.0} km of roads   •   {plan.plots.Length:N0} plots");
+            GUILayout.Label($"{metres/1000:0.0} km of roads");
             long bytes=0;
             for(int i=0;i<5;i++)
             {
