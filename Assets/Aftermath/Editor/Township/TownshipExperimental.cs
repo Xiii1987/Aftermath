@@ -33,7 +33,7 @@ namespace Aftermath.Prototype.Editor
             internal RectInt[] footprint;
         }
 
-        internal static List<EstatePattern> EstatePatterns(Options options, bool includeAssigned, List<string> audit)
+        internal static List<EstatePattern> EstatePatterns(Options options, bool includeAssigned, List<string> audit,string[] slots=null)
         {
             var db=WorkshopGroups.Load();
             var result=new List<EstatePattern>();
@@ -43,7 +43,8 @@ namespace Aftermath.Prototype.Editor
             var discovered=Array.ConvertAll(ids,id=>AssetDatabase.LoadAssetAtPath<BuildingTemplate>(AssetDatabase.GUIDToAssetPath(id)));
             var assets=new List<BuildingTemplate>(active);
             foreach(var asset in discovered)if(asset&&!assets.Contains(asset))assets.Add(asset);
-            bool ResidentialGroup(WorkshopGroups.Group g)=>g!=null&&Array.Exists(new[]{"Interwar","1980s Semi","Detached","Terraced"},
+            slots??=new[]{"Interwar","1980s Semi","Detached","Terraced"};
+            bool ResidentialGroup(WorkshopGroups.Group g)=>g!=null&&Array.Exists(slots,
                 n=>string.Equals(n,g.title.Trim(),StringComparison.OrdinalIgnoreCase));
             string Eligibility(BuildingTemplate asset){
                 if(!asset)return "missing template";
@@ -114,7 +115,7 @@ namespace Aftermath.Prototype.Editor
                 foreach(var group in db.groups){
                     if(group==null||group.weight<=0||!group.Includes(asset))continue;
                     string name=group.title.Trim();
-                    if(!Array.Exists(new[]{"Interwar","1980s Semi","Detached","Terraced"},n=>string.Equals(n,name,StringComparison.OrdinalIgnoreCase)))continue;
+                    if(!ResidentialGroup(group))continue;
                     result.Add(new EstatePattern{asset=asset,group=group,use=d.zone,width=d.w,core=d.h,depth=pattern.depth,
                         min=d.min,gap=d.gap,weight=weight,maximum=pattern.maximum,pair=d.pair,mirror=d.mirror,edge=d.edge,footprint=pattern.footprint});
                 }
@@ -1144,7 +1145,7 @@ namespace Aftermath.Prototype.Editor
                 patterns=pool;centre=(a+b)*.5f;axis=(b-a).normalized;down=V3Normal(axis);
                 radius=Math.Max(size/2,Mathf.CeilToInt((b-a).magnitude*.5f)+8);
                 tiles=new int[2*radius,2*radius];rng=new System.Random(seed);
-                style=GroupIndex(pool[0].group.title);mix=cfg.tileMix;
+                style=cfg.GroupIndex(pool[0].group.title);mix=cfg.tileMix;
                 spineHalf=Mathf.RoundToInt((b-a).magnitude*.5f);
                 Reserve(-spineHalf,-6,spineHalf,6);
                 int spacing=2*(cfg.V3MaxDepth(pool)+Half+cfg.tileSetback);
@@ -1743,7 +1744,8 @@ namespace Aftermath.Prototype.Editor
         sealed class V3Lot
         {
             internal Vector2 p,along,rear;
-            internal int width,depth,core,party,group,unit,roadKind;
+            internal int width,depth,core,party,group,unit,roadKind,gap;
+            internal float offset,sourceHalf;
             internal bool mirror;
             internal Use use;
             internal BuildingTemplate asset;
@@ -1753,7 +1755,9 @@ namespace Aftermath.Prototype.Editor
         }
 
         static string GroupName(int g)=>g==0?"Interwar":g==1?"1980s Semi":g==2?"Detached":g==3?"Terraced":"Roadside";
-        static int GroupIndex(string title){
+        string[] productionGroups;
+        int GroupIndex(string title){
+            if(productionGroups!=null)return Array.FindIndex(productionGroups,n=>string.Equals(n,title.Trim(),StringComparison.OrdinalIgnoreCase));
             for(int i=0;i<4;i++)if(string.Equals(GroupName(i),title.Trim(),StringComparison.OrdinalIgnoreCase))return i;
             return -1;
         }
@@ -1799,6 +1803,11 @@ namespace Aftermath.Prototype.Editor
         {
             float length=(b-a).magnitude;
             if(length<4)return;
+            if(productionRules!=null){
+                var roadUse=estate==null?(roadKind==3?Use.Arterial:Use.Secondary):roadHalf==6?Use.Link:Use.Local;
+                float outside=Asphalt(productionRules,roadUse)*.5f+productionRules.pavement;
+                if(outside>roadHalf)offset+=Mathf.Ceil(outside-roadHalf);
+            }
             // Reverse the negative side so Normal(along) is always the rear, as in production.
             var along=(b-a)/length*side;var rear=V3Normal(along);
             var start=(side>0?a:b)+rear*offset;
@@ -1859,7 +1868,7 @@ namespace Aftermath.Prototype.Editor
                     if(half>.001f&&(v3Roads.Check(apron)||v3Water.Check(apron)||v3Plots.Check(apron))){reason="Access or junction";continue;}
                     foreach(var p in unit){
                         bool mirror=p.pair&&((batch.Count%2==1)^p.mirror);
-                        var lot=new V3Lot{p=start+along*at,along=along,rear=rear,width=p.width,depth=p.depth,core=p.core,
+                        var lot=new V3Lot{gap=choice.gap,offset=offset,sourceHalf=roadHalf,p=start+along*at,along=along,rear=rear,width=p.width,depth=p.depth,core=p.core,
                             mirror=mirror,party=p.pair?(batch.Count%2==0?1:-1):0,group=p.group==null?group:GroupIndex(p.group.title),unit=v3Lots.Count+1,use=p.use,asset=p.asset,estate=estate,footprint=p.footprint,roadKind=roadKind};
                         var box=lot.Box;
                         var chunk=(p.asset,Mathf.FloorToInt((box.p.x+mapHalf)/125),Mathf.FloorToInt((box.p.y+mapHeight)/125));
@@ -1909,6 +1918,28 @@ namespace Aftermath.Prototype.Editor
             }
         }
 
+        // Capture continuous routes before the preview splits them into drawing strips.
+        List<Route> productionRoutes;
+        Route pendingSpan;
+        Rules productionRules;
+        void CaptureRoute(List<Vector2> path,Use use,bool turn=false){
+            if(productionRoutes==null)return;
+            var shift=Vector2.one*mapHalf;
+            var route=pendingSpan??new Route{use=use};
+            pendingSpan=null;
+            route.plainLocalEnd=use==Use.Local&&!turn;
+            var points=new List<Vector2>{path[0]+shift};
+            for(int i=1;i<path.Count;i++){
+                var a=path[i-1];var b=path[i];
+                if((b-a).sqrMagnitude<.000001f)continue;
+                // Keep long spines visible to the metre mask and chunk slicer.
+                int steps=Mathf.Max(1,Mathf.CeilToInt((b-a).magnitude/4));
+                for(int j=1;j<=steps;j++)points.Add(Vector2.Lerp(a,b,j/(float)steps)+shift);
+            }
+            route.points=points.ToArray();
+            if(points.Count>1)productionRoutes.Add(route);
+        }
+
         void GenerateLocalEstatesV3()
         {
             localLinks.Clear();roadside.Clear();woods.Clear();districts.Clear();tileBanks.Clear();tileBridges.Clear();
@@ -1918,11 +1949,11 @@ namespace Aftermath.Prototype.Editor
             tileSpace=new EstateSpace(.001f);v3Roads=new EstateSpace(.001f);v3Water=new EstateSpace(.001f);v3Plots=new EstateSpace(.001f);v3EarlierEstatePlots=new EstateSpace(.001f);v3Arterials=new EstateSpace(-.01f);v3LocalRoads=new EstateSpace(.001f);
             v3Used=0;v3Developable=0;v3AcceptedOverlaps=0;v3MainCount=0;v3SecondaryCount=0;tileV3Notice=null;
             var opt=setup?.catalogue!=null&&setup.catalogue.Length>0?setup:baked?baked.settings:setup;
-            tilePatterns.Clear();tilePatterns.AddRange(TownshipPlanner.EstatePatterns(opt,tileAssigned,tileCatalogueAudit));
+            tilePatterns.Clear();tilePatterns.AddRange(TownshipPlanner.EstatePatterns(opt,tileAssigned,tileCatalogueAudit,productionGroups));
             var missing=new List<string>();
             for(int i=0;i<4;i++){
                 int g=i;
-                if(!tilePatterns.Exists(p=>p.group!=null&&GroupIndex(p.group.title)==g))missing.Add(GroupName(g));
+                if(!tilePatterns.Exists(p=>p.group!=null&&GroupIndex(p.group.title)==g))missing.Add(productionGroups==null?GroupName(g):productionGroups[g]);
             }
             if(missing.Count>0)tileV3Notice="No eligible published templates for "+string.Join(", ",missing)+". Check Workshop groups, catalogue and weights.";
             var rng=new System.Random(tileSeed);
@@ -1988,6 +2019,7 @@ namespace Aftermath.Prototype.Editor
                 // Bridge straightening can move the route. Reject before reserving
                 // any geometry if the finished first trunk misses the centre.
                 if(requireCentre&&!PassesCentre(path))return false;
+                if(productionRoutes!=null)pendingSpan=route;
                 tileBridges.Add(deck);tileSpace.Add(deck);v3Roads.Add(deck);if(use==Use.Arterial)v3Arterials.Add(deck);return true;
             }
             bool Inside(Vector2 p)=>Mathf.Abs(p.x)<=mapHalf&&Mathf.Abs(p.y)<=mapHeight;
@@ -2005,6 +2037,7 @@ namespace Aftermath.Prototype.Editor
                 if(kind==1)v3LocalRoads.Add(box);
             }
             void Path(List<Vector2> path,int kind){
+                CaptureRoute(path,kind==3?Use.Arterial:kind==2?Use.Secondary:Use.Link);
                 for(int i=1;i<path.Count;i++)Link(path[i-1],path[i],kind);
                 float half=kind==3?10:kind==2?7:6;
                 for(int i=1;i+1<path.Count;i++)if(V3JoinBox(path[i-1],path[i],path[i+1],half,out var join)){
@@ -2261,9 +2294,17 @@ namespace Aftermath.Prototype.Editor
                         foreach(var l in localLinks)if(l.kind>=2&&Intersection(finish,finish+dir*25,l.a,l.b,out var t)&&t<nearest){
                             nearest=t;end=Vector2.Lerp(finish,finish+dir*25,t);
                         }
-                        if(nearest<=1&&!v3Water.Check(V3Strip(finish,end,6))&&!v3Plots.Check(V3Strip(finish,end,6)))Link(finish,end,1);
+                        if(nearest<=1&&!v3Water.Check(V3Strip(finish,end,6))&&!v3Plots.Check(V3Strip(finish,end,6))){
+                            Link(finish,end,1);
+                            if(productionRoutes!=null){
+                                productionRoutes.RemoveAt(productionRoutes.Count-1);
+                                approach.Add(end);CaptureRoute(approach,Use.Link);
+                            }
+                        }
                     }
                     var estate=new LocalEstate(this,first,finish,size,rng.Next(),pool);
+                    if(productionRoutes!=null)foreach(var street in estate.roads)
+                        CaptureRoute(new List<Vector2>{estate.World(street.a),estate.World(street.b)},Use.Local,street.turn);
                     districts.Add(estate);entrances.Add(start);break;
                 }
             }
@@ -2347,6 +2388,133 @@ namespace Aftermath.Prototype.Editor
                 if((!pocket&&!belt)||trees.Next(100)>=tileTrees||!V3Inside(new EstateBox(p,Vector2.right,size,size)))continue;
                 if(!tileSpace.Check(new EstateBox(p,Vector2.right,size,size)))woods.Add((p,size));
             }
+        }
+
+        static string EstateInputs(Options options){
+            var key=new System.Text.StringBuilder();
+            key.Append(options.depth).Append('|').Append(options.fill);
+            string Id(UnityEngine.Object asset)=>asset?AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(asset)):"-";
+            if(options.catalogue!=null)foreach(var asset in options.catalogue)
+                key.Append('|').Append(Id(asset));
+            if(options.weights!=null)foreach(var item in options.weights)if(item!=null)
+                key.Append('|').Append(Id(item.template)).Append('/').Append(item.amount).Append('/').Append(item.maximum);
+            var groups=WorkshopGroups.Load();
+            if(groups)foreach(var group in groups.groups)if(group!=null){
+                key.Append('|').Append(group.title).Append('/').Append(group.weight);
+                foreach(var member in group.members)key.Append('/').Append(Id(member));
+            }
+            return key.ToString();
+        }
+
+        static void BuildEstatePlan(TownshipPlan output,Options options){
+            var worker=CreateInstance<TownshipPanel>();
+            try{
+                worker.setup=options;
+                worker.productionRoutes=new List<Route>();worker.productionRules=output.rules;
+                var rules=output.rules;
+                var cfg=rules.local??=new EstateOptions();
+                worker.productionGroups=cfg.groups!=null&&cfg.groups.Length==4?cfg.groups:new EstateOptions().groups;
+                if(new HashSet<string>(worker.productionGroups,StringComparer.OrdinalIgnoreCase).Count!=4)
+                    throw new InvalidOperationException("Select four distinct estate groups.");
+                worker.tileMapSize=rules.Size;worker.tileSeed=rules.seed;
+                worker.tileWater=rules.enableRiver;worker.tileWidth=rules.riverWidth;worker.tileMeander=rules.meanderStrength;
+                worker.tileMains=cfg.tileMains;
+                worker.tileCount=cfg.tileCount;
+                worker.tileSpacing=cfg.tileSpacing;
+                worker.tileReach=cfg.tileReach;
+                worker.tileAngleMin=cfg.tileAngleMin;
+                worker.tileAngleMax=cfg.tileAngleMax;
+                worker.tileDensity=cfg.tileDensity;
+                worker.tileConnect=cfg.tileConnect;
+                worker.tileMin=cfg.tileMin;
+                worker.tileMax=cfg.tileMax;
+                worker.tileTilt=cfg.tileTilt;
+                worker.tileSetback=cfg.tileSetback;
+                worker.tileSeparation=cfg.tileSeparation;
+                worker.tileLength=cfg.tileLength;
+                worker.tileArms=cfg.tileArms;
+                worker.tileDepth=cfg.tileDepth;
+                worker.tileHeads=cfg.tileHeads;
+                worker.tileMix=cfg.tileMix;
+                worker.tileFrontage=cfg.tileFrontage;
+                worker.tileBelt=cfg.tileBelt;
+                worker.tileTrees=cfg.tileTrees;
+                worker.tileMainCurve=cfg.tileMainCurve;
+                worker.tileYellowCurve=cfg.tileYellowCurve;
+                worker.tileBlueCurve=cfg.tileBlueCurve;
+                worker.tileBankClearance=cfg.tileBankClearance;
+                worker.tileResidentialDensity=cfg.tileResidentialDensity;
+                worker.tileShopDensity=cfg.tileShopDensity;
+                worker.tileIndustryDensity=cfg.tileIndustryDensity;
+                worker.tileShopFrontage=cfg.tileShopFrontage;
+                worker.tileIndustryFrontage=cfg.tileIndustryFrontage;
+                worker.tileIndustrySites=cfg.tileIndustrySites;
+                worker.tileShopRadius=cfg.tileShopRadius;
+                worker.tileIndustryRadius=cfg.tileIndustryRadius;
+                worker.tileAssigned=cfg.tileAssigned;
+                worker.tileResidentialDensity=worker.tileResidentialDensity*options.fill/100;
+                worker.GenerateLocalEstatesV3();
+                output.layoutInputs=EstateInputs(options);
+                worker.WriteEstatePlan(output);
+            }finally{DestroyImmediate(worker);}
+        }
+
+        void WriteEstatePlan(TownshipPlan output){
+            if(v3MainCount==0)throw new InvalidOperationException("No valid A-road crossing. Adjust road or river controls.");
+            var shift=Vector2.one*mapHalf;
+            var areas=new List<EstateArea>();
+            var zones=new List<District>();
+            var membership=new Dictionary<V3Lot,int>();
+            var placements=new List<EstatePlacement>();
+            var plots=new List<Plot>();
+            foreach(var e in districts){
+                var edges=new List<Vector2>();
+                foreach(var edge in e.outline){edges.Add(e.World(edge.a)+shift);edges.Add(e.World(edge.b)+shift);}
+                areas.Add(new EstateArea{title=$"Estate {areas.Count+1} · {productionGroups[e.style]}",group=e.style,
+                    use=Use.Housing,count=e.plotCount,edges=edges.ToArray()});
+            }
+            foreach(var zone in v3Zones){
+                var edges=new List<Vector2>();
+                foreach(var edge in zone.outline){edges.Add(edge.a+shift);edges.Add(edge.b+shift);}
+                int count=0;
+                foreach(var lot in zone.lots)if(lot.asset){membership[lot]=areas.Count;count++;}
+                areas.Add(new EstateArea{title=zone.name+(count==0?" (reserved)":""),group=-1,
+                    use=zone.use,count=count,edges=edges.ToArray()});
+                zones.Add(new District{centre=zone.anchor+shift,use=zone.use,radius=zone.use==Use.Shops?tileShopRadius:tileIndustryRadius});
+                if(zone.reason!=null)tileV3Notice+=" "+zone.name+" reserved only. "+zone.reason;
+            }
+            foreach(var lot in v3Lots){
+                if(!lot.asset)continue; // Diagnostic reservations have no spawnable member.
+                var use=lot.estate==null?(lot.roadKind==3?Use.Arterial:Use.Secondary):
+                    (lot.sourceHalf>5.5f?Use.Link:Use.Local);
+                var station=lot.p+lot.along*(lot.width*.5f)-lot.rear*lot.offset+shift;
+                int id=-1;
+                for(int i=0;i<productionRoutes.Count&&id<0;i++){
+                    var route=productionRoutes[i];if(route.use!=use)continue;
+                    var pts=route.points;
+                    for(int j=1;j<pts.Length;j++){
+                        var a=pts[j-1];var d=pts[j]-a;
+                        if(Mathf.Abs(Vector2.Dot(d.normalized,lot.along))<.9999f)continue;
+                        if((a+d*Mathf.Clamp01(Vector2.Dot(station-a,d)/d.sqrMagnitude)-station).sqrMagnitude<.0001f){id=i;break;}
+                    }
+                }
+                if(id<0)throw new InvalidOperationException("A packed frontage lost its source road.");
+                int area=membership.TryGetValue(lot,out int zoneId)?zoneId:lot.estate==null?-1:districts.IndexOf(lot.estate);
+                placements.Add(new EstatePlacement{asset=lot.asset,unit=lot.unit,gap=lot.gap,pair=lot.party!=0,mirror=lot.mirror,
+                    group=lot.group,area=area,offset=lot.offset});
+                plots.Add(new Plot{use=lot.use,route=id,along=lot.along,frontage=lot.width,depth=lot.core,
+                    centre=lot.p+shift+lot.along*(lot.width*.5f)+lot.rear*(lot.core*.5f)});
+            }
+            output.estatePlotArea=0;output.estateDryArea=v3Developable;output.estateOverlaps=v3AcceptedOverlaps;
+            output.yellowLength=0;output.yellowFilled=0;
+            foreach(var entry in v3Eligible)output.yellowLength+=entry.Value;
+            foreach(var lot in v3Lots)if(lot.asset){
+                output.estatePlotArea+=lot.width*lot.depth;
+                if(lot.estate==null&&lot.roadKind==2)output.yellowFilled+=lot.width;
+            }
+            output.localEstates=true;output.placements=placements.ToArray();output.areas=areas.ToArray();
+            output.woodland=woods.ConvertAll(w=>w.p+shift).ToArray();output.layoutNotice=tileV3Notice;
+            new TownshipPlanner(output.rules).ImportEstates(output,productionRoutes,plots,zones);
         }
 
         void DrawLocalEstates()

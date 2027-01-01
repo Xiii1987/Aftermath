@@ -16,8 +16,13 @@ namespace Aftermath.Prototype
             public float fade,target;
         }
         readonly List<Canopy> canopies=new List<Canopy>();
-        readonly MaterialPropertyBlock fadeBlock=new MaterialPropertyBlock();
-        static readonly int TreeHide=Shader.PropertyToID("_AMTreeHide");
+        MaterialPropertyBlock fadeBlock;
+        int TreeHide;
+        void OnEnable()
+        {
+            fadeBlock ??= new MaterialPropertyBlock();
+            TreeHide=Shader.PropertyToID("_AMTreeHide");
+        }
         float nextOcclusion;
 
         void FindCanopies()

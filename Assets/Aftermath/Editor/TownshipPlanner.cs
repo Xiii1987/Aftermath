@@ -452,7 +452,7 @@ namespace Aftermath.Prototype.Editor
                 for (int j=0;j<=4;j++)
                 {
                     var p=Vector2.Lerp(road.points[i-1],road.points[i],j*.25f);
-                    if (road.use==Use.Local && i==road.points.Length-1 && j==4) radius+=3;
+                    if (road.use==Use.Local && !road.plainLocalEnd && i==road.points.Length-1 && j==4) radius+=3;
                     for (int y=(int)p.y-radius;y<=(int)p.y+radius;y++)
                     for (int x=(int)p.x-radius;x<=(int)p.x+radius;x++)
                         if ((uint)x<Size && (uint)y<Size && (new Vector2(x+.5f,y+.5f)-p).sqrMagnitude<=radius*radius)

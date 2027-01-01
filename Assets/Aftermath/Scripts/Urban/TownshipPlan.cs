@@ -16,11 +16,47 @@ namespace Aftermath.Prototype
         }
         public enum Use : byte { Green, Arterial, Secondary, Local, Housing, Shops, Industry, Link }
 
+        [Serializable] public sealed class EstateOptions
+        {
+            public int tileMains=1,tileCount=9,tileSpacing=345,tileReach=420,tileAngleMin=58,tileAngleMax=116;
+            public int tileDensity=86,tileConnect=75,tileMin=200,tileMax=320,tileTilt=16,tileSetback=1,tileSeparation=5;
+            public int tileLength=111,tileArms=7,tileDepth=2,tileHeads=12,tileMix=58,tileFrontage=83,tileBelt=26,tileTrees=82;
+            public float tileMainCurve=1,tileYellowCurve=1,tileBlueCurve=1,tileBankClearance=2;
+            public int tileResidentialDensity=100,tileShopDensity=100,tileIndustryDensity=100;
+            public int tileShopFrontage=240,tileIndustryFrontage=160,tileIndustrySites=2,tileShopRadius=115,tileIndustryRadius=145;
+            public bool tileAssigned=true;
+            public string[] groups={"Interwar","1980s Semi","Detached","Terraced"};
+        }
+        [Serializable] public sealed class EstateArea
+        {
+            public string title;
+            public Use use;
+            public int group,count;
+            public Vector2[] edges;
+        }
+        // Stored alongside the plan so a reload never needs to reconstruct a seed.
+        [Serializable] public struct EstatePlacement
+        {
+            public Aftermath.Buildings.BuildingTemplate asset;
+            public int unit,gap,group,area;
+            public bool pair,mirror;
+            public float offset;
+        }
+        public bool localEstates;
+        public EstatePlacement[] placements;
+        public EstateArea[] areas;
+        public Vector2[] woodland;
+        public float estatePlotArea,estateDryArea,yellowLength,yellowFilled;
+        public int estateOverlaps;
+        public string layoutNotice;
+        public string layoutInputs;
+
         [Serializable]
         public class Rules
         {
             // Zero is the original 2 km layout for assets saved before size selection.
             public int chunksAcross;
+            public EstateOptions local=new EstateOptions();
             public int Across=>chunksAcross==4 || chunksAcross==8 ? chunksAcross : DefaultAcross;
             public int Total=>Across*Across;
             public int Size=>Across*ChunkSize;
@@ -54,6 +90,7 @@ namespace Aftermath.Prototype
         {
             public Use use;
             public Vector2[] points;
+            public bool plainLocalEnd; // Legacy local routes retain their turning heads.
             public Vector2 bridgeStart,bridgeEnd;
             public bool HasBridge=>(bridgeEnd-bridgeStart).sqrMagnitude>0;
         }

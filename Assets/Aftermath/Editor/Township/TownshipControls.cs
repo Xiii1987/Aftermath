@@ -133,9 +133,12 @@ namespace Aftermath.Prototype.Editor
         {
                 setup.depth=Aftermath.BuildingWorkshop.Editor.SuiteNavigation.IntSlider("Maximum depth",setup.depth,8,100);
                 setup.fill=Aftermath.BuildingWorkshop.Editor.SuiteNavigation.IntSlider("Plot fill %",setup.fill,0,100);
+                if(plan&&plan.localEstates)EditorGUILayout.HelpBox("Estate group weights and street setbacks are set in Estates and Roads. The following three controls apply to legacy plans.",MessageType.Info);
+                using(new EditorGUI.DisabledScope(plan&&plan.localEstates)){
                 setup.terraceChance=Aftermath.BuildingWorkshop.Editor.SuiteNavigation.IntSlider("Terrace bias %",setup.terraceChance,0,100);
                 setup.setback=Aftermath.BuildingWorkshop.Editor.SuiteNavigation.Slider("Setback (m)",setup.setback,.25f,4);
                 setup.tolerance=Aftermath.BuildingWorkshop.Editor.SuiteNavigation.Slider("Bend tolerance (m)",setup.tolerance,.1f,4);
+                }
                 Illustration();
                 if (GUILayout.Button("Find published Workshop templates")) { Discover(); Invalidate(3); }
                 buildingCategory=GUILayout.Toolbar(buildingCategory,new[]{"Housing","Shops","Industry"});
@@ -340,7 +343,8 @@ namespace Aftermath.Prototype.Editor
             if (!setup.surfaces) { notice="Township surface library is missing."; return false; }
             if (setup.catalogue.Length==0) Discover();
             EnsureBoundarySettings();
-            bool preserve=!repack&&baked&&baked.partyFenceVersion==2&&baked.plan==plan&&settings.stage==3&&baked.rows!=null&&
+            bool layoutChanged=plan.localEstates&&plan.layoutInputs!=EstateInputs(setup);
+            bool preserve=!layoutChanged&&!repack&&baked&&baked.partyFenceVersion==2&&baked.plan==plan&&settings.stage==3&&baked.rows!=null&&
                 !Array.Exists(baked.rows,TownshipPlanner.RepeatedTerrace)&&!Array.Exists(baked.rows,row=>{
                     for(int j=0;j<row.count;j++)if(row.At(j).rearGardenMask!=(TownshipGardenDressing.Outline(row,j)!=null&&Array.Exists(TownshipGardenDressing.Outline(row,j),v=>v.y>TownshipBake.Row.DepthOf(row.At(j))+.001f)))return true;
                     return false;
@@ -354,11 +358,15 @@ namespace Aftermath.Prototype.Editor
             result.settings.surfaces=setup.surfaces;
             try
             {
+                // Refresh the entire dependent layout on an explicit repack or a catalogue edit.
+                // Ordinary bakes keep the persisted assignments and route indices.
+                if(result.plan.localEstates&&!preserve&&(repack||layoutChanged))
+                    BuildEstatePlan(result.plan,result.settings);
                 var planner=new TownshipPlanner(result.plan.rules);
                 if(preserve)planner.RebuildBoundaries(result,settings.capturePlotDiagnostics);
                 else planner.Resolve(result,buildDetails:false,captureDiagnostics:settings.capturePlotDiagnostics);
                 TownshipChecks.Validate(result);
-                if(settings.stage==3 && baked && baked.plan==plan &&
+                if(!layoutChanged&&!repack&&settings.stage==3 && baked && baked.plan==plan &&
                     baked.partyFenceVersion==2&&SameRows(baked,result)&&!BoundarySettingsChanged())
                 {
                     baked.plotDiagnostics=result.plotDiagnostics;

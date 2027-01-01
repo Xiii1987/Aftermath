@@ -358,12 +358,15 @@ namespace Aftermath.Prototype.Editor
         {
             var next=CreateInstance<TownshipPlan>();
             next.rules=JsonUtility.FromJson<Rules>(JsonUtility.ToJson(draft));
-            new TownshipPlanner(next.rules).Build(next,tab==2?plan.routes:null,tab==1);
+            if(setup.catalogue==null||setup.catalogue.Length==0)Discover();
+            try{BuildEstatePlan(next,setup);}
+            catch(Exception ex){DestroyImmediate(next);notice=ex.Message;Debug.LogException(ex);return;}
+            roadsOnly=tab==1;
             if(!UnsavedTerrain) next=SaveLayout(next,Folder);
             Show(next);
             Recount();
             settings.stage=tab; settings.completed=0; settings.start=-1;
-            notice=UnsavedTerrain?"Temporary mockup updated.":tab==1?"Roads saved. Continue to Estates.":"Estates saved. Road coordinates preserved.";
+            notice=UnsavedTerrain?"Temporary mockup updated.":tab==1?"Roads saved. Continue to Estates.":"Estates and frontage saved.";
             Remember();
             GUIUtility.ExitGUI();
         }

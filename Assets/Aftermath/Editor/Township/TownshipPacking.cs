@@ -1994,8 +1994,13 @@ namespace Aftermath.Prototype.Editor
         // Copy only the compact placements into the manifest.
         UrbanDecorationLibrary.TreeVariant[] variants;
         readonly HashSet<Vector2Int> treeCells=new HashSet<Vector2Int>();
+        readonly HashSet<Vector2Int> woodlandCells=new HashSet<Vector2Int>();
         void SelectTrees()
         {
+            woodlandCells.Clear();
+            if(manifest.plan.localEstates&&manifest.plan.woodland!=null)
+                foreach(var p in manifest.plan.woodland)
+                    woodlandCells.Add(new Vector2Int(Mathf.FloorToInt(p.x/7),Mathf.FloorToInt(p.y/7)));
             treeCells.Clear();
             var cfg=manifest.settings.surfaces.decorations;
             variants=cfg?cfg.trees:null;
@@ -2039,6 +2044,7 @@ namespace Aftermath.Prototype.Editor
                 if(!Eligible(cell))continue;
                 bool green=manifest.plan.At((ox+x)/TownshipPlan.Metres,(oy+y)/TownshipPlan.Metres)==TownshipPlan.Use.Green;
                 float chance=manifest.settings.overallTreeDensity*(green?manifest.settings.greenZoneDensity:manifest.settings.greenbeltDensity);
+                if(manifest.plan.localEstates&&!woodlandCells.Contains(new Vector2Int((ox+x)/7,(oy+y)/7)))continue;
                 float cluster=manifest.settings.treeClustering;
                 if(cluster>0){
                     float length=Mathf.Max(6,manifest.settings.groveSize);
@@ -2129,12 +2135,72 @@ namespace Aftermath.Prototype.Editor
             }
         }
 
+        internal void ImportEstates(TownshipPlan plan,List<Route> paths,List<Plot> lots,List<District> zones)
+        {
+            roads.AddRange(paths);plots.AddRange(lots);districts.AddRange(zones);
+            plan.river=river;
+            ReserveRoads();
+            foreach(var lot in plots){
+                var normal=Normal(lot.along);
+                int extent=Mathf.CeilToInt((lot.frontage+lot.depth)*.5f);
+                for(int y=Math.Max(0,(int)lot.centre.y-extent);y<Size&&y<=lot.centre.y+extent;y++)
+                for(int x=Math.Max(0,(int)lot.centre.x-extent);x<Size&&x<=lot.centre.x+extent;x++){
+                    var delta=new Vector2(x+.5f,y+.5f)-lot.centre;
+                    if(Mathf.Abs(Vector2.Dot(delta,lot.along))<lot.frontage*.5f&&
+                       Mathf.Abs(Vector2.Dot(delta,normal))<lot.depth*.5f)Paint(x,y,lot.use);
+                }
+            }
+            Export(plan);
+        }
+
+        // One atomic V3.2 unit becomes one production row, including mixed terraces.
+        void ResolveEstateRows(TownshipBake bake,bool diagnostics)
+        {
+            var plan=bake.plan;
+            var members=plan.placements;
+            if(members==null||members.Length!=plan.plots.Length||members.Length==0)
+                throw new InvalidOperationException("No resolved Local Estates placements. Check published groups and refresh Estates.");
+            for(int i=0;i<members.Length;){
+                var p=members[i];var lot=plan.plots[i];
+                int end=i+1;
+                while(end<members.Length&&members[end].unit==p.unit)end++;
+                int span=p.gap*2,depth=0;
+                var assets=new BuildingTemplate[end-i];
+                for(int j=i;j<end;j++){
+                    var asset=assets[j-i]=members[j].asset;
+                    var d=Read(asset);
+                    if(d==null||d.w!=plan.plots[j].frontage||d.h!=plan.plots[j].depth||
+                        d.zone!=plan.plots[j].use||bake.settings.WeightOf(asset)<=0||d.h>bake.settings.depth)
+                        throw new InvalidOperationException("Published template changed. Refresh the estate layout.");
+                    span+=d.w;depth=Math.Max(depth,d.h);
+                }
+                var away=Normal(lot.along);
+                var origin=lot.centre-lot.along*(lot.frontage*.5f+p.gap)-away*(lot.depth*.5f);
+                var row=new Row{origin=origin,right=lot.along,span=span,depth=depth,width=(int)lot.frontage,
+                    route=lot.route,template=p.asset,count=end-i,gap=p.gap,pair=p.pair,firstMirrored=p.mirror,
+                    members=p.asset.TerracedPlacement?assets:null,apron=new float[span+1],
+                    owner=bake.Owner(origin+(lot.along*span+away*depth)*.5f)};
+                float verge=p.offset-Asphalt(r,roads[lot.route].use)*.5f-r.pavement;
+                for(int x=0;x<=span;x++)row.apron[x]=Mathf.Max(.2f,verge+.4f);
+                placed.Add(row);i=end;
+            }
+            bake.rows=placed.ToArray();
+            ReserveRoads();
+            PlanGardens(diagnostics);
+            BuildBoundarySlices(bake);
+        }
+
         public void Resolve(TownshipBake bake,bool buildDetails=true,bool captureDiagnostics=false)
         {
             manifest=bake;
             bake.slices=new Slice[Total];
             roads.AddRange(bake.plan.routes);
             districts.AddRange(bake.plan.districts);
+            if(bake.plan.localEstates){
+                ResolveEstateRows(bake,captureDiagnostics);
+                if(buildDetails){Refresh(bake,3);Refresh(bake,4);}
+                return;
+            }
             foreach(var t in bake.settings.catalogue)
             {
                 var d=Read(t);

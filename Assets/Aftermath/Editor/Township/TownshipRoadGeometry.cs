@@ -41,6 +41,7 @@ namespace Aftermath.Prototype
         public sealed class Route
         {
             public readonly int priority;
+            readonly bool turningHead;
             public readonly List<Vector2> points=new List<Vector2>();
             public readonly List<float> arc=new List<float>();
             Vector2 min,max;
@@ -54,6 +55,7 @@ namespace Aftermath.Prototype
             public Route(TownshipPlan.Route route,Vector2 origin,TownshipPlan.Rules settings)
             {
                 priority=TownshipPlan.Priority(route.use);
+                turningHead=priority==1&&!route.plainLocalEnd;
                 Half=TownshipPlan.Asphalt(settings,route.use)*.5f;
                 var p=new List<Vector2>();
                 foreach(var v in route.points) p.Add(v-origin);
@@ -86,10 +88,10 @@ namespace Aftermath.Prototype
             public float Distance(Vector2 p)
             {
                 float d=Mathf.Max(Nearest(p,out _)-Half,CapDistance(p));
-                if(priority==1 && !capEnd) d=Mathf.Min(d,Vector2.Distance(p,points[points.Count-1])-Half-2.4f);
+                if(turningHead && !capEnd) d=Mathf.Min(d,Vector2.Distance(p,points[points.Count-1])-Half-2.4f);
                 return d;
             }
-            public float LowerBound(Vector2 p){float x=Mathf.Max(0,Mathf.Max(min.x-p.x,p.x-max.x)),y=Mathf.Max(0,Mathf.Max(min.y-p.y,p.y-max.y));return Mathf.Sqrt(x*x+y*y)-Half-(priority==1 ? 2.4f : 0);}
+            public float LowerBound(Vector2 p){float x=Mathf.Max(0,Mathf.Max(min.x-p.x,p.x-max.x)),y=Mathf.Max(0,Mathf.Max(min.y-p.y,p.y-max.y));return Mathf.Sqrt(x*x+y*y)-Half-(turningHead ? 2.4f : 0);}
         }
         public readonly List<Route> routes=new List<Route>();
         public readonly float pavementWidth,rounding;

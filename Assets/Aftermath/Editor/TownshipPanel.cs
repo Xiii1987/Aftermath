@@ -91,6 +91,70 @@ namespace Aftermath.Prototype.Editor
             if (page==9) zoom=1;
         }
 
+        bool legacyRoadControls,legacyEstateControls,estateOverlay,groupOverlay,landOverlay;
+        void EstateLayoutControls(bool roads){
+            var cfg=draft.local??=new EstateOptions();
+            if(cfg.groups==null||cfg.groups.Length!=4)cfg.groups=new EstateOptions().groups;
+            int Slide(string label,int value,int min,int max)=>EditorGUILayout.IntSlider(label,value,min,max);
+            if(roads){
+                    GUILayout.Label("Main A-roads",EditorStyles.boldLabel);
+                    cfg.tileMains=Slide("Count",cfg.tileMains,1,3);
+                    cfg.tileMainCurve=EditorGUILayout.Slider("A-road curvature",cfg.tileMainCurve,0,1);
+                    GUILayout.Label("Secondary routes",EditorStyles.boldLabel);
+                    cfg.tileYellowCurve=EditorGUILayout.Slider("Yellow curvature",cfg.tileYellowCurve,0,1);
+                    cfg.tileCount=Slide("Branch stations",cfg.tileCount,5,16);
+                    cfg.tileAngleMin=Slide("Min bearing (°)",cfg.tileAngleMin,40,125);
+                    cfg.tileAngleMax=Slide("Max bearing (°)",Math.Max(cfg.tileAngleMin,cfg.tileAngleMax),cfg.tileAngleMin,140);
+                    cfg.tileSpacing=Slide("Spacing (m)",cfg.tileSpacing,240,490);
+                    cfg.tileReach=Slide("Length (m)",cfg.tileReach,300,640);
+                    GUILayout.Label("Blue spines and estates",EditorStyles.boldLabel);
+                    cfg.tileBlueCurve=EditorGUILayout.Slider("Blue curvature",cfg.tileBlueCurve,0,1);
+                    cfg.tileDensity=Slide("Feeder density",cfg.tileDensity,0,100);
+                    cfg.tileConnect=Slide("Connect (%)",cfg.tileConnect,0,100);
+                    cfg.tileMin=Slide("Min size (m)",cfg.tileMin,140,340);
+                    cfg.tileMax=Slide("Max size (m)",Math.Max(cfg.tileMin,cfg.tileMax),cfg.tileMin,440);
+                    cfg.tileTilt=Slide("Rotation ± (°)",cfg.tileTilt,0,28);
+                    cfg.tileSetback=Slide("Setback (m)",cfg.tileSetback,0,10);
+                    cfg.tileSeparation=Slide("Separation (m)",cfg.tileSeparation,0,24);
+            }else{
+                if(foldResidential=EditorGUILayout.Foldout(foldResidential,"Residential",true)){
+                    cfg.tileResidentialDensity=Slide("Residential density (%)",cfg.tileResidentialDensity,0,100);
+                    cfg.tileLength=Slide("Length (m)",cfg.tileLength,45,190);
+                    cfg.tileArms=Slide("Branch budget",cfg.tileArms,2,12);
+                    cfg.tileDepth=Slide("Depth",cfg.tileDepth,1,2);
+                    cfg.tileHeads=Slide("Turning heads (%)",cfg.tileHeads,0,100);
+                    cfg.tileMix=Slide("Semi weight (%)",cfg.tileMix,1,99);
+                    cfg.tileFrontage=Slide("Roadside (%)",cfg.tileFrontage,0,100);
+                    var db=WorkshopGroups.Load();
+                    if(db){
+                        var choices=db.groups.FindAll(g=>g!=null).ConvertAll(g=>g.title.Trim());
+                        for(int i=0;i<cfg.groups.Length;i++){
+                            if(!choices.Contains(cfg.groups[i]))choices.Add(cfg.groups[i]);
+                            int index=EditorGUILayout.Popup("Group "+(i+1),choices.IndexOf(cfg.groups[i]),choices.ToArray());
+                            cfg.groups[i]=choices[index];
+                        }
+                        if(GUILayout.Button("Inspect Workshop group weights"))Selection.activeObject=db;
+                    }
+                    cfg.tileAssigned=GUILayout.Toggle(cfg.tileAssigned,"Include published group / zone assets");
+                }
+                if(foldCommercial=EditorGUILayout.Foldout(foldCommercial,"Commercial",true)){
+                    cfg.tileShopDensity=Slide("Shop density (%)",cfg.tileShopDensity,0,100);
+                    cfg.tileShopFrontage=Slide("High-street frontage (m)",cfg.tileShopFrontage,60,800);
+                    cfg.tileShopRadius=Slide("High-street radius (m)",cfg.tileShopRadius,60,350);
+                }
+                if(foldIndustrial=EditorGUILayout.Foldout(foldIndustrial,"Industrial",true)){
+                    cfg.tileIndustryDensity=Slide("Industry density (%)",cfg.tileIndustryDensity,0,100);
+                    cfg.tileIndustrySites=Slide("Industrial sites",cfg.tileIndustrySites,1,6);
+                    cfg.tileIndustryFrontage=Slide("Frontage per site (m)",cfg.tileIndustryFrontage,40,800);
+                    cfg.tileIndustryRadius=Slide("Site radius (m)",cfg.tileIndustryRadius,60,350);
+                }
+                if(foldVegetation=EditorGUILayout.Foldout(foldVegetation,"Vegetation",true)){
+                    cfg.tileBelt=Slide("Belt width (m)",cfg.tileBelt,0,55);
+                    cfg.tileTrees=Slide("Tree density (%)",cfg.tileTrees,0,100);
+                }
+            }
+        }
+
         void DrawSection()
         {
             // Defer editable copies until a tool actually needs them. Never edit
@@ -102,6 +166,9 @@ namespace Aftermath.Prototype.Editor
                 case 0: World(); break;
                 case 1:
                     draft.seed=EditorGUILayout.IntField("Layout seed",draft.seed);
+                    EstateLayoutControls(true);
+                    if(legacyRoadControls=EditorGUILayout.Foldout(legacyRoadControls,"Legacy road settings (inactive)",true)){
+                        using(new EditorGUI.DisabledScope(true)){
                     draft.layout=(Layout)EditorGUILayout.EnumPopup("Street layout",draft.layout);
                     draft.mains=EditorGUILayout.IntSlider("Main roads",draft.mains,1,5);
                     draft.feeders=EditorGUILayout.IntSlider("Secondary target",draft.feeders,0,24);
@@ -113,8 +180,13 @@ namespace Aftermath.Prototype.Editor
                     draft.closes=EditorGUILayout.Slider("Cul-de-sac bias",draft.closes,0,1);
                     EditorGUILayout.HelpBox("Targets depend on available space and density.",MessageType.None);
 
+                        }
+                    }
                     RoadSettings(); break;
                 case 2:
+                    EstateLayoutControls(false);
+                    if(legacyEstateControls=EditorGUILayout.Foldout(legacyEstateControls,"Legacy estate settings (inactive)",true)){
+                        using(new EditorGUI.DisabledScope(true)){
                     GUILayout.Label("Housing estates",EditorStyles.boldLabel);
                     draft.density=EditorGUILayout.Slider("Density",draft.density,0,1);
                     draft.falloff=EditorGUILayout.Slider("Edge falloff",draft.falloff,0,1.5f);
@@ -134,6 +206,8 @@ namespace Aftermath.Prototype.Editor
                     draft.industrialRadius=EditorGUILayout.Slider("Reach (m)",draft.industrialRadius,75,360);
                     EditorGUILayout.HelpBox("Weights adjust district reach relative to housing. Zero disables a use.",MessageType.None);
 
+                        }
+                    }
                     break;
                 case 3: Buildings(); break;
                 case 4: Surfaces(); break;
@@ -146,6 +220,8 @@ namespace Aftermath.Prototype.Editor
                 case 12:
                     EditorGUI.BeginChangeCheck();
                     draft.enableRiver=EditorGUILayout.Toggle("Enable River",draft.enableRiver);
+                    draft.local??=new EstateOptions();
+                    draft.local.tileBankClearance=EditorGUILayout.Slider("Bank clearance (m)",draft.local.tileBankClearance,0,12);
                     draft.riverWidth=EditorGUILayout.Slider("River width (m)",draft.riverWidth,8,36);
                     draft.meanderStrength=EditorGUILayout.Slider("Meander strength",draft.meanderStrength,0,1);
                     if(EditorGUI.EndChangeCheck()){
@@ -299,6 +375,14 @@ namespace Aftermath.Prototype.Editor
                     labels=GUILayout.Toggle(labels,"District labels");
                     EditorGUI.BeginChangeCheck();
                     boundaries=GUILayout.Toggle(boundaries,"Plot boundaries");
+                    if(plan.localEstates){
+                        GUILayout.Label($"Plot coverage {100*plan.estatePlotArea/Mathf.Max(1,plan.estateDryArea):F1}% · overlaps {plan.estateOverlaps}");
+                        GUILayout.Label($"Yellow frontage {plan.yellowFilled:F0} / {plan.yellowLength:F0} m");
+                        landOverlay=GUILayout.Toggle(landOverlay,"Land use and road hierarchy");
+                        groupOverlay=GUILayout.Toggle(groupOverlay,"Residential groups");
+                        estateOverlay=GUILayout.Toggle(estateOverlay,"Estate outlines and hover");
+                        if(!string.IsNullOrEmpty(plan.layoutNotice))EditorGUILayout.HelpBox(plan.layoutNotice,MessageType.Warning);
+                    }
                     if(OverlayPage(tab)&&baked&&baked.plan==plan&&settings.stage==3){
                         GUILayout.Label("Preview layers",EditorStyles.miniBoldLabel);
                         roadsOnly=!GUILayout.Toggle(!roadsOnly,"Building footprints");
@@ -435,7 +519,10 @@ namespace Aftermath.Prototype.Editor
                 if (!roadsOnly)
                 foreach (var lot in plan.plots)
                 {
-                    var tint=lotIndex<colours.Count?colours[lotIndex++]:Palette[(int)lot.use];
+                    var tint=lotIndex<colours.Count?colours[lotIndex]:Palette[(int)lot.use];
+                    if(plan.localEstates&&landOverlay)tint=ZoneColour(lot.use);
+                    if(plan.localEstates&&groupOverlay&&lot.use==Use.Housing)tint=GroupColour(plan.placements[lotIndex].group);
+                    lotIndex++;
                     Color32 garden=Color.Lerp(Palette[0],tint,.19f);
                     Color32 line=Color.Lerp(Palette[0],tint,.42f);
                     float w=lot.frontage*.5f, h=lot.depth*.5f;
@@ -462,6 +549,8 @@ namespace Aftermath.Prototype.Editor
                     int span=Mathf.CeilToInt(radius);
                     var colour=pass==1 ? new Color32(8,18,21,255) : Palette[(int)road.use];
                     if(surfaces)colour=SurfaceColour(pass==1?setup.surfaces.pavement:setup.surfaces.asphalt,colour);
+                    if(plan.localEstates&&landOverlay&&pass==0)
+                        colour=road.use==Use.Local?new Color32(172,176,175,255):Palette[(int)road.use];
                     for (int i=1;i<road.points.Length;i++)
                     for (int j=0;j<=4;j++)
                     {
@@ -523,6 +612,29 @@ namespace Aftermath.Prototype.Editor
             focus=new Vector2(Mathf.Clamp(focus.x,half,1-half),Mathf.Clamp(focus.y,half,1-half));
             GUI.DrawTextureWithTexCoords(bounds,preview,new Rect(focus.x-half,focus.y-half,2*half,2*half));
             Vector2 ScreenPoint(float x,float y) => new Vector2((x-focus.x+half)*size*zoom,(focus.y+half-y)*size*zoom);
+            if(plan.localEstates&&estateOverlay&&plan.areas!=null){
+                if(bounds.Contains(e.mousePosition)&&EditorWindow.mouseOverWindow){
+                    EditorWindow.mouseOverWindow.wantsMouseMove=true;
+                    if(e.type==EventType.MouseMove)EditorWindow.mouseOverWindow.Repaint();
+                }
+                if(e.type==EventType.Repaint){
+                    var world=(focus+offset/zoom)*Size;
+                    var oldColour=Handles.color;
+                    string hover=null;
+                    foreach(var area in plan.areas){
+                        Handles.color=groupOverlay&&area.group>=0?GroupColour(area.group):Color.white;
+                        bool inside=false;
+                        for(int i=1;i<area.edges.Length;i+=2){
+                            var a=area.edges[i-1];var b=area.edges[i];
+                            Handles.DrawAAPolyLine(1.5f,ScreenPoint(a.x/Size,a.y/Size),ScreenPoint(b.x/Size,b.y/Size));
+                            if((a.y>world.y)!=(b.y>world.y)&&world.x<a.x+(world.y-a.y)*(b.x-a.x)/(b.y-a.y))inside=!inside;
+                        }
+                        if(inside)hover=$"{area.title} · {area.use} · {area.count} plots";
+                    }
+                    Handles.color=oldColour;
+                    if(hover!=null&&bounds.Contains(e.mousePosition))GUI.Box(new Rect(4,size-28,size-8,24),hover);
+                }
+            }
             if (grid || tab==9)
             {
                 float step=size*zoom/Across;
