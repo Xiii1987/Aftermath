@@ -126,7 +126,7 @@ namespace Aftermath.Prototype.Editor
 
         void RoadSettings()
         {
-                if(roadTab==4){
+                if(roadTab==1){
                 draft.arterialWidth=Card("A-road",draft.arterialWidth,3,10);
                 Hint("A-road (m)",draft.arterialWidth,3,"Higher values widen the rendered strip.");
                 draft.secondaryWidth=Card("Secondary",draft.secondaryWidth,3,9);
@@ -140,7 +140,7 @@ namespace Aftermath.Prototype.Editor
                 draft.rounding=Card("Junction rounding",draft.rounding,0,4);
                 Hint("Junction rounding (m)",draft.rounding,1,"Higher values soften junction corners.");
                 }
-            if(roadTab==5)
+            if(roadTab==2)
                 UrbanSurfaceEditor.DrawRoadSettings(setup.surfaces,ref markings);
         }
 
@@ -347,7 +347,14 @@ namespace Aftermath.Prototype.Editor
             if (!setup.surfaces) { notice="Township surface library is missing."; return false; }
             if (setup.catalogue.Length==0) Discover();
             EnsureBoundarySettings();
-            bool layoutChanged=fullLayout||plan.localEstates&&plan.layoutInputs!=EstateInputs(setup);
+            // A bake resolves the accepted mockup, never grows a second town.
+            // Only Update Mockup can produce a new road/plot plan.
+            if(!fullLayout&&(!CurrentMockup||plan.layoutInputs!=EstateInputs(setup))){
+                externalChanges=true;
+                notice="Layout or catalogue changed. Update Mockup before baking.";
+                return false;
+            }
+            bool layoutChanged=fullLayout;
             bool preserve=!layoutChanged&&!repack&&baked&&baked.partyFenceVersion==2&&baked.plan==plan&&settings.stage==3&&baked.rows!=null&&
                 !Array.Exists(baked.rows,TownshipPlanner.RepeatedTerrace)&&!Array.Exists(baked.rows,row=>{
                     for(int j=0;j<row.count;j++)if(row.At(j).rearGardenMask!=(TownshipGardenDressing.Outline(row,j)!=null&&Array.Exists(TownshipGardenDressing.Outline(row,j),v=>v.y>TownshipBake.Row.DepthOf(row.At(j))+.001f)))return true;
@@ -363,10 +370,9 @@ namespace Aftermath.Prototype.Editor
             result.settings.surfaces=setup.surfaces;
             try
             {
-                // Refresh the entire dependent layout on an explicit repack or a catalogue edit.
-                // Ordinary bakes keep the persisted assignments and route indices.
-                if(fullLayout||result.plan.localEstates&&!preserve&&(repack||layoutChanged))
-                    BuildEstatePlan(result.plan,result.settings);
+                // The single accepted layout goes into both preview and bake.
+                // Repacking here only resolves rows/boundaries from saved placements.
+                if(fullLayout)BuildEstatePlan(result.plan,result.settings);
                 if(fullLayout && result.plan.placements.Length==0){
                     // An empty catalogue can still preview the road network and eligibility warnings.
                     Show(result.plan);

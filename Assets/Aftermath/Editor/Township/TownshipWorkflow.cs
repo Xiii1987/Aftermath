@@ -188,6 +188,7 @@ namespace Aftermath.Prototype.Editor
             session.rules=JsonUtility.FromJson<Rules>(JsonUtility.ToJson(draft));
             session.rules.seed=newSeed;
             session.rules.chunksAcross=newAcross;
+            (session.rules.local??=new EstateOptions()).EnsureBranchGrowthSettings();
             selected=session.selected=(newAcross/2-1)*(newAcross+1);
             focus=Vector2.one*.5f;
             zoom=1;
@@ -465,7 +466,7 @@ namespace Aftermath.Prototype.Editor
                     if(GUILayout.Button("Assign Surfaces to Terrain")) AssignTerrainSurfaces();
             int pass=tab-3;
             EnsureBoundarySettings();
-            bool available=baked && plan && (!plan.localEstates || CurrentMockup) && settings.stage==3 && (pass==0 || (settings.completed&1)!=0&&!BoundarySettingsChanged());
+            bool available=CurrentMockup && (pass==0 || (settings.completed&1)!=0&&!BoundarySettingsChanged());
             if(BoundarySettingsChanged())EditorGUILayout.HelpBox("Boundary settings changed. Bake Roads and Buildings before updating further layers.",MessageType.Warning);
             if(!available) EditorGUILayout.HelpBox(pass==0?"Update building preview first.":"Bake roads and buildings first.",MessageType.Info);
             using(new EditorGUI.DisabledScope(!available))
@@ -624,9 +625,19 @@ namespace Aftermath.Prototype.Editor
             stream.episode=JsonUtility.FromJson<TownshipStream.Episode>(JsonUtility.ToJson(settings.episode??new TownshipStream.Episode()));
         }
 
+        bool reviewGrowthParents;
         void Review()
         {
             GUILayout.Label(settings.name,EditorStyles.boldLabel);
+            if(HasBranchLayout){
+                DrawGrowthCounts(plan.growth,ref reviewGrowthParents);
+                if(!CurrentMockup)EditorGUILayout.HelpBox("Counts refer to the last accepted mockup.",MessageType.Info);
+                if(SectionOpen("Growth rejection diagnostics",false)){
+                    if(plan.growth.rejections!=null)foreach(var rejection in plan.growth.rejections)
+                        GUILayout.Label($"{rejection.reason}: {rejection.count}",EditorStyles.wordWrappedMiniLabel);
+                    if(!string.IsNullOrEmpty(plan.layoutNotice))EditorGUILayout.HelpBox(plan.layoutNotice,MessageType.Info);
+                }
+            }else if(plan)EditorGUILayout.HelpBox("This saved layout predates branch growth. Update Mockup to generate V3 counts.",MessageType.Info);
             if(UnsavedTerrain){ SavePrompt(); return; }
             if(!EditorUtility.IsPersistent(settings)) return;
             using(var town=new SerializedObject(settings)){

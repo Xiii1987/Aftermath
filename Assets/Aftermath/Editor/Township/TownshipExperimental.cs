@@ -1201,7 +1201,7 @@ namespace Aftermath.Prototype.Editor
             }
             v3Used=0;v3Developable=0;v3AcceptedOverlaps=0;v3MainCount=0;v3SecondaryCount=0;tileV3Notice=null;
             var opt=setup?.catalogue!=null&&setup.catalogue.Length>0?setup:baked?baked.settings:setup;
-            if(branchGrowth)opt=V6ExperimentalOptions(opt);
+            if(branchGrowth&&productionRoutes==null)opt=V6ExperimentalOptions(opt);
             tilePatterns.Clear();tilePatterns.AddRange(TownshipPlanner.EstatePatterns(opt,tileAssigned,tileCatalogueAudit,productionGroups));
             var missing=new List<string>();
             for(int i=0;i<4;i++){
@@ -1884,11 +1884,15 @@ namespace Aftermath.Prototype.Editor
 
         bool V5Active=>v5Generated && organicExperiment;
         bool V5Complete=>!V5Active||v5Step>=v5Total;
-        void V5Road(LocalEstate estate,int index)=>v5Roads[(estate,index)]=++v5Total;
+        void V5Road(LocalEstate estate,int index){
+            if(productionRoutes==null)v5Roads[(estate,index)]=++v5Total;
+        }
         void V5Lots(int first,int end){
+            if(productionRoutes!=null)return;
             for(int i=first;i<end;i++)if(!v5Plots.ContainsKey(v3Lots[i]))v5Plots.Add(v3Lots[i],++v5Total);
         }
         void V5Feeder(int first){
+            if(productionRoutes!=null)return;
             int step=++v5Total;
             for(int i=first;i<localLinks.Count;i++)v5Links[i]=step;
         }
@@ -2145,8 +2149,9 @@ namespace Aftermath.Prototype.Editor
             if(v4GreyCount==0)tileV3Notice+=" No residential grey branch accepted; see coupled trial and frontage rejection diagnostics.";
         }
 
+        const string BranchLayoutVersion="TownshipV3|";
         static string EstateInputs(Options options){
-            var key=new System.Text.StringBuilder("TownshipV2|");
+            var key=new System.Text.StringBuilder(BranchLayoutVersion);
             key.Append(options.depth).Append('|').Append(options.fill);
             string Id(UnityEngine.Object asset)=>asset?AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(asset)):"-";
             if(options.catalogue!=null)foreach(var asset in options.catalogue)
@@ -2174,8 +2179,11 @@ namespace Aftermath.Prototype.Editor
                 worker.tileMapSize=rules.Size;worker.tileSeed=rules.seed;
                 worker.tileWater=rules.enableRiver;worker.tileWidth=rules.riverWidth;worker.tileMeander=rules.meanderStrength;
                 worker.ReadEstateControls(cfg);
+                worker.ReadBranchGrowthControls(cfg);
                 worker.tileResidentialDensity=worker.tileResidentialDensity*options.fill/100;
-                worker.GenerateLocalEstatesV3(true);
+                // The exact accepted V6 planner, including organic street/plot growth.
+                // CaptureRoute exports its committed geometry; no second road planner.
+                worker.GenerateBranchGrowth();
                 output.layoutInputs=EstateInputs(options);
                 worker.WriteEstatePlan(output);
             }finally{DestroyImmediate(worker);}
@@ -2207,8 +2215,11 @@ namespace Aftermath.Prototype.Editor
             }
             foreach(var lot in v3Lots){
                 if(!lot.asset)continue; // Diagnostic reservations have no spawnable member.
-                var use=lot.estate==null?(lot.roadKind==4?Use.Local:lot.roadKind==1?Use.Link:lot.roadKind==3?Use.Arterial:Use.Secondary):
-                    (lot.sourceHalf>5.5f?Use.Link:Use.Local);
+                // Organic grey roads can reserve more than 5.5m when pavement is wide.
+                // The accepted lot's recorded hierarchy, not its reserve width, identifies
+                // its source route. This is the same hierarchy used during packing.
+                var use=lot.roadKind==4?Use.Local:lot.roadKind==1?Use.Link:
+                    lot.roadKind==3?Use.Arterial:Use.Secondary;
                 var station=lot.p+lot.along*(lot.width*.5f)-lot.rear*lot.offset+shift;
                 int id=-1;
                 for(int i=0;i<productionRoutes.Count&&id<0;i++){
@@ -2245,7 +2256,48 @@ namespace Aftermath.Prototype.Editor
             }
             output.localEstates=true;output.placements=placements.ToArray();output.areas=areas.ToArray();
             output.woodland=woods.ConvertAll(w=>w.p+shift).ToArray();output.layoutNotice=tileV3Notice;
+            output.growth=AcceptedGrowthReport();
             new TownshipPlanner(output.rules).ImportEstates(output,productionRoutes,plots,zones);
+        }
+
+        GrowthReport AcceptedGrowthReport(){
+            var report=new GrowthReport{
+                mainTarget=v6PreviewMain,secondaryTarget=v6PreviewYellow,
+                spineTarget=v6PreviewBlue,streetTarget=v6PreviewStreet,
+                mains=v3MainCount,secondaries=v3SecondaryCount,spines=v4FeederCount,
+                secondaryByMain=(int[])v6YellowAccepted.Clone(),spineBySecondary=(int[])v6BlueAccepted.Clone(),
+                streetBySpine=new int[districts.Count],offshootBySpine=new int[districts.Count]
+            };
+            for(int i=0;i<districts.Count;i++){
+                report.streetBySpine[i]=districts[i].v6Roots;
+                report.offshootBySpine[i]=districts[i].v6Offshoots;
+                report.streets+=report.streetBySpine[i];report.offshoots+=report.offshootBySpine[i];
+            }
+            var reasons=new List<GrowthRejection>();
+            foreach(var entry in v3Rejects)reasons.Add(new GrowthRejection{reason=entry.Key,count=entry.Value});
+            reasons.Sort((a,b)=>{int c=b.count.CompareTo(a.count);return c!=0?c:StringComparer.Ordinal.Compare(a.reason,b.reason);});
+            report.rejections=reasons.ToArray();
+            return report;
+        }
+
+        // Both the production exporter and the Experimental V6 mockup enter the
+        // accepted planner here. Recording/replaying does not affect its RNG.
+        void GenerateBranchGrowth(){
+            bool previousOrganic=organicGrowth,previousBranch=branchGrowth;
+            organicGrowth=branchGrowth=true;
+            try{GenerateLocalEstatesV3(true);}
+            finally{organicGrowth=previousOrganic;branchGrowth=previousBranch;}
+        }
+
+        void ReadBranchGrowthControls(EstateOptions cfg){
+            cfg.EnsureBranchGrowthSettings();
+            v6MainTarget=cfg.tileMains;
+            v6YellowTarget=cfg.secondaryBranches;
+            v6BlueTarget=cfg.estateSpineBranches;
+            v6StreetTarget=cfg.streetBranches;
+            v6YellowSeparation=cfg.secondarySeparation;
+            v51BranchChance=cfg.extraBranchChance;
+            v51TurnChance=cfg.cornerTurnChance;
         }
 
         // One mapping from the current production settings, without mutating them.
@@ -2352,7 +2404,6 @@ namespace Aftermath.Prototype.Editor
         // Draw inside the existing Township Diagram group: same 72 x 72 aid,
         // background, outline, padding and native slider, only the glyph differs.
         bool V6CountDiagram(string title,int count){
-            if(!v6Experiment)return false;
             bool mains=title=="Main Roads",yellow=title=="Secondary Road Branches",
                 blue=title=="Estate Spine Branches",grey=title=="Street Branches";
             if(!mains&&!yellow&&!blue&&!grey)return false;
@@ -2380,23 +2431,24 @@ namespace Aftermath.Prototype.Editor
             return true;
         }
 
-        void V6Counts(){
-            int roots=0,children=0;
-            foreach(var estate in districts){roots+=estate.v6Roots;children+=estate.v6Offshoots;}
+        static void DrawGrowthCounts(GrowthReport report,ref bool showParents){
             GUILayout.Label("Accepted / target",EditorStyles.boldLabel);
-            GUILayout.Label($"Main roads: {v3MainCount} / {v6PreviewMain}");
-            GUILayout.Label($"Secondary branches: {v3SecondaryCount} / {v3MainCount*v6PreviewYellow}");
-            GUILayout.Label($"Estate spines: {v4FeederCount} / {v3SecondaryCount*v6PreviewBlue}");
-            GUILayout.Label($"Street branches: {roots} / {v4FeederCount*v6PreviewStreet} (+{children} grey offshoots)");
-            if(v6FoldParents=EditorGUILayout.Foldout(v6FoldParents,"Counts by parent",true)){
-                for(int i=0;i<v6YellowAccepted.Length;i++)GUILayout.Label($"Main {i+1}: {v6YellowAccepted[i]} / {v6PreviewYellow} secondary branches");
-                for(int i=0;i<v6BlueAccepted.Length;i++)GUILayout.Label($"Secondary {i+1}: {v6BlueAccepted[i]} / {v6PreviewBlue} spines");
-                for(int i=0;i<districts.Count;i++)GUILayout.Label($"Spine {i+1}: {districts[i].v6Roots} / {v6PreviewStreet} streets (+{districts[i].v6Offshoots})");
+            GUILayout.Label($"Main roads: {report.mains} / {report.mainTarget}");
+            GUILayout.Label($"Secondary branches: {report.secondaries} / {report.mains*report.secondaryTarget}");
+            GUILayout.Label($"Estate spines: {report.spines} / {report.secondaries*report.spineTarget}");
+            GUILayout.Label($"Street branches: {report.streets} / {report.spines*report.streetTarget} (+{report.offshoots} grey offshoots)");
+            if(showParents=EditorGUILayout.Foldout(showParents,"Counts by parent",true)){
+                for(int i=0;i<report.secondaryByMain.Length;i++)GUILayout.Label($"Main {i+1}: {report.secondaryByMain[i]} / {report.secondaryTarget} secondary branches");
+                for(int i=0;i<report.spineBySecondary.Length;i++)GUILayout.Label($"Secondary {i+1}: {report.spineBySecondary[i]} / {report.spineTarget} spines");
+                for(int i=0;i<report.streetBySpine.Length;i++)GUILayout.Label($"Spine {i+1}: {report.streetBySpine[i]} / {report.streetTarget} streets (+{report.offshootBySpine[i]})");
             }
-            if(v3MainCount<v6PreviewMain||v3SecondaryCount<v3MainCount*v6PreviewYellow||
-                v4FeederCount<v3SecondaryCount*v6PreviewBlue||roots<v4FeederCount*v6PreviewStreet)
-                EditorGUILayout.HelpBox("Growth limited by available stations, road separation, river or plot clearance, or eligible frontage. See Diagnostics for rejection reasons.",MessageType.Info);
+            if(report.mains<report.mainTarget||report.secondaries<report.mains*report.secondaryTarget||
+                report.spines<report.secondaries*report.spineTarget||report.streets<report.spines*report.streetTarget)
+                EditorGUILayout.HelpBox("Growth limited by available stations, road separation, river or plot clearance, or eligible frontage. See rejection diagnostics.",MessageType.Info);
         }
+        void V6Counts()=>DrawGrowthCounts(v6Report,ref v6FoldParents);
+        GrowthReport v6Report;
+
 
         void ExperimentControls()
         {
@@ -2432,18 +2484,21 @@ namespace Aftermath.Prototype.Editor
                     if(productionGroups==null||productionGroups.Length!=4)productionGroups=null;
                     V5Reset();
                     productionRules=draft;
-                    organicGrowth=organicExperiment||v6Experiment;branchGrowth=v6Experiment;
+                    organicGrowth=organicExperiment||v6Experiment;
                     int density=tileResidentialDensity;
                     try{
                         tileResidentialDensity=density*setup.fill/100;
-                        GenerateLocalEstatesV3(true);
+                        if(v6Experiment){
+                            GenerateBranchGrowth();
+                            v6Report=AcceptedGrowthReport();
+                        }else GenerateLocalEstatesV3(true);
                         v5Generated=organicGrowth;
                         v5Step=v5Total;
                     }finally{tileResidentialDensity=density;organicGrowth=false;branchGrowth=false;}
                     if(regenerate)GUIUtility.ExitGUI();
                 }
                 if(organicExperiment)V5PlaybackControls();
-                if(v6Experiment&&v5Generated)V6Counts();
+                if(v6Experiment&&v5Generated&&v6Report!=null)V6Counts();
                 if(v6Experiment)v6Advanced=EditorGUILayout.Foldout(v6Advanced,"Advanced",true);
                 if(!v6Experiment||v6Advanced){
                 if(v6Experiment)GUILayout.Label("Branch targets replace legacy count, feeder-density and street-budget gates. V5.1 retains those settings.",EditorStyles.wordWrappedMiniLabel);

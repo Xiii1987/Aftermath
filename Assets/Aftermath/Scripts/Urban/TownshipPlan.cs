@@ -24,6 +24,19 @@ namespace Aftermath.Prototype
             public float tileMainCurve=1,tileYellowCurve=1,tileBlueCurve=1,tileBankClearance=2;
             public int tileResidentialDensity=100,tileShopDensity=100,tileIndustryDensity=100;
             public int tileShopFrontage=240,tileIndustryFrontage=160,tileIndustrySites=2,tileShopRadius=115,tileIndustryRadius=145;
+            // V3 targets are per accepted parent (except tileMains, which is town-wide).
+            // Keep V2 fields above for existing serialized towns and Experimental comparison.
+            public int branchSettingsVersion;
+            public int secondaryBranches=6,estateSpineBranches=6,streetBranches=7;
+            public int secondarySeparation=120,extraBranchChance=75,cornerTurnChance=65;
+            public void EnsureBranchGrowthSettings(){
+                if(branchSettingsVersion!=0)return;
+                // Pre-V3 assets have no per-parent counts. Do not reinterpret their
+                // legacy density/budget fields, or overwrite existing main-road counts.
+                secondaryBranches=6;estateSpineBranches=6;streetBranches=7;
+                secondarySeparation=120;extraBranchChance=75;cornerTurnChance=65;
+                branchSettingsVersion=1;
+            }
             public bool tileAssigned=true;
             public string[] groups={"Interwar","1980s Semi","Detached","Terraced"};
         }
@@ -51,6 +64,20 @@ namespace Aftermath.Prototype
         public string[] estateAudit;
         public string layoutNotice;
         public string layoutInputs;
+        // A snapshot of the accepted planner output, not a re-count of rendered segments.
+        [Serializable] public struct GrowthRejection
+        {
+            public string reason;
+            public int count;
+        }
+        [Serializable] public sealed class GrowthReport
+        {
+            public int mainTarget,secondaryTarget,spineTarget,streetTarget;
+            public int mains,secondaries,spines,streets,offshoots;
+            public int[] secondaryByMain,spineBySecondary,streetBySpine,offshootBySpine;
+            public GrowthRejection[] rejections;
+        }
+        public GrowthReport growth;
 
         [Serializable]
         public class Rules

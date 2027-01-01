@@ -103,58 +103,42 @@ namespace Aftermath.Prototype.Editor
             if(cfg.groups==null||cfg.groups.Length!=4)cfg.groups=new EstateOptions().groups;
             int Slide(string label,int value,int min,int max)=>IntCard(label,value,min,max);
             if(roads){
-                    if(roadTab==0){
-                    cfg.tileMains=Slide("Count",cfg.tileMains,1,3);
-                    Hint("Count",cfg.tileMains,3,"The first crosses the central 15% radius. Higher counts add independent routes.");
+                if(roadTab!=0)return;
+                cfg.EnsureBranchGrowthSettings();
+                cfg.tileMains=Slide("Main Roads",cfg.tileMains,1,3);
+                cfg.secondaryBranches=Slide("Secondary Road Branches",cfg.secondaryBranches,0,12);
+                cfg.estateSpineBranches=Slide("Estate Spine Branches",cfg.estateSpineBranches,0,10);
+                cfg.streetBranches=Slide("Street Branches",cfg.streetBranches,0,10);
+                GUILayout.Label("Secondary per main · spines per secondary · streets per spine",EditorStyles.miniLabel);
+                draft.seed=EditorGUILayout.IntField("Layout seed",draft.seed);
+                if(SectionOpen("Advanced",false)){
+                    GUILayout.Label("Main A-roads",EditorStyles.boldLabel);
                     cfg.tileMainCurve=Card("A-road curvature",cfg.tileMainCurve,0,1);
-                    Hint("A-road curvature",cfg.tileMainCurve,3,"Higher values bend the orange backbone more.");
-                    }
-                    if(roadTab==1){
+                    GUILayout.Label("Secondary routes",EditorStyles.boldLabel);
                     cfg.tileYellowCurve=Card("Yellow curvature",cfg.tileYellowCurve,0,1);
-                    Hint("Yellow curvature",cfg.tileYellowCurve,2,"Higher values increase the bow of secondary roads.");
-                    cfg.tileCount=Slide("Branch stations",cfg.tileCount,5,16);
-                    Hint("Branch stations",cfg.tileCount,2,"More stations allow more secondary junctions.");
                     cfg.tileAngleMin=Slide("Min bearing (°)",cfg.tileAngleMin,40,125);
-                    Hint("Min bearing (°)",cfg.tileAngleMin,2,"Raises the lower bearing limit relative to the main road.");
                     cfg.tileAngleMax=Slide("Max bearing (°)",Math.Max(cfg.tileAngleMin,cfg.tileAngleMax),cfg.tileAngleMin,140);
-                    Hint("Max bearing (°)",cfg.tileAngleMax,2,"Allows larger bearings from the main road.");
-                    cfg.tileSpacing=Slide("Spacing (m)",cfg.tileSpacing,240,490);
-                    Hint("Spacing (m)",cfg.tileSpacing,2,"Larger values separate similarly directed starts. Minimum separation is 13% of this value.");
+                    cfg.secondarySeparation=Slide("Secondary Separation (m)",cfg.secondarySeparation,0,400);
                     cfg.tileReach=Slide("Length (m)",cfg.tileReach,300,640);
-                    Hint("Length (m)",cfg.tileReach,2,"Higher targets extend secondary roads until blocked.");
-                    }
-                    if(roadTab==2){
+                    GUILayout.Label("Estate spines",EditorStyles.boldLabel);
                     cfg.tileBlueCurve=Card("Blue curvature",cfg.tileBlueCurve,0,1);
-                    Hint("Blue curvature",cfg.tileBlueCurve,1,"Higher values curve the feeder approach more.");
-                    cfg.tileDensity=Slide("Feeder density",cfg.tileDensity,0,100);
-                    Hint("Feeder density",cfg.tileDensity,1,"Higher percentages try more feeder entrances.");
                     cfg.tileConnect=Slide("Connect (%)",cfg.tileConnect,0,100);
-                    Hint("Connect (%)",cfg.tileConnect,1,"Higher percentages favour through links where space permits.");
-                    }
-                    if(roadTab==3){
-                    cfg.tileMin=Slide("Min size (m)",cfg.tileMin,140,340);
-                    Hint("Min size (m)",cfg.tileMin,1,"Raises the smallest rotated grid size.");
-                    cfg.tileMax=Slide("Max size (m)",Math.Max(cfg.tileMin,cfg.tileMax),cfg.tileMin,440);
-                    Hint("Max size (m)",cfg.tileMax,1,"Allows larger grids and longer spines.");
+                    cfg.tileMin=Slide("Min spine reach (m)",cfg.tileMin,140,340);
+                    cfg.tileMax=Slide("Max spine reach (m)",Math.Max(cfg.tileMin,cfg.tileMax),cfg.tileMin,440);
                     cfg.tileTilt=Slide("Rotation ± (°)",cfg.tileTilt,0,28);
-                    Hint("Rotation ± (°)",cfg.tileTilt,1,"Allows more rotation relative to the entrance.");
                     cfg.tileSetback=Slide("Setback (m)",cfg.tileSetback,0,10);
-                    Hint("Setback (m)",cfg.tileSetback,4,"Higher values move estate fronts farther from the street reserve.");
                     cfg.tileSeparation=Slide("Separation (m)",cfg.tileSeparation,0,24);
-                    Hint("Separation (m)",cfg.tileSeparation,4,"Higher values leave wider gaps between estates.");
-                    }
+                    GUILayout.Label("Local streets",EditorStyles.boldLabel);
+                    cfg.tileLength=Slide("Length (m)",cfg.tileLength,45,190);
+                    cfg.tileDepth=Slide("Depth",cfg.tileDepth,1,2);
+                    cfg.extraBranchChance=Slide("Extra grey-to-grey branches (%)",cfg.extraBranchChance,0,100);
+                    cfg.cornerTurnChance=Slide("Corner turns (%)",cfg.cornerTurnChance,0,100);
+                    cfg.tileHeads=Slide("Turning heads (%)",cfg.tileHeads,0,100);
+                }
             }else{
                 if(estateTab==0){
                     cfg.tileResidentialDensity=Slide("Residential density (%)",cfg.tileResidentialDensity,0,100);
                     Hint("Residential density (%)",cfg.tileResidentialDensity,4,"Higher percentages retain more fitting homes.");
-                    cfg.tileLength=Slide("Length (m)",cfg.tileLength,45,190);
-                    Hint("Length (m)",cfg.tileLength,4,"Allows longer grey branches where plots fit.");
-                    cfg.tileArms=Slide("Branch budget",cfg.tileArms,2,12);
-                    Hint("Branch budget",cfg.tileArms,4,"Raises the maximum number of useful streets per estate.");
-                    cfg.tileDepth=Slide("Depth",cfg.tileDepth,1,2);
-                    Hint("Depth",cfg.tileDepth,4,"Level two allows branches from local streets.");
-                    cfg.tileHeads=Slide("Turning heads (%)",cfg.tileHeads,0,100);
-                    Hint("Turning heads (%)",cfg.tileHeads,4,"Higher values request more turning heads.");
                     cfg.tileMix=Slide("Semi weight (%)",cfg.tileMix,1,99);
                     Hint("Semi weight (%)",cfg.tileMix,4,"Higher values favour paired units within the selected group.");
                     cfg.tileFrontage=Slide("Roadside (%)",cfg.tileFrontage,0,100);
@@ -225,7 +209,6 @@ namespace Aftermath.Prototype.Editor
                     break;
                 case 14: ExperimentControls(); break;
                 case 1:
-                    draft.seed=EditorGUILayout.IntField("Layout seed",draft.seed);
                     EstateLayoutControls(true);
                     RoadSettings(); break;
                 case 2:
@@ -287,7 +270,7 @@ namespace Aftermath.Prototype.Editor
                 return;
             }
             if(UnsavedTerrain){ SavePrompt(); return; }
-            if(!plan || !baked || baked.plan!=plan || settings.stage!=3 || plan.localEstates&&!CurrentMockup)
+            if(!CurrentMockup)
             {
                 EditorGUILayout.HelpBox("Update Mockup first.",MessageType.Info);
                 return;
@@ -367,7 +350,13 @@ namespace Aftermath.Prototype.Editor
                 foreach(int page in Pages[layer])
                     if(TabIcon(Sections[page],Icons[page],tab==page,width,48))Navigate(page);
             }
-            if(tab==1)Submenu(ref roadTab,RoadTabs);
+            if(tab==1){
+                // Keep a previously selected Widths/Markings subsection selected.
+                // Former tier tabs are now represented by Growth > Advanced.
+                if(!roadTabsV3){roadTab=roadTab==4?1:roadTab==5?2:0;roadTabsV3=true;}
+                roadTab=Mathf.Clamp(roadTab,0,RoadTabs.Length-1);
+                Submenu(ref roadTab,RoadTabs);
+            }
             if(tab==2)Submenu(ref estateTab,EstateTabs);
             if(tab==3)Submenu(ref buildingCategory,BuildingTabs);
             bool busy=TownshipOutput.Busy||TownshipQueue.Busy;
@@ -417,17 +406,19 @@ namespace Aftermath.Prototype.Editor
             }
         }
 
-        bool CurrentMockup=>!failedUpdate&&plan&&plan.localEstates&&settings.stage==3&&baked&&baked.plan==plan&&
-            plan.layoutInputs!=null&&plan.layoutInputs.StartsWith("TownshipV2|",StringComparison.Ordinal)&&!externalChanges;
+        bool HasBranchLayout=>plan&&plan.localEstates&&plan.growth!=null&&
+            plan.layoutInputs!=null&&plan.layoutInputs.StartsWith(BranchLayoutVersion,StringComparison.Ordinal);
+        bool CurrentMockup=>!failedUpdate&&HasBranchLayout&&settings.stage==3&&baked&&baked.plan==plan&&!externalChanges;
         bool externalChanges;
         TownshipSettings catalogueTown;
         bool failedUpdate;
         [SerializeField] int roadTab,estateTab;
+        [SerializeField] bool roadTabsV3;
         [SerializeField] int[] lastPage={0,12,2,4,7,8,10};
         static readonly int[][] Pages={new[]{0,13},new[]{12,1},new[]{2,3},new[]{4,5,6},new[]{7},new[]{8,9},new[]{10,11,14}};
         static readonly string[] Layers={"Main","World","Buildings","Surfaces","Lighting","Generate","Debug"};
         static readonly string[] Icons={"SceneAsset Icon","Grid Icon","Prefab Icon","GameObject Icon","Material Icon","Texture Icon","Terrain Icon","Light Icon","PlayButton","ViewToolZoom","console.infoicon","RectTool","Terrain Icon","console.infoicon","Settings"};
-        static readonly string[] RoadTabs={"A-roads","Secondary","Feeders","Estate","Widths","Markings"};
+        static readonly string[] RoadTabs={"Growth","Widths","Markings"};
         static readonly string[] EstateTabs={"Housing","Groups","Shops","Industry","Greenbelt"};
         static readonly string[] BuildingTabs={"Housing","Shops","Industry"};
         void Navigate(int page){
@@ -520,7 +511,7 @@ namespace Aftermath.Prototype.Editor
             }
             GUILayout.Label(labels[index],EditorStyles.boldLabel);
         }
-        static readonly string[] RoadIcons={"MoveTool","RotateTool","Grid Icon","RectTool","ScaleTool","Settings"};
+        static readonly string[] RoadIcons={"Grid Icon","ScaleTool","Settings"};
         static readonly string[] CategoryIcons={"Prefab Icon","Folder Icon","GameObject Icon","Settings","Terrain Icon"};
 
         int IntCard(string title,int value,int min,int max)=>Mathf.RoundToInt(Card(title,value,min,max,true));
@@ -546,13 +537,14 @@ namespace Aftermath.Prototype.Editor
             GUI.BeginGroup(box);
             EditorGUI.DrawRect(new Rect(0,0,72,72),new Color(.08f,.16f,.15f));
             var colour=tab==12?new Color(.23f,.66f,.92f):tab!=1?new Color(.52f,.84f,.6f):
-                roadTab==0?new Color(1,.52f,.19f):roadTab==1?new Color(1,.84f,.29f):new Color(.4f,.74f,1);
+                roadTab!=0?new Color(.4f,.74f,1):title.StartsWith("A-road")?new Color(1,.52f,.19f):
+                title.StartsWith("Yellow")||title.Contains("bearing")||title.StartsWith("Secondary")?new Color(1,.84f,.29f):new Color(.4f,.74f,1);
             var old=Handles.color;
             void Line(Vector2 a,Vector2 b,float width,Color c){
                 Handles.color=c;
                 Handles.DrawAAPolyLine(width,new Vector3[]{a,b});
             }
-            if(tab==14&&V6CountDiagram(title,Mathf.RoundToInt(value))){}
+            if((tab==1||tab==14&&v6Experiment)&&V6CountDiagram(title,Mathf.RoundToInt(value))){}
             else if(tab==12){
                 for(int y=0;y<72;y++){
                     float x=36+Mathf.Sin(y*.09f)*(title.StartsWith("Meander")?t*19:7);
@@ -590,7 +582,7 @@ namespace Aftermath.Prototype.Editor
                 var centre=new Vector2(8+radius,62-radius);
                 Vector2 Arc(float a)=>centre+radius*new Vector2(-Mathf.Cos(a),Mathf.Sin(a));
                 for(int i=0;i<16;i++)Line(Arc(i*Mathf.PI/32),Arc((i+1)*Mathf.PI/32),6,colour);
-            }else if(tab==1&&roadTab==4){
+            }else if(tab==1&&roadTab==1){
                 Line(new Vector2(36,0),new Vector2(36,72),26,Color.gray);
                 Line(new Vector2(36,0),new Vector2(36,72),6+18*t,colour);
             }else{
