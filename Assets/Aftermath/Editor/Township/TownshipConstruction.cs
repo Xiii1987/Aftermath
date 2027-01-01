@@ -84,7 +84,7 @@ namespace Aftermath.Prototype.Editor
                 var random=new System.Random(unchecked(bake.plan.rules.seed^(int)(lamp.point.x*7919)^(int)(lamp.point.y*101)));
                 double pick=random.NextDouble()*total;
                 foreach(var item in opt.fixtures)
-                    if(item.prefab && item.weight>0 && (pick-=item.weight)<0){ prefab=item.prefab;emissive=item.emissiveMaterial; break; }
+                    if(item.prefab && item.weight>0 && (pick-=item.weight)<0){ prefab=item.prefab;emissive=item.emissiveMaterial?item.emissiveMaterial:opt.lampEmission; break; }
             }
             return prefab;
         }
@@ -104,8 +104,20 @@ namespace Aftermath.Prototype.Editor
                 Object.DestroyImmediate(go.GetComponent<Collider>());
                 if (mat) go.GetComponent<Renderer>().sharedMaterial=mat;
             }
-            var prefab=Fixture(lamp,out _);
-            if (prefab) Object.Instantiate(prefab,pole,false);
+            var prefab=Fixture(lamp,out var assigned);
+            if (prefab){
+                var model=Object.Instantiate(prefab,pole,false);
+                if(assigned&&assigned.HasProperty("_AMStreetDiffuser")){
+                    Material copy=null;
+                    foreach(var renderer in model.GetComponentsInChildren<Renderer>(true)){
+                        var slots=renderer.sharedMaterials;
+                        if(System.Array.IndexOf(slots,assigned)<0)continue;
+                        if(!copy){copy=new Material(assigned);copy.SetFloat("_AMStreetDiffuser",1);resources.Add(copy);}
+                        for(int j=0;j<slots.Length;j++)if(slots[j]==assigned)slots[j]=copy;
+                        renderer.sharedMaterials=slots;
+                    }
+                }
+            }
             else
             {
                 Part("Column",Vector3.up*h*.5f,new Vector3(.12f,h,.12f),metal);
@@ -269,6 +281,18 @@ namespace Aftermath.Prototype.Editor
                 TownshipRoadVisuals.Tint(surface,new Color(.29f,.38f,.21f)),resources);
         }
 
+        static bool PlantProp(TownshipPayload.GardenProp prop){
+            if(!prop.prefab)return false;
+            // Explicit opt-in, or a clearly named non-solid foliage prefab.
+            var name=prop.prefab.name.ToLowerInvariant();
+            if(name.Contains("[underplant]"))return true;
+            if(prop.blocked!=null&&prop.blocked.Length!=0)return false;
+            foreach(var word in new[]{"planter","pot","box","fence","wall","bench","shed","paving","concrete","stand"})
+                if(name.Contains(word))return false;
+            return name.Contains("bush")||name.Contains("shrub")||name.Contains("hedge")||
+                name.Contains("plant")||name.Contains("fern")||name.Contains("flower");
+        }
+
         static void Exclude(TownshipChunk c,Row row,Vector2 origin)
         {
             Vector2 centre=row.origin-origin+(row.right*row.span+row.Away*row.depth)*.5f;
@@ -363,12 +387,16 @@ namespace Aftermath.Prototype.Editor
                     Exclude(c,row,origin);
                     if(row.outdoorProps!=null)foreach(var prop in row.outdoorProps){
                         var point=row.origin+row.right*prop.position.x+row.Away*prop.position.y;
+                        bool plant=PlantProp(prop);
                         void Reserve(Vector2 cell){
                             var q=Vector2Int.FloorToInt(cell-origin);
-                            if((uint)q.x<TownshipChunk.Size&&(uint)q.y<TownshipChunk.Size)c.hard[q.y*TownshipChunk.Size+q.x]=true;
+                            if((uint)q.x<TownshipChunk.Size&&(uint)q.y<TownshipChunk.Size){
+                                int cellIndex=q.y*TownshipChunk.Size+q.x;
+                                if(plant)details.Foliage(cellIndex);else c.hard[cellIndex]=true;
+                            }
                         }
                         Reserve(point);
-                        details.Hard(row,prop.position.x-.5f,prop.position.y-.5f);
+                        if(!plant)details.Hard(row,prop.position.x-.5f,prop.position.y-.5f);
                         if(prop.blocked!=null)foreach(var cell in prop.blocked)Reserve(cell);
                     }
                     Transform basis=null;

@@ -92,39 +92,84 @@ namespace Aftermath.Prototype.Editor
         }
 
         bool legacyRoadControls,legacyEstateControls,estateOverlay,groupOverlay,landOverlay;
+        string layoutHint;
+        int hintTier;
+        bool SectionOpen(string label,bool initial=true){
+            string key="Aftermath.Township.V11."+label;
+            bool before=EditorPrefs.GetBool(key,initial);
+            var style=new GUIStyle(EditorStyles.foldoutHeader){fontSize=14,fontStyle=FontStyle.Bold,fixedHeight=24};
+            bool after=EditorGUILayout.Foldout(before,label,true,style);
+            if(after!=before)EditorPrefs.SetBool(key,after);
+            return after;
+        }
+        void Hint(string label,float value,int tier,string explanation){
+            if(Event.current.type!=EventType.Repaint||!GUILayoutUtility.GetLastRect().Contains(Event.current.mousePosition))return;
+            layoutHint=$"{label}  {value:0.##}   {explanation}";
+            hintTier=tier;
+        }
         void EstateLayoutControls(bool roads){
             var cfg=draft.local??=new EstateOptions();
             if(cfg.groups==null||cfg.groups.Length!=4)cfg.groups=new EstateOptions().groups;
             int Slide(string label,int value,int min,int max)=>EditorGUILayout.IntSlider(label,value,min,max);
             if(roads){
-                    GUILayout.Label("Main A-roads",EditorStyles.boldLabel);
+                    if(SectionOpen("Main A-roads")){
                     cfg.tileMains=Slide("Count",cfg.tileMains,1,3);
+                    Hint("Count",cfg.tileMains,3,"The first crosses the central 15% radius. Higher counts add independent routes.");
                     cfg.tileMainCurve=EditorGUILayout.Slider("A-road curvature",cfg.tileMainCurve,0,1);
-                    GUILayout.Label("Secondary routes",EditorStyles.boldLabel);
+                    Hint("A-road curvature",cfg.tileMainCurve,3,"Higher values bend the orange backbone more.");
+                    }
+                    if(SectionOpen("Secondary routes")){
                     cfg.tileYellowCurve=EditorGUILayout.Slider("Yellow curvature",cfg.tileYellowCurve,0,1);
+                    Hint("Yellow curvature",cfg.tileYellowCurve,2,"Higher values increase the bow of secondary roads.");
                     cfg.tileCount=Slide("Branch stations",cfg.tileCount,5,16);
+                    Hint("Branch stations",cfg.tileCount,2,"More stations allow more secondary junctions.");
                     cfg.tileAngleMin=Slide("Min bearing (°)",cfg.tileAngleMin,40,125);
+                    Hint("Min bearing (°)",cfg.tileAngleMin,2,"Raises the lower bearing limit relative to the main road.");
                     cfg.tileAngleMax=Slide("Max bearing (°)",Math.Max(cfg.tileAngleMin,cfg.tileAngleMax),cfg.tileAngleMin,140);
+                    Hint("Max bearing (°)",cfg.tileAngleMax,2,"Allows larger bearings from the main road.");
                     cfg.tileSpacing=Slide("Spacing (m)",cfg.tileSpacing,240,490);
+                    Hint("Spacing (m)",cfg.tileSpacing,2,"Larger values separate similarly directed starts. Minimum separation is 13% of this value.");
                     cfg.tileReach=Slide("Length (m)",cfg.tileReach,300,640);
-                    GUILayout.Label("Blue spines and estates",EditorStyles.boldLabel);
+                    Hint("Length (m)",cfg.tileReach,2,"Higher targets extend secondary roads until blocked.");
+                    }
+                    if(SectionOpen("Blue feeder connections")){
                     cfg.tileBlueCurve=EditorGUILayout.Slider("Blue curvature",cfg.tileBlueCurve,0,1);
+                    Hint("Blue curvature",cfg.tileBlueCurve,1,"Higher values curve the feeder approach more.");
                     cfg.tileDensity=Slide("Feeder density",cfg.tileDensity,0,100);
+                    Hint("Feeder density",cfg.tileDensity,1,"Higher percentages try more feeder entrances.");
                     cfg.tileConnect=Slide("Connect (%)",cfg.tileConnect,0,100);
+                    Hint("Connect (%)",cfg.tileConnect,1,"Higher percentages favour through links where space permits.");
+                    }
+                    if(SectionOpen("Estate size and orientation")){
                     cfg.tileMin=Slide("Min size (m)",cfg.tileMin,140,340);
+                    Hint("Min size (m)",cfg.tileMin,1,"Raises the smallest rotated grid size.");
                     cfg.tileMax=Slide("Max size (m)",Math.Max(cfg.tileMin,cfg.tileMax),cfg.tileMin,440);
+                    Hint("Max size (m)",cfg.tileMax,1,"Allows larger grids and longer spines.");
                     cfg.tileTilt=Slide("Rotation ± (°)",cfg.tileTilt,0,28);
+                    Hint("Rotation ± (°)",cfg.tileTilt,1,"Allows more rotation relative to the entrance.");
                     cfg.tileSetback=Slide("Setback (m)",cfg.tileSetback,0,10);
+                    Hint("Setback (m)",cfg.tileSetback,4,"Higher values move estate fronts farther from the street reserve.");
                     cfg.tileSeparation=Slide("Separation (m)",cfg.tileSeparation,0,24);
+                    Hint("Separation (m)",cfg.tileSeparation,4,"Higher values leave wider gaps between estates.");
+                    }
             }else{
-                if(foldResidential=EditorGUILayout.Foldout(foldResidential,"Residential",true)){
+                if(SectionOpen("Residential",false)){
                     cfg.tileResidentialDensity=Slide("Residential density (%)",cfg.tileResidentialDensity,0,100);
+                    Hint("Residential density (%)",cfg.tileResidentialDensity,4,"Higher percentages retain more fitting homes.");
                     cfg.tileLength=Slide("Length (m)",cfg.tileLength,45,190);
+                    Hint("Length (m)",cfg.tileLength,4,"Allows longer grey branches where plots fit.");
                     cfg.tileArms=Slide("Branch budget",cfg.tileArms,2,12);
+                    Hint("Branch budget",cfg.tileArms,4,"Raises the maximum number of useful streets per estate.");
                     cfg.tileDepth=Slide("Depth",cfg.tileDepth,1,2);
+                    Hint("Depth",cfg.tileDepth,4,"Level two allows branches from local streets.");
                     cfg.tileHeads=Slide("Turning heads (%)",cfg.tileHeads,0,100);
+                    Hint("Turning heads (%)",cfg.tileHeads,4,"Higher values request more turning heads.");
                     cfg.tileMix=Slide("Semi weight (%)",cfg.tileMix,1,99);
+                    Hint("Semi weight (%)",cfg.tileMix,4,"Higher values favour paired units within the selected group.");
                     cfg.tileFrontage=Slide("Roadside (%)",cfg.tileFrontage,0,100);
+                    Hint("Roadside (%)",cfg.tileFrontage,2,"Higher values fill more accessible roadside frontage.");
+                }
+                if(SectionOpen("Catalogue groups and weights",false)){
                     var db=WorkshopGroups.Load();
                     if(db){
                         var choices=db.groups.FindAll(g=>g!=null).ConvertAll(g=>g.title.Trim());
@@ -132,25 +177,38 @@ namespace Aftermath.Prototype.Editor
                             if(!choices.Contains(cfg.groups[i]))choices.Add(cfg.groups[i]);
                             int index=EditorGUILayout.Popup("Group "+(i+1),choices.IndexOf(cfg.groups[i]),choices.ToArray());
                             cfg.groups[i]=choices[index];
+                            var selectedGroup=db.groups.Find(g=>g!=null&&g.title.Trim()==choices[index]);
+                            if(selectedGroup!=null)GUILayout.Label($"Weight {selectedGroup.weight} · {selectedGroup.members.Count} assigned",EditorStyles.miniLabel);
                         }
                         if(GUILayout.Button("Inspect Workshop group weights"))Selection.activeObject=db;
                     }
+                    if(plan&&plan.estateAudit!=null&&SectionOpen("Eligibility at last update",false))
+                        foreach(var line in plan.estateAudit)EditorGUILayout.HelpBox(line,MessageType.Info);
                     cfg.tileAssigned=GUILayout.Toggle(cfg.tileAssigned,"Include published group / zone assets");
                 }
-                if(foldCommercial=EditorGUILayout.Foldout(foldCommercial,"Commercial",true)){
+                if(SectionOpen("Commercial",false)){
                     cfg.tileShopDensity=Slide("Shop density (%)",cfg.tileShopDensity,0,100);
+                    Hint("Shop density (%)",cfg.tileShopDensity,5,"Higher values reserve more high-street frontage.");
                     cfg.tileShopFrontage=Slide("High-street frontage (m)",cfg.tileShopFrontage,60,800);
+                    Hint("High-street frontage (m)",cfg.tileShopFrontage,5,"Raises the target combined shop frontage.");
                     cfg.tileShopRadius=Slide("High-street radius (m)",cfg.tileShopRadius,60,350);
+                    Hint("High-street radius (m)",cfg.tileShopRadius,5,"Allows shops farther from the high street.");
                 }
-                if(foldIndustrial=EditorGUILayout.Foldout(foldIndustrial,"Industrial",true)){
+                if(SectionOpen("Industrial",false)){
                     cfg.tileIndustryDensity=Slide("Industry density (%)",cfg.tileIndustryDensity,0,100);
+                    Hint("Industry density (%)",cfg.tileIndustryDensity,6,"Higher values fill more available yard frontage.");
                     cfg.tileIndustrySites=Slide("Industrial sites",cfg.tileIndustrySites,1,6);
+                    Hint("Industrial sites",cfg.tileIndustrySites,6,"Requests more separate trading estates.");
                     cfg.tileIndustryFrontage=Slide("Frontage per site (m)",cfg.tileIndustryFrontage,40,800);
+                    Hint("Frontage per site (m)",cfg.tileIndustryFrontage,6,"Allows longer industrial spines and more occupied frontage.");
                     cfg.tileIndustryRadius=Slide("Site radius (m)",cfg.tileIndustryRadius,60,350);
+                    Hint("Site radius (m)",cfg.tileIndustryRadius,6,"Increases the reach of internal industrial streets.");
                 }
-                if(foldVegetation=EditorGUILayout.Foldout(foldVegetation,"Vegetation",true)){
+                if(SectionOpen("Vegetation",false)){
                     cfg.tileBelt=Slide("Belt width (m)",cfg.tileBelt,0,55);
+                    Hint("Belt width (m)",cfg.tileBelt,0,"Extends the band of woodland near development.");
                     cfg.tileTrees=Slide("Tree density (%)",cfg.tileTrees,0,100);
+                    Hint("Tree density (%)",cfg.tileTrees,0,"Higher percentages keep more safe woodland samples.");
                 }
             }
         }
@@ -161,6 +219,11 @@ namespace Aftermath.Prototype.Editor
             // the previous town's surface library from a temporary session.
             if(tab>=1 && tab<=7 && UnsavedTerrain && EditorUtility.IsPersistent(setup.surfaces))
                 setup.surfaces=TownshipSettings.CopyLibrary(setup.surfaces,settings);
+            if(Event.current.type==EventType.Repaint){layoutHint=null;hintTier=0;}
+            if((tab==1||tab==2)&&EditorWindow.mouseOverWindow){
+                EditorWindow.mouseOverWindow.wantsMouseMove=true;
+                if(Event.current.type==EventType.MouseMove)EditorWindow.mouseOverWindow.Repaint();
+            }
             switch(tab)
             {
                 case 0: World(); break;
@@ -634,6 +697,42 @@ namespace Aftermath.Prototype.Editor
                     Handles.color=oldColour;
                     if(hover!=null&&bounds.Contains(e.mousePosition))GUI.Box(new Rect(4,size-28,size-8,24),hover);
                 }
+            }
+            if(plan.localEstates&&plan.routes!=null&&layoutHint!=null&&e.type==EventType.Repaint&&(tab==1||tab==2)){
+                var old=Handles.color;Handles.color=new Color(1,.94f,.25f,.8f);
+                Vector2 Project(Vector2 p)=>ScreenPoint(p.x/Size,p.y/Size);
+                if(hintTier>=1&&hintTier<=4)foreach(var road in plan.routes){
+                    int tier=road.use==Use.Arterial?3:road.use==Use.Secondary?2:road.use==Use.Link?1:4;
+                    if(tier!=hintTier)continue;
+                    Handles.DrawAAPolyLine(2.5f,Array.ConvertAll(road.points,p=>(Vector3)Project(p)));
+                    if(tier==2&&layoutHint.StartsWith("Spacing")){
+                        float closest=float.PositiveInfinity;
+                        Vector2 from=road.points[0],to=from;
+                        foreach(var neighbour in plan.routes){
+                            if(neighbour==road||neighbour.use!=Use.Secondary)continue;
+                            var d=neighbour.points[0]-from;
+                            if(d.sqrMagnitude<.01f||d.sqrMagnitude>=closest)continue;
+                            closest=d.sqrMagnitude;to=neighbour.points[0];
+                        }
+                        if(closest<float.PositiveInfinity){
+                            Handles.DrawDottedLine(Project(from),Project(to),4);
+                            var mid=Project((from+to)*.5f);
+                            GUI.Box(new Rect(mid.x-32,mid.y-10,64,20),$"{(to-from).magnitude:F0} m");
+                        }
+                    }
+                }
+                if(hintTier>=5||layoutHint.StartsWith("Setback"))foreach(var lot in plan.plots){
+                    if(hintTier==5&&lot.use!=Use.Shops||hintTier==6&&lot.use!=Use.Industry||
+                        hintTier==4&&plan.routes[lot.route].use!=Use.Local)continue;
+                    var normal=new Vector2(-lot.along.y,lot.along.x);
+                    var front=lot.centre-normal*(lot.depth*.5f);
+                    if(hintTier==4)Handles.DrawAAPolyLine(2,Project(front),Project(front-normal*plan.rules.local.tileSetback));
+                    else Handles.DrawAAPolyLine(2,Project(front-lot.along*lot.frontage*.5f),Project(front+lot.along*lot.frontage*.5f));
+                }
+                Handles.color=old;
+                var help=new Rect(6,6,size-12,46);
+                EditorGUI.DrawRect(help,new Color(.03f,.09f,.08f,.97f));
+                GUI.Label(help,layoutHint,new GUIStyle(EditorStyles.whiteLabel){wordWrap=true});
             }
             if (grid || tab==9)
             {

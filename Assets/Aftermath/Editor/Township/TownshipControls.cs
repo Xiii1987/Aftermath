@@ -49,7 +49,7 @@ namespace Aftermath.Prototype.Editor
             foreach(string id in ids)
             {
                 var t=AssetDatabase.LoadAssetAtPath<BuildingTemplate>(AssetDatabase.GUIDToAssetPath(id));
-                if (UrbanBuildingVisuals.ValidPrefab(t) && DesignerPlotPacker.IsSpawnable(t)) available.Add(t);
+                if (UrbanBuildingVisuals.ValidPrefab(t) && DesignerPlotPacker.TownshipGeometryValid(t)) available.Add(t);
             }
             setup.catalogue=available.ToArray();
             notice=available.Count+" eligible Workshop templates found.";
@@ -118,14 +118,22 @@ namespace Aftermath.Prototype.Editor
 
         void RoadSettings()
         {
-                GUILayout.Label("Asphalt and pavement widths (m)",EditorStyles.boldLabel);
+                if(SectionOpen("Asphalt and pavements")){
                 draft.arterialWidth=Aftermath.BuildingWorkshop.Editor.SuiteNavigation.Slider("A-road",draft.arterialWidth,3,10);
+                Hint("A-road (m)",draft.arterialWidth,3,"Higher values widen the rendered strip.");
                 draft.secondaryWidth=Aftermath.BuildingWorkshop.Editor.SuiteNavigation.Slider("Secondary",draft.secondaryWidth,3,9);
+                Hint("Secondary (m)",draft.secondaryWidth,2,"Higher values widen the rendered strip.");
                 draft.linkWidth=Aftermath.BuildingWorkshop.Editor.SuiteNavigation.Slider("B-road",draft.linkWidth,3,8);
+                Hint("B-road (m)",draft.linkWidth,1,"Higher values widen the rendered strip.");
                 draft.localWidth=Aftermath.BuildingWorkshop.Editor.SuiteNavigation.Slider("Residential",draft.localWidth,2,7);
+                Hint("Residential (m)",draft.localWidth,4,"Higher values widen the rendered strip.");
                 draft.pavement=Aftermath.BuildingWorkshop.Editor.SuiteNavigation.Slider("Pavement",draft.pavement,.5f,2.5f);
+                Hint("Pavement (m)",draft.pavement,2,"Higher values widen the rendered strip.");
                 draft.rounding=Aftermath.BuildingWorkshop.Editor.SuiteNavigation.Slider("Junction rounding",draft.rounding,0,4);
-            UrbanSurfaceEditor.DrawRoadSettings(setup.surfaces,ref markings);
+                Hint("Junction rounding (m)",draft.rounding,1,"Higher values soften junction corners.");
+                }
+            if(SectionOpen("Mesh spacing and markings",false))
+                UrbanSurfaceEditor.DrawRoadSettings(setup.surfaces,ref markings);
         }
 
         int buildingCategory;
@@ -386,8 +394,8 @@ namespace Aftermath.Prototype.Editor
                 settings.stage=3; settings.completed=0; settings.start=-1;
                 Remember();
                 Recount();
-                notice="Building preview ready. "+result.rejectedTemplates+" invalid or oversized templates skipped. "+
-                    result.unfilled+" frontage attempts had no fit.";
+                notice="Building preview ready. "+result.rejectedTemplates+" ineligible catalogue templates. "+
+                    result.unfilled+" rejected frontage positions. "+result.plan.layoutNotice;
                 return true;
             }
             catch(Exception ex)

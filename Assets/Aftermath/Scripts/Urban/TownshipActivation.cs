@@ -32,9 +32,25 @@ namespace Aftermath.Prototype
         readonly List<Material> standardDiffusers=new List<Material>();
         Vector4 lastDiffuserEmission;
         void AssignDiffuser(GameObject lamp,Material assigned,TownshipPool.Lease lease){
+            // Prefer exact prefab slots. Variants and pooled models may carry a
+            // cloned material. Only accept one unambiguous diffuser in that case.
+            var renderers=lamp.GetComponentsInChildren<Renderer>(true);
+            if(!assigned||!System.Array.Exists(renderers,r=>System.Array.IndexOf(r.sharedMaterials,assigned)>=0)){
+                Material candidate=null;
+                foreach(var renderer in renderers)foreach(var slot in renderer.sharedMaterials){
+                    if(!slot)continue;
+                    string name=slot.name.Replace(" (Instance)","").Trim();
+                    bool marked=slot.HasProperty("_AMStreetDiffuser")&&slot.GetFloat("_AMStreetDiffuser")>.5f;
+                    if(!marked&&!(assigned&&slot.shader==assigned.shader&&name==assigned.name)&&
+                        name.IndexOf("diffuser",System.StringComparison.OrdinalIgnoreCase)<0)continue;
+                    if(candidate&&candidate!=slot)return;
+                    candidate=slot;
+                }
+                assigned=candidate;
+            }
             if(!assigned)return;
             Material replacement=null;
-            foreach(var renderer in lamp.GetComponentsInChildren<Renderer>(true)){
+            foreach(var renderer in renderers){
                 var slots=renderer.sharedMaterials;
                 if(System.Array.IndexOf(slots,assigned)<0)continue;
                 if(!replacement&&!diffuserMaterials.TryGetValue(assigned,out replacement)){
@@ -241,17 +257,23 @@ namespace Aftermath.Prototype
                 if(lamp.prefab) AssignDiffuser(lease.Rent(lamp.prefab,pole),lamp.emissiveMaterial,lease);
                 else
                 {
-                    void Part(Vector3 position,Vector3 scale,Color tint)
+                    void Part(Vector3 position,Vector3 scale,Color tint,bool diffuser=false)
                     {
                         var part=GameObject.CreatePrimitive(PrimitiveType.Cube);
                         part.transform.SetParent(pole,false); part.transform.localPosition=position; part.transform.localScale=scale;
                         part.GetComponent<Collider>().enabled=false;
-                        if(payload.litShader) part.GetComponent<Renderer>().sharedMaterial=Art(payload.litShader,null,tint);
+                        var shader=diffuser?Shader.Find("Aftermath/Stylise/World"):payload.litShader;
+                        if(!shader)shader=payload.litShader;
+                        if(shader){
+                            var material=Art(shader,null,tint);
+                            part.GetComponent<Renderer>().sharedMaterial=material;
+                            if(diffuser)AssignDiffuser(part,material,lease);
+                        }
                     }
                     var metal=new Color(.18f,.2f,.19f);
                     Part(Vector3.up*h*.5f,new Vector3(.12f,h,.12f),metal);
                     Part(new Vector3(0,h,.54f),new Vector3(.12f,.1f,1.2f),metal);
-                    Part(new Vector3(0,h-.09f,1.12f),new Vector3(.36f,.17f,.7f),new Color(1,.64f,.23f));
+                    Part(new Vector3(0,h-.09f,1.12f),new Vector3(.36f,.17f,.7f),new Color(1,.64f,.23f),true);
                 }
                 if(payload.intensity>0)
                 {

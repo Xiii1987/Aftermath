@@ -23,9 +23,9 @@ namespace Aftermath.Prototype
             public int Turn=>asset.frontage==Frontage.East?1:asset.frontage==Frontage.North?2:asset.frontage==Frontage.West?3:0;
         }
         static readonly Vector2Int[] dirs={Vector2Int.up,Vector2Int.right,Vector2Int.down,Vector2Int.left};
-        static Design Prepare(BuildingTemplate t,bool mirrored=false)
+        static Design Prepare(BuildingTemplate t,bool mirrored=false,bool geometryOnly=false)
         {
-            if(t==null||t.placementWeight<=0||t.placements==null||!Enum.IsDefined(typeof(Frontage),t.frontage))return null;
+            if(t==null||(!geometryOnly&&t.placementWeight<=0)||t.placements==null||!Enum.IsDefined(typeof(Frontage),t.frontage))return null;
             var d=new Design{asset=t,mirrored=mirrored,weight=Mathf.Clamp(t.placementWeight,1,100000),side=t.allowSideExpansion?Mathf.Clamp(t.extraSideTiles,0,40):0,rear=t.allowRearExpansion?Mathf.Clamp(t.extraRearTiles,0,40):0};
             bool flip=t.frontage==Frontage.East||t.frontage==Frontage.West;d.w=flip?t.height:t.width;d.h=flip?t.width:t.height;
             if(d.w<1||d.h<1||d.w>100||d.h>100||!BuildingTemplate.OnFrontage(t.accessCell,t.width,t.height,t.frontage)||!t.Contains(t.entranceCell.x,t.entranceCell.y))return null;
@@ -64,7 +64,7 @@ namespace Aftermath.Prototype
         // Reuse Workshop validation and orientation without retaining any prefab references.
         public static TownshipStream.Footprint SimulationFootprint(BuildingTemplate template,bool mirror,int extra=0,bool fitted=false,int skipLeft=-1,int skipRight=-1,TownshipPayload.Garden? plan=null)
         {
-            var d=Prepare(template,mirror);
+            var d=Prepare(template,mirror,geometryOnly:true);
             if(d==null) throw new InvalidOperationException("Invalid Township template "+template.name);
             var tiles=new Tile[d.w*d.h];
             for(int i=0;i<tiles.Length;i++)
@@ -148,6 +148,9 @@ namespace Aftermath.Prototype
             return true;
         }
         static int Width(Design d)=>d.pair==null?d.w+d.side:2*d.w+2*d.gap;
+        // Township weights can override a zero Workshop default. Keep the legacy
+        // generator's selection gate separate from structural validation.
+        public static bool TownshipGeometryValid(BuildingTemplate t)=>Prepare(t,geometryOnly:true)!=null;
         public static bool IsSpawnable(BuildingTemplate t)=>Prepare(t)!=null;
         static bool Front(UrbanChunk c,Vector2Int p,Vector2Int away)=>c.Free(p)&&UrbanChunkGenerator.RoadAccess(c,p,away,out _);
         static int FreeDepth(UrbanChunk c,Vector2Int p,Vector2Int away,int blockId){int n=0;while(c.Free(p+away*n)&&UrbanChunkGenerator.SafePlotCell(c,p+away*n,n)&&(blockId<0||c.blockIds[UrbanChunk.I(p+away*n)]==blockId))n++;return n;}

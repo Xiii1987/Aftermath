@@ -18,6 +18,8 @@ namespace Aftermath.Prototype.Editor
         readonly UrbanDecorationLibrary cfg;
         readonly Vector2 origin;
         readonly float[] distance;
+        readonly HashSet<int> foliage=new HashSet<int>();
+        internal void Foliage(int cell)=>foliage.Add(cell);
 
 
         public TownshipDetails(TownshipChunk c,TownshipRoadGeometry geometry,UrbanSurfaceLibrary library,bool enabled)
@@ -79,7 +81,7 @@ namespace Aftermath.Prototype.Editor
                     for(int x=start;x<stop;x++){
                     int index=y*N+x;
                     bool bankGrass=grass&&river?.Active==true&&c.riverMargin?[index]==true;
-                    if(c.hard[index] || (!bankGrass && !riverside && c.riverMargin?[index]==true) ||
+                    if(c.hard[index] || (!grass&&foliage.Contains(index)) || (!bankGrass && !riverside && c.riverMargin?[index]==true) ||
                        (!bankGrass && !aquatic && c.navigation[index]==Tile.Divider) || ((k<2 || riverside) && c.reserved[index]))continue;
 
                     int wx=unchecked(x+c.coordinate.x*N),wy=unchecked(y+c.coordinate.y*N);
@@ -91,6 +93,7 @@ namespace Aftermath.Prototype.Editor
                     if(dense)cluster=Mathf.Lerp(1,Mathf.SmoothStep(.45f,2.4f,Mathf.InverseLerp(.2f,.8f,noise)),cfg.grassClusterStrength);
 
                     if (p.x<0 || p.y<0 || p.x>=N || p.y>=N || c.hard[(int)p.y*N+(int)p.x]) continue;
+                    if(!grass&&foliage.Contains((int)p.y*N+(int)p.x))continue;
                     if(grass&&river?.Active==true&&river.Clearance(origin+p)<0)continue;
                     if(riverside)
                     {

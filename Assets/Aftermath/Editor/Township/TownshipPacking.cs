@@ -56,7 +56,7 @@ namespace Aftermath.Prototype.Editor
 
         static Design Read(BuildingTemplate t)
         {
-            if (!t || !UrbanBuildingVisuals.ValidPrefab(t) || !DesignerPlotPacker.IsSpawnable(t)) return null;
+            if (!t || !UrbanBuildingVisuals.ValidPrefab(t) || !DesignerPlotPacker.TownshipGeometryValid(t)) return null;
             bool sideways=t.frontage==Frontage.East || t.frontage==Frontage.West;
             var d=new Design { asset=t,w=sideways?t.height:t.width,h=sideways?t.width:t.height,
                 zone=t.category==BuildingCategory.Shop?Use.Shops:t.category==BuildingCategory.Industrial?Use.Industry:Use.Housing };
@@ -2000,7 +2000,7 @@ namespace Aftermath.Prototype.Editor
             woodlandCells.Clear();
             if(manifest.plan.localEstates&&manifest.plan.woodland!=null)
                 foreach(var p in manifest.plan.woodland)
-                    woodlandCells.Add(new Vector2Int(Mathf.FloorToInt(p.x/7),Mathf.FloorToInt(p.y/7)));
+                    woodlandCells.Add(new Vector2Int(Mathf.FloorToInt(p.x),Mathf.FloorToInt(p.y)));
             treeCells.Clear();
             var cfg=manifest.settings.surfaces.decorations;
             variants=cfg?cfg.trees:null;
@@ -2044,7 +2044,12 @@ namespace Aftermath.Prototype.Editor
                 if(!Eligible(cell))continue;
                 bool green=manifest.plan.At((ox+x)/TownshipPlan.Metres,(oy+y)/TownshipPlan.Metres)==TownshipPlan.Use.Green;
                 float chance=manifest.settings.overallTreeDensity*(green?manifest.settings.greenZoneDensity:manifest.settings.greenbeltDensity);
-                if(manifest.plan.localEstates&&!woodlandCells.Contains(new Vector2Int((ox+x)/7,(oy+y)/7)))continue;
+                if(manifest.plan.localEstates){
+                    // Each approved woodland sample represents a 7 m square. Avoid
+                    // applying the sparse world probability a second time.
+                    if(!woodlandCells.Contains(new Vector2Int(ox+x,oy+y)))continue;
+                    chance=Mathf.Clamp01(chance/.0015f);
+                }
                 float cluster=manifest.settings.treeClustering;
                 if(cluster>0){
                     float length=Mathf.Max(6,manifest.settings.groveSize);
@@ -2157,6 +2162,8 @@ namespace Aftermath.Prototype.Editor
         void ResolveEstateRows(TownshipBake bake,bool diagnostics)
         {
             var plan=bake.plan;
+            bake.rejectedTemplates=plan.estateRejected;
+            bake.unfilled=plan.estateUnfilled;
             var members=plan.placements;
             if(members==null||members.Length!=plan.plots.Length||members.Length==0)
                 throw new InvalidOperationException("No resolved Local Estates placements. Check published groups and refresh Estates.");

@@ -124,9 +124,9 @@ namespace Aftermath.Prototype.Editor
                 if(lib.additionalSurfaces!=null) foreach(var surface in lib.additionalSurfaces) keyBuilder.Append(Stable(surface));
                 if(lib.plotMappings!=null) foreach(var mapping in lib.plotMappings) if(mapping!=null) keyBuilder.Append(Stable(mapping.surface));
             }
-            if(layer==3) keyBuilder.Append(opt.vegetation).Append(opt.trees).Append(Stable(new Vector2(opt.wind,0)))
+            if(layer==3) keyBuilder.Append("garden-foliage-v1").Append(opt.vegetation).Append(opt.trees).Append(Stable(new Vector2(opt.wind,0)))
                 .Append(ListKey(new List<Vector2>(opt.ranges))).Append(ListKey(new List<float>(opt.zoomLimits)));
-            if(layer==4) keyBuilder.Append("diffuser-v1").Append(Stable(new TownshipBake.Options{lamp=opt.lamp,lampEmission=opt.lampEmission,fixtures=opt.fixtures,
+            if(layer==4) keyBuilder.Append("diffuser-v2").Append(Stable(new TownshipBake.Options{lamp=opt.lamp,lampEmission=opt.lampEmission,fixtures=opt.fixtures,
                 lampHeight=opt.lampHeight,intensity=opt.intensity}));
             global=Hash128.Compute(keyBuilder.ToString()).ToString();
             routes=new string[data.plan.routes.Length];

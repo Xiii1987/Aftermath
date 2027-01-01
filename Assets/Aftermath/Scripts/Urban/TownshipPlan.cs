@@ -47,7 +47,8 @@ namespace Aftermath.Prototype
         public EstateArea[] areas;
         public Vector2[] woodland;
         public float estatePlotArea,estateDryArea,yellowLength,yellowFilled;
-        public int estateOverlaps;
+        public int estateOverlaps,estateRejected,estateUnfilled;
+        public string[] estateAudit;
         public string layoutNotice;
         public string layoutInputs;
 
