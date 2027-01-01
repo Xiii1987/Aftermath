@@ -439,16 +439,14 @@ namespace Aftermath.Prototype.Editor
         bool TabIcon(string title,string icon,bool active,float width,float height){
             Rect rect=GUILayoutUtility.GetRect(width,height,GUILayout.Width(width),GUILayout.Height(height));
             if(Event.current.type==EventType.Repaint){
-                // Draw directly into the same rectangle used for input. Unity's
-                // mini-button style has a fixed single-line height.
                 bool dark=EditorGUIUtility.isProSkin;
                 bool hover=rect.Contains(Event.current.mousePosition);
                 var border=dark?new Color(.16f,.16f,.16f):new Color(.45f,.45f,.45f);
-                var face=active?new Color(.3f,.75f,.45f):
-                    hover?(dark?new Color(.36f,.36f,.36f):new Color(.78f,.78f,.78f)):
-                    (dark?new Color(.27f,.27f,.27f):new Color(.85f,.85f,.85f));
-                EditorGUI.DrawRect(rect,border);
-                EditorGUI.DrawRect(new Rect(rect.x+1,rect.y+1,rect.width-2,rect.height-2),face);
+                var face=dark?new Color(.34f,.34f,.34f):new Color(.85f,.85f,.85f);
+                if(hover)face*=1.08f;
+                if(active)face*=SuiteNavigation.Selected;
+                DrawRoundedTab(rect,border);
+                DrawRoundedTab(new Rect(rect.x+1,rect.y+1,rect.width-2,rect.height-2),face);
             }
             bool click=GUI.Button(rect,new GUIContent("",title),GUIStyle.none);
 
@@ -464,6 +462,40 @@ namespace Aftermath.Prototype.Editor
                 GUI.Label(new Rect(rect.x+2,top+iconSize,rect.width-4,labelHeight),title,label);
             }
             return click;
+        }
+        static Texture2D tabCorners;
+        static void DrawRoundedTab(Rect rect,Color color){
+            if(!tabCorners){
+                const int size=24;
+                tabCorners=new Texture2D(size,size,TextureFormat.RGBA32,false){
+                    hideFlags=HideFlags.HideAndDontSave,filterMode=FilterMode.Bilinear
+                };
+                var pixels=new Color[size*size];
+                for(int y=0;y<size;y++)for(int x=0;x<size;x++){
+                    float dx=Mathf.Max(6-(x+.5f),Mathf.Max(0,x+.5f-18));
+                    float dy=Mathf.Max(6-(y+.5f),Mathf.Max(0,y+.5f-18));
+                    pixels[y*size+x]=new Color(1,1,1,Mathf.Clamp01(6.5f-Mathf.Sqrt(dx*dx+dy*dy)));
+                }
+                tabCorners.SetPixels(pixels);
+                tabCorners.Apply();
+                AssemblyReloadEvents.beforeAssemblyReload+=ReleaseTabCorners;
+            }
+            // Preserve the corner radius at every inspector width.
+            float[] xs={rect.x,rect.x+8,rect.xMax-8,rect.xMax};
+            float[] ys={rect.y,rect.y+8,rect.yMax-8,rect.yMax};
+            float[] uv={0,8f/24,16f/24,1};
+            var old=GUI.color;
+            GUI.color=color;
+            for(int y=0;y<3;y++)for(int x=0;x<3;x++)
+                GUI.DrawTextureWithTexCoords(
+                    new Rect(xs[x],ys[y],xs[x+1]-xs[x],ys[y+1]-ys[y]),tabCorners,
+                    new Rect(uv[x],uv[2-y],uv[x+1]-uv[x],uv[3-y]-uv[2-y]));
+            GUI.color=old;
+        }
+        static void ReleaseTabCorners(){
+            if(tabCorners)DestroyImmediate(tabCorners);
+            tabCorners=null;
+            AssemblyReloadEvents.beforeAssemblyReload-=ReleaseTabCorners;
         }
         void Submenu(ref int index,string[] labels){
             // Wrap at a readable minimum size as the inspector is resized.
