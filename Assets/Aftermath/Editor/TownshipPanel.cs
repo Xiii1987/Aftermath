@@ -363,8 +363,9 @@ namespace Aftermath.Prototype.Editor
             GUILayout.Label(Layers[layer],EditorStyles.boldLabel);
             if(Pages[layer].Length>1){
                 using var tabs=new EditorGUILayout.HorizontalScope();
+                float width=(panelWidth-12)/Pages[layer].Length;
                 foreach(int page in Pages[layer])
-                    if(TabIcon(Sections[page],Icons[page],tab==page,false))Navigate(page);
+                    if(TabIcon(Sections[page],Icons[page],tab==page,width,48))Navigate(page);
             }
             if(tab==1)Submenu(ref roadTab,RoadTabs);
             if(tab==2)Submenu(ref estateTab,EstateTabs);
@@ -435,25 +436,47 @@ namespace Aftermath.Prototype.Editor
             layoutHint=null;tab=page;scroll=Vector2.zero;
             GUIUtility.ExitGUI();
         }
-        bool TabIcon(string title,string icon,bool active,bool square){
-            var style=new GUIStyle(EditorStyles.miniButton){imagePosition=ImagePosition.ImageAbove,fontSize=10,padding=new RectOffset(1,1,3,3)};
+        bool TabIcon(string title,string icon,bool active,float width,float height){
+            // Reserve explicit space for both elements instead of relying on the
+            // mini-button's single-line content layout.
+            Rect rect=GUILayoutUtility.GetRect(width,height,GUILayout.Width(width),GUILayout.Height(height));
             var old=GUI.backgroundColor;
             if(active)GUI.backgroundColor=new Color(.3f,.96f,.58f);
-            float side=Mathf.Min(62,(panelWidth-20)/6);
-            var size=EditorGUIUtility.GetIconSize();
-            EditorGUIUtility.SetIconSize(new Vector2(18,18));
-            bool click=GUILayout.Button(new GUIContent(title,EditorGUIUtility.IconContent(icon).image,title),style,
-                GUILayout.Height(square?side:42),square?GUILayout.Width(side):GUILayout.ExpandWidth(true));
-            EditorGUIUtility.SetIconSize(size);
+            bool click=GUI.Button(rect,new GUIContent("",title),EditorStyles.miniButton);
             GUI.backgroundColor=old;
+
+            if(Event.current.type==EventType.Repaint){
+                var image=EditorGUIUtility.IconContent(icon).image;
+                const float iconSize=18, labelHeight=16;
+                float top=rect.y+(rect.height-iconSize-labelHeight)*.5f;
+                if(image)GUI.DrawTexture(new Rect(rect.center.x-iconSize*.5f,top,iconSize,iconSize),image,ScaleMode.ScaleToFit);
+                var label=new GUIStyle(EditorStyles.label){
+                    alignment=TextAnchor.MiddleCenter,fontSize=10,
+                    padding=new RectOffset(),clipping=TextClipping.Clip
+                };
+                GUI.Label(new Rect(rect.x+2,top+iconSize,rect.width-4,labelHeight),title,label);
+            }
             return click;
         }
         void Submenu(ref int index,string[] labels){
-            using var row=new EditorGUILayout.HorizontalScope();
-            for(int i=0;i<labels.Length;i++){
-                string icon=labels==RoadTabs?RoadIcons[i]:CategoryIcons[i];
-                if(TabIcon(labels[i],icon,index==i,true)&&index!=i){
-                    GUI.FocusControl(null);index=i;scroll=Vector2.zero;GUIUtility.ExitGUI();
+            // Wrap at a readable minimum size as the inspector is resized.
+            const float minimumSide=64, gap=4;
+            float available=Mathf.Max(minimumSide,panelWidth-12);
+            int columns=Mathf.Clamp(Mathf.FloorToInt((available+gap)/(minimumSide+gap)),1,labels.Length);
+            float side=Mathf.Min(76,(available-gap*(columns-1))/columns);
+            using(new EditorGUILayout.VerticalScope()){
+                for(int first=0;first<labels.Length;first+=columns){
+                    using(new EditorGUILayout.HorizontalScope()){
+                        int last=Mathf.Min(first+columns,labels.Length);
+                        for(int i=first;i<last;i++){
+                            if(i>first)GUILayout.Space(gap);
+                            string icon=labels==RoadTabs?RoadIcons[i]:CategoryIcons[i];
+                            if(TabIcon(labels[i],icon,index==i,side,side)&&index!=i){
+                                GUI.FocusControl(null);index=i;scroll=Vector2.zero;GUIUtility.ExitGUI();
+                            }
+                        }
+                        GUILayout.FlexibleSpace();
+                    }
                 }
             }
             GUILayout.Label(labels[index],EditorStyles.boldLabel);
