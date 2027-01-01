@@ -350,6 +350,18 @@ namespace Aftermath.Prototype.Editor
                     minimum=Math.Min(minimum,p.width*p.min+2*p.gap);maxGap=Math.Max(maxGap,p.gap);
                 }
                 var pending=new Queue<(int road,int first,int end,int depth)>();
+                // Do not recursively repeat a full feeder-connected rear row.
+                // Each subsequent row can instead turn into a pocket.
+                var rearStreets=new HashSet<int>();
+                // Optional one-sided junction gaps for interior T branches.
+                // They are just unallocated frontage and are packed again if
+                // the branch cannot be accepted.
+                var junctionGaps=new Dictionary<int,(int station,int side,int half)>();
+
+                var sample=patterns[0];
+                foreach(var p in patterns)
+                    if((p.width*p.min+2*p.gap)*p.depth<(sample.width*sample.min+2*sample.gap)*sample.depth)sample=p;
+                int sampleWidth=sample.width*sample.min+2*sample.gap;
 
                 bool Clear(Vector2 a,Vector2 b,bool junction){
                     if((b-a).magnitude<1)return false;
@@ -377,38 +389,149 @@ namespace Aftermath.Prototype.Editor
                         cfg.tileResidentialDensity,roadHalf:reserve,roadKind:4);
                     return cfg.v3Lots.Count-before;
                 }
-                bool FirstStreet(int station,int sign){
-                    if(roads.Count>=cfg.tileArms)return false;
+                bool ClearBranch(Vector2 a,Vector2 b,int parent){
+                    if(!Clear(a,b,true))return false;
+                    if(parent<0)return true;
+                    var source=roads[parent];
+                    var own=V3Strip(World(source.a),World(source.b),reserve,reserve);
+                    // Only the actual parent is exempt at this T or L junction.
+                    return !cfg.v3Roads.Check(V3Strip(World(a),World(b),reserve,reserve),
+                        filter:other=>!other.Equals(own));
+                }
+                bool HookAllowed(Vector2 direction,int parent){
+                    if(parent<0)return true;
+                    var stem=roads[parent];
+                    // Opposing feeder stems must not turn in the same handed sense.
+                    if(Mathf.Abs(stem.a.y)>.01f||Mathf.Abs(stem.b.x-stem.a.x)>.01f||
+                        Mathf.Abs(direction.y)>.01f)return true;
+                    return !roads.Exists(r=>Mathf.Abs(r.a.x-stem.a.x)<=2*reserve&&
+                        r.a.y*stem.b.y<0&&Mathf.Abs(r.a.y-r.b.y)<.01f&&(r.b.x-r.a.x)*direction.x<0);
+                }
+                float PocketScore(Vector2 a,Vector2 direction,int length,int parent){
+                    var b=a+direction*length;
+                    if(!ClearBranch(a,b,parent)||!HookAllowed(direction,parent))return -1;
+                    // Count clear complete-unit frontage on both sides, using the
+                    // same authored mask, setback and estate separation as packing.
+                    int count=0;
+                    for(int at=reserve+7;at+sampleWidth<=length-reserve;at+=sampleWidth)
+                        for(int side=-1;side<=1;side+=2){
+                            var rear=V3Normal(direction)*side;
+                            var box=new EstateBox(World(a+direction*(at+sampleWidth*.5f)+
+                                rear*(reserve+(cfg.tileSetback+sample.depth)*.5f)),
+                                (axis*direction.x+down*direction.y).normalized,sampleWidth*.5f,
+                                (sample.depth+cfg.tileSetback)*.5f);
+                            if(!cfg.V3Inside(box)||cfg.v3Water.Check(box)||cfg.v3Roads.Check(box)||
+                                cfg.v3Plots.Check(box))continue;
+                            if(cfg.tileSeparation>0&&cfg.v3EarlierEstatePlots.Check(
+                                new EstateBox(box.p,box.u,box.x+cfg.tileSeparation,box.y+cfg.tileSeparation)))continue;
+                            count++;
+                        }
+                    return count==0?-1:count*sampleWidth/(float)length;
+                }
+                bool TryStreet(Vector2 a,Vector2 direction,int target,int depth,int parent=-1){
+                    if(roads.Count>=cfg.tileArms||depth>cfg.tileDepth||
+                        !HookAllowed(direction,parent))return false;
                     cfg.v4GreyTrials++;
-                    var a=new Vector2(station,0);
-                    int target=Math.Max(minimum+24,cfg.tileLength+rng.Next(-8,18));
-                    for(int length=target;length>=minimum+20;length-=Math.Max(6,minimum/2)){
-                        var b=a+Vector2.up*(sign*length);
-                        if(!Clear(a,b,true))continue;
+                    for(int length=target;length>=minimum+2*reserve+8;length-=Math.Max(5,minimum/3)){
+                        var b=a+direction*length;
+                        if(!ClearBranch(a,b,parent))continue;
                         int space=cfg.tileSpace.all.Count,road=cfg.v3Roads.all.Count,local=cfg.v3LocalRoads.all.Count;
                         ReserveRoad(a,b);
                         int first=cfg.v3Lots.Count;
-                        // Leave a corner reserve at the tip for a possible wrap.
-                        var end=b-Vector2.up*(sign*reserve);
-                        for(int side=-1;side<=1;side+=2)Pack(a,end,side,patterns);
+                        var end=b-direction*reserve;
+                        int gapHalf=Math.Max(reserve+1,(minimum+1)/2),gapStation=0,gapSide=0;
+                        int safe=minimum+reserve+gapHalf+7;
+                        if(depth<cfg.tileDepth&&roads.Count+1<cfg.tileArms&&length>2*safe&&
+                            rng.Next(100)<cfg.v51BranchChance/2){
+                            gapStation=rng.Next(safe,length-safe+1);gapSide=rng.Next(2)*2-1;
+                        }
+                        for(int side=-1;side<=1;side+=2){
+                            if(side==gapSide){
+                                Pack(a,a+direction*(gapStation-gapHalf),side,patterns);
+                                Pack(a+direction*(gapStation+gapHalf),end,side,patterns);
+                            }else Pack(a,end,side,patterns);
+                        }
                         if(cfg.v3Lots.Count>first){
                             Accept(a,b,false);cfg.V5Lots(first,cfg.v3Lots.Count);
-                            pending.Enqueue((roads.Count-1,first,cfg.v3Lots.Count,1));
+                            int index=roads.Count-1;
+                            if(gapSide!=0)junctionGaps[index]=(gapStation,gapSide,gapHalf);
+                            pending.Enqueue((index,first,cfg.v3Lots.Count,depth));
                             return true;
                         }
                         cfg.tileSpace.Restore(space);cfg.v3Roads.Restore(road);cfg.v3LocalRoads.Restore(local);
                     }
-                    cfg.V3Reject("V5 branch: no legal frontage");return false;
+                    cfg.V3Reject("V5.1 branch: no legal frontage");return false;
+                }
+                bool FirstStreet(int station,int sign){
+                    // Full-length spurs are occasional. Short and medium streets
+                    // use random integer lengths on the same rotated metre grid.
+                    int target=Math.Max(minimum+2*reserve+12,
+                        Mathf.RoundToInt(cfg.tileLength*(.43f+.65f*(float)rng.NextDouble())));
+                    // Two nearby long stems already provide the backbone.
+                    // Give the next spur a shorter target instead of building
+                    // a third full-length tooth of a comb.
+                    float nearby=2*(cfg.V3MaxDepth(patterns)+offset);
+                    int longStems=roads.FindAll(r=>Mathf.Abs(r.a.y)<.01f&&
+                        Mathf.Abs(r.b.x-r.a.x)<.01f&&(r.b.y-r.a.y)*sign>=cfg.tileLength*.65f&&
+                        Mathf.Abs(r.a.x-station)<=nearby).Count;
+                    if(longStems>=2)target=Math.Min(target,
+                        Math.Max(minimum+2*reserve+12,Mathf.RoundToInt(cfg.tileLength*.52f)));
+                    return TryStreet(new Vector2(station,0),Vector2.up*sign,target,1);
+                }
+                bool Pocket((int road,int first,int end,int depth) source,bool preferTurn){
+                    if(source.depth>=cfg.tileDepth||roads.Count>=cfg.tileArms)return false;
+                    var stem=roads[source.road];
+                    var along=(stem.b-stem.a).normalized;var normal=V3Normal(along);
+                    int span=Mathf.RoundToInt((stem.b-stem.a).magnitude);
+                    var junctionStations=new List<int>{span};
+                    bool reserved=junctionGaps.TryGetValue(source.road,out var gap);
+                    if(reserved)junctionStations.Add(gap.station);
+                    // Real interior junctions, offset from each other and from
+                    // the existing feeder junction. The clearance check decides.
+                    for(int k=0;k<3&&span>4*reserve+8;k++)
+                        junctionStations.Add(rng.Next(2*reserve+5,span-2*reserve-1));
+                    var choices=new List<(Vector2 at,Vector2 dir,int length,float score)>();
+                    foreach(int station in junctionStations)for(int side=-1;side<=1;side+=2){
+                        var at=stem.a+along*station;var dir=normal*side;
+                        // Probe a few bounded lengths; prefer the best ratio of
+                        // available frontage to road, with a corner preference.
+                        int target=Math.Max(minimum+2*reserve+10,
+                            Mathf.RoundToInt(cfg.tileLength*(.34f+.45f*(float)rng.NextDouble())));
+                        for(int length=target;length>=minimum+2*reserve+8;length-=Math.Max(6,target/4)){
+                            float score=PocketScore(at,dir,length,source.road);
+                            if(score<0)continue;
+                            if(reserved&&station==gap.station&&side==gap.side)score+=2;
+                            score+=station==span?(preferTurn ? .25f : 0):(!preferTurn ? .20f : 0);
+                            score+=.08f*(float)rng.NextDouble();
+                            choices.Add((at,dir,length,score));
+                        }
+                    }
+                    choices.Sort((x,y)=>y.score.CompareTo(x.score));
+                    foreach(var choice in choices)
+                        if(TryStreet(choice.at,choice.dir,choice.length,source.depth+1,source.road))return true;
+                    return false;
+                }
+                void FillUnusedJunction(int index){
+                    if(!junctionGaps.TryGetValue(index,out var gap))return;
+                    var stem=roads[index];var dir=(stem.b-stem.a).normalized;
+                    // An accepted perpendicular branch protects this span in
+                    // the shared road reserve. Otherwise recover its frontage.
+                    int first=cfg.v3Lots.Count;
+                    Pack(stem.a+dir*(gap.station-gap.half),
+                        stem.a+dir*(gap.station+gap.half),gap.side,patterns);
+                    cfg.V5Lots(first,cfg.v3Lots.Count);
+                    junctionGaps.Remove(index);
                 }
 
                 // Rows are derived from the actual full-depth rear edges, including
                 // the authored mask. Different rear depths create separate runs.
-                void Extend((int road,int first,int end,int depth) source){
-                    if(cfg.tileDepth<2||roads.Count>=cfg.tileArms)return;
+                bool Extend((int road,int first,int end,int depth) source,bool preferTurn){
+                    if(cfg.tileDepth<2||roads.Count>=cfg.tileArms)return false;
                     var stem=roads[source.road];
                     var heading=(stem.b-stem.a).normalized;
                     var normal=V3Normal(heading);
-                    foreach(int sign in new[]{-1,1}){
+                    int firstSide=rng.Next(2)*2-1;
+                    foreach(int sign in new[]{firstSide,-firstSide}){
                         var outward=normal*sign;
                         var runs=new List<(int rear,int lo,int hi)>();
                         for(int i=source.first;i<source.end;i++){
@@ -431,7 +554,6 @@ namespace Aftermath.Prototype.Editor
                             var depths=new List<int>();
                             foreach(var p in patterns)if(!depths.Contains(p.depth))depths.Add(p.depth);
                             if(depths.Count==0)continue;
-                            bool extended=false;
                             int shift=rng.Next(depths.Count);
                             for(int d=0;d<depths.Count;d++){
                                 int depth=depths[(d+shift)%depths.Count];
@@ -444,23 +566,21 @@ namespace Aftermath.Prototype.Editor
                                 // Test both a feeder connection and a legal corner
                                 // extension when the existing streets permit them.
                                 var feeder=new Vector2(lo.x,0);
-                                bool attached=false;
-                                // Prefer a bend occasionally, while retaining the
+                                // Prefer the selected corner style, retaining the
                                 // legal direct connection as an alternative.
-                                bool preferWrap=rng.Next(100)<35;
+                                bool preferWrap=preferTurn;
                                 foreach(bool wrap in new[]{preferWrap,!preferWrap}){
-                                    if(!wrap&&(Mathf.Abs(heading.y)<.99f||Mathf.Abs(feeder.x)>spineHalf-reserve))continue;
+                                    if(!wrap&&(rearStreets.Contains(source.road)||Mathf.Abs(heading.y)<.99f||
+                                        Mathf.Abs(feeder.x)>spineHalf-reserve))continue;
                                     if(wrap&&(source.depth>=cfg.tileDepth||roads.Count+2>cfg.tileArms))continue;
                                     var start=wrap?heading*Vector2.Dot(stem.b,heading)+outward*line:feeder;
                                     var end=wrap?lo:(Mathf.Abs(lo.y)>Mathf.Abs(hi.y)?lo:hi);
                                     end+=(end-start).normalized*reserve;
                                     // Avoid a pair of opposing same-handed hooks
                                     // arising at substantially the same feeder station.
-                                    if(wrap&&Mathf.Abs(heading.y)>.99f&&roads.Exists(r=>
-                                        Mathf.Abs(r.a.x-stem.a.x)<=2*Half&&r.a.y*stem.b.y<0&&
-                                        Mathf.Abs(r.a.y-r.b.y)<.01f&&(r.b.x-r.a.x)*outward.x<0))continue;
+                                    if(wrap&&!HookAllowed(outward,source.road))continue;
                                     cfg.v4GreyTrials++;
-                                    if(wrap&&!Clear(stem.b,start,true)){
+                                    if(wrap&&!ClearBranch(stem.b,start,source.road)){
                                         cfg.V3Reject("V5 corner: clearance");continue;
                                     }
                                     if(!Clear(start,end,!wrap)){
@@ -492,14 +612,15 @@ namespace Aftermath.Prototype.Editor
                                     // Facing outward, along the new street's other side.
                                     Pack(start,end,Vector2.Dot(V3Normal(end-start),outward)>0?1:-1,patterns);
                                     cfg.V5Lots(first,cfg.v3Lots.Count);
+                                    rearStreets.Add(roadIndex);
                                     pending.Enqueue((roadIndex,first,cfg.v3Lots.Count,wrap?source.depth+1:1));
-                                    attached=true;break;
+                                    return true;
                                 }
-                                if(attached){extended=true;break;}
                             }
-                            if(!extended)cfg.V3Reject("V5 rear run: no supported street");
+                            cfg.V3Reject("V5 rear run: no supported street");
                         }
                     }
+                    return false;
                 }
 
                 // Stagger the initial stations, then consume the rear-frontage
@@ -508,17 +629,31 @@ namespace Aftermath.Prototype.Editor
                 int pitch=Math.Max(14,minimum+Half*2);
                 var stations=new List<(int x,int sign)>();
                 for(int sign=-1;sign<=1;sign+=2)
-                    for(int x=-spineHalf+10+rng.Next(0,Math.Max(1,pitch/2));x<=spineHalf-10;x+=pitch)
+                    for(int x=-spineHalf+10+rng.Next(0,Math.Max(1,pitch/2));x<=spineHalf-10;
+                        x+=rng.Next(Math.Max(8,pitch*2/3),pitch*3/2+1))
                         stations.Add((x,sign));
                 for(int i=stations.Count-1;i>0;i--){
                     int j=rng.Next(i+1);var swap=stations[i];stations[i]=stations[j];stations[j]=swap;
                 }
                 foreach(var spot in stations){
                     if(roads.Count>=cfg.tileArms)break;
-                    // The shared junction pattern guard is retained for V5:
-                    // the wrap option is only tried at the free end.
                     if(FirstStreet(spot.x,spot.sign))
-                        while(pending.Count>0&&roads.Count<cfg.tileArms)Extend(pending.Dequeue());
+                        while(pending.Count>0){
+                            var source=pending.Dequeue();
+                            if(roads.Count<cfg.tileArms){
+                                bool reserved=junctionGaps.ContainsKey(source.road);
+                                bool branch=reserved||rng.Next(100)<cfg.v51BranchChance;
+                                bool turn=rng.Next(100)<cfg.v51TurnChance;
+                                // A reserved T gap or a promising vacant pocket
+                                // can grow first. Otherwise keep the exact rear-row
+                                // connection and optionally wrap the far corner.
+                                bool pocketFirst=branch&&(reserved||!turn);
+                                bool grown=pocketFirst&&Pocket(source,false);
+                                if(!grown)grown=Extend(source,turn);
+                                if(!grown&&branch&&!pocketFirst)Pocket(source,turn);
+                            }
+                            FillUnusedJunction(source.road);
+                        }
                 }
                 // Fit heads only at genuine dead ends after growth, never in
                 // a corner or over an authored lot / water reserve.
@@ -840,6 +975,24 @@ namespace Aftermath.Prototype.Editor
         void V3Reject(string reason){v3Rejects.TryGetValue(reason,out int n);v3Rejects[reason]=n+1;}
         static void V3AddMetric(Dictionary<string,float> data,string key,float amount){data.TryGetValue(key,out float n);data[key]=n+amount;}
         static Vector2 V3Normal(Vector2 d)=>new Vector2(-d.y,d.x);
+        // Squared distance over the full segments, including crossings and
+        // collinear overlap. Sampled stations alone can miss a narrow wedge.
+        static float V51SegmentDistanceSquared(Vector2 a,Vector2 b,Vector2 c,Vector2 d){
+            float Cross2(Vector2 u,Vector2 v)=>u.x*v.y-u.y*v.x;
+            float PointDistance(Vector2 p,Vector2 x,Vector2 y){
+                var delta=y-x;
+                float along=delta.sqrMagnitude>0?Mathf.Clamp01(Vector2.Dot(p-x,delta)/delta.sqrMagnitude):0;
+                return (p-x-delta*along).sqrMagnitude;
+            }
+            var u=b-a;var v=d-c;
+            float cross=Cross2(u,v);
+            if(Mathf.Abs(cross)>.000001f){
+                float t=Cross2(c-a,v)/cross,k=Cross2(c-a,u)/cross;
+                if(t>=0&&t<=1&&k>=0&&k<=1)return 0;
+            }
+            return Mathf.Min(Mathf.Min(PointDistance(a,c,d),PointDistance(b,c,d)),
+                Mathf.Min(PointDistance(c,a,b),PointDistance(d,a,b)));
+        }
         static EstateBox V3Strip(Vector2 a,Vector2 b,float half,float end=0){
             return new EstateBox((a+b)*.5f,(b-a).normalized,(b-a).magnitude*.5f+end,half);
         }
@@ -1253,6 +1406,15 @@ namespace Aftermath.Prototype.Editor
                 if(secondaries.Exists(p=>(p[0]-start).magnitude<Mathf.Max(22,tileSpacing*.13f)&&Vector2.Dot((p[1]-p[0]).normalized,(path[1]-start).normalized)>.75f))continue;
                 bool YellowClear(){
                     if(!experimentalV4)return true;
+                    if(organicGrowth&&v51YellowSeparation>0){
+                        float minimum=(float)v51YellowSeparation*v51YellowSeparation;
+                        foreach(var existing in secondaries)
+                            for(int k=1;k<path.Count;k++)
+                                for(int n=1;n<existing.Count;n++)
+                                    if(V51SegmentDistanceSquared(path[k-1],path[k],existing[n-1],existing[n])<minimum){
+                                        V3Reject("V5.1 secondary: minimum separation");return false;
+                                    }
+                    }
                     for(int k=1;k<path.Count;k++){
                         var strip=V3Strip(path[k-1],path[k],7.05f,.05f);
                         if(v4YellowRoads.Check(strip))return false;
@@ -1624,6 +1786,8 @@ namespace Aftermath.Prototype.Editor
         // Playback owns only reveal indices. The completed geometry and seed
         // remain untouched, so stepping cannot consume random numbers.
         bool organicExperiment=true;
+        [SerializeField] int v51YellowSeparation=200;
+        [SerializeField] int v51BranchChance=75,v51TurnChance=65;
         bool v5Generated,v5Playing;
         EditorWindow v5Window;
         int v5Step,v5Total;
@@ -2012,7 +2176,7 @@ namespace Aftermath.Prototype.Editor
             if(!v4SettingsLoaded){ReadExperimentalDefaults();v4SettingsLoaded=true;}
             {
                 GUILayout.Label("Road & Estate Layout",EditorStyles.boldLabel);
-                int experiment=GUILayout.Toolbar(organicExperiment?1:0,new[]{"V4 baseline","V5 organic growth"});
+                int experiment=GUILayout.Toolbar(organicExperiment?1:0,new[]{"V4 baseline","V5.1 British estates"});
                 if((experiment==1)!=organicExperiment){
                     organicExperiment=experiment==1;V5Reset();tileSpace=null;
                     GUIUtility.ExitGUI();
@@ -2060,6 +2224,8 @@ namespace Aftermath.Prototype.Editor
                     tileAngleMin=Slide("Min bearing (°)",tileAngleMin,40,125);
                     tileAngleMax=Slide("Max bearing (°)",Math.Max(tileAngleMin,tileAngleMax),tileAngleMin,140);
                     tileSpacing=Slide("Spacing (m)",tileSpacing,240,490);
+                    if(organicExperiment)
+                        v51YellowSeparation=Slide("Minimum Secondary Road Separation (m)",v51YellowSeparation,0,400);
                     tileReach=Slide("Length (m)",tileReach,300,640);
                     GUILayout.Label("Blue spines and estates",EditorStyles.boldLabel);
                     tileBlueCurve=EditorGUILayout.Slider("Blue curvature",tileBlueCurve,0,1);
@@ -2076,6 +2242,10 @@ namespace Aftermath.Prototype.Editor
                     tileLength=Slide("Length (m)",tileLength,45,190);
                     tileArms=Slide("Branch budget",tileArms,2,12);
                     tileDepth=Slide("Depth",tileDepth,1,2);
+                    if(organicExperiment){
+                        v51BranchChance=Slide("Extra grey-to-grey branches (%)",v51BranchChance,0,100);
+                        v51TurnChance=Slide("Corner turns (%)",v51TurnChance,0,100);
+                    }
                     tileHeads=Slide("Turning heads (%)",tileHeads,0,100);
                     tileMix=Slide("Semi weight (%)",tileMix,1,99);
                     tileFrontage=Slide("Roadside (%)",tileFrontage,0,100);
