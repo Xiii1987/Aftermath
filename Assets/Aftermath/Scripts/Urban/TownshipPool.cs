@@ -47,19 +47,31 @@ namespace Aftermath.Prototype
                 foreach(var item in lampMaterials)if(item.renderer)item.renderer.sharedMaterials=item.original;
                 fences.Clear();lampMaterials.Clear();
             }
-            public Lease(TownshipPool pool){this.pool=pool;}
+            readonly bool hideDuringLoad;
+            readonly MaterialPropertyBlock loadingBlock=new MaterialPropertyBlock();
+            static readonly int StreamHide=Shader.PropertyToID("_AMStreamHide");
+            public Lease(TownshipPool pool,bool hideDuringLoad=false){this.pool=pool;this.hideDuringLoad=hideDuringLoad;}
+            public void HideWhileLoading(GameObject root){
+                if(!hideDuringLoad)return;
+                foreach(var renderer in root.GetComponentsInChildren<Renderer>(true)){
+                    renderer.GetPropertyBlock(loadingBlock);
+                    loadingBlock.SetFloat(StreamHide,1);
+                    renderer.SetPropertyBlock(loadingBlock);
+                }
+            }
 
-            public GameObject Rent(GameObject prefab,Transform parent)
+            public GameObject Rent(GameObject prefab,Transform parent,bool deferred=false)
             {
-                var go=pool.Take(prefab,parent);
+                var go=pool.Take(prefab,parent,deferred);
                 rented.Add((prefab,go));
+                if(!deferred)HideWhileLoading(go);
                 return go;
             }
 
             public GameObject Workshop(GameObject prefab,Transform parent)
             {
-                var go=Rent(prefab,parent);
-                if(!go.GetComponent<WorkshopBuilding>()) return go;
+                var go=Rent(prefab,parent,true);
+                if(!go.GetComponent<WorkshopBuilding>()){HideWhileLoading(go);go.SetActive(prefab.activeSelf);return go;}
                 // Remember authored children. Row-specific signs, socket props
                 // and generated roof/prop meshes must not survive recycling.
                 generated.Add((go.transform,go.transform.childCount));
@@ -107,12 +119,20 @@ namespace Aftermath.Prototype
                             extra.SetParent(pool.storage,false);
                             Object.Destroy(extra.gameObject);
                         }
-                foreach(var entry in rented) if(entry.instance) pool.Return(entry.prefab,entry.instance);
+                foreach(var entry in rented) if(entry.instance){
+                    if(hideDuringLoad)foreach(var renderer in entry.instance.GetComponentsInChildren<Renderer>(true)){
+                        renderer.GetPropertyBlock(loadingBlock);
+                        loadingBlock.SetFloat(StreamHide,0);
+                        renderer.SetPropertyBlock(loadingBlock);
+                    }
+                    pool.Return(entry.prefab,entry.instance);
+                }
+                rented.Clear();generated.Clear();props.Clear();
                 DisposeResources();
             }
         }
 
-        GameObject Take(GameObject prefab,Transform parent)
+        GameObject Take(GameObject prefab,Transform parent,bool deferred)
         {
             GameObject go=null;
             if(free.TryGetValue(prefab,out var stack))
@@ -121,6 +141,9 @@ namespace Aftermath.Prototype
             go.transform.localPosition=prefab.transform.localPosition;
             go.transform.localRotation=prefab.transform.localRotation;
             go.transform.localScale=prefab.transform.localScale;
+            // Storage is inactive, so a complete model can be configured before
+            // its first active frame even while the chunk root is already active.
+            go.SetActive(!deferred&&prefab.activeSelf);
             go.transform.SetParent(parent,false);
             return go;
         }

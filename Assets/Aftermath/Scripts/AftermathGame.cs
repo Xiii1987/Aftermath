@@ -62,7 +62,7 @@ namespace Aftermath.Prototype
         Camera cam;AftermathCamera cameraRig;GameObject worldRoot;SurvivorActor selected;BuildingState selectedBuilding;
         Vector2 cameraTarget { get=>cameraRig.Target; set=>cameraRig.Focus(value); }
 
-        float speed=1,minuteAccumulator,paintTimer;bool ready,showRegions,showPaths,placingFire;
+        float speed=1,minuteAccumulator,paintTimer;bool ready,showRegions,placingFire;bool showPaths=true;
         string status="",seedText="42017";Vector2 sidebarScroll,logScroll,survivorScroll;int lastWidth,lastHeight;
         Texture2D white,avatarFallback;GUIStyle header,small,button,barLabel,avatarName;Rect mapRect;
         bool showMenu=true,showColony=true,showSurvivors=true,showLog=true,showInspector,showSandbox,hideHud,colonyDropdown,allSurvivors=true,manualOrders;
@@ -435,7 +435,7 @@ namespace Aftermath.Prototype
             GUI.EndScrollView();
         }
         void SelectSurvivor(SurvivorActor a,bool focus){
-            selected=a;selectedBuilding=null;showInspector=true;showSandbox=false;placingFire=false;sidebarScroll=Vector2.zero;
+            selected=a;showPaths=true;selectedBuilding=null;showInspector=true;showSandbox=false;placingFire=false;sidebarScroll=Vector2.zero;
             tracking=focus&&a.state.health>0;
             if(focus)cameraTarget=a.state.position;
         }
@@ -510,6 +510,7 @@ namespace Aftermath.Prototype
             GUILayout.Space(5);GUILayout.Label("Local behaviour",header);settings.survivorCombat=GUILayout.Toggle(settings.survivorCombat,"Survivor combat");settings.threatAvoidance=GUILayout.Toggle(settings.threatAvoidance,"Threat avoidance");settings.zombieGrouping=GUILayout.Toggle(settings.zombieGrouping,"Zombie grouping");settings.survivorAttackDamage=Slider("Survivor damage",settings.survivorAttackDamage,0,100);settings.survivorAttackCooldown=Slider("Attack cooldown",settings.survivorAttackCooldown,.1f,4);settings.threatDetection=Slider("Threat detection",settings.threatDetection,1,20);settings.avoidanceRadius=Slider("Avoidance radius",settings.avoidanceRadius,.5f,6);settings.retreatHealth=Slider("Retreat health",settings.retreatHealth,0,100);settings.zombieGatherRadius=Slider("Horde gathering radius",settings.zombieGatherRadius,1,25);settings.zombieSeparationEnabled=GUILayout.Toggle(settings.zombieSeparationEnabled,"Zombie personal space");settings.zombieSeparation=Slider("Minimum spacing (m)",settings.zombieSeparation,.2f,2);settings.zombieSeparationStrength=Slider("Overlap recovery strength",settings.zombieSeparationStrength,0,2);settings.zombieNeighborRadius=Slider("Neighbour radius (m)",settings.zombieNeighborRadius,.2f,3);settings.zombieColonySpawnRadius=Slider("Colony spawn exclusion (m)",settings.zombieColonySpawnRadius,0,100);
             GUILayout.Space(5);showRegions=GUILayout.Toggle(showRegions,"Region population overlay");showPaths=GUILayout.Toggle(showPaths,"Selected path overlay");GUILayout.Label("Debug controls",header);
             if(stream){
+                stream.SetStreamingFog(GUILayout.Toggle(stream.ShowStreamingFog,"Streaming Fog"));
                 bool plots=GUILayout.Toggle(stream.ShowPlotBoundaries,"Final plots (yellow)");
                 bool original=stream.ShowOriginalPlots,proposed=stream.ShowProposedPlots,ownership=stream.ShowPlotOwnership,expanded=stream.ShowExpandedPlots;
                 bool enabled=GUI.enabled;GUI.enabled=enabled&&stream.HasPlotDiagnostics;

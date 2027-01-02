@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 using Aftermath.Buildings;
@@ -139,7 +140,7 @@ namespace Aftermath.Prototype
             foreach(var part in meta.boundaryVisuals)
                 if(part.visual&&!part.bollard)part.visual.SetActive(false);
         }
-        void BuildSharedBoundaries(UrbanChunk chunk,float garden,Vector2[] sharedRear,float rearLink,Vector2 rearFit,Vector2 linkDirection,TownshipPayload.SideJoin[] sideJoins,TownshipPayload.Garden[] gardens){
+        IEnumerable BuildSharedBoundaries(UrbanChunk chunk,float garden,Vector2[] sharedRear,float rearLink,Vector2 rearFit,Vector2 linkDirection,TownshipPayload.SideJoin[] sideJoins,TownshipPayload.Garden[] gardens){
             var plan=PlanBoundaries(chunk);
             var edges=new List<BoundaryEdge>();
             foreach(var pair in plan)
@@ -178,6 +179,7 @@ namespace Aftermath.Prototype
                 }
             }
             var posts=new HashSet<Vector2Int>();
+            int batch=0;
             for(int i=0;i<edges.Count;i++){
                 var edge=edges[i];var item=edge.source.Copy();int span=1;var finish=edge.b;
                 TownshipPayload.SideJoin? joined=null;
@@ -210,9 +212,9 @@ namespace Aftermath.Prototype
                 bool isLink=isRear && rearLink>0 && Mathf.Min(from.x,to.x)>=linkStart;
                 if(joined.HasValue||edge.resolved.HasValue){
                     var phase=Vector2.up*edge.plot.front.y;
-                    void Connector(Vector2 a,Vector2 b,bool postA=true,bool postB=true){
+                    IEnumerable Connector(Vector2 a,Vector2 b,bool postA=true,bool postB=true){
                         float length=Vector2.Distance(a,b);
-                        if(length<.001f)return;
+                        if(length<.001f)yield break;
                         int max=item.style.twoMetrePanel?2:1;
                         int count=Mathf.CeilToInt(length/max);
                         for(int k=0;k<count;k++){
@@ -220,6 +222,7 @@ namespace Aftermath.Prototype
                             span=item.span=hi-lo>1.001f&&max==2?2:1;
                             Render(Vector2.Lerp(a,b,lo/length)+phase,Vector2.Lerp(a,b,hi/length)+phase,
                                 k>0||postA,k<count-1||postB);
+                            if(++batch>=4){batch=0;yield return null;}
                         }
                     }
                     if(edge.resolved.HasValue){
@@ -232,6 +235,7 @@ namespace Aftermath.Prototype
                             var end=line.Point(k+1,width)+offset+phase;
                             span=item.span=width==2&&Vector2.Distance(start,end)>1.001f?2:1;
                             Render(start,end,line.Post(k),line.Post(k+1));
+                            if(++batch>=4){batch=0;yield return null;}
                         }
                         continue;
                     }
@@ -239,10 +243,10 @@ namespace Aftermath.Prototype
                     // Both old sides are absent. End connectors keep their
                     // authored wall/rear anchors, and shared intervals are
                     // built once with the exact same scaled panel routine.
-                    Connector(j.anchor,j.join,true,!j.usesSharedLine);
-                    Connector(j.rear,j.target,true,!j.usesSharedLine);
+                    foreach(var step in Connector(j.anchor,j.join,true,!j.usesSharedLine))yield return step;
+                    foreach(var step in Connector(j.rear,j.target,true,!j.usesSharedLine))yield return step;
                     if(j.usesSharedLine&&j.sharedSpans!=null)foreach(var piece in j.sharedSpans)
-                        Connector(j.OnLine(piece.from),j.OnLine(piece.to),piece.startPost,piece.endPost);
+                        foreach(var step in Connector(j.OnLine(piece.from),j.OnLine(piece.to),piece.startPost,piece.endPost))yield return step;
                     continue;
                 }
                 if(isRear&&!isLink){
@@ -253,6 +257,7 @@ namespace Aftermath.Prototype
                         var end=new Vector2(from.x<to.x?piece.y:piece.x,rear);
                         start.y=Fit(start);end.y=Fit(end);
                         Render(start,end);
+                        if(++batch>=4){batch=0;yield return null;}
                     }
                     continue;
                 }
@@ -265,6 +270,7 @@ namespace Aftermath.Prototype
                     }else{from.y=Fit(from);to.y=Fit(to);}
                 }
                 Render(from,to);
+                if(++batch>=4){batch=0;yield return null;}
 
                 void Render(Vector2 a,Vector2 b,bool postA=true,bool postB=true){
                 if((b-a).sqrMagnitude<.000001f)return;
@@ -351,8 +357,18 @@ namespace Aftermath.Prototype
             localRotation=Quaternion.Euler(0,0,-90*(normalTurn+plotTurn));
         }
 
+        IEnumerable modelSteps,boundarySteps;
+        internal IEnumerable BuildModelsIncrementally(){
+            var steps=modelSteps;modelSteps=null;
+            return steps;
+        }
+        internal IEnumerable BuildBoundariesIncrementally(){
+            var steps=boundarySteps;boundarySteps=null;
+            return steps;
+        }
         public UrbanBuildingVisuals(UrbanChunk chunk,Transform grid,List<Object> owned,
-            System.Func<GameObject,Transform,GameObject> rent=null,float garden=0,Vector2[] sharedRear=null,float rearLink=0,Vector2 rearFit=default,Vector2 linkDirection=default,TownshipPayload.SideJoin[] sideJoins=null,UrbanSurfaceLibrary plotSurfaces=null,Dictionary<BuildingTemplate,Texture2D> sharedWetMasks=null,List<Object> sharedWetAssets=null,TownshipPayload.Garden[] gardens=null,System.Action<Renderer> boundaryRenderer=null)
+            System.Func<GameObject,Transform,GameObject> rent=null,float garden=0,Vector2[] sharedRear=null,float rearLink=0,Vector2 rearFit=default,Vector2 linkDirection=default,TownshipPayload.SideJoin[] sideJoins=null,UrbanSurfaceLibrary plotSurfaces=null,Dictionary<BuildingTemplate,Texture2D> sharedWetMasks=null,List<Object> sharedWetAssets=null,TownshipPayload.Garden[] gardens=null,System.Action<Renderer> boundaryRenderer=null,
+            bool incremental=false,System.Action<GameObject> prepared=null)
         {
             this.boundaryRenderer=boundaryRenderer;
             this.rent=rent;
@@ -360,6 +376,18 @@ namespace Aftermath.Prototype
             spawned=new bool[chunk.plots.Count];
             root=new GameObject("3D buildings");root.transform.SetParent(grid,false);
             CollectWallEdges(chunk);
+            modelSteps=BuildModels(chunk,plotSurfaces,sharedWetMasks,sharedWetAssets,incremental,prepared);
+            boundarySteps=BuildSharedBoundaries(chunk,garden,sharedRear,rearLink,rearFit,linkDirection,sideJoins,gardens);
+            if(!incremental){
+                foreach(var _ in BuildModelsIncrementally()){}
+                foreach(var _ in BuildBoundariesIncrementally()){}
+            }
+        }
+
+        IEnumerable BuildModels(UrbanChunk chunk,UrbanSurfaceLibrary plotSurfaces,
+            Dictionary<BuildingTemplate,Texture2D> sharedWetMasks,List<Object> sharedWetAssets,
+            bool incremental,System.Action<GameObject> prepared)
+        {
             var usedNames=new HashSet<string>(System.StringComparer.OrdinalIgnoreCase);
             var fonts=new Dictionary<Font,Material>();
             var wetMasks=sharedWetMasks??new Dictionary<BuildingTemplate,Texture2D>();
@@ -432,8 +460,16 @@ namespace Aftermath.Prototype
                 MakeProps(t,meta,go.transform);
                 if(roof!=null){roof.SetActive(false);roofs.Add(roof);}
                 spawned[p.id]=true;Count++;
+                if(incremental){
+                    // Configure the complete individual model before activating it.
+                    // Avoid a second chunk-wide OnEnable spike at publication.
+                    if(roof)roof.SetActive(true);
+                    roofVisible=true;
+                    prepared?.Invoke(go);
+                    go.SetActive(t.visualPrefab.activeSelf);
+                    yield return null;
+                }
             }
-            BuildSharedBoundaries(chunk,garden,sharedRear,rearLink,rearFit,linkDirection,sideJoins,gardens);
         }
 
         // Bind existing baked objects, including Workshop upper storeys and roofs.

@@ -69,6 +69,7 @@ sampler2D _AM_Surfaces, _AM_Lights;
 
 // Stream coverage is independent of both survivor sight and the weather clock.
 float _AM_TownScale;
+float _AM_StreamingFog;
 #ifdef AM_URP_TEXTURES
 TEXTURE2D(_AM_Reveal);
 TEXTURE2D(_AM_Sodium);
@@ -89,7 +90,7 @@ float3 AMVisibility(float3 c,float3 worldPos)
     float2 streamed=AM_STREAM(_AM_Reveal,sampler_AM_Reveal,uv).rg;
     float cover=1-streamed.r;
     c=lerp(AMLuma(c).xxx,c,streamed.g);
-    if(cover<.001) return c;
+    if(_AM_StreamingFog<.5||cover<.001) return c;
     // Feather straight patch borders and let fog drift without moving the coverage map.
     float2 drift=worldPos.xz*.022+float2(.011,.006)*_AM_VisualTime;
     float banks=AMNoise(drift)*.72+AMNoise(drift*2.8)*.28;

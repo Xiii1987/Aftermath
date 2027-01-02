@@ -16,6 +16,20 @@ namespace Aftermath.Prototype
         readonly HashSet<int> wanted=new HashSet<int>();
         readonly List<int> expired=new List<int>();
         Transform container;
+        Coroutine worker;
+        bool initialized, initialLoad=true, simulationStarted, cameraPositioned;
+        float nextCleanup;
+        GameObject pendingRoot;
+        TownshipPool.Lease pendingLease;
+        int pendingId=-1, lastRetireFrame=-1;
+
+        internal bool ShowStreamingFog {get;private set;}
+        internal void SetStreamingFog(bool enabled)
+        {
+            if(ShowStreamingFog==enabled)return;
+            ShowStreamingFog=enabled;
+            if(owner==this)Shader.SetGlobalFloat("_AM_StreamingFog",enabled?1:0);
+        }
         TownshipPool pool;
         readonly Dictionary<int,TownshipPool.Lease> leases=new Dictionary<int,TownshipPool.Lease>();
         readonly List<Object> shared=new List<Object>();
@@ -57,6 +71,7 @@ namespace Aftermath.Prototype
 
         void BindFields()
         {
+            Shader.SetGlobalFloat("_AM_StreamingFog",ShowStreamingFog?1:0);
             Shader.SetGlobalTexture("_AM_Reveal",reveal);
             Shader.SetGlobalTexture("_AM_Sodium",lighting);
             Shader.SetGlobalFloat("_AM_TownScale",1f/(chunksAcross*TownshipPlan.ChunkSize));
@@ -333,6 +348,12 @@ namespace Aftermath.Prototype
 
         void OnDisable()
         {
+            if(initialized){
+                StopAllCoroutines();
+                worker=null;
+                DiscardPending();
+                fading.Clear();
+            }
             if(loadingGroup)loadingGroup.gameObject.SetActive(false);
             RestoreTerrainFoliage();
             if(owner==this) Shader.SetGlobalFloat("_AM_TownScale",0);
@@ -343,6 +364,17 @@ namespace Aftermath.Prototype
             if(loadingGroup)loadingGroup.gameObject.SetActive(Loading);
             if(HideVegetation){debugTerrain=GetComponent<Terrain>();if(debugTerrain){terrainFoliage=debugTerrain.drawTreesAndFoliage;debugTerrain.drawTreesAndFoliage=false;}}
             if(owner==this && reveal) BindFields();
+            if(initialized && worker==null){
+                var block=new MaterialPropertyBlock();
+                foreach(var entry in live){
+                    foreach(var renderer in entry.Value.GetComponentsInChildren<Renderer>(true)){
+                        renderer.GetPropertyBlock(block);block.SetFloat("_AMStreamHide",0);renderer.SetPropertyBlock(block);
+                    }
+                    foreach(var group in entry.Value.GetComponentsInChildren<TownshipPlants>(true))group.hidden=0;
+                    Reveal(entry.Key,1);
+                }
+                worker=StartCoroutine(StreamChunks());
+            }
         }
 
         [Tooltip("Optional town-specific loading screen logo. Assign a Lichwick logo here, or leave blank for the active town name.")]
@@ -455,7 +487,11 @@ namespace Aftermath.Prototype
                     renderer.SetPropertyBlock(block);
                 }
                 foreach(var group in plants) if(group) group.hidden=hidden;
-                if(hidden==target) break;
+                if(hidden==target){
+                    if(hidden==0)break;
+                    // At most one expensive return-to-pool in a frame.
+                    if(lastRetireFrame!=Time.frameCount){lastRetireFrame=Time.frameCount;break;}
+                }
                 yield return null;
             }
             fading.Remove(id);
@@ -479,6 +515,7 @@ namespace Aftermath.Prototype
 
         void OnDestroy()
         {
+            DiscardPending();
             if(loadingGroup)Destroy(loadingGroup.gameObject);
             RestoreTerrainFoliage();
             if(owner==this)
@@ -524,7 +561,6 @@ namespace Aftermath.Prototype
             game=FindFirstObjectByType<AftermathGame>();
             if(!game) game=new GameObject("Aftermath Game").AddComponent<AftermathGame>();
             game.enabled=true;
-            yield return null;
             if(sites==null || sites.Length==0)
                 stage="Use Town review → Save and enable streaming, then save the scene to connect the simulation.";
             container=new GameObject("Township chunks").transform;
@@ -533,26 +569,53 @@ namespace Aftermath.Prototype
             // The logical grid and simulation share world zero, not the terrain height.
             container.position=Vector3.zero;
             pool=new TownshipPool(container);
+            initialized=true;
+            worker=StartCoroutine(StreamChunks());
+            yield break;
+        }
+
+        void RefreshWanted(bool initial,out int x,out int y)
+        {
             var cam=Camera.main;
-            if(cam) cam.transform.position+=home-Focus(cam);
-            bool initial=true;
-            float nextCleanup=0;
+            Vector3 centre=cam?Focus(cam):home;
+            x=Mathf.Clamp(Mathf.FloorToInt(centre.x/TownshipPlan.ChunkSize),0,chunksAcross-1);
+            y=Mathf.Clamp(Mathf.FloorToInt(centre.z/TownshipPlan.ChunkSize),0,chunksAcross-1);
+            if(initial){x=start%chunksAcross;y=start/chunksAcross;}
+            wanted.Clear();
+            wanted.Add(start);
+            if(!initial && game)
+            {
+                RefreshOccupancy();
+                foreach(int id in occupied) wanted.Add(id);
+            }
+            foreach(var cell in TownshipPlan.Window(y*chunksAcross+x,initial?1:radius,chunksAcross).allPositionsWithin)
+                wanted.Add(cell.y*chunksAcross+cell.x);
+        }
+
+        void DiscardPending()
+        {
+            if(pendingId<0)return;
+            scratch?.plots.Clear();
+            if(lampPositions.Remove(pendingId))lampsDirty=true;
+            if(pendingRoot)pendingRoot.SetActive(false);
+            pendingLease?.Release();
+            if(pendingRoot)Destroy(pendingRoot);
+            pendingRoot=null;pendingLease=null;pendingId=-1;
+            release=true;
+        }
+
+        IEnumerator StreamChunks()
+        {
+            yield return null;
+            if(!cameraPositioned){
+                var cam=Camera.main;
+                if(cam)cam.transform.position+=home-Focus(cam);
+                cameraPositioned=true;
+            }
             while(true)
             {
-                cam=Camera.main;
-                Vector3 centre=cam?Focus(cam):home;
-                int x=Mathf.Clamp(Mathf.FloorToInt(centre.x/TownshipPlan.ChunkSize),0,chunksAcross-1);
-                int y=Mathf.Clamp(Mathf.FloorToInt(centre.z/TownshipPlan.ChunkSize),0,chunksAcross-1);
-                if(initial){x=start%chunksAcross;y=start/chunksAcross;}
-                wanted.Clear();
-                wanted.Add(start);
-                if(!initial && game)
-                {
-                    RefreshOccupancy();
-                    foreach(int id in occupied) wanted.Add(id);
-                }
-                foreach(var cell in TownshipPlan.Window(y*chunksAcross+x,initial?1:radius,chunksAcross).allPositionsWithin)
-                    wanted.Add(cell.y*chunksAcross+cell.x);
+                bool initial=initialLoad;
+                RefreshWanted(initial,out int x,out int y);
                 expired.Clear();
                 foreach(var entry in live)
                     if(!wanted.Contains(entry.Key) && !fading.Contains(entry.Key)) expired.Add(entry.Key);
@@ -578,15 +641,15 @@ namespace Aftermath.Prototype
                             Debug.LogWarning(stage,this);
                             yield return new WaitForSecondsRealtime(2);
                         }
-                        else
+                        else if(!simulationStarted)
                         {
-                            try { game.BeginTownship(this); stage="Colony ready"; }
+                            try { game.BeginTownship(this); simulationStarted=true; stage="Colony ready"; }
                             catch(System.Exception e){stage=e.Message;Debug.LogException(e,this);yield break;}
                         }
                         while(opacity>0){yield return null;opacity=Mathf.Max(0,opacity-Time.unscaledDeltaTime);}
                         Loading=false;
                         if(loadingGroup)Destroy(loadingGroup.gameObject);
-                        initial=false;
+                        initialLoad=false;
                     }
                     if(release && Time.unscaledTime>nextCleanup)
                     {
@@ -597,42 +660,68 @@ namespace Aftermath.Prototype
                     yield return new WaitForSecondsRealtime(.15f);
                     continue;
                 }
-                var root=new GameObject("Chunk "+(next+1));
+                var root=pendingRoot=new GameObject("Chunk "+(next+1));
                 root.transform.SetParent(container,false);
-                root.SetActive(false);
-                if(initial) stage=next==start?"Loading colony chunk":"Loading surrounding chunk "+(next+1);
-                var lease=leases[next]=new TownshipPool.Lease(pool);
-                foreach(string path in layers)
-                {
+                pendingId=next;
+                if(initial)stage=next==start?"Loading colony chunk":"Loading surrounding chunk "+(next+1);
+                var lease=pendingLease=new TownshipPool.Lease(pool,!initial);
+                var data=new List<ActivationLayer>(layers.Length);
+                bool cancelled=false;
+                foreach(string path in layers){
                     var request=Resources.LoadAsync<TownshipPayload>(path+"/"+next);
-                    yield return request;
-                    if(request.asset) yield return Activate((TownshipPayload)request.asset,root.transform,lease,next);
-                    else
-                    {
-                        // Older towns remain playable until rebuilt or explicitly cleared.
+                    while(!request.isDone){RefreshWanted(initial,out _,out _);yield return null;}
+                    RefreshWanted(initial,out _,out _);
+                    if(!wanted.Contains(next)){cancelled=true;break;}
+                    if(request.asset)data.Add(new ActivationLayer{payload=(TownshipPayload)request.asset});
+                    else{
+                        // Preserve older prefab-only towns; their baked hierarchy
+                        // cannot be split into individual models at runtime.
                         var legacy=Resources.LoadAsync<GameObject>(path+"/"+next);
-                        yield return legacy;
-                        if(legacy.asset) Instantiate((GameObject)legacy.asset,root.transform,false);
-                        else
-                        {
+                        while(!legacy.isDone){RefreshWanted(initial,out _,out _);yield return null;}
+                        RefreshWanted(initial,out _,out _);
+                        if(!wanted.Contains(next)){cancelled=true;break;}
+                        if(legacy.asset)data.Add(new ActivationLayer{legacy=(GameObject)legacy.asset});
+                        else{
                             stage="Missing Township layer "+path+"/"+next+". Rebuild this layer in Generation.";
                             Debug.LogError(stage,this);
-                            lease.Release();
-                            leases.Remove(next);
-                            Destroy(root);
-                            yield break;
+                            DiscardPending();worker=null;yield break;
                         }
                     }
-                    if(initial) loaded++;
                     yield return null;
                 }
+                if(cancelled){DiscardPending();yield return null;continue;}
+
+                // Only this worker advances the visual builder. Keep the lease
+                // private until all stages finish; cancellation returns it once.
+                var activation=Activate(data,root.transform,lease,next,initial);
+                System.Exception failure=null;
+                bool complete=false;
+                try{
+                    while(true){
+                        RefreshWanted(initial,out _,out _);
+                        if(!wanted.Contains(next))break;
+                        bool moved;
+                        try{moved=activation.MoveNext();}
+                        catch(System.Exception error){failure=error;break;}
+                        if(!moved){complete=true;break;}
+                        yield return activation.Current;
+                    }
+                }finally{(activation as System.IDisposable)?.Dispose();}
+                if(!complete){
+                    DiscardPending();
+                    if(failure!=null){stage=failure.Message;Debug.LogException(failure,this);worker=null;yield break;}
+                    yield return null;continue;
+                }
+
+                leases.Add(next,lease);
                 live.Add(next,root);
-                if(lampPositions.ContainsKey(next)) lampsDirty=true;
-                if(initial) Reveal(next,1);
+                pendingRoot=null;pendingLease=null;pendingId=-1;
+                if(lampPositions.ContainsKey(next))lampsDirty=true;
+                if(initial){loaded+=layers.Length;Reveal(next,1);}
                 ApplyDiagnostics(next,root,lease);
-                root.SetActive(true);
                 Shown?.Invoke(root);
-                if(!initial) StartCoroutine(Transition(next,root,1));
+                if(!initial)StartCoroutine(Transition(next,root,1));
+                yield return null;
             }
         }
     }
