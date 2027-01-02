@@ -32,7 +32,7 @@ namespace Aftermath.BuildingWorkshop.Editor
         float zoom=1;
         Vector2 size=new Vector2(340,56);
         readonly Dictionary<Object,Inspector> editors=new();
-        readonly HashSet<int> expanded=new();
+        readonly HashSet<EntityId> expanded=new();
         List<Object> catalogue;
         readonly string[] resolutions={"1920 × 1080","2560 × 1440","3440 × 1440","1280 × 720"};
         readonly Vector2[] sizes={new(1920,1080),new(2560,1440),new(3440,1440),new(1280,720)};
@@ -274,7 +274,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                         if(GUILayout.Button("Reset to theme")){Undo.RecordObject(el,"Inherit");el.localStyle=el.keepTypography=el.keepSpacing=el.keepSurface=false;el.useThemeFont=el.useThemeMaterial=el.useThemeColour=el.useThemeSize=true;}
                     }
                     foreach(var c in selection.GetComponents<Component>()){
-                        if(!c)continue;int id=c.GetInstanceID();
+                        if(!c)continue;var id=c.GetEntityId();
                         if(EditorGUILayout.Foldout(expanded.Contains(id),c.GetType().Name,true)){
                             expanded.Add(id);Inspect(c);
                         }else expanded.Remove(id);
