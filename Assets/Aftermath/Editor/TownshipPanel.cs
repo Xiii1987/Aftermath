@@ -128,7 +128,8 @@ namespace Aftermath.Prototype.Editor
                     cfg.tileMax=Slide("Max spine reach (m)",Math.Max(cfg.tileMin,cfg.tileMax),cfg.tileMin,440);
                     cfg.tileTilt=Slide("Rotation ± (°)",cfg.tileTilt,0,28);
                     cfg.tileSetback=Slide("Setback (m)",cfg.tileSetback,0,10);
-                    cfg.tileSeparation=Slide("Separation (m)",cfg.tileSeparation,0,250);
+                    cfg.tileSeparation=Slide("Estate Plot Clearance (m)",cfg.tileSeparation,0,24);
+                    cfg.blueSpineSeparation=Slide("Blue Spine Separation (m)",cfg.blueSpineSeparation,0,250);
                     GUILayout.Label("Local streets",EditorStyles.boldLabel);
                     cfg.tileLength=Slide("Length (m)",cfg.tileLength,45,190);
                     cfg.tileDepth=Slide("Depth",cfg.tileDepth,1,2);
@@ -576,6 +577,12 @@ namespace Aftermath.Prototype.Editor
                 Line(new Vector2(3,57),new Vector2(69,57),4,Color.gray);
                 float a=value*Mathf.Deg2Rad;
                 Line(new Vector2(36,57),new Vector2(36,57)+new Vector2(Mathf.Cos(a),-Mathf.Sin(a))*32,4,colour);
+            }else if(title.StartsWith("Estate Plot Clearance")){
+                float gap=2+14*t;
+                var green=new Color(.52f,.84f,.6f);
+                EditorGUI.DrawRect(new Rect(5,12,31-gap,48),green);
+                EditorGUI.DrawRect(new Rect(36+gap,12,31-gap,48),green);
+                Line(new Vector2(36-gap,36),new Vector2(36+gap,36),2,Color.white);
             }else if(title.Contains("Spacing")||title.Contains("Separation")||title.Contains("Setback")){
                 float gap=5+21*t;
                 for(int sign=-1;sign<=1;sign+=2)

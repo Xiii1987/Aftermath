@@ -1054,6 +1054,29 @@ namespace Aftermath.Prototype.Editor
             return Mathf.Min(Mathf.Min(PointDistance(a,c,d),PointDistance(b,c,d)),
                 Mathf.Min(PointDistance(c,a,b),PointDistance(d,a,b)));
         }
+        // Compare actual oriented road reserves, not entrance spacing. Only
+        // overlapping, roughly parallel runs compete for estate depth; opposing
+        // spines that grow away from a common yellow route do not share a run.
+        static bool ParallelSpinesTooClose(EstateBox a,EstateBox b,float separation){
+            float alignment=Mathf.Abs(Vector2.Dot(a.u,b.u));
+            if(alignment<.8660254f)return false; // within 30 degrees, either direction
+            var delta=b.p-a.p;
+            if(Mathf.Abs(Vector2.Dot(delta,a.u))>=a.x+b.x*alignment||
+               Mathf.Abs(Vector2.Dot(delta,b.u))>=b.x+a.x*alignment)return false;
+            // First eliminate distant strips on either lateral axis.
+            if(Mathf.Abs(Vector2.Dot(delta,a.v))>=a.y+b.Span(a.v)+separation||
+               Mathf.Abs(Vector2.Dot(delta,b.v))>=b.y+a.Span(b.v)+separation)return false;
+            if(a.Hits(b,0))return true;
+            // True edge-to-edge clearance of the two oriented rectangles,
+            // including their ends. Reuse the full-segment distance calculation.
+            Vector2 Corner(EstateBox box,int i)=>box.p+box.u*(i==0||i==3?-box.x:box.x)+
+                box.v*(i<2?-box.y:box.y);
+            float minimum=separation*separation;
+            for(int i=0;i<4;i++)for(int j=0;j<4;j++)
+                if(V51SegmentDistanceSquared(Corner(a,i),Corner(a,(i+1)%4),
+                    Corner(b,j),Corner(b,(j+1)%4))<minimum)return true;
+            return false;
+        }
         static EstateBox V3Strip(Vector2 a,Vector2 b,float half,float end=0){
             return new EstateBox((a+b)*.5f,(b-a).normalized,(b-a).magnitude*.5f+end,half);
         }
@@ -1975,7 +1998,7 @@ namespace Aftermath.Prototype.Editor
         bool branchGrowth;
         [SerializeField] bool v6Experiment=true,v6Advanced;
         [SerializeField] int v6MainTarget=1,v6YellowTarget=6,v6BlueTarget=4,v6StreetTarget=3;
-        [SerializeField] int v6YellowSeparation=120;
+        [SerializeField] int v6YellowSeparation=120,v6BlueSeparation=120;
         // Accepted continuous routes, not polyline segments. Through roads
         // belong to their originating parent once, even if they link another.
         int[] v6YellowAccepted=Array.Empty<int>(),v6BlueAccepted=Array.Empty<int>();
@@ -2085,8 +2108,13 @@ namespace Aftermath.Prototype.Editor
             var growAccepted=new List<Action>();
             var verifyAccepted=new List<Func<bool>>();
             float blueHalf=V3BlueHalf;
+            int blueSeparation=branchGrowth?Mathf.Clamp(v6BlueSeparation,0,250):0;
+            // This index contains residential spines only, not trading-estate
+            // access roads or grey streets. It is populated after acceptance.
+            var residentialSpineReserves=new List<EstateBox>();
             float Range(float a,float b)=>a+(b-a)*(float)rng.NextDouble();
             var stations=new List<(Vector2 p,Vector2 tangent,int side,float score,int owner,Vector2 a,Vector2 b)>();
+            var retryStations=new List<(Vector2 p,Vector2 tangent,int side,float score,int owner,Vector2 a,Vector2 b)>();
             var entries=new List<(Vector2 point,Vector2 heading)>();
             int pitch=Mathf.RoundToInt(Mathf.Lerp(100,30,tileDensity/100f));
             if(branchGrowth){
@@ -2123,11 +2151,22 @@ namespace Aftermath.Prototype.Editor
                 int count=Math.Max(1,Mathf.FloorToInt(len/pitch));
                 for(int i=0;i<count;i++){
                     var at=line.a+tan*(len*(i+.5f)/count);
-                    for(int side=-1;side<=1;side+=2)
-                        stations.Add((at,tan,side,Capacity(at,V3Normal(tan)*side)+Range(0,.5f),owner,line.a,line.b));
+                    for(int side=-1;side<=1;side+=2){
+                        var normal=V3Normal(tan)*side;
+                        stations.Add((at,tan,side,Capacity(at,normal)+Range(0,.5f),owner,line.a,line.b));
+                        // If the normal stations prove too constrained, also
+                        // try two bounded offsets inside each yellow segment.
+                        // No extra randomness is consumed when scoring retries.
+                        if(blueSeparation>0)foreach(int sign in new[]{-1,1}){
+                            var alternative=at+tan*(sign*len/(4*count));
+                            retryStations.Add((alternative,tan,side,Capacity(alternative,normal),owner,line.a,line.b));
+                        }
+                    }
                 }
             }
             stations.Sort((a,b)=>b.score.CompareTo(a.score));
+            retryStations.Sort((a,b)=>b.score.CompareTo(a.score));
+            stations.AddRange(retryStations);
             // Only a feasibility check, never an occupancy reservation: a dead-end
             // spine should have viable frontage beyond the potential yellow frontage.
             // All actual yellow parcels are still chosen by the normal weighted packer.
@@ -2224,6 +2263,24 @@ namespace Aftermath.Prototype.Editor
                     for(int k=1;k+1<approach.Count;k++)
                         if(V3JoinBox(approach[k-1],approach[k],approach[k+1],blueHalf,out var join)&&(!Dry(join)||GreyHit(join)||YellowHit(join))){clear=false;break;}
                     if(!clear)continue;
+                    List<EstateBox> spineReserves=null;
+                    if(blueSeparation>0){
+                        spineReserves=new List<EstateBox>();
+                        // Include the entire curved approach, the straight spine,
+                        // the optional yellow connection, and pavement mitres.
+                        for(int i=1;i<approach.Count;i++)
+                            spineReserves.Add(V3Strip(approach[i-1],approach[i],blueHalf));
+                        for(int i=1;i+1<approach.Count;i++)
+                            if(V3JoinBox(approach[i-1],approach[i],approach[i+1],blueHalf,out var reserve))
+                                spineReserves.Add(reserve);
+                        if(spineReserves.Exists(candidate=>residentialSpineReserves.Exists(existing=>
+                            ParallelSpinesTooClose(candidate,existing,blueSeparation)))){
+                            V3Reject("V6 spine: insufficient blue-spine separation");
+                            // Do not commit anything. Try the next heading, then
+                            // the other yellow stations/sides, including retries.
+                            continue;
+                        }
+                    }
                     foreach(var pool in pools){
                         v4FeederTrials++;
                         int space=tileSpace.all.Count,road=v3Roads.all.Count,local=v3LocalRoads.all.Count,links=localLinks.Count;
@@ -2263,6 +2320,7 @@ namespace Aftermath.Prototype.Editor
                             int replayId=recordingReplay!=null?ReplayRoad(Use.Link,approach.ToArray(),road):-1;
                             districts.Add(estate);entries.Add((start,dir));v4FeederCount++;
                             v6BlueAccepted[station.owner]++;
+                            if(spineReserves!=null)residentialSpineReserves.AddRange(spineReserves);
                             if(!through)verifyAccepted.Add(()=>!v3Roads.Check(witness)||FindFrontage());
                             growAccepted.Add(()=>{
                                 int initial=v3Lots.Count;
@@ -2366,7 +2424,7 @@ namespace Aftermath.Prototype.Editor
         const string BranchLayoutVersion="TownshipV3|";
         static string EstateInputs(Options options){
             var key=new System.Text.StringBuilder(BranchLayoutVersion);
-            key.Append("V3.2|").Append(options.depth).Append('|').Append(options.fill);
+            key.Append("V3.2-SpineSpacing|").Append(options.depth).Append('|').Append(options.fill);
             string Id(UnityEngine.Object asset)=>asset?AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(asset)):"-";
             if(options.catalogue!=null)foreach(var asset in options.catalogue)
                 key.Append('|').Append(Id(asset));
@@ -2514,6 +2572,7 @@ namespace Aftermath.Prototype.Editor
             v6BlueTarget=cfg.estateSpineBranches;
             v6StreetTarget=cfg.streetBranches;
             v6YellowSeparation=cfg.secondarySeparation;
+            v6BlueSeparation=Mathf.Clamp(cfg.blueSpineSeparation,0,250);
             v51BranchChance=cfg.extraBranchChance;
             v51TurnChance=cfg.cornerTurnChance;
         }
@@ -2532,7 +2591,7 @@ namespace Aftermath.Prototype.Editor
             tileMax=cfg.tileMax;
             tileTilt=cfg.tileTilt;
             tileSetback=cfg.tileSetback;
-            tileSeparation=cfg.tileSeparation;
+            tileSeparation=Mathf.Clamp(cfg.tileSeparation,0,24);
             tileLength=cfg.tileLength;
             tileArms=cfg.tileArms;
             tileDepth=cfg.tileDepth;
@@ -2749,7 +2808,8 @@ namespace Aftermath.Prototype.Editor
                     tileMax=Slide(v6Experiment?"Max spine reach (m)":"Max size (m)",Math.Max(tileMin,tileMax),tileMin,440);
                     tileTilt=Slide("Rotation ± (°)",tileTilt,0,28);
                     tileSetback=Slide("Setback (m)",tileSetback,0,10);
-                    tileSeparation=Slide("Separation (m)",tileSeparation,0,250);
+                    tileSeparation=Slide("Estate Plot Clearance (m)",tileSeparation,0,24);
+                    if(v6Experiment)v6BlueSeparation=Slide("Blue Spine Separation (m)",v6BlueSeparation,0,250);
                 }
                 if(foldResidential=EditorGUILayout.Foldout(foldResidential,"Residential",true)){
                     tileResidentialDensity=Slide("Residential density (%)",tileResidentialDensity,0,100);

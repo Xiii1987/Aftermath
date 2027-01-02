@@ -29,13 +29,20 @@ namespace Aftermath.Prototype
             public int branchSettingsVersion;
             public int secondaryBranches=6,estateSpineBranches=6,streetBranches=7;
             public int secondarySeparation=120,extraBranchChance=75,cornerTurnChance=65;
+            public int blueSpineSeparation=120;
             public void EnsureBranchGrowthSettings(){
-                if(branchSettingsVersion!=0)return;
-                // Pre-V3 assets have no per-parent counts. Do not reinterpret their
-                // legacy density/budget fields, or overwrite existing main-road counts.
-                secondaryBranches=6;estateSpineBranches=6;streetBranches=7;
-                secondarySeparation=120;extraBranchChance=75;cornerTurnChance=65;
-                branchSettingsVersion=1;
+                if(branchSettingsVersion==0){
+                    // Pre-V3 assets have no per-parent counts. Do not reinterpret their
+                    // legacy density/budget fields, or overwrite existing main-road counts.
+                    secondaryBranches=6;estateSpineBranches=6;streetBranches=7;
+                    secondarySeparation=120;extraBranchChance=75;cornerTurnChance=65;
+                }
+                if(branchSettingsVersion<2){
+                    // Existing towns get only the new setting; preserve all prior
+                    // targets and weights. A saved zero is valid from version 2 on.
+                    blueSpineSeparation=120;
+                    branchSettingsVersion=2;
+                }
             }
             public bool tileAssigned=true;
             public string[] groups={"Interwar","1980s Semi","Detached","Terraced"};
