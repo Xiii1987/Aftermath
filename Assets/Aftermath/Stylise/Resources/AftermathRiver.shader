@@ -36,7 +36,7 @@ Shader "Aftermath/Stylise/River"
             }
             float4 frag(Varyings i):SV_Target
             {
-                if(_AMStreamHide>0)clip(frac(52.9829189*frac(dot(floor(i.pos.xy),float2(.06711056,.00583715))))-_AMStreamHide);
+                if(_AM_StreamingFog>.5&&_AMStreamHide>0)clip(frac(52.9829189*frac(dot(floor(i.pos.xy),float2(.06711056,.00583715))))-_AMStreamHide);
                 float2 p=i.world.xz;
                 float time=_AM_VisualTime;
                 float bank=min(i.across,1-i.across);

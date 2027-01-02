@@ -97,7 +97,7 @@ Shader "Aftermath/Stylise/World" {
  float _AMStreamHide;
  float4 _AM_DiffuserEmission;
  half4 frag(V i):SV_Target {
-    if(_AMStreamHide>0) clip(frac(52.9829189*frac(dot(floor(i.positionCS.xy),float2(.06711056,.00583715))))-_AMStreamHide);
+    if(_AM_StreamingFog>.5&&_AMStreamHide>0) clip(frac(52.9829189*frac(dot(floor(i.positionCS.xy),float2(.06711056,.00583715))))-_AMStreamHide);
     // Existing bakes may have arbitrary UV2 data. Never let that data protect
  // vertical wall fragments from cutaway. Ground-floor surfaces stay visible
  // under both the projected cut and the timed dissolve.

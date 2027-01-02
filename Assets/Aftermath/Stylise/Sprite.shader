@@ -23,7 +23,7 @@ Shader "Aftermath/Stylise/Sprite" {
  float _AMHidden;
  float _AMStreamHide;
  half4 frag(V i):SV_Target {
-    if(_AMStreamHide>0) clip(frac(52.9829189*frac(dot(floor(i.p.xy),float2(.06711056,.00583715))))-_AMStreamHide);
+    if(_AM_StreamingFog>.5&&_AMStreamHide>0) clip(frac(52.9829189*frac(dot(floor(i.p.xy),float2(.06711056,.00583715))))-_AMStreamHide);
     half4 c=SAMPLE_TEXTURE2D(_MainTex,sampler_MainTex,i.uv)*i.color; return half4(AMVisibility(AMGrade(c.rgb,float3(0,1,0),0,i.world,i.p.xy,0,AMCardNormal(i.world),1),i.world),c.a*(1-_AMHidden)); }
  ENDHLSL
  }

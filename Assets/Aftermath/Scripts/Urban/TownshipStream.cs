@@ -23,6 +23,7 @@ namespace Aftermath.Prototype
         TownshipPool.Lease pendingLease;
         int pendingId=-1, lastRetireFrame=-1;
 
+        internal static bool StreamingFogEnabled=>owner && owner.ShowStreamingFog;
         internal bool ShowStreamingFog {get;private set;}
         internal void SetStreamingFog(bool enabled)
         {
@@ -521,6 +522,7 @@ namespace Aftermath.Prototype
             if(owner==this)
             {
                 Shader.SetGlobalFloat("_AM_TownScale",0);
+                Shader.SetGlobalFloat("_AM_StreamingFog",0);
                 owner=null;
             }
             if(reveal) Destroy(reveal);

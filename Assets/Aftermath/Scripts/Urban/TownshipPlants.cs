@@ -146,12 +146,13 @@ namespace Aftermath.Prototype
             }
             if(!view || !material || !quad || plants==null || plants.Length==0) return;
             float density=view.orthographic?1-Mathf.InverseLerp(zoom*.45f,zoom,view.orthographicSize):1;
-            if(density<=0 || hidden>=1) return;
+            float streamHidden=TownshipStream.StreamingFogEnabled?hidden:0;
+            if(density<=0 || streamHidden>=1) return;
             if(instances==null) Prepare();
             if(instances==null) { DrawLegacy(density); return; }
             if(lastRevision!=revision) Cull();
             if(runCount==0) return;
-            props.SetFloat(Hide,hidden);
+            props.SetFloat(Hide,streamHidden);
             props.SetVector(FocusDensity,new Vector4(focus.x,focus.y,focus.z,density));
             var rp=new RenderParams(material){camera=view,worldBounds=bounds,matProps=props,
                 shadowCastingMode=ShadowCastingMode.Off,receiveShadows=false};
@@ -168,7 +169,7 @@ namespace Aftermath.Prototype
             var box=new Bounds(transform.TransformPoint(new Vector3(62.5f,62.5f,0)),new Vector3(140,20,140));
             if(box.SqrDistance(focus)>range.y*range.y || !GeometryUtility.TestPlanesAABB(planes,box)) return;
             var rp=new RenderParams(material){camera=view,shadowCastingMode=ShadowCastingMode.Off,receiveShadows=false};
-            if(hidden>0)
+            if(TownshipStream.StreamingFogEnabled && hidden>0)
             {
                 props??=new MaterialPropertyBlock();
                 props.SetFloat("_AMStreamHide",hidden);

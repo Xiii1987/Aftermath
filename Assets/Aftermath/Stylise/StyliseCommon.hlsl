@@ -84,13 +84,13 @@ sampler2D _AM_Reveal, _AM_Sodium;
 float3 AMVisibility(float3 c,float3 worldPos)
 {
     c=AMObserver(c,worldPos);
-    if(_AM_TownScale<=0) return c;
+    if(_AM_StreamingFog<.5||_AM_TownScale<=0) return c;
     float2 uv=worldPos.xz*_AM_TownScale;
     if(any(uv<0)||any(uv>1)) return c;
     float2 streamed=AM_STREAM(_AM_Reveal,sampler_AM_Reveal,uv).rg;
     float cover=1-streamed.r;
     c=lerp(AMLuma(c).xxx,c,streamed.g);
-    if(_AM_StreamingFog<.5||cover<.001) return c;
+    if(cover<.001) return c;
     // Feather straight patch borders and let fog drift without moving the coverage map.
     float2 drift=worldPos.xz*.022+float2(.011,.006)*_AM_VisualTime;
     float banks=AMNoise(drift)*.72+AMNoise(drift*2.8)*.28;

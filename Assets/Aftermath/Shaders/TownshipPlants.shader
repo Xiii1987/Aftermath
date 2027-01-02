@@ -37,7 +37,7 @@ Shader "Aftermath/Township Plants"
         v2f o;
         o.uv=v.uv;
         o.color=v.color*_Color;
-        o.hide=_AMStreamHide;
+        o.hide=_AM_StreamingFog>.5?_AMStreamHide:0;
         #if defined(AM_PLANT_BUFFER)
             PlantInstance plant=_AMPlants[(uint)_AMFirst+v.index];
             float3 centre=plant.centreRank.xyz;

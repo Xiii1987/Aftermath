@@ -14,7 +14,7 @@ Shader "Aftermath/Urban Surface Unlit"
  float _AMStreamHide;
     fixed4 frag(v2f i) : SV_Target
     {
-    if(_AMStreamHide>0) clip(frac(52.9829189*frac(dot(floor(i.pos.xy),float2(.06711056,.00583715))))-_AMStreamHide);
+    if(_AM_StreamingFog>.5&&_AMStreamHide>0) clip(frac(52.9829189*frac(dot(floor(i.pos.xy),float2(.06711056,.00583715))))-_AMStreamHide);
     float4 c = tex2D(_MainTex,i.uv)*i.color;
         // Generated surfaces have no reliable normals; preserve their authored shading.
         return float4(AMVisibility(AMGrade(c.rgb,float3(0,1,0),0,i.world,i.pos.xy,0,AMCardNormal(i.world),1),i.world),c.a);
