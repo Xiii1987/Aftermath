@@ -2749,7 +2749,7 @@ namespace Aftermath.Prototype.Editor
                     tileMax=Slide(v6Experiment?"Max spine reach (m)":"Max size (m)",Math.Max(tileMin,tileMax),tileMin,440);
                     tileTilt=Slide("Rotation ± (°)",tileTilt,0,28);
                     tileSetback=Slide("Setback (m)",tileSetback,0,10);
-                    tileSeparation=Slide("Separation (m)",tileSeparation,0,24);
+                    tileSeparation=Slide("Separation (m)",tileSeparation,0,250);
                 }
                 if(foldResidential=EditorGUILayout.Foldout(foldResidential,"Residential",true)){
                     tileResidentialDensity=Slide("Residential density (%)",tileResidentialDensity,0,100);

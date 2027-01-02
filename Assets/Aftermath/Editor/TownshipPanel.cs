@@ -128,7 +128,7 @@ namespace Aftermath.Prototype.Editor
                     cfg.tileMax=Slide("Max spine reach (m)",Math.Max(cfg.tileMin,cfg.tileMax),cfg.tileMin,440);
                     cfg.tileTilt=Slide("Rotation ± (°)",cfg.tileTilt,0,28);
                     cfg.tileSetback=Slide("Setback (m)",cfg.tileSetback,0,10);
-                    cfg.tileSeparation=Slide("Separation (m)",cfg.tileSeparation,0,24);
+                    cfg.tileSeparation=Slide("Separation (m)",cfg.tileSeparation,0,250);
                     GUILayout.Label("Local streets",EditorStyles.boldLabel);
                     cfg.tileLength=Slide("Length (m)",cfg.tileLength,45,190);
                     cfg.tileDepth=Slide("Depth",cfg.tileDepth,1,2);
