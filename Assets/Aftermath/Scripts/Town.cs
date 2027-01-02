@@ -74,12 +74,116 @@ namespace Aftermath.Prototype
             return BoundaryTraversal.Blocked(boundaries,Side,Side,a+side,b+side)||
                 BoundaryTraversal.Blocked(boundaries,Side,Side,a-side,b-side);
         }
-        // Survivor-only soft preference: one cardinal cell from a blocked edge
-        // or an unwalkable tile. Constant work, no neighbour-radius search or
-        // new baked grid, and never changes whether an entrance is traversable.
-        internal int SurvivorClearanceCost(int x,int y){
-            if(boundaries!=null&&boundaries[Offset(x,y)]!=0)return 3;
-            return !Walk(x-1,y)||!Walk(x+1,y)||!Walk(x,y-1)||!Walk(x,y+1)?3:0;
+        // Survivor-only soft preference. At grid centres the nearest blocked
+        // side is .5m away, and the nearest corner is .707m away. The default
+        // .6m needs only four neighbours; larger settings check the local corners.
+        internal int SurvivorClearanceCost(int x,int y,float preferred){
+            if(preferred<=.5f)return 0;
+            int id=Offset(x,y);
+            bool near=boundaries!=null&&boundaries[id]!=0||
+                !Walk(x-1,y)||!Walk(x+1,y)||!Walk(x,y-1)||!Walk(x,y+1);
+            float distance=near ? .5f : 1f;
+            if(!near&&preferred>.7071068f){
+                bool Corner(int sx,int sy){
+                    if(!Walk(x+sx,y+sy))return true;
+                    if(boundaries==null)return false;
+                    byte horizontal=boundaries[Offset(x+sx,y)],vertical=boundaries[Offset(x,y+sy)];
+                    return (horizontal&(sy>0?4:8))!=0||(vertical&(sx>0?1:2))!=0;
+                }
+                if(Corner(1,1)||Corner(1,-1)||Corner(-1,1)||Corner(-1,-1))distance=.7071068f;
+            }
+            return distance<preferred?Mathf.Clamp(3+Mathf.CeilToInt(10*(preferred-distance)/preferred),0,10):0;
+        }
+
+        static float PointSegmentDistanceSq(Vector2 point,Vector2 a,Vector2 b){
+            Vector2 d=b-a;float n=d.sqrMagnitude;
+            return (point-a-d*(n>1e-10f?Mathf.Clamp01(Vector2.Dot(point-a,d)/n):0)).sqrMagnitude;
+        }
+        static float SegmentDistanceSq(Vector2 a,Vector2 b,Vector2 c,Vector2 d){
+            Vector2 u=b-a,v=d-c,w=c-a;float cross=u.x*v.y-u.y*v.x;
+            if(Mathf.Abs(cross)>1e-8f){
+                float t=(w.x*v.y-w.y*v.x)/cross,s=(w.x*u.y-w.y*u.x)/cross;
+                if(t>=0&&t<=1&&s>=0&&s<=1)return 0;
+            }
+            return Mathf.Min(Mathf.Min(PointSegmentDistanceSq(a,c,d),PointSegmentDistanceSq(b,c,d)),
+                Mathf.Min(PointSegmentDistanceSq(c,a,b),PointSegmentDistanceSq(d,a,b)));
+        }
+        // Exact minimum distance to nearby blocked cell rectangles and mirrored
+        // boundary edges, capped at radius. Only short (<=1m) chords call this.
+        // Unlike parallel probes, this includes end caps and obstacle corners.
+        internal float SurvivorObstacleDistance(Vector2 a,Vector2 b,float radius){
+            float best=radius*radius;
+            int minX=Mathf.FloorToInt(Mathf.Min(a.x,b.x)-radius),maxX=Mathf.FloorToInt(Mathf.Max(a.x,b.x)+radius);
+            int minY=Mathf.FloorToInt(Mathf.Min(a.y,b.y)-radius),maxY=Mathf.FloorToInt(Mathf.Max(a.y,b.y)+radius);
+            for(int y=minY;y<=maxY;y++)for(int x=minX;x<=maxX;x++){
+                bool solid=!Walk(x,y);
+                byte edges=solid?(byte)15:boundaries!=null?boundaries[Offset(x,y)]:(byte)0;
+                if(edges==0)continue;
+                if(solid&&((a.x>=x&&a.x<=x+1&&a.y>=y&&a.y<=y+1)||
+                    (b.x>=x&&b.x<=x+1&&b.y>=y&&b.y<=y+1)))return 0;
+                Vector2 bl=new Vector2(x,y),br=new Vector2(x+1,y),tl=new Vector2(x,y+1),tr=new Vector2(x+1,y+1);
+                if((edges&1)!=0)best=Mathf.Min(best,SegmentDistanceSq(a,b,br,tr));
+                if((edges&2)!=0)best=Mathf.Min(best,SegmentDistanceSq(a,b,bl,tl));
+                if((edges&4)!=0)best=Mathf.Min(best,SegmentDistanceSq(a,b,tl,tr));
+                if((edges&8)!=0)best=Mathf.Min(best,SegmentDistanceSq(a,b,bl,br));
+                if(best<=0)return 0;
+            }
+            return Mathf.Sqrt(best);
+        }
+        internal bool SurvivorNarrowPassage(Vector2 point){
+            var c=Cell(point);
+            if(!Walk(c.x,c.y))return false;
+            if(tiles[Offset(c.x,c.y)]==Tile.Door)return true;
+            // A one-cell corridor or gate opening may be only 1m wide.
+            var l=c+Vector2Int.left;var r=c+Vector2Int.right;var u=c+Vector2Int.up;var d=c+Vector2Int.down;
+            return (!CanTraverse(c,l)&&!CanTraverse(c,r))||(!CanTraverse(c,u)&&!CanTraverse(c,d));
+        }
+        // Budgeted capsule check, with true Euclidean corner distances. Each
+        // short piece inspects at most 4x4 cells at the supported radius.
+        // Endpoint taper is allowed only for whole pulled legs, never each
+        // curve chord (which would let a curve creep towards a wall).
+        internal bool SurvivorPreferredSegment(Vector2 a,Vector2 b,float preferred,float body,bool taper,ref int budget){
+            float length=Vector2.Distance(a,b);
+            int count=Mathf.Max(1,Mathf.CeilToInt(length));
+            float start=preferred,end=preferred;
+            if(taper){
+                if(budget<8)return false;budget-=8;
+                start=SurvivorObstacleDistance(a,a,preferred);
+                end=SurvivorObstacleDistance(b,b,preferred);
+            }
+            const float epsilon=.0001f;
+            for(int i=0;i<count;i++){
+                if(budget<4)return false;budget-=4;
+                Vector2 p=Vector2.Lerp(a,b,i/(float)count),q=Vector2.Lerp(a,b,(i+1)/(float)count);
+                float radius=Mathf.Max(body,Mathf.Min(preferred,Mathf.Min(start+length*i/count,end+length*(count-i-1)/count)));
+                float actual=SurvivorObstacleDistance(p,q,radius);
+                if(actual+epsilon>=radius)continue;
+                if(actual+epsilon<body)return false;
+                // Never relax just because there happens to be a single wall
+                // beside the route: require a genuinely constrained passage.
+                if(!SurvivorNarrowPassage((p+q)*.5f)&&!GatePassage(Cell(p),Cell(q)))return false;
+            }
+            return true;
+        }
+        // Hard body capsule for the actual follower. A legacy position already
+        // inside the new clearance envelope may only move without worsening it,
+        // and must make progress out of that envelope. Centre traversal remains
+        // a separate mandatory check at the caller.
+        internal bool SurvivorBodySegment(Vector2 a,Vector2 b,float body){
+            const float epsilon=.0001f;
+            float length=Vector2.Distance(a,b);
+            int count=Mathf.Max(1,Mathf.CeilToInt(length));
+            float minimum=body;
+            for(int i=0;i<count;i++){
+                Vector2 p=Vector2.Lerp(a,b,i/(float)count),q=Vector2.Lerp(a,b,(i+1)/(float)count);
+                minimum=Mathf.Min(minimum,SurvivorObstacleDistance(p,q,body));
+            }
+            if(minimum+epsilon>=body)return true;
+            // The usual movement step only needs the single swept check above.
+            // Extra queries are reserved for recovering an already-close position.
+            float initial=SurvivorObstacleDistance(a,a,body);
+            return initial+epsilon<body&&minimum+epsilon>=initial&&
+                SurvivorObstacleDistance(b,b,body)>initial+epsilon;
         }
         public int Cost(int x,int y)=>tiles[Offset(x,y)]==Tile.Road?10:tiles[Offset(x,y)]==Tile.Pavement?11:tiles[Offset(x,y)]==Tile.Garden?15:12;
         public BuildingState BuildingAt(Vector2Int p){if(!Contains(p.x,p.y))return null;int id=buildingIds[Offset(p.x,p.y)];return id>=0?buildings[id]:null;}

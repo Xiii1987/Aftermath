@@ -89,7 +89,7 @@ namespace Aftermath.Prototype
     // Survivor A* post-processing only. Work is resumed by PumpRoutes, not by locomotion.
     internal sealed class SurvivorRouteSmoother
     {
-        const int Lookahead=64, AttemptReserve=512, MaxCurveAttempts=12;
+        const int Lookahead=64, AttemptReserve=800, MaxCurveAttempts=12;
         internal const int ChecksPerUpdate=4096, ChecksPerJob=1536;
         static readonly Unity.Profiling.ProfilerMarker profile=new Unity.Profiling.ProfilerMarker("Aftermath.Navigation.SurvivorSmoothing");
         // One reusable job per survivor; no new route arrays or per-cell allocations.
@@ -200,7 +200,7 @@ namespace Aftermath.Prototype
                 c=next;t=System.Math.Min(1,crossing);
             }
         }
-        bool Shortcut(Town town,Navigation.Request request,Job job,int end,float clearance,ref int budget){
+        bool Shortcut(Town town,Navigation.Request request,Job job,int end,float clearance,float preferred,float body,ref int budget){
             Vector2 a=Point(job,job.anchor),b=job.raw[end],delta=b-a;
             if(delta.sqrMagnitude<.0001f)return false;
             int n=end-job.anchor;
@@ -217,13 +217,16 @@ namespace Aftermath.Prototype
                 !Trace(town,request,a-normal,b-normal,end,maxTerrain,average,false,ref budget))){
                 job.clearanceRejected++;return false;
             }
+            if(!town.SurvivorPreferredSegment(a,b,preferred,body,true,ref budget)){
+                job.clearanceRejected++;return false;
+            }
             return true;
         }
         // Second pass operates on the completed string-pulled route. At most
         // 60 chords for the 12m control maximum, with no per-attempt allocations.
         readonly Vector2[] arc=new Vector2[61];
         bool TryCurve(Town town,Navigation.Request request,Vector2 b,Vector2 u,Vector2 v,
-            float distance,int count,float clearance,ref int budget){
+            float distance,int count,float clearance,float preferred,float body,ref int budget){
             Vector2 entry=b-u*distance,exit=b+v*distance;
             // Compare with the actual local incoming/outgoing portions, rather than
             // the corner cell alone or the entire (possibly much longer) route.
@@ -247,6 +250,7 @@ namespace Aftermath.Prototype
                     out double chordCost,out _,out _)||
                     (clearance>0&&(!Trace(town,request,a+normal,c+normal,int.MinValue,maxTerrain,0,false,ref budget)||
                     !Trace(town,request,a-normal,c-normal,int.MinValue,maxTerrain,0,false,ref budget))))return false;
+                if(!town.SurvivorPreferredSegment(a,c,preferred,body,false,ref budget))return false;
                 cost+=chordCost*chord;length+=chord;
             }
             return length>0&&cost/length<=allowedAverage+1e-6;
@@ -258,7 +262,7 @@ namespace Aftermath.Prototype
         static void FinishCorner(Job job){
             job.curveIndex++;job.curveDistance=-1;job.curveAttempt=0;
         }
-        bool Round(Town town,Navigation.Request request,Job job,CharacterLibrary library,float clearance,ref int budget){
+        bool Round(Town town,Navigation.Request request,Job job,CharacterLibrary library,float clearance,float preferred,float body,ref int budget){
             while(job.curveIndex<job.retained.Count){
                 if(budget<32)return false;
                 --budget;
@@ -291,9 +295,9 @@ namespace Aftermath.Prototype
                     // The two measured legs plus three supercover rays per chord.
                     // Reserve before attempting so a frame boundary cannot force
                     // a smaller curve; a resumed job retries exactly the same radius.
-                    int reserve=48+16*count+Mathf.CeilToInt(distance*8);
+                    int reserve=48+20*count+Mathf.CeilToInt(distance*8);
                     if(budget<reserve)return false;
-                    if(TryCurve(town,request,b,u,v,distance,count,clearance,ref budget)){
+                    if(TryCurve(town,request,b,u,v,distance,count,clearance,preferred,body,ref budget)){
                         for(int j=0;j<=count;j++)job.result.Add(arc[j]);
                         job.curves++;if(job.curveAttempt>0)job.shrunkCurves++;
                         accepted=true;break;
@@ -307,6 +311,7 @@ namespace Aftermath.Prototype
         }
         internal bool Step(Town town,Navigation.Request request,Job job,CharacterLibrary library,float clearance,ref int budget){
             using(profile.Auto()){
+                float preferred=CharacterLibrary.ObstacleClearance(library),body=CharacterLibrary.BodyClearance(library);
                 while(job.anchor+1<job.raw.Count){
                     if(budget<AttemptReserve)return false;
                     original.Clear();
@@ -331,14 +336,16 @@ namespace Aftermath.Prototype
                     while(candidate>job.anchor+1){
                         if(budget<AttemptReserve){job.candidate=candidate;return false;}
                         --budget;
-                        if(Shortcut(town,request,job,candidate,clearance,ref budget))break;
+                        if(Shortcut(town,request,job,candidate,clearance,preferred,body,ref budget))break;
                         candidate--;
                     }
-                    // If no shortcut is safe, retain the exact next A* waypoint.
+                    // If no preferred shortcut is safe, retain the exact next A* waypoint.
+                    // Cardinal centre-to-centre traversals have .5m grid clearance. The
+                    // off-centre first leg is handled when the search completes.
                     if(lastProtected&&candidate==last)job.protectedStops++;
                     Retain(job,candidate);--budget;
                 }
-                return Round(town,request,job,library,clearance,ref budget);
+                return Round(town,request,job,library,clearance,preferred,body,ref budget);
             }
         }
     }
@@ -439,7 +446,7 @@ namespace Aftermath.Prototype
                     int limit=!a.manual&&s.activity==Activity.Scavenge?8192:
                         s.activity==Activity.Flee?512:Mathf.Clamp(distance*128,8192,262144);
                     a.smoothing.Reset();
-                    a.pending=new Navigation.Request(nav,s.position,s.destination,limit,ThreatMap(a),touchedDanger);
+                    a.pending=new Navigation.Request(nav,s.position,s.destination,limit,ThreatMap(a),touchedDanger,CharacterLibrary.ObstacleClearance(library));
                 }
                 var q=a.pending;
                 var job=a.smoothing;
@@ -452,7 +459,20 @@ namespace Aftermath.Prototype
                     if(settings.traceSurvivorRoutes&&(result!=Navigation.Outcome.Pending||before==0))
                         Debug.Log($"Route {s.activity} manual={a.manual} {Town.Cell(q.start)}->{s.destination} {result} explored={q.explored} pops={q.pops} elapsed={q.milliseconds:F2}ms retries={a.retries}");
                     if(result==Navigation.Outcome.Pending)continue;
-                    if(result==Navigation.Outcome.Found){job.found=true;job.start=s.position;}
+                    if(result==Navigation.Outcome.Found){
+                        job.found=true;job.start=s.position;
+                        // Grid-centre fallback legs have at least .5m clearance.
+                        // Re-centre only when the actual off-centre start cannot
+                        // safely join the first raw leg (including old saved routes).
+                        float body=CharacterLibrary.BodyClearance(library);
+                        if(job.raw.Count>0&&!town.SurvivorBodySegment(job.start,job.raw[0],body)){
+                            Vector2 centre=Town.Center(Town.Cell(job.start));
+                            if((centre-job.start).sqrMagnitude>.000001f&&
+                                town.SurvivorBodySegment(job.start,centre,body)){
+                                job.result.Add(centre);job.start=centre;
+                            }
+                        }
+                    }
                 }
                 if(result==Navigation.Outcome.Found){
                     int allowance=Mathf.Min(smoothingBudget,SurvivorRouteSmoother.ChecksPerJob),leftover=allowance;
@@ -543,6 +563,8 @@ namespace Aftermath.Prototype
             }return true;
         }
         bool WalkSegment(Vector2 a,Vector2 b)=>Visible(a,b);
+        bool SurvivorWalkSegment(Vector2 a,Vector2 b)=>WalkSegment(a,b)&&
+            town.SurvivorBodySegment(a,b,CharacterLibrary.BodyClearance(library));
         bool AtCellCenter(Vector2 p)=>Vector2.Distance(p,Town.Center(Town.Cell(p)))<.20f;
         ZombieActor ClosestThreat(Vector2 position,float radius,out float distance){distance=radius;ZombieActor best=null;foreach(var z in zombies){float d=Vector2.Distance(position,z.position);if(d<distance&&Visible(position,z.position)){best=z;distance=d;}}return best;}
         // Navigation consumes this scratch map synchronously before the next route.
@@ -622,14 +644,14 @@ namespace Aftermath.Prototype
             Vector2 best=s.position;float bestScore=float.NegativeInfinity;
             // Do not steer away from the waypoint being followed. A* handles the large detour;
             // steering only chooses a safe, forward step. In a narrow doorway take the valid step.
-            if(!settings.threatAvoidance||ActorPathSmoothing.NearDoor(town,s.position)||ActorPathSmoothing.NearDoor(town,target)){if(WalkSegment(s.position,preferred))best=preferred;}
+            if(!settings.threatAvoidance||ActorPathSmoothing.NearDoor(town,s.position)||ActorPathSmoothing.NearDoor(town,target)){if(SurvivorWalkSegment(s.position,preferred))best=preferred;}
             else{
                 Vector2 forward=(target-s.position).normalized;
                 foreach(float angle in AvoidanceAngles){
                     Vector2 dir=Quaternion.Euler(0,0,angle)*forward;
                     Vector2 candidate=angle==0?preferred:s.position+dir*Mathf.Min(step,before);
                     float progress=before-Vector2.Distance(candidate,target);
-                    if(progress<Mathf.Min(step,before)*.25f||!WalkSegment(s.position,candidate))continue;
+                    if(progress<Mathf.Min(step,before)*.25f||!SurvivorWalkSegment(s.position,candidate))continue;
                     float score=progress*10;
                     foreach(var z in zombies){
                         float old=Vector2.Distance(s.position,z.position);
@@ -645,7 +667,7 @@ namespace Aftermath.Prototype
                     if(score>bestScore){bestScore=score;best=candidate;}
                 }
                 // Reaching a waypoint must not be prevented by avoidance pushing sideways forever.
-                if(before<=step&&WalkSegment(s.position,target))best=target;
+                if(before<=step&&SurvivorWalkSegment(s.position,target))best=target;
             }
             s.position=best;
             float remaining=Vector2.Distance(s.position,target);
@@ -698,7 +720,17 @@ namespace Aftermath.Prototype
                 if(Safety(p)<=Vector2.Distance(s.position,z.position)+.25f)break;
                 for(var cell=p;cell!=origin;cell=parent[cell])path.Add(Town.Center(cell));
                 path.Reverse();a.pending=null;a.queued=false;
-                ActorPathSmoothing.Polish(town,s.position,path);a.path.Clear();a.path.AddRange(path);a.next=0;a.arrived=false;a.manual=false;a.defensive=true;a.stalled=0;
+                a.path.Clear();a.path.AddRange(path);
+                ActorPathSmoothing.Polish(town,s.position,path);
+                Vector2 last=s.position;bool safe=true;
+                foreach(var point in path){if(!SurvivorWalkSegment(last,point)){safe=false;break;}last=point;}
+                if(safe){a.path.Clear();a.path.AddRange(path);}
+                else if(a.path.Count>0&&!SurvivorWalkSegment(s.position,a.path[0])){
+                    Vector2 centre=Town.Center(origin);
+                    if((centre-s.position).sqrMagnitude>.000001f&&SurvivorWalkSegment(s.position,centre))
+                        a.path.Insert(0,centre);
+                }
+                a.next=0;a.arrived=false;a.manual=false;a.defensive=true;a.stalled=0;
                 if(s.activity!=Activity.Flee)Note(s," fled from zombies.","combat");s.activity=Activity.Flee;s.destination=p;return true;
             }return false;
         }

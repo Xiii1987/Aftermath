@@ -150,7 +150,8 @@ namespace Aftermath.Prototype
                 FloatCard(data.FindProperty("curveDistance15To30"),"15–30° curve distance (m)","Distance along each leg of a gentle turn.",0,CharacterLibrary.MaxCurveDistance,11);
                 FloatCard(data.FindProperty("curveDistance30To45"),"30–45° curve distance (m)","Distance along each leg of a medium turn.",0,CharacterLibrary.MaxCurveDistance,12);
                 FloatCard(data.FindProperty("curveDistance45To180"),"45–180° curve distance (m)","Sharper turns; zero leaves the original corner.",0,CharacterLibrary.MaxCurveDistance,13);
-                FloatCard(data.FindProperty("pathClearance"),"Path clearance (m)","Extra clearance checked on each side of shortcuts and curves.",0,.45f,2);
+                FloatCard(data.FindProperty("preferredObstacleClearance"),"Preferred obstacle clearance (m)","Distance from walls and fences; narrow entrances use body clearance.",CharacterLibrary.MinimumBodyClearance,CharacterLibrary.MaximumObstacleClearance,2);
+                FloatCard(data.FindProperty("pathClearance"),"Path clearance (m)","Extra side probes; values above body clearance also widen the hard check.",0,.45f,2);
                 if(data.ApplyModifiedProperties())EditorUtility.SetDirty(library);
             }
             var game=Object.FindFirstObjectByType<AftermathGame>(FindObjectsInactive.Include);

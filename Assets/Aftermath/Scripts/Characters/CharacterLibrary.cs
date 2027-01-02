@@ -80,6 +80,12 @@ namespace Aftermath.Prototype
             return Mathf.Clamp(distance,0,MaxCurveDistance);
         }
         [Range(0,.45f)] public float pathClearance=.18f;
+        public const float DefaultObstacleClearance=.6f, MinimumBodyClearance=.3f, MaximumObstacleClearance=1f;
+        [Range(MinimumBodyClearance,MaximumObstacleClearance)] public float preferredObstacleClearance=DefaultObstacleClearance;
+        internal static float BodyClearance(CharacterLibrary library)=>
+            Mathf.Max(MinimumBodyClearance,library?Mathf.Clamp(library.pathClearance,0,.45f):.18f);
+        internal static float ObstacleClearance(CharacterLibrary library)=>
+            Mathf.Max(BodyClearance(library),library?Mathf.Clamp(library.preferredObstacleClearance,MinimumBodyClearance,MaximumObstacleClearance):DefaultObstacleClearance);
         void OnEnable(){defaults?.UpgradeLegacyTiming();}
         public LabStats baseStats=new LabStats{strength=10,dexterity=10,constitution=10,intelligence=10,wisdom=10,charisma=10};
         public int minimum=1,maximum=20;

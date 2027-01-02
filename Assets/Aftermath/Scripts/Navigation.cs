@@ -23,14 +23,15 @@ namespace Aftermath.Prototype
             readonly Dictionary<int,int> danger=new Dictionary<int,int>();
             readonly Town town;
             readonly int from,to,limit;
+            readonly float preferredClearance;
             readonly Vector2Int a,b;
             public readonly Vector2 start;
             public int explored=>done.Count;
             public int pops;
             internal int DangerAt(int index)=>danger.TryGetValue(index,out int extra)?extra:0;
             public double milliseconds;
-            internal Request(Navigation nav,Vector2 start,Vector2Int goal,int limit,int[] map,IEnumerable<int> touched){
-                town=nav.town;this.start=start;this.limit=limit;
+            internal Request(Navigation nav,Vector2 start,Vector2Int goal,int limit,int[] map,IEnumerable<int> touched,float preferredClearance=CharacterLibrary.DefaultObstacleClearance){
+                town=nav.town;this.start=start;this.limit=limit;this.preferredClearance=preferredClearance;
                 a=Town.Cell(start);b=goal;
                 if(!town.Walk(a.x,a.y)||!town.Walk(b.x,b.y))return;
                 from=town.Offset(a.x,a.y);to=town.Offset(b.x,b.y);
@@ -62,7 +63,7 @@ namespace Aftermath.Prototype
                             if(!town.CanTraverse(new Vector2Int(x,y),new Vector2Int(nx,ny)))continue;
                             int next=town.Offset(nx,ny);
                             if(done.Contains(next))continue;
-                            int cost=g+town.Cost(nx,ny)+town.SurvivorClearanceCost(nx,ny),building=town.buildingIds[next];
+                            int cost=g+town.Cost(nx,ny)+town.SurvivorClearanceCost(nx,ny,preferredClearance),building=town.buildingIds[next];
                             if(building>=0&&town.buildings[building].fire>.05f)cost+=70;
                             if(danger.TryGetValue(next,out int extra))cost+=extra;
                             if(visited.TryGetValue(next,out var old)&&old.cost<=cost)continue;
