@@ -60,6 +60,8 @@ namespace Aftermath.Prototype
                     replacement=new Material(assigned){name=assigned.name+" (Township diffuser)"};
                     if(replacement.HasProperty("_AMStreetDiffuser")){
                         replacement.SetFloat("_AMStreetDiffuser",1);
+                        if(replacement.HasProperty("_EmissionEnabled"))replacement.SetFloat("_EmissionEnabled",1);
+                        if(replacement.HasProperty("_EmissionIntensity"))replacement.SetFloat("_EmissionIntensity",1);
                         replacement.SetColor("_LabEmission",Color.black);
                     }else{
                         replacement.EnableKeyword("_EMISSION");

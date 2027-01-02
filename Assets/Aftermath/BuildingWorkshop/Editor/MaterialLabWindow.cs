@@ -309,6 +309,8 @@ namespace Aftermath.BuildingWorkshop.Editor
             }
 
             EditorGUI.BeginChangeCheck();
+            r.emissionEnabled=EditorGUILayout.Toggle("Emission Enabled",r.emissionEnabled);
+            r.emissionIntensity=Mathf.Max(0,EditorGUILayout.FloatField("Emission intensity",r.emissionIntensity));
             r.emission=ColorField("Emission tint",r.emission);
             if(EditorGUI.EndChangeCheck()&&flat){DestroyImmediate(flat);flat=null;}
         }

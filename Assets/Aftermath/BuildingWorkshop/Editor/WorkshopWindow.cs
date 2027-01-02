@@ -91,7 +91,24 @@ namespace Aftermath.BuildingWorkshop.Editor
                 Report(ex);
             }finally{draft.activeStorey=previous;}
         }
+        bool suiteHomeDown;
+        void OnLostFocus(){suiteHomeDown=false;}
         void OnGUI(){
+            if(Event.current.type==EventType.KeyUp && Event.current.keyCode==KeyCode.Home)suiteHomeDown=false;
+            if(Event.current.type==EventType.KeyDown && Event.current.keyCode==KeyCode.Home &&
+                !Event.current.alt && !Event.current.control && !Event.current.command && !Event.current.shift &&
+                focusedWindow==this && !EditorGUIUtility.editingTextField && GUIUtility.hotControl==0){
+                bool capture=!suiteHomeDown;
+                suiteHomeDown=true;
+                Event.current.Use();
+                if(capture)EditorApplication.delayCall+=()=>{
+                    if(!this||focusedWindow!=this)return;
+                    try{
+                        SuiteClipboardCapture.Copy(position,EditorGUIUtility.pixelsPerPoint);
+                        ShowNotification(new GUIContent("Suite screenshot copied"));
+                    }catch(Exception ex){ShowNotification(new GUIContent("Screenshot failed: "+ex.Message));}
+                };
+            }
             var previous=diagramWall;var surface=diagramSurface;
             if(Event.current.type==EventType.Repaint)diagramWall=null;
             previewDiagramWall=previous;previewDiagramSurface=surface;

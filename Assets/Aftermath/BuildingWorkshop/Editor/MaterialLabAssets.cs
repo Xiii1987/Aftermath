@@ -26,6 +26,8 @@ namespace Aftermath.BuildingWorkshop.Editor
             m.SetTexture("_LabMap",packed);
             m.SetVector("_LabValues",new Vector4(r.painted?0:r.metallic,r.brick.smoothness,1,1));
             m.SetColor("_LabEmission",r.emission);
+            m.SetFloat("_EmissionEnabled",r.emissionEnabled?1:0);
+            m.SetFloat("_EmissionIntensity",Mathf.Max(0,r.emissionIntensity));
             m.EnableKeyword("_AM_LAB");
             if(packed)m.EnableKeyword("_AM_PACKED");else m.DisableKeyword("_AM_PACKED");
             // Keep a previously configured glass material transparent on regeneration.

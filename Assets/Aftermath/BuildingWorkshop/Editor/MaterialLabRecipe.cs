@@ -26,6 +26,8 @@ namespace Aftermath.BuildingWorkshop.Editor
         public bool preserveAlpha=true, clipAlpha, invertHeight, flipY, normal=true, packed=true, saveHeight;
         public int width=256,height=640,style;
         public Color pigment=Color.gray,paint=Color.white,tint=Color.white,emission=Color.black;
+        public bool emissionEnabled;
+        public float emissionIntensity=1;
         public bool painted,horizontal,rivets;
         public int columns=6,rows=8,frequency=48;
         public float grain=.45f,density=.5f,gap=.035f,knots=.4f,distortion=.5f,pits=.3f;

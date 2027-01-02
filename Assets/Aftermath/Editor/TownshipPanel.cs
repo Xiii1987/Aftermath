@@ -362,6 +362,11 @@ namespace Aftermath.Prototype.Editor
             if(tab==2)Submenu(ref estateTab,EstateTabs);
             if(tab==3)Submenu(ref buildingCategory,BuildingTabs);
             bool busy=TownshipOutput.Busy||TownshipQueue.Busy;
+            if(tab==3){
+                using(new EditorGUI.DisabledScope(busy))
+                    if(SuiteNavigation.Button("Refresh Published Buildings",true,GUILayout.Height(30),GUILayout.ExpandWidth(true)))
+                        Discover(true);
+            }
             EditorGUI.BeginChangeCheck();
             using(var controls=new EditorGUILayout.ScrollViewScope(scroll,GUILayout.ExpandHeight(true))){
                 scroll=controls.scrollPosition;

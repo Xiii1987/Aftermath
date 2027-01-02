@@ -2,7 +2,9 @@ Shader "Aftermath/Stylise/World" {
  Properties {
  [NoScaleOffset] _LabMap("Metal / smoothness / AO",2D)="white"{}
  [HideInInspector] _LabValues("Lab constants",Vector)=(0,.25,1,1)
- _LabEmission("Emission",Color)=(0,0,0,1)
+ [Toggle] _EmissionEnabled("Emission Enabled",Float)=0
+ _EmissionIntensity("Emission intensity",Float)=1
+ [HDR] _LabEmission("Emission",Color)=(0,0,0,1)
  [HideInInspector] _AMStreetDiffuser("Township diffuser",Float)=0
  [HideInInspector] _LabPreview("Preview",Vector)=(0,0,0,0)
  [HideInInspector] _LabLight("Preview light",Vector)=(0,0,0,0)
@@ -54,7 +56,7 @@ Shader "Aftermath/Stylise/World" {
  TEXTURE2D(_LabMap); SAMPLER(sampler_LabMap);
  CBUFFER_START(UnityPerMaterial)
  float4 _LabValues, _LabEmission, _LabPreview, _LabLight;
- float _AMStreetDiffuser;
+ float _AMStreetDiffuser, _EmissionEnabled, _EmissionIntensity;
  float4 _BaseMap_ST, _BaseColor;
  float _BumpScale,_ShadeWeight,_Cutoff,_AlphaClip,_Cull,_SrcBlend,_DstBlend,_ZWrite,_Opacity;
  CBUFFER_END
@@ -129,11 +131,12 @@ Shader "Aftermath/Stylise/World" {
  }
  float3 halfDir=SafeNormalize(labDir+GetWorldSpaceNormalizeViewDir(i.world));
  float glint=pow(saturate(dot(n,halfDir)),lerp(6,72,props.g));
- graded=graded*props.b+labPower*glint*props.g*lerp(float3(.08,.08,.08),c.rgb,props.r)+c.rgb*_LabEmission.rgb;
+ graded=graded*props.b+labPower*glint*props.g*lerp(float3(.08,.08,.08),c.rgb,props.r);
  #endif
+ graded+=c.rgb*_LabEmission.rgb*(_EmissionEnabled>.5?_EmissionIntensity:0);
  float3 result=_LabPreview.x>.5?graded:AMVisibility(graded,i.world);
  // Only the runtime copy of an explicitly assigned diffuser opts in.
- result+=_AMStreetDiffuser*_AM_DiffuserEmission.rgb;
+ result+=_AMStreetDiffuser*_AM_DiffuserEmission.rgb*(_EmissionEnabled>.5?_EmissionIntensity:0);
  return half4(result,c.a*_Opacity); }
  ENDHLSL
  }

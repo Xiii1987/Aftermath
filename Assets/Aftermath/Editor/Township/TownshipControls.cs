@@ -154,7 +154,6 @@ namespace Aftermath.Prototype.Editor
                 setup.setback=Card("Setback (m)",setup.setback,.25f,4);
                 setup.tolerance=Card("Bend tolerance (m)",setup.tolerance,.1f,4);
                 }
-                if (GUILayout.Button("Find published Workshop templates")) { Discover(); Invalidate(3); }
 
                 GUILayout.Label("Township spawn weights",EditorStyles.boldLabel);
                 TemplateControls();
