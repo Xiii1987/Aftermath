@@ -21,7 +21,7 @@ namespace Aftermath.Prototype
         readonly Stats[] stats=new Stats[4];
         readonly Transform storage;
         readonly Dictionary<(GameObject,Category),Stack<GameObject>> free=new();
-        readonly Dictionary<int,long> estimates=new();
+        readonly Dictionary<EntityId,long> estimates=new();
         readonly long byteLimit;
         long retainedBytes;
         public long RetainedBytes=>retainedBytes;
@@ -40,7 +40,7 @@ namespace Aftermath.Prototype
         // Conservative instance-only estimate. Shared mesh/material/texture
         // assets are deliberately not multiplied per rental.
         public long Estimate(GameObject prefab){
-            int id=prefab.GetInstanceID();
+            var id=prefab.GetEntityId();
             if(estimates.TryGetValue(id,out long bytes))return bytes;
             if(estimates.Count>=512)estimates.Clear();
             bytes=1024L+prefab.GetComponentsInChildren<Transform>(true).Length*512L+
