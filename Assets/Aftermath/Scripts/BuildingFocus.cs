@@ -1,4 +1,6 @@
+using System.Collections;
 using System.Collections.Generic;
+using Unity.Profiling;
 using UnityEngine;
 using Aftermath.BuildingWorkshop;
 
@@ -38,8 +40,8 @@ namespace Aftermath.Prototype
             }
         }
 
-        readonly Camera camera;
-        readonly Town town;
+        Camera camera;
+        Town town;
         readonly Plane[] planes=new Plane[6];
         readonly List<House> houses=new();
         readonly Dictionary<(Mesh,Material,int,int),Batch> batches=new();
@@ -50,7 +52,15 @@ namespace Aftermath.Prototype
         readonly MaterialPropertyBlock block=new();
         readonly Dictionary<Renderer,MaterialPropertyBlock> originals=new();
         static readonly int Hidden=Shader.PropertyToID("_AMHidden"),Cutaway=Shader.PropertyToID("_AMCutawayKind");
+        static readonly ProfilerMarker Discovery=new ProfilerMarker("Township.Focus.BuildingDiscovery");
+        static readonly ProfilerMarker Registration=new ProfilerMarker("Township.Focus.Registration");
+        static readonly ProfilerMarker Marking=new ProfilerMarker("Township.Focus.RendererMarking");
+        static readonly ProfilerMarker Props=new ProfilerMarker("Township.Focus.PropBatching");
+        static readonly ProfilerMarker Canopies=new ProfilerMarker("Township.Focus.CanopyDiscovery");
+        static readonly ProfilerMarker Disposal=new ProfilerMarker("Township.Retire.Focus");
+        bool disposed;
         void Mark(Renderer renderer,float kind){
+            using var sample=Marking.Auto();
             if(!renderer)return;
             if(!originals.ContainsKey(renderer)){
                 var original=new MaterialPropertyBlock();
@@ -67,6 +77,106 @@ namespace Aftermath.Prototype
                     if(label.Contains("canopy")||label.Contains("leaves")||label.Contains("foliage")||label.Contains("crown"))return true;
                 }
             return false;
+        }
+        internal void MarkCanopies(Transform visual,Renderer[] parts=null)
+        {
+            using var sample=Canopies.Auto();
+            int Classify(Transform node,int inherited){
+                string label=node.name;
+                bool Has(string value)=>label.IndexOf(value,System.StringComparison.OrdinalIgnoreCase)>=0;
+                return Has("trunk")||Has("bark")?0:
+                    Has("canopy")||Has("leaves")||Has("foliage")||Has("crown")?2:inherited;
+            }
+            if(parts!=null){
+                // Trees already supplied their renderer list to TownshipTreeRange.
+                // Cache the nearest classification once per transform.
+                var kinds=new Dictionary<Transform,int>();
+                int Kind(Transform node){
+                    if(!node)return 0;
+                    if(kinds.TryGetValue(node,out int value))return value;
+                    value=Classify(node,node==visual?0:Kind(node.parent));
+                    kinds.Add(node,value);return value;
+                }
+                foreach(var r in parts)if(r&&Kind(r.transform)==2)Mark(r,2);
+                return;
+            }
+            void Visit(Transform node,int inherited){
+                int kind=Classify(node,inherited);
+                if(kind==2)foreach(var renderer in node.GetComponents<Renderer>())Mark(renderer,2);
+                foreach(Transform child in node)Visit(child,kind);
+            }
+            Visit(visual,0);
+        }
+        // Streamed data owns these records even before a Town exists. The
+        // director only binds its simulation/camera and publishes the lease.
+        internal BuildingFocus(Transform root){this.root=root;}
+        internal void Bind(Town value,Camera view){
+            camera=view;
+            if(town==value)return;
+            town=value;
+            // Initial startup and world/save replacement only. No hierarchy
+            // discovery or property changes; classify against the real grid.
+            foreach(var h in houses)Resolve(h);
+        }
+        void Resolve(House h){
+            if(town==null||h.id<0||h.id>=town.buildings.Count)return;
+            var b=town.buildings[h.id];
+            h.bounds=new Bounds(new Vector3(b.x+b.w*.5f,3,b.y+b.h*.5f),new Vector3(b.w+6,12,b.h+6));
+            for(int i=0;i<h.props.Count;i++){
+                var p=h.props[i];
+                if(p.root)h.props[i]=(p.root,Interior(h.id,WorldPlane.ToLogical(p.root.transform.position)),p.batched);
+            }
+            h.propState=-1;
+        }
+        internal void RegisterPrepared(int id,GameObject model,GameObject roof)
+        {
+            using var sample=Registration.Auto();
+            if(id<0||!model)return;
+            var child=model.transform;
+            WorkshopBuilding meta;
+            Transform shell,openings;
+            using(Discovery.Auto()){
+                meta=model.GetComponent<WorkshopBuilding>();
+                shell=child.Find("Static shell");
+                openings=child.Find("Doors and windows");
+            }
+            var h=new House{id=id,roof=roof,roofWasActive=roof&&roof.activeSelf};
+            houses.Add(h);
+            MarkCanopies(child);
+            if(shell)foreach(var renderer in shell.GetComponentsInChildren<Renderer>(true))Mark(renderer,1);
+            if(openings)foreach(var renderer in openings.GetComponentsInChildren<Renderer>(true))Mark(renderer,1);
+            if(meta&&meta.boundaryVisuals!=null)foreach(var boundary in meta.boundaryVisuals)
+                if(boundary.visual)foreach(var renderer in boundary.visual.GetComponentsInChildren<Renderer>(true))Mark(renderer,4);
+            if(roof){
+                h.roofParts=roof.GetComponentsInChildren<Renderer>(true);
+                h.dissolve=h.roofWasActive?0:1;
+                foreach(var renderer in h.roofParts)Mark(renderer,3);
+                Fade(h,h.dissolve);
+            }
+            using(Props.Auto()){
+                // Streamed Town.Geometry is null: preserve V2 batching eligibility.
+                foreach(var prop in child.GetComponentsInChildren<PropInstance>(false)){
+                    var t=prop.transform;
+                    if(t==child||t.parent.GetComponentInParent<PropInstance>()||(roof&&t.IsChildOf(roof.transform)))continue;
+                    h.props.Add((prop.gameObject,false,false));
+                }
+                Resolve(h);
+            }
+        }
+        internal bool Marked(Renderer renderer)=>originals.ContainsKey(renderer);
+        internal void RegisterLegacy(Transform visual){
+            // Legacy prefab-only layers have no per-model registration data.
+            MarkCanopies(visual);
+            foreach(var group in visual.GetComponentsInChildren<Transform>(true)){
+                if(group.name!="3D buildings")continue;
+                foreach(Transform child in group){
+                    int space=child.name.IndexOf(' ');
+                    if(space<1||!int.TryParse(child.name.Substring(0,space),out int id))continue;
+                    var meta=child.GetComponent<WorkshopBuilding>();
+                    var roof=meta&&meta.roof&&meta.roof!=child.gameObject?meta.roof:child.Find("Roof (shared visual)")?.gameObject;
+                    RegisterPrepared(id,child.gameObject,roof);
+                }
+            }
         }
         void Fade(House house,float value){
             if(house.roofParts==null)return;
@@ -143,6 +253,7 @@ namespace Aftermath.Prototype
         // Keep animated, interactive, transparent and custom-shader props on their authored path.
         bool TryBatch(PropInstance prop,House house,bool inside)
         {
+            using var sample=Props.Auto();
             if(!SystemInfo.supportsInstancing)return false;
             prop.GetComponentsInChildren<Component>(false,components);
             meshes.Clear();
@@ -182,11 +293,12 @@ namespace Aftermath.Prototype
         SurvivorActor previousSelection;
         public void Update(VisibilityOptions options,SurvivorActor selected)
         {
-            if(!root||!root.gameObject.activeInHierarchy)return;
+            if(disposed||town==null||!camera||!root||!root.gameObject.activeInHierarchy)return;
             bool changed=selected!=previousSelection;
             previousSelection=selected;
             GeometryUtility.CalculateFrustumPlanes(camera,planes);
             foreach(var h in houses){
+                if(h.id<0||h.id>=town.buildings.Count)continue;
                 bool open=false;
                 if(options.cutRoofs && h.roof && selected!=null){
                     Vector2 p=selected.state.position;
@@ -225,14 +337,33 @@ namespace Aftermath.Prototype
             foreach(var batch in batches.Values)batch.Flush();
         }
 
-        public void Dispose()
+        internal IEnumerator DisposeSteps(bool retiring)
         {
+            if(disposed)yield break;
+            disposed=true;
             foreach(var h in houses){
-                if(h.roof)h.roof.SetActive(h.roofWasActive);
-                foreach(var p in h.props)if(p.root)p.root.SetActive(true);
+                using(Disposal.Auto())if(h.roof)h.roof.SetActive(h.roofWasActive);
+                foreach(var p in h.props){
+                    using(Disposal.Auto())if(p.root)p.root.SetActive(true);
+                    yield return null;
+                }
+                yield return null;
             }
-            foreach(var pair in originals)if(pair.Key)pair.Key.SetPropertyBlock(pair.Value);
-            foreach(var m in copies.Values)Object.Destroy(m);
+            foreach(var pair in originals){
+                using(Disposal.Auto())if(pair.Key){
+                    if(retiring)pair.Value.SetFloat("_AMStreamHide",0);
+                    pair.Key.SetPropertyBlock(pair.Value);
+                }
+                yield return null;
+            }
+            foreach(var m in copies.Values){
+                using(Disposal.Auto())Object.Destroy(m);
+                yield return null;
+            }
+        }
+        public void Dispose(){
+            var steps=DisposeSteps(false);
+            while(steps.MoveNext()){}
         }
     }
 }

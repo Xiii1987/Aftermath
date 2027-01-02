@@ -7,7 +7,8 @@ namespace Aftermath.Prototype
     {
         public Vector2 range;
         public float zoom;
-        Renderer[] trees;
+        readonly List<Renderer> trees=new List<Renderer>();
+        bool registered,retiring;
         bool debugHidden;
         sealed class Canopy
         {
@@ -25,16 +26,17 @@ namespace Aftermath.Prototype
         }
         float nextOcclusion;
 
+        internal void BeginRegistration()=>registered=true;
+        internal void RegisterTree(Renderer[] rr)
+        {
+            if(rr.Length==0)return;
+            var bounds=rr[0].bounds;
+            foreach(var r in rr)if(r){bounds.Encapsulate(r.bounds);trees.Add(r);}
+            canopies.Add(new Canopy{bounds=bounds,renderers=rr});
+        }
         void FindCanopies()
         {
-            foreach(Transform tree in transform)
-            {
-                var rr=tree.GetComponentsInChildren<Renderer>(true);
-                if(rr.Length==0)continue;
-                var bounds=rr[0].bounds;
-                foreach(var r in rr)bounds.Encapsulate(r.bounds);
-                canopies.Add(new Canopy{bounds=bounds,renderers=rr});
-            }
+            foreach(Transform tree in transform)RegisterTree(tree.GetComponentsInChildren<Renderer>(true));
         }
         void Apply(Canopy tree,float value)
         {
@@ -46,6 +48,15 @@ namespace Aftermath.Prototype
                 r.SetPropertyBlock(fadeBlock);
             }
         }
+        internal void BeginRetirement(){retiring=true;CancelInvoke();}
+        internal System.Collections.IEnumerator ResetOcclusionSteps()
+        {
+            foreach(var tree in canopies){
+                tree.target=0;
+                if(tree.fade>0){Apply(tree,0);tree.fade=0;}
+                yield return null;
+            }
+        }
         internal void ResetOcclusion()
         {
             foreach(var tree in canopies){tree.target=0;if(tree.fade>0){Apply(tree,0);tree.fade=0;}}
@@ -53,6 +64,7 @@ namespace Aftermath.Prototype
         void OnDisable()=>ResetOcclusion();
         void LateUpdate()
         {
+            if(retiring)return;
             // The visibility director owns the selected survivor and X-ray toggle.
             // No physics queries, simulation changes or material instances.
             if(Time.unscaledTime>=nextOcclusion)
@@ -93,14 +105,29 @@ namespace Aftermath.Prototype
         internal void SetDebugHidden(bool hidden){
             if(debugHidden==hidden)return;
             debugHidden=hidden;
-            if(trees==null)trees=GetComponentsInChildren<Renderer>(true);
             if(hidden){foreach(var tree in trees)if(tree)tree.forceRenderingOff=true;}
             else Refresh();
         }
+        internal System.Collections.IEnumerator DebugSteps(bool hidden)
+        {
+            if(debugHidden==hidden)yield break;
+            debugHidden=hidden;
+            var view=Camera.main;
+            var focus=view?TownshipStream.Focus(view):Vector3.zero;
+            float density=view&&view.orthographic?1-Mathf.InverseLerp(zoom*.6f,zoom,view.orthographicSize):1;
+            foreach(var tree in trees){
+                if(tree){
+                    var p=tree.transform.position;
+                    float threshold=Mathf.Repeat(p.x*.753f+p.z*.347f,1);
+                    float distance=Mathf.Lerp(range.y,range.x,threshold);
+                    if(hidden||view)tree.forceRenderingOff=hidden||threshold>=density||(p-focus).sqrMagnitude>distance*distance;
+                }
+                yield return null;
+            }
+        }
         void Start()
         {
-            trees=GetComponentsInChildren<Renderer>(true);
-            FindCanopies();
+            if(!registered)FindCanopies();
             InvokeRepeating(nameof(Refresh),0,.3f);
         }
         void Refresh()
@@ -111,6 +138,7 @@ namespace Aftermath.Prototype
             float density=view.orthographic?1-Mathf.InverseLerp(zoom*.6f,zoom,view.orthographicSize):1;
             foreach(var tree in trees)
             {
+                if(!tree)continue;
                 var p=tree.transform.position;
                 float threshold=Mathf.Repeat(p.x*.753f+p.z*.347f,1);
                 float distance=Mathf.Lerp(range.y,range.x,threshold);

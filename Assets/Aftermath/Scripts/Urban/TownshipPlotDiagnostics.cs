@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -20,20 +21,24 @@ namespace Aftermath.Prototype
         static readonly string[] stageNames={"Original plots","Proposed expansion","Plot ownership","Plot overlap","Expanded candidates","Expanded outlines","Final infill candidates"};
         static readonly int[] stageQueues={3999,4001,3997,3998,3995,3998,3996};
         static readonly float[] stageWidths={4.5f,1.5f,0,0,0,6.5f,0};
-        void ApplyPlotStages(int id,GameObject root,TownshipPool.Lease lease){
-            if(!HasPlotDiagnostics||(!ShowOriginalPlots&&!ShowProposedPlots&&!ShowPlotOwnership&&!ShowExpandedPlots&&lease.plotStages==null))return;
+        IEnumerator ApplyPlotStages(int id,GameObject root,TownshipPool.Lease lease){
+            if(!HasPlotDiagnostics||(!ShowOriginalPlots&&!ShowProposedPlots&&!ShowPlotOwnership&&!ShowExpandedPlots&&lease.plotStages==null))yield break;
             if(lease.plotStages==null)lease.plotStages=new Renderer[7];
             for(int stage=0;stage<7;stage++){
                 bool show=stage==0?ShowOriginalPlots:stage==1?ShowProposedPlots:stage<4?ShowPlotOwnership:ShowExpandedPlots&&HasExpandedPlotDiagnostics;
-                if(show&&!lease.plotStages[stage])lease.plotStages[stage]=BuildPlotStage(id,root,lease,stage);
+                if(show&&!lease.plotStages[stage]){
+                    var steps=BuildPlotStage(id,root,lease,stage);
+                    while(steps.MoveNext())yield return null;
+                }
                 if(lease.plotStages[stage])lease.plotStages[stage].enabled=show;
+                yield return null;
             }
         }
-        Renderer BuildPlotStage(int id,GameObject root,TownshipPool.Lease lease,int stage){
+        IEnumerator BuildPlotStage(int id,GameObject root,TownshipPool.Lease lease,int stage){
             var town=game?game.CurrentTown:null;
-            if(town==null)return null;
+            if(town==null)yield break;
             IndexDebugSites();
-            if(!debugSites.TryGetValue(id,out var ids))return null;
+            if(!debugSites.TryGetValue(id,out var ids))yield break;
             var vertices=new List<Vector3>();var data=new List<Vector4>();var dash=new List<Vector2>();
             var colors=new List<Color>();var indices=new List<int>();
             Vector3 Point(Vector2 p)=>root.transform.InverseTransformPoint(WorldPlane.ToWorld(p)+Vector3.up*.05f);
@@ -81,11 +86,12 @@ namespace Aftermath.Prototype
                 }else if(stage==6&&record.fill!=null){
                     foreach(var area in record.fill)Fill(area.points,new Color(1,.08f,.08f,.28f));
                 }
+                yield return null;
             }
-            if(vertices.Count==0)return null;
+            if(vertices.Count==0)yield break;
             if(!stageMaterials[stage]){
                 var shader=Resources.Load<Shader>("AftermathPlotDebugStages");
-                if(!shader){Debug.LogWarning("Plot stage diagnostics shader missing.");return null;}
+                if(!shader){Debug.LogWarning("Plot stage diagnostics shader missing.");yield break;}
                 var material=new Material(shader){name=stageNames[stage],renderQueue=stageQueues[stage]};
                 material.SetFloat("_Width",stageWidths[stage]);
                 material.SetFloat("_Dashes",stage==1?1:0);
@@ -99,7 +105,7 @@ namespace Aftermath.Prototype
             var renderer=node.gameObject.AddComponent<MeshRenderer>();
             renderer.sharedMaterial=stageMaterials[stage];renderer.shadowCastingMode=ShadowCastingMode.Off;
             renderer.receiveShadows=false;
-            return renderer;
+            lease.plotStages[stage]=renderer;
         }
         internal void DrawPlotLabels(Camera camera){
             if((!ShowPlotOwnership&&!ShowExpandedPlots)||!HasPlotDiagnostics||!camera||!camera.orthographic||

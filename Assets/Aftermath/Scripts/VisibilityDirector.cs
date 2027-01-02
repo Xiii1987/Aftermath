@@ -46,10 +46,14 @@ namespace Aftermath.Prototype
         readonly TownshipStream stream;
         readonly Camera streamCamera;
         readonly Dictionary<GameObject,BuildingFocus> streamed=new();
-        void ShowChunk(GameObject chunk)=>streamed[chunk]=new BuildingFocus(town,chunk.transform,streamCamera,true);
+        void ShowChunk(GameObject chunk){
+            var focus=stream.PreparedFocus(chunk);
+            if(focus==null)return;
+            focus.Bind(town,streamCamera);
+            streamed[chunk]=focus;
+        }
         void ReleaseChunk(GameObject chunk)
         {
-            if(streamed.TryGetValue(chunk,out var focus)) focus.Dispose();
             streamed.Remove(chunk);
         }
         Vector4[] eyes=new Vector4[16];
@@ -233,7 +237,6 @@ namespace Aftermath.Prototype
 
             buildings?.Dispose();
             if(stream){stream.Shown-=ShowChunk;stream.Releasing-=ReleaseChunk;}
-            foreach(var focus in streamed.Values) focus.Dispose();
             streamed.Clear();
             foreach(var z in retiring)if(z.view)actors.ReturnView(z.view);
             foreach(var pair in leases){

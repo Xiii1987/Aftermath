@@ -391,7 +391,8 @@ namespace Aftermath.Prototype
         public UrbanBuildingVisuals(UrbanChunk chunk,Transform grid,List<Object> owned,
             System.Func<GameObject,Transform,GameObject> rent=null,float garden=0,Vector2[] sharedRear=null,float rearLink=0,Vector2 rearFit=default,Vector2 linkDirection=default,TownshipPayload.SideJoin[] sideJoins=null,UrbanSurfaceLibrary plotSurfaces=null,Dictionary<BuildingTemplate,Texture2D> sharedWetMasks=null,List<Object> sharedWetAssets=null,TownshipPayload.Garden[] gardens=null,System.Action<Renderer> boundaryRenderer=null,
             bool incremental=false,System.Action<GameObject> prepared=null,
-            System.Func<GameObject,int,bool> modelReady=null,System.Func<GameObject,Transform,GameObject> boundaryRent=null)
+            System.Func<GameObject,int,bool> modelReady=null,System.Func<GameObject,Transform,GameObject> boundaryRent=null,
+            System.Action<UrbanPlot,GameObject,GameObject> registered=null)
         {
             this.boundaryRenderer=boundaryRenderer;
             this.rent=rent;
@@ -399,7 +400,7 @@ namespace Aftermath.Prototype
             spawned=new bool[chunk.plots.Count];
             root=new GameObject("3D buildings");root.transform.SetParent(grid,false);
             CollectWallEdges(chunk);
-            modelSteps=BuildModels(chunk,plotSurfaces,sharedWetMasks,sharedWetAssets,incremental,prepared,modelReady);
+            modelSteps=BuildModels(chunk,plotSurfaces,sharedWetMasks,sharedWetAssets,incremental,prepared,modelReady,registered);
             boundarySteps=BuildSharedBoundaries(incremental?chunk.plots.ToArray(): (IReadOnlyList<UrbanPlot>)chunk.plots,garden,sharedRear,rearLink,rearFit,linkDirection,sideJoins,gardens,incremental,boundaryRent);
             if(!incremental){
                 foreach(var _ in BuildModelsIncrementally()){}
@@ -409,7 +410,7 @@ namespace Aftermath.Prototype
 
         IEnumerable BuildModels(UrbanChunk chunk,UrbanSurfaceLibrary plotSurfaces,
             Dictionary<BuildingTemplate,Texture2D> sharedWetMasks,List<Object> sharedWetAssets,
-            bool incremental,System.Action<GameObject> prepared,System.Func<GameObject,int,bool> modelReady)
+            bool incremental,System.Action<GameObject> prepared,System.Func<GameObject,int,bool> modelReady,System.Action<UrbanPlot,GameObject,GameObject> registered)
         {
             var usedNames=new HashSet<string>(System.StringComparer.OrdinalIgnoreCase);
             var fonts=new Dictionary<Font,Material>();
@@ -495,6 +496,7 @@ namespace Aftermath.Prototype
                     roofVisible=true;
                     prepared?.Invoke(go);
                     go.SetActive(t.visualPrefab.activeSelf);
+                    registered?.Invoke(p,go,roof);
                     yield return null;
                 }
             }

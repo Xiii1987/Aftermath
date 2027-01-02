@@ -1,4 +1,6 @@
+using System.Collections;
 using System.Collections.Generic;
+using Unity.Profiling;
 using Aftermath.BuildingWorkshop;
 using UnityEngine;
 
@@ -83,34 +85,72 @@ namespace Aftermath.Prototype
             readonly List<(Renderer renderer,bool original)> fences=new List<(Renderer,bool)>();
             readonly List<(Renderer renderer,Material[] original)> lampMaterials=new List<(Renderer,Material[])>();
             public readonly List<TownshipTreeRange> trees=new List<TownshipTreeRange>();
+            public BuildingFocus focus;
+            public readonly List<Renderer> renderers=new List<Renderer>();
+            readonly HashSet<Renderer> knownRenderers=new HashSet<Renderer>();
+            bool fencesHidden,vegetationHidden;
             public Renderer plotOverlay;
             public Renderer[] plotStages;
-            public void Fence(Renderer renderer)=>fences.Add((renderer,renderer.forceRenderingOff));
+            public void Fence(Renderer renderer){
+                fences.Add((renderer,renderer.forceRenderingOff));
+                if(fencesHidden)renderer.forceRenderingOff=true;
+            }
             public void SetFencesHidden(bool hidden){
+                if(fencesHidden==hidden)return;
+                fencesHidden=hidden;
                 foreach(var item in fences)if(item.renderer)item.renderer.forceRenderingOff=hidden||item.original;
             }
             public void SetVegetationHidden(bool hidden){
+                if(vegetationHidden==hidden)return;
+                vegetationHidden=hidden;
                 foreach(var group in foliage)if(group)group.debugHidden=hidden;
                 foreach(var range in trees)if(range)range.SetDebugHidden(hidden);
             }
-            public void LampMaterials(Renderer renderer,Material[] original)=>lampMaterials.Add((renderer,original));
-            void RestoreVisuals(){
-                SetFencesHidden(false);
-                SetVegetationHidden(false);
-                foreach(var item in lampMaterials)if(item.renderer)item.renderer.sharedMaterials=item.original;
-                fences.Clear();lampMaterials.Clear();
+            public IEnumerator DiagnosticSteps(bool hideFences,bool hideVegetation){
+                if(fencesHidden!=hideFences){
+                    fencesHidden=hideFences;
+                    foreach(var item in fences){
+                        if(item.renderer)item.renderer.forceRenderingOff=hideFences||item.original;
+                        yield return null;
+                    }
+                }
+                if(vegetationHidden!=hideVegetation){
+                    vegetationHidden=hideVegetation;
+                    foreach(var group in foliage){
+                        if(group)group.debugHidden=hideVegetation;
+                        yield return null;
+                    }
+                    foreach(var range in trees)if(range){
+                        var steps=range.DebugSteps(hideVegetation);
+                        while(steps.MoveNext())yield return null;
+                    }
+                }
             }
+            public void LampMaterials(Renderer renderer,Material[] original)=>lampMaterials.Add((renderer,original));
             readonly bool hideDuringLoad;
             readonly MaterialPropertyBlock loadingBlock=new MaterialPropertyBlock();
             static readonly int StreamHide=Shader.PropertyToID("_AMStreamHide");
             public Lease(TownshipPool pool,bool hideDuringLoad=false){this.pool=pool;this.hideDuringLoad=hideDuringLoad;}
-            public void HideWhileLoading(GameObject root){
-                if(!hideDuringLoad)return;
-                foreach(var renderer in root.GetComponentsInChildren<Renderer>(true)){
+            public void HideWhileLoading(GameObject root)=>TrackRenderers(root.GetComponentsInChildren<Renderer>(true));
+            public void TrackRenderers(Renderer[] parts){
+                foreach(var renderer in parts){
+                    if(!renderer||!knownRenderers.Add(renderer))continue;
+                    renderers.Add(renderer);
+                    if(!hideDuringLoad)continue;
                     renderer.GetPropertyBlock(loadingBlock);
                     loadingBlock.SetFloat(StreamHide,1);
                     renderer.SetPropertyBlock(loadingBlock);
                 }
+            }
+
+            public void RegisterLegacy(GameObject root){
+                HideWhileLoading(root);
+                foreach(var group in root.GetComponentsInChildren<TownshipPlants>(true)){
+                    group.hidden=hideDuringLoad?1:0;
+                    foliage.Add(group);
+                }
+                foreach(var range in root.GetComponentsInChildren<TownshipTreeRange>(true))trees.Add(range);
+                focus.RegisterLegacy(root.transform);
             }
 
             readonly List<AsyncSupply> supplies=new List<AsyncSupply>(2);
@@ -169,47 +209,96 @@ namespace Aftermath.Prototype
                 return go;
             }
 
+            static readonly ProfilerMarker Deactivate=new ProfilerMarker("Township.Retire.Deactivation");
+            static readonly ProfilerMarker Restore=new ProfilerMarker("Township.Retire.Restoration");
+            static readonly ProfilerMarker Recycle=new ProfilerMarker("Township.Retire.Recycling");
+            static readonly ProfilerMarker Destruction=new ProfilerMarker("Township.Retire.Destruction");
+            bool released;
             public void DisposeResources()
             {
                 FinishAsync();
-                foreach(var group in foliage) if(group) group.ReleaseBuffer();
+                focus?.Dispose();
+                foreach(var group in foliage)if(group)group.ReleaseBuffer();
                 foliage.Clear();
-                foreach(var item in owned) if(item) Object.Destroy(item);
+                foreach(var item in owned)if(item)Object.Destroy(item);
                 owned.Clear();
             }
-
-            public void Release()
+            public IEnumerator ReleaseSteps(GameObject root)
             {
+                if(released)yield break;
+                released=true;
                 FinishAsync();
-                RestoreVisuals();
-                foreach(var range in trees)if(range)range.ResetOcclusion();
-                // Nested rentals (fences and posts) must detach first.
-                for(int i=rented.Count-1;i>=0;i--)
-                    if(rented[i].instance) rented[i].instance.transform.SetParent(pool.storage,false);
-                foreach(var entry in props)
-                    if(entry.prop && entry.original)
-                    {
-                        entry.prop.visual=entry.original;
-                        entry.original.SetActive(true);
-                    }
-                foreach(var entry in generated)
-                    if(entry.parent)
-                        for(int i=entry.parent.childCount-1;i>=entry.count;i--)
-                        {
-                            var extra=entry.parent.GetChild(i);
-                            extra.SetParent(pool.storage,false);
-                            Object.Destroy(extra.gameObject);
-                        }
-                foreach(var entry in rented) if(entry.instance){
-                    if(hideDuringLoad)foreach(var renderer in entry.instance.GetComponentsInChildren<Renderer>(true)){
+                // Stop tree refresh before returning any renderer to another lease.
+                foreach(var range in trees)if(range){
+                    range.BeginRetirement();
+                    var reset=range.ResetOcclusionSteps();
+                    while(reset.MoveNext())yield return null;
+                    range.enabled=false;
+                    yield return null;
+                }
+                // Nested rentals (fences and posts) detach before their parent.
+                // The storage parent is inactive, splitting OnDisable work.
+                for(int i=rented.Count-1;i>=0;i--){
+                    using(Deactivate.Auto())if(rented[i].instance)rented[i].instance.transform.SetParent(pool.storage,false);
+                    yield return null;
+                }
+                using(Deactivate.Auto())if(root)root.SetActive(false);
+                yield return null;
+
+                if(focus!=null){
+                    var steps=focus.DisposeSteps(true);
+                    while(steps.MoveNext())yield return null;
+                }
+                // Original focus blocks also reset stream visibility; other
+                // renderers need exactly one reset, never a new hierarchy walk.
+                foreach(var renderer in renderers){
+                    using(Restore.Auto())if(renderer&&(focus==null||!focus.Marked(renderer))){
                         renderer.GetPropertyBlock(loadingBlock);
                         loadingBlock.SetFloat(StreamHide,0);
                         renderer.SetPropertyBlock(loadingBlock);
                     }
-                    pool.Return(entry.prefab,entry.instance);
+                    yield return null;
                 }
-                rented.Clear();generated.Clear();props.Clear();
-                DisposeResources();
+                foreach(var item in fences){
+                    using(Restore.Auto())if(item.renderer&&item.renderer.forceRenderingOff!=item.original)item.renderer.forceRenderingOff=item.original;
+                    yield return null;
+                }
+                foreach(var item in lampMaterials){
+                    using(Restore.Auto())if(item.renderer)item.renderer.sharedMaterials=item.original;
+                    yield return null;
+                }
+                foreach(var entry in props){
+                    using(Restore.Auto())if(entry.prop&&entry.original){
+                        entry.prop.visual=entry.original;
+                        entry.original.SetActive(true);
+                    }
+                    yield return null;
+                }
+                foreach(var entry in generated)if(entry.parent)
+                    for(int i=entry.parent.childCount-1;i>=entry.count;i--){
+                        using(Destruction.Auto()){
+                            var extra=entry.parent.GetChild(i);
+                            extra.SetParent(pool.storage,false);
+                            Object.Destroy(extra.gameObject);
+                        }
+                        yield return null;
+                    }
+                foreach(var entry in rented){
+                    using(Recycle.Auto())if(entry.instance)pool.Return(entry.prefab,entry.instance);
+                    yield return null;
+                }
+                foreach(var group in foliage){
+                    using(Destruction.Auto())if(group)group.ReleaseBuffer();
+                    yield return null;
+                }
+                foreach(var item in owned){
+                    using(Destruction.Auto())if(item)Object.Destroy(item);
+                    yield return null;
+                }
+                using(Destruction.Auto())if(root)Object.Destroy(root);
+                rented.Clear();generated.Clear();props.Clear();fences.Clear();
+                lampMaterials.Clear();renderers.Clear();knownRenderers.Clear();
+                foliage.Clear();owned.Clear();trees.Clear();focus=null;
             }
         }
 

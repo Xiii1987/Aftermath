@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
+using Unity.Profiling;
 
 namespace Aftermath.Prototype
 {
@@ -21,7 +22,7 @@ namespace Aftermath.Prototype
         float nextCleanup;
         GameObject pendingRoot;
         TownshipPool.Lease pendingLease;
-        int pendingId=-1, lastRetireFrame=-1;
+        int pendingId=-1;
 
         internal static bool StreamingFogEnabled=>owner && owner.ShowStreamingFog;
         internal bool ShowStreamingFog {get;private set;}
@@ -116,6 +117,7 @@ namespace Aftermath.Prototype
         // unloading either neighbour, even when the lamp head crosses the boundary.
         void RefreshLights(float radius)
         {
+            using var sample=LightingRefresh.Auto();
             lampRadius=radius;
             lampsDirty=false;
             System.Array.Clear(lux,0,lux.Length);
@@ -266,19 +268,52 @@ namespace Aftermath.Prototype
                 }else RestoreTerrainFoliage();
             }
             HideVegetation=vegetation;
-            foreach(var entry in live)
-                ApplyDiagnostics(entry.Key,entry.Value,leases[entry.Key]);
+            diagnosticsVersion++;
+            foreach(var entry in live)QueueDiagnostics(entry.Key,entry.Value,leases[entry.Key]);
         }
         void RestoreTerrainFoliage(){
             if(debugTerrain)debugTerrain.drawTreesAndFoliage=terrainFoliage;
             debugTerrain=null;
         }
-        void ApplyDiagnostics(int id,GameObject root,TownshipPool.Lease lease){
-            lease.SetFencesHidden(HideFences);
-            lease.SetVegetationHidden(HideVegetation);
-            if(ShowPlotBoundaries&&!lease.plotOverlay)BuildPlotOverlay(id,root,lease);
+        int diagnosticsVersion;
+        sealed class DiagnosticWork{
+            public int id,version;
+            public GameObject root;
+            public TownshipPool.Lease lease;
+            public IEnumerator steps;
+        }
+        readonly Queue<DiagnosticWork> diagnosticQueue=new Queue<DiagnosticWork>();
+        readonly HashSet<GameObject> diagnosticIds=new HashSet<GameObject>();
+        bool AnyDiagnostics=>ShowPlotBoundaries||HideFences||HideVegetation||ShowOriginalPlots||ShowProposedPlots||ShowPlotOwnership||ShowExpandedPlots;
+        void QueueDiagnostics(int id,GameObject root,TownshipPool.Lease lease){
+            if(!diagnosticIds.Add(root))return;
+            diagnosticQueue.Enqueue(new DiagnosticWork{id=id,root=root,lease=lease,version=diagnosticsVersion,
+                steps=ApplyDiagnostics(id,root,lease)});
+        }
+        IEnumerator ApplyDiagnostics(int id,GameObject root,TownshipPool.Lease lease){
+            var visibility=lease.DiagnosticSteps(HideFences,HideVegetation);
+            while(visibility.MoveNext())yield return null;
+            if(ShowPlotBoundaries&&!lease.plotOverlay){
+                var overlay=BuildPlotOverlay(id,root,lease);
+                while(overlay.MoveNext())yield return null;
+            }
             if(lease.plotOverlay)lease.plotOverlay.enabled=ShowPlotBoundaries;
-            ApplyPlotStages(id,root,lease);
+            var stages=ApplyPlotStages(id,root,lease);
+            while(stages.MoveNext())yield return null;
+        }
+        bool AdvanceDiagnostics(){
+            if(diagnosticQueue.Count==0)return false;
+            var work=diagnosticQueue.Dequeue();
+            using(DiagnosticsMarker.Auto()){
+                if(live.TryGetValue(work.id,out var root)&&root==work.root&&work.steps.MoveNext()){
+                    diagnosticQueue.Enqueue(work);return true;
+                }
+                (work.steps as System.IDisposable)?.Dispose();
+                diagnosticIds.Remove(work.root);
+                if(live.TryGetValue(work.id,out root)&&root==work.root&&work.version!=diagnosticsVersion)
+                    QueueDiagnostics(work.id,root,work.lease);
+            }
+            return true;
         }
         void IndexDebugSites(){
             if(debugSites.Count==0)for(int i=0;i<sites.Length;i++){
@@ -287,11 +322,11 @@ namespace Aftermath.Prototype
                 list.Add(i);
             }
         }
-        void BuildPlotOverlay(int id,GameObject root,TownshipPool.Lease lease){
+        IEnumerator BuildPlotOverlay(int id,GameObject root,TownshipPool.Lease lease){
             var town=game?game.CurrentTown:null;
-            if(town==null||sites==null)return;
+            if(town==null||sites==null)yield break;
             IndexDebugSites();
-            if(!debugSites.TryGetValue(id,out var ids))return;
+            if(!debugSites.TryGetValue(id,out var ids))yield break;
             var vertices=new List<Vector3>();var tangents=new List<Vector4>();var indices=new List<int>();
             // World-space ownership polygons come directly from StampSite, which
             // consumes the final baked garden outline (including simplification).
@@ -314,11 +349,12 @@ namespace Aftermath.Prototype
                     indices.Add(v);indices.Add(v+1);indices.Add(v+2);
                     indices.Add(v);indices.Add(v+2);indices.Add(v+3);
                 }
+                yield return null;
             }
-            if(vertices.Count==0)return;
+            if(vertices.Count==0)yield break;
             if(!outlineMaterial){
                 var shader=Resources.Load<Shader>("AftermathPlotDiagnostics");
-                if(!shader){Debug.LogWarning("Plot diagnostics shader missing.");return;}
+                if(!shader){Debug.LogWarning("Plot diagnostics shader missing.");yield break;}
                 outlineMaterial=new Material(shader){name="Plot diagnostics"};
                 shared.Add(outlineMaterial);
             }
@@ -334,6 +370,7 @@ namespace Aftermath.Prototype
         void LateUpdate()
         {
             if(Loading)RefreshLoadingScreen();
+            if(initialized){if(fadeQueue.Count>0)RefreshWanted(initialLoad,out _,out _);PumpStreamingWork();}
             if(owner!=this || !reveal) return;
             RefreshDiffusers();
             if(maskDirty)
@@ -352,8 +389,8 @@ namespace Aftermath.Prototype
             if(initialized){
                 StopAllCoroutines();
                 worker=null;
+                if(pendingRoot)pendingRoot.SetActive(false);
                 DiscardPending();
-                fading.Clear();
             }
             if(loadingGroup)loadingGroup.gameObject.SetActive(false);
             RestoreTerrainFoliage();
@@ -366,14 +403,6 @@ namespace Aftermath.Prototype
             if(HideVegetation){debugTerrain=GetComponent<Terrain>();if(debugTerrain){terrainFoliage=debugTerrain.drawTreesAndFoliage;debugTerrain.drawTreesAndFoliage=false;}}
             if(owner==this && reveal) BindFields();
             if(initialized && worker==null){
-                var block=new MaterialPropertyBlock();
-                foreach(var entry in live){
-                    foreach(var renderer in entry.Value.GetComponentsInChildren<Renderer>(true)){
-                        renderer.GetPropertyBlock(block);block.SetFloat("_AMStreamHide",0);renderer.SetPropertyBlock(block);
-                    }
-                    foreach(var group in entry.Value.GetComponentsInChildren<TownshipPlants>(true))group.hidden=0;
-                    Reveal(entry.Key,1);
-                }
                 worker=StartCoroutine(StreamChunks());
             }
         }
@@ -395,6 +424,8 @@ namespace Aftermath.Prototype
         string stage;
         internal event System.Action<GameObject> Shown,Releasing;
         internal IEnumerable<GameObject> ActiveChunks=>live.Values;
+        readonly Dictionary<GameObject,BuildingFocus> preparedFocus=new Dictionary<GameObject,BuildingFocus>();
+        internal BuildingFocus PreparedFocus(GameObject root)=>preparedFocus.TryGetValue(root,out var focus)?focus:null;
         internal static TownshipStream Configured()
         {
             foreach(var s in FindObjectsByType<TownshipStream>(FindObjectsSortMode.None))
@@ -465,58 +496,128 @@ namespace Aftermath.Prototype
             GUI.depth=depth;
         }
 
-        // Keep the lease alive until the final transparent frame. A camera reversal
-        // changes the target of the existing transition instead of renting twice.
+        // A single managed workload clock for activation, transitions,
+        // diagnostics and retirement. Native async integration remains separate.
+        static readonly ProfilerMarker DiagnosticsMarker=new ProfilerMarker("Township.Publish.Diagnostics");
+        static readonly ProfilerMarker ShownMarker=new ProfilerMarker("Township.Publish.Shown");
+        static readonly ProfilerMarker TransitionSetup=new ProfilerMarker("Township.Transition.Setup");
+        static readonly ProfilerMarker TransitionFirst=new ProfilerMarker("Township.Transition.FirstFrame");
+        static readonly ProfilerMarker TransitionFade=new ProfilerMarker("Township.Transition.Fade");
+        static readonly ProfilerMarker RetireMarker=new ProfilerMarker("Township.Retire.Frame");
+        static readonly ProfilerMarker RetireFocusNotify=new ProfilerMarker("Township.Retire.FocusDetach");
+        static readonly ProfilerMarker CleanupMarker=new ProfilerMarker("Township.UnloadUnusedAssets");
+        static readonly ProfilerMarker LightingRefresh=new ProfilerMarker("Township.Lighting.Refresh");
+        int budgetFrame=-1;
+        double managedMs;
+        static double ElapsedMs(long start)=>(System.Diagnostics.Stopwatch.GetTimestamp()-start)*1000.0/System.Diagnostics.Stopwatch.Frequency;
+        void ResetBudget(){if(budgetFrame!=Time.frameCount){budgetFrame=Time.frameCount;managedMs=0;}}
+        bool ActivationBudgetAvailable(){ResetBudget();return managedMs<3;}
+        void ChargeBudget(long start){ResetBudget();managedMs+=ElapsedMs(start);}
+        sealed class FadeWork{
+            public int id,cursor,frame=-1;
+            public float hidden,next;
+            public bool first=true;
+        }
+        sealed class RetireWork{
+            public int id;
+            public IEnumerator steps;
+        }
         readonly HashSet<int> fading=new HashSet<int>();
-        IEnumerator Transition(int id,GameObject root,float hidden)
-        {
-            fading.Add(id);
-            var renderers=root.GetComponentsInChildren<Renderer>(true);
-            var plants=root.GetComponentsInChildren<TownshipPlants>(true);
-            var block=new MaterialPropertyBlock();
-            int property=Shader.PropertyToID("_AMStreamHide");
-            while(true)
-            {
-                RefreshOccupancy();
-                float target=wanted.Contains(id) || occupied.Contains(id)?0:1;
-                hidden=Mathf.MoveTowards(hidden,target,Time.unscaledDeltaTime);
-                Reveal(id,Mathf.SmoothStep(0,1,1-hidden*1.6f));
-                foreach(var renderer in renderers) if(renderer)
-                {
-                    renderer.GetPropertyBlock(block);
-                    block.SetFloat(property,hidden);
-                    renderer.SetPropertyBlock(block);
-                }
-                foreach(var group in plants) if(group) group.hidden=hidden;
-                if(hidden==target){
-                    if(hidden==0)break;
-                    // At most one expensive return-to-pool in a frame.
-                    if(lastRetireFrame!=Time.frameCount){lastRetireFrame=Time.frameCount;break;}
-                }
-                yield return null;
+        readonly Queue<FadeWork> fadeQueue=new Queue<FadeWork>();
+        readonly HashSet<int> retiringIds=new HashSet<int>();
+        readonly Queue<RetireWork> retirement=new Queue<RetireWork>();
+        readonly MaterialPropertyBlock fadeBlock=new MaterialPropertyBlock();
+        static readonly int StreamHide=Shader.PropertyToID("_AMStreamHide");
+        void Transition(int id,float hidden){
+            using(TransitionSetup.Auto()){
+                if(!fading.Add(id))return;
+                fadeQueue.Enqueue(new FadeWork{id=id,hidden=hidden,next=hidden});
             }
-            fading.Remove(id);
-            if(hidden==0) yield break;
-            Releasing?.Invoke(root);
-            root.SetActive(false);
-            foreach(var renderer in renderers) if(renderer)
-            {
-                renderer.GetPropertyBlock(block);
-                block.SetFloat(property,0);
-                renderer.SetPropertyBlock(block);
+        }
+        bool AdvanceFade(){
+            int attempts=fadeQueue.Count;
+            while(attempts-->0){
+                var work=fadeQueue.Dequeue();
+                if(!leases.TryGetValue(work.id,out var lease)){fading.Remove(work.id);continue;}
+                if(work.cursor==0&&work.frame==Time.frameCount){fadeQueue.Enqueue(work);continue;}
+                using((work.first?TransitionFirst:TransitionFade).Auto()){
+                    if(work.cursor==0){
+                        work.frame=Time.frameCount;
+                        float target=wanted.Contains(work.id)||occupied.Contains(work.id)?0:1;
+                        work.next=Mathf.MoveTowards(work.hidden,target,Time.unscaledDeltaTime);
+                    }
+                    // Continue a single fade sample across frames when dense.
+                    int end=Mathf.Min(work.cursor+32,lease.renderers.Count);
+                    if(work.next!=work.hidden){
+                        for(;work.cursor<end;work.cursor++){
+                            var r=lease.renderers[work.cursor];
+                            if(!r)continue;
+                            r.GetPropertyBlock(fadeBlock);fadeBlock.SetFloat(StreamHide,work.next);r.SetPropertyBlock(fadeBlock);
+                        }
+                    }else work.cursor=lease.renderers.Count;
+                    if(work.cursor>=lease.renderers.Count){
+                        work.hidden=work.next;work.cursor=0;work.frame=Time.frameCount;work.first=false;
+                        foreach(var group in lease.foliage)if(group)group.hidden=work.hidden;
+                        Reveal(work.id,Mathf.SmoothStep(0,1,1-work.hidden*1.6f));
+                        // Recheck residency before committing irreversible retirement.
+                        bool keep=wanted.Contains(work.id)||occupied.Contains(work.id);
+                        if(work.hidden==0&&keep){fading.Remove(work.id);return true;}
+                        if(work.hidden==1&&!keep){
+                            fading.Remove(work.id);
+                            var root=live[work.id];
+                            using(RetireFocusNotify.Auto())Releasing?.Invoke(root);
+                            preparedFocus.Remove(root);live.Remove(work.id);leases.Remove(work.id);
+                            if(lampPositions.Remove(work.id))lampsDirty=true;
+                            QueueRetirement(work.id,root,lease);return true;
+                        }
+                    }
+                }
+                fadeQueue.Enqueue(work);return true;
             }
-            leases[id].Release();
-            leases.Remove(id);
-            live.Remove(id);
-            if(lampPositions.Remove(id)) lampsDirty=true;
-            Destroy(root);
-            release=true;
+            return false;
+        }
+        void QueueRetirement(int id,GameObject root,TownshipPool.Lease lease){
+            if(!retiringIds.Add(id))return;
+            lease.FinishAsync();
+            retirement.Enqueue(new RetireWork{id=id,steps=lease.ReleaseSteps(root)});
+        }
+        bool AdvanceRetirement(){
+            if(retirement.Count==0)return false;
+            var work=retirement.Dequeue();
+            using(RetireMarker.Auto()){
+                if(work.steps.MoveNext())retirement.Enqueue(work);
+                else{
+                    (work.steps as System.IDisposable)?.Dispose();
+                    retiringIds.Remove(work.id);release=true;
+                }
+            }
+            return true;
+        }
+        int serviceCursor;
+        void PumpStreamingWork(){
+            ResetBudget();
+            long began=System.Diagnostics.Stopwatch.GetTimestamp();
+            // Up to 3 ms for retirement/fades/diagnostics, with a 5 ms
+            // combined managed target. Rotate so neither path starves.
+            for(int step=0;step<256&&managedMs<5&&ElapsedMs(began)<3;step++){
+                long quantum=System.Diagnostics.Stopwatch.GetTimestamp();
+                bool moved=false;
+                for(int i=0;i<3&&!moved;i++){
+                    int lane=serviceCursor;serviceCursor=(serviceCursor+1)%3;
+                    moved=lane==0?AdvanceFade():lane==1?AdvanceRetirement():AdvanceDiagnostics();
+                }
+                ChargeBudget(quantum);
+                if(!moved)break;
+            }
         }
         bool release;
 
         void OnDestroy()
         {
             DiscardPending();
+            // Scene teardown is not a streaming frame; drain ownership before
+            // destroying the pool, including partially recycled leases.
+            while(retirement.Count>0)AdvanceRetirement();
             if(loadingGroup)Destroy(loadingGroup.gameObject);
             RestoreTerrainFoliage();
             if(owner==this)
@@ -576,13 +677,18 @@ namespace Aftermath.Prototype
             yield break;
         }
 
+        int wantedFrame=-1,wantedX,wantedY;
+        bool wantedInitial;
         void RefreshWanted(bool initial,out int x,out int y)
         {
+            if(wantedFrame==Time.frameCount&&wantedInitial==initial){x=wantedX;y=wantedY;return;}
+            wantedFrame=Time.frameCount;wantedInitial=initial;
             var cam=Camera.main;
             Vector3 centre=cam?Focus(cam):home;
             x=Mathf.Clamp(Mathf.FloorToInt(centre.x/TownshipPlan.ChunkSize),0,chunksAcross-1);
             y=Mathf.Clamp(Mathf.FloorToInt(centre.z/TownshipPlan.ChunkSize),0,chunksAcross-1);
             if(initial){x=start%chunksAcross;y=start/chunksAcross;}
+            wantedX=x;wantedY=y;
             wanted.Clear();
             wanted.Add(start);
             if(!initial && game)
@@ -599,9 +705,8 @@ namespace Aftermath.Prototype
             if(pendingId<0)return;
             scratch?.plots.Clear();
             if(lampPositions.Remove(pendingId))lampsDirty=true;
-            if(pendingRoot)pendingRoot.SetActive(false);
-            pendingLease?.Release();
-            if(pendingRoot)Destroy(pendingRoot);
+            if(pendingLease!=null)QueueRetirement(pendingId,pendingRoot,pendingLease);
+            else if(pendingRoot)Destroy(pendingRoot);
             pendingRoot=null;pendingLease=null;pendingId=-1;
             release=true;
         }
@@ -623,18 +728,19 @@ namespace Aftermath.Prototype
                 expired.Clear();
                 foreach(var entry in live)
                     if(!wanted.Contains(entry.Key) && !fading.Contains(entry.Key)) expired.Add(entry.Key);
-                foreach(int index in expired) StartCoroutine(Transition(index,live[index],0));
+                foreach(int index in expired) Transition(index,0);
                 if(initial) total=wanted.Count*layers.Length;
                 int next=-1;
                 float best=float.PositiveInfinity;
                 foreach(int index in wanted)
                 {
-                    if(live.ContainsKey(index)) continue;
+                    if(live.ContainsKey(index)||retiringIds.Contains(index)) continue;
                     float distance=index==start?-2:occupied.Contains(index)?-1:Mathf.Abs(index%chunksAcross-x)+Mathf.Abs(index/chunksAcross-y);
                     if(distance<best){ next=index; best=distance; }
                 }
                 if(next<0)
                 {
+                    if(retiringIds.Count>0){yield return null;continue;}
                     if(initial)
                     {
                         stage="Starting simulation";
@@ -657,7 +763,9 @@ namespace Aftermath.Prototype
                     }
                     if(release && Time.unscaledTime>nextCleanup)
                     {
-                        yield return Resources.UnloadUnusedAssets();
+                        AsyncOperation cleanup;
+                        using(CleanupMarker.Auto())cleanup=Resources.UnloadUnusedAssets();
+                        yield return cleanup;
                         release=false;
                         nextCleanup=Time.unscaledTime+5;
                     }
@@ -670,6 +778,8 @@ namespace Aftermath.Prototype
                 pendingId=next;
                 if(initial)stage=next==start?"Loading colony chunk":"Loading surrounding chunk "+(next+1);
                 var lease=pendingLease=new TownshipPool.Lease(pool,!initial);
+                lease.focus=new BuildingFocus(root.transform);
+                lease.focus.Bind(game?game.CurrentTown:null,Camera.main);
                 var data=new List<ActivationLayer>(layers.Length);
                 bool cancelled=false;
                 foreach(string path in layers){
@@ -724,9 +834,10 @@ namespace Aftermath.Prototype
                     pendingRoot=null;pendingLease=null;pendingId=-1;
                     if(lampPositions.ContainsKey(next))lampsDirty=true;
                     if(initial){loaded+=layers.Length;Reveal(next,1);}
-                    ApplyDiagnostics(next,root,lease);
-                    Shown?.Invoke(root);
-                    if(!initial)StartCoroutine(Transition(next,root,1));
+                    preparedFocus.Add(root,lease.focus);
+                    using(DiagnosticsMarker.Auto())if(AnyDiagnostics)QueueDiagnostics(next,root,lease);
+                    using(ShownMarker.Auto())Shown?.Invoke(root);
+                    if(!initial)Transition(next,1);
                 }
                 if(UnityEngine.Profiling.Profiler.enabled)
                     Debug.Log($"Township.Activation: chunk {next+1} complete in {(Time.realtimeSinceStartupAsDouble-activationStarted)*1000:F1} ms (wall time).",this);
