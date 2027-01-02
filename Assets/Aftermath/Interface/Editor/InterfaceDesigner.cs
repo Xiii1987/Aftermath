@@ -19,14 +19,49 @@ namespace Aftermath.BuildingWorkshop.Editor
             interfaceDesigner??=new InterfaceDesigner();
             interfaceDesigner.Draw(this);
         }
+        internal void InterfaceWindows(Rect view,Action library,Action properties,string title){
+            BeginWindows();
+            try{
+                Window(49301,"Library",false,library);
+                Window(49302,title,true,properties);
+            }finally{EndWindows();}
+            void Window(int id,string name,bool right,Action draw){
+                string key="Aftermath.IntW."+id;
+                if(view.width<100||view.height<100)view=new Rect(0,90,position.width,Mathf.Max(260,position.height-90));
+                float width=Mathf.Clamp(EditorPrefs.GetFloat(key+"w",right?338:224),right?258:180,view.width*(right?.42f:.32f));
+                float height=Mathf.Clamp(EditorPrefs.GetFloat(key+"h",view.height),240,view.height);
+                var r=FitPanel(new Rect(view.x+EditorPrefs.GetFloat(key+"x",right?view.width-width:0),view.y+EditorPrefs.GetFloat(key+"y",0),width,height),view);
+                var moved=GUI.Window(id,r,windowId=>{
+                    PanelFrame(new Rect(Vector2.zero,r.size));
+                    GUI.Label(new Rect(8,3,width-14,21),name,EditorStyles.boldLabel);
+                    GUILayout.BeginArea(new Rect(5,31,width-10,height-46));
+                    try{draw();}finally{GUILayout.EndArea();}
+                    var grip=new Rect(width-16,height-15,15,14);
+                    GUI.Label(grip,"◢");EditorGUIUtility.AddCursorRect(grip,MouseCursor.ResizeUpLeft);
+                    var ev=Event.current;int handle=GUIUtility.GetControlID(FocusType.Passive,grip);
+                    if(ev.type==EventType.MouseDown&&ev.button==0&&grip.Contains(ev.mousePosition)){GUIUtility.hotControl=handle;ev.Use();}
+                    if(GUIUtility.hotControl==handle){
+                        if(ev.type==EventType.MouseDrag){
+                            EditorPrefs.SetFloat(key+"w",width+ev.delta.x);EditorPrefs.SetFloat(key+"h",height+ev.delta.y);ev.Use();Repaint();
+                        }else if(ev.type==EventType.MouseUp){GUIUtility.hotControl=0;ev.Use();}
+                    }
+                    GUI.DragWindow(new Rect(0,0,width,26));
+                },GUIContent.none,GUIStyle.none);
+                if(moved.position!=r.position){
+                    var pos=FitPanel(moved,view).position-view.position;
+                    EditorPrefs.SetFloat(key+"x",pos.x);EditorPrefs.SetFloat(key+"y",pos.y);Repaint();
+                }
+                interfaceDesigner.Obstacle(right,r);
+            }
+        }
     }
     internal sealed class InterfaceDesigner {
         int mode,kind,resolution,index=-1,sample;
-        string search="",message="";
-        Vector2 left,right;
+        string search="",message="",newName="",warning="";
+        Vector2 left,right,lower,hierarchy;
         InterfaceTheme theme;
         InterfaceLayout layout;
-        GameObject asset,selection;
+        GameObject asset,selection,draft;
         UIState state;
         Color background=new Color(.09f,.13f,.12f);
         float zoom=1;
@@ -36,75 +71,117 @@ namespace Aftermath.BuildingWorkshop.Editor
         List<Object> catalogue;
         readonly string[] resolutions={"1920 × 1080","2560 × 1440","3440 × 1440","1280 × 720"};
         readonly Vector2[] sizes={new(1920,1080),new(2560,1440),new(3440,1440),new(1280,720)};
-        bool showTheme,dragging,resize;
-        Vector2 previous;
-        double refresh;
+        bool showTheme,resize,dirty;
+        Rect libraryRect,propertiesRect;
+        WorkshopWindow host;
+        readonly List<(GameObject node,Rect rect,int slot)> hits=new();
+        readonly List<(Rect rect,Color color,string text)> fallback=new();
         Texture2D cached;
-        readonly List<Rect> bounds=new();
-        void Dirty(){refresh=0;}
+        Rect lastView;
+        double refresh;
+        string Label=>"IntW_"+AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(theme));
+        bool Element(GameObject g)=>g&&g.GetComponent<InterfaceElement>()&&!g.GetComponent<InterfacePanel>();
+        IEnumerable<GameObject> Elements=>catalogue.OfType<GameObject>().Where(g=>Element(g)&&theme&&AssetDatabase.GetLabels(g).Contains(Label));
+        IEnumerable<GameObject> Legacy=>catalogue.OfType<GameObject>().Where(g=>Element(g)&&!AssetDatabase.GetLabels(g).Any(l=>l.StartsWith("IntW_")));
+        void Link(GameObject g){AssetDatabase.SetLabels(g,AssetDatabase.GetLabels(g).Append(Label).Distinct().ToArray());}
+        public void Obstacle(bool rightSide,Rect rect){if(rightSide)propertiesRect=rect;else libraryRect=rect;}
+        public bool Modified=>dirty||theme&&EditorUtility.IsDirty(theme)||layout&&EditorUtility.IsDirty(layout);
+        void Dirty(){refresh=0;if(host)host.Repaint();}
+        void Changed(){dirty=true;message="";Dirty();}
         void Reload(){
-            catalogue=AssetDatabase.FindAssets("t:Prefab t:InterfaceTheme t:InterfaceLayout",new[]{InterfaceFactory.Root})
-                .Select(id=>AssetDatabase.LoadMainAssetAtPath(AssetDatabase.GUIDToAssetPath(id))).Where(o=>o).OrderBy(o=>o.name).ToList();
-            if(!theme)theme=catalogue.OfType<InterfaceTheme>().FirstOrDefault();
-            if(!layout)layout=catalogue.OfType<InterfaceLayout>().FirstOrDefault();
-            Dirty();
+            catalogue=AssetDatabase.FindAssets("",new[]{InterfaceFactory.Root}).Select(id=>AssetDatabase.LoadMainAssetAtPath(AssetDatabase.GUIDToAssetPath(id)))
+                .Where(o=>o is InterfaceLayout||o is InterfaceTheme||o is GameObject g&&(Element(g)||g.GetComponent<InterfacePanel>())).OrderBy(o=>o.name).ToList();
+            var pub=AssetDatabase.LoadAssetAtPath<InterfacePublication>(InterfaceFactory.Published);
+            if(!theme)theme=pub&&pub.theme?pub.theme:catalogue.OfType<InterfaceTheme>().FirstOrDefault();
+            if(!layout)layout=pub&&pub.layout?pub.layout:catalogue.OfType<InterfaceLayout>().FirstOrDefault();
+            var duplicates=catalogue.GroupBy(o=>System.Text.RegularExpressions.Regex.Replace(o.name,@" \d+$","")).Where(g=>g.Count()>1).Select(g=>g.Key);
+            warning=string.Join(", ",duplicates);Dirty();
         }
         public InterfaceDesigner(){
-            InterfaceFactory.Folder();Reload();
-            Undo.undoRedoPerformed+=Refresh;
-            AssemblyReloadEvents.beforeAssemblyReload+=Dispose;
+            InterfaceFactory.Folder();Reload();Undo.undoRedoPerformed+=Refresh;
+            AssemblyReloadEvents.beforeAssemblyReload+=BeforeReload;
         }
-        void Refresh(){Reload();SceneView.RepaintAll();}
+        void BeforeReload(){if(Modified)Save();Dispose();}
+        void Refresh(){if(!selection)selection=draft;index=layout?Mathf.Min(index,layout.windows.Count-1):-1;Changed();}
+        void Release(){
+            foreach(var ed in editors.Values)if(ed)Object.DestroyImmediate(ed);
+            editors.Clear();expanded.Clear();hits.Clear();selection=null;
+            if(draft)PrefabUtility.UnloadPrefabContents(draft);
+            draft=null;asset=null;Dirty();
+        }
         public void Dispose(){
-            Undo.undoRedoPerformed-=Refresh;AssemblyReloadEvents.beforeAssemblyReload-=Dispose;
-            foreach(var e in editors.Values)if(e)Object.DestroyImmediate(e);
-            editors.Clear();if(cached)Object.DestroyImmediate(cached);
+            Undo.undoRedoPerformed-=Refresh;AssemblyReloadEvents.beforeAssemblyReload-=BeforeReload;
+            Release();if(cached)Object.DestroyImmediate(cached);
         }
-        void Inspect(Object o){
-            if(!o)return;
-            if(!editors.TryGetValue(o,out var ed)||!ed)editors[o]=ed=Inspector.CreateEditor(o);
-            if(ed)ed.OnInspectorGUI();
+        public bool Leave(){
+            if(!Modified)return true;
+            int choice=EditorUtility.DisplayDialogComplex("Unsaved interface","Save your changes before switching?","Save","Cancel","Discard");
+            if(choice==1)return false;
+            if(choice==0)return Save();
+            Discard();return true;
         }
-        void Choose(Object o){
-            if(o is InterfaceTheme t){theme=t;showTheme=true;}
-            else if(o is InterfaceLayout l){layout=l;index=-1;mode=2;}
-            else if(o is GameObject g){asset=g;selection=g;showTheme=false;mode=g.GetComponent<InterfacePanel>()?1:0;}
+        public void Discard(){
+            Release();
+            foreach(Object o in new Object[]{theme,layout})if(o&&EditorUtility.IsDirty(o))AssetDatabase.ImportAsset(AssetDatabase.GetAssetPath(o),ImportAssetOptions.ForceUpdate);
+            dirty=false;
+        }
+        public bool Save(){
+            try{
+                if(draft&&asset&&dirty){
+                    foreach(var c in draft.GetComponentsInChildren<Component>(true))
+                        if(c&&PrefabUtility.IsPartOfPrefabInstance(c))PrefabUtility.RecordPrefabInstancePropertyModifications(c);
+                    var path=AssetDatabase.GetAssetPath(asset);
+                    PrefabUtility.SaveAsPrefabAsset(draft,path,out bool ok);
+                    if(!ok){message="Could not save "+path;return false;}
+                    asset=AssetDatabase.LoadAssetAtPath<GameObject>(path);
+                }
+                if(theme)AssetDatabase.SaveAssetIfDirty(theme);
+                if(layout)AssetDatabase.SaveAssetIfDirty(layout);
+                dirty=false;message="Saved";Dirty();return true;
+            }catch(Exception ex){message=ex.Message;return false;}
+        }
+        void Select(GameObject g){
+            selection=g;right=Vector2.zero;expanded.Clear();autoOpen.Clear();GUI.FocusControl(null);Dirty();
+        }
+        void Open(Object o){
+            if(!Leave())return;
+            Release();index=-1;message="";search="";
+            if(o is InterfaceLayout l){layout=l;mode=2;}
+            if(o is GameObject g){
+                asset=g;mode=g.GetComponent<InterfacePanel>()?1:0;
+                draft=PrefabUtility.LoadPrefabContents(AssetDatabase.GetAssetPath(g));
+                Select(draft);
+                size=Vector2.Max(new Vector2(24,24),((RectTransform)draft.transform).rect.size);
+            }
             Dirty();
         }
-        void Demo(){
+        GameObject Part(string k){
+            var existing=Elements.Concat(catalogue.OfType<GameObject>()).FirstOrDefault(g=>Element(g)&&g.name==k&&g.GetComponent<InterfaceElement>().role==k);
+            if(!existing)existing=InterfaceFactory.Save(InterfaceFactory.Create(k),k);
+            Link(existing);return existing;
+        }
+        void Starter(){
+            if(!Leave())return;
+            Reload();
+            var prior=catalogue.OfType<InterfaceLayout>().FirstOrDefault(l=>l.windows.Any(w=>w.panel&&w.panel.survivor));
+            if(prior){Open(prior);message="Opened existing survivor layout.";return;}
             if(!TMP_Settings.defaultFontAsset){message="Import TMP Essential Resources first.";return;}
-            theme=InterfaceFactory.Theme("Lichwick Green");InterfaceFactory.Theme("Night");
-            var library=new Dictionary<string,GameObject>();
-            foreach(var k in InterfaceFactory.Kinds)library.Add(k,InterfaceFactory.Save(InterfaceFactory.Create(k),k));
-            var panel=InterfaceFactory.Panel(library,true);
-            layout=InterfaceFactory.Asset<InterfaceLayout>("Survivor HUD");
-            layout.windows.Add(new WindowSlot{panel=panel});EditorUtility.SetDirty(layout);
-            AssetDatabase.SaveAssets();Reload();Choose(layout);index=0;
-            message="Created editable designs. Validate and publish to enable them.";
-        }
-        void Copy(Object o){
-            var src=AssetDatabase.GetAssetPath(o);var dest=AssetDatabase.GenerateUniqueAssetPath(src);
-            if(!AssetDatabase.CopyAsset(src,dest))return;
-            var copy=AssetDatabase.LoadMainAssetAtPath(dest);
-            if(copy is InterfaceLayout l){l.identity=AssetDatabase.AssetPathToGUID(dest);EditorUtility.SetDirty(l);}
-            Reload();Choose(copy);
-        }
-        void Delete(Object o){
-            var path=AssetDatabase.GetAssetPath(o);
-            foreach(string file in AssetDatabase.GetAllAssetPaths()){
-                if(!file.StartsWith("Assets/")||file==path||!(file.EndsWith(".asset")||file.EndsWith(".prefab")||file.EndsWith(".unity")))continue;
-                if(AssetDatabase.GetDependencies(file,false).Contains(path)){message="Referenced by "+file;return;}
-            }
-            if(EditorUtility.DisplayDialog("Remove design",path,"Move to trash","Cancel")){AssetDatabase.MoveAssetToTrash(path);Reload();}
-        }
-        void Save(){
-            var stage=PrefabStageUtility.GetCurrentPrefabStage();
-            if(stage!=null&&stage.prefabContentsRoot.GetComponent<InterfaceElement>())PrefabUtility.SaveAsPrefabAsset(stage.prefabContentsRoot,stage.assetPath);
-            AssetDatabase.SaveAssets();Reload();
+            if(!theme)theme=InterfaceFactory.Theme("Lichwick Green");
+            if(!catalogue.OfType<InterfaceTheme>().Any(t=>t.name=="Night"))InterfaceFactory.Theme("Night",true);
+            var library=InterfaceFactory.Kinds.ToDictionary(k=>k,Part);
+            var panel=catalogue.OfType<GameObject>().Select(g=>g.GetComponent<InterfacePanel>()).FirstOrDefault(p=>p&&p.survivor);
+            if(!panel)panel=InterfaceFactory.Panel(library,true);
+            var demo=InterfaceFactory.Asset<InterfaceLayout>("Survivor HUD");
+            demo.windows.Add(new WindowSlot{panel=panel});EditorUtility.SetDirty(demo);AssetDatabase.SaveAssetIfDirty(demo);
+            Reload();Open(demo);index=0;
         }
         static void Check(GameObject g,List<string> errors){
             foreach(var c in g.GetComponentsInChildren<Component>(true)){
                 if(!c){errors.Add(g.name+" has a missing script");continue;}
+                if(c is InterfacePanel panel&&(panel.min.x<=0||panel.min.y<=0||panel.max.x<panel.min.x||panel.max.y<panel.min.y))
+                    errors.Add(panel.name+" has invalid size limits");
+                if(c is Transform t&&PrefabUtility.GetPrefabInstanceStatus(t.gameObject)==PrefabInstanceStatus.MissingAsset)
+                    errors.Add(t.name+" is missing a nested prefab");
                 if(c is InterfaceBinding b&&b.target!=BindingTarget.None){
                     var m=b.Resolve();
                     if(m==null||m.ReturnType!=typeof(void)||(!b.button&&!b.toggle))errors.Add(b.name+" has an invalid context action");
@@ -121,12 +198,12 @@ namespace Aftermath.BuildingWorkshop.Editor
             }
         }
         void Validate(bool publish){
-            Save();var errors=new List<string>();
+            if(!Save())return;var errors=new List<string>();
             if(!theme||!TMP_Settings.defaultFontAsset)errors.Add("Select a theme and import TMP essentials");
             if(theme&&theme.styles.GroupBy(s=>s.role).Any(group=>group.Count()>1))errors.Add("Duplicate theme roles");
             if(mode!=2&&asset)Check(asset,errors);
             if(mode!=2&&!asset)errors.Add("Select an element or panel");
-            if(mode==2||publish){
+            if(mode==2){
                 if(!layout||layout.windows.Count==0)errors.Add("Add a panel to a layout");
                 else{
                     var ids=new HashSet<string>();
@@ -145,277 +222,497 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(errors.Count>0){message=string.Join("\n",errors.Distinct());return;}
             message="Validation passed.";
             if(!publish)return;
+            if(mode!=2){
+                message="Validated and saved "+asset.name+". Layouts reference this prefab directly.";return;
+            }
             var pub=AssetDatabase.LoadAssetAtPath<InterfacePublication>(InterfaceFactory.Published);
             if(!pub){pub=ScriptableObject.CreateInstance<InterfacePublication>();AssetDatabase.CreateAsset(pub,InterfaceFactory.Published);}
             Undo.RecordObject(pub,"Publish layout");pub.layout=layout;pub.theme=theme;pub.choices=catalogue.OfType<InterfaceTheme>().ToArray();
-            EditorUtility.SetDirty(pub);AssetDatabase.SaveAssets();message="Published "+layout.name+" · "+theme.name;
+            EditorUtility.SetDirty(pub);AssetDatabase.SaveAssetIfDirty(pub);message="Published "+layout.name+" · "+theme.name;
         }
+        bool Button(string label,bool selected=false)=>SuiteNavigation.Button(label,selected,GUILayout.Height(24));
+        void Create(){
+            if(!Leave())return;
+            string name=newName.Trim();
+            if(name.IndexOfAny(System.IO.Path.GetInvalidFileNameChars())>=0||name.Contains("/")||name.Contains("\\")){message="Invalid asset name";return;}
+            Object next;
+            if(mode==0){
+                string k=InterfaceFactory.Kinds[kind];
+                var g=InterfaceFactory.Create(k);g.name=name.Length>0?name:k;
+                var prefab=InterfaceFactory.Save(g,g.name);Link(prefab);next=prefab;
+            }else if(mode==1){
+                var parts=new[]{"Header","Title","Button","Scroll","Footer"}.ToDictionary(k=>k,Part);
+                next=InterfaceFactory.Panel(parts,false,name.Length>0?name:"Panel").gameObject;
+            }else{
+                next=InterfaceFactory.Asset<InterfaceLayout>(name.Length>0?name:"Layout");AssetDatabase.SaveAssetIfDirty(next);
+            }
+            newName="";Reload();Open(next);
+        }
+        void Insert(GameObject prefab){
+            if(!draft)return;
+            var panel=draft.GetComponent<InterfacePanel>();
+            Transform parent=selection?selection.transform:draft.transform;
+            bool Container(Transform t)=>t.TryGetComponent<LayoutGroup>(out _)||t.TryGetComponent<ScrollRect>(out _);
+            if(prefab.GetComponent<InterfaceElement>().role is "Header" or "Footer" or "Scroll")parent=draft.transform;
+            else if(parent==draft.transform)parent=panel.body?panel.body.content:draft.transform;
+            else if(!Container(parent))parent=parent.parent;
+            if(parent.TryGetComponent<ScrollRect>(out var scroll))parent=scroll.content;
+            if(!parent){message="Select a valid container or assign ScrollRect content.";return;}
+            var g=InterfaceFactory.Add(prefab,parent);
+            Undo.RegisterCreatedObjectUndo(g,"Insert "+prefab.name);
+            g.name=GameObjectUtility.GetUniqueNameForSibling(parent,prefab.name);
+            PrefabUtility.RecordPrefabInstancePropertyModifications(g);
+            Select(g);Changed();
+        }
+        void Add(InterfacePanel p){
+            Undo.RecordObject(layout,"Place panel");
+            var s=new WindowSlot{panel=p,size=((RectTransform)p.transform).rect.size,anchor=Vector2.one*.5f,pivot=Vector2.one*.5f,offset=Vector2.zero};
+            layout.windows.Add(s);index=layout.windows.Count-1;EditorUtility.SetDirty(layout);Changed();
+        }
+        void Manage(Object item){
+            if(!item)return;
+            var menu=new GenericMenu();
+            menu.AddItem(new GUIContent("Locate asset"),false,()=>EditorGUIUtility.PingObject(item));
+            menu.AddItem(new GUIContent("Duplicate"),false,()=>{
+                if(!Leave())return;
+                var path=AssetDatabase.GetAssetPath(item);
+                var dest=AssetDatabase.GenerateUniqueAssetPath(path);
+                if(!AssetDatabase.CopyAsset(path,dest)){message="Copy failed";return;}
+                var copy=AssetDatabase.LoadMainAssetAtPath(dest);
+                if(copy is InterfaceLayout l){
+                    l.identity=AssetDatabase.AssetPathToGUID(dest);EditorUtility.SetDirty(l);AssetDatabase.SaveAssetIfDirty(l);
+                }
+                if(copy is GameObject g&&Element(g)&&theme)Link(g);
+                Reload();
+                if(copy is InterfaceTheme t){Release();theme=t;}else Open(copy);
+            });
+            menu.AddItem(new GUIContent("Move to trash…"),false,()=>{
+                if(!Leave())return;
+                string path=AssetDatabase.GetAssetPath(item);
+                foreach(var file in AssetDatabase.GetAllAssetPaths()){
+                    if(file==path||!file.StartsWith("Assets/")||AssetDatabase.IsValidFolder(file))continue;
+                    if(AssetDatabase.GetDependencies(file,false).Contains(path)){message="In use by "+file;Dirty();return;}
+                }
+                if(!EditorUtility.DisplayDialog("Move design to trash?",path,"Move to trash","Cancel"))return;
+                Release();if(!AssetDatabase.MoveAssetToTrash(path))message="Could not move "+path;
+                Reload();
+            });
+            menu.ShowAsContext();
+        }
+        void Library(){
+            float height=libraryRect.height>50?libraryRect.height:420;
+            if(mode==0&&Button("+ Create New Theme")&&Leave()){
+                Release();theme=InterfaceFactory.Theme("Theme");AssetDatabase.SaveAssetIfDirty(theme);Reload();EditorGUIUtility.PingObject(theme);GUIUtility.ExitGUI();
+            }
+            EditorGUILayout.BeginHorizontal();
+            var next=(InterfaceTheme)EditorGUILayout.ObjectField(theme,typeof(InterfaceTheme),false);
+            if(theme&&GUILayout.Button("…",GUILayout.Width(22)))Manage(theme);
+            EditorGUILayout.EndHorizontal();
+            if(next!=theme&&Leave()){
+                theme=next;if(mode==0)Release();Dirty();GUIUtility.ExitGUI();
+            }
+            if(mode!=0){
+                GUILayout.Label(mode==1?"Saved panels":"Saved layouts",EditorStyles.boldLabel);
+                newName=EditorGUILayout.TextField(newName);
+                using(new EditorGUI.DisabledScope(mode==1&&!theme))
+                    if(Button(mode==1?"+ New Panel":"+ New Layout")){Create();GUIUtility.ExitGUI();}
+                left=EditorGUILayout.BeginScrollView(left,GUILayout.Height(Mathf.Max(54,height*.24f)));
+                foreach(var item in catalogue){
+                    if(!item)continue;
+                    if(mode==1?item is GameObject g&&g.GetComponent<InterfacePanel>():item is InterfaceLayout)
+                        if(Button(item.name,item==asset||item==layout)){Open(item);GUIUtility.ExitGUI();}
+                }
+                EditorGUILayout.EndScrollView();
+            }
+            GUILayout.Label(mode==2?"Available panels":mode==1?"Available elements":"Theme elements",EditorStyles.boldLabel);
+            search=EditorGUILayout.TextField(search,EditorStyles.toolbarSearchField);
+            lower=EditorGUILayout.BeginScrollView(lower,GUILayout.ExpandHeight(true));
+            var options=mode==2?catalogue.OfType<GameObject>().Where(g=>g&&g.GetComponent<InterfacePanel>()):Elements;
+            using(new EditorGUI.DisabledScope(mode==1&&!draft||mode==2&&!layout)){
+                foreach(var g in options.Where(g=>g.name.IndexOf(search,StringComparison.OrdinalIgnoreCase)>=0)){
+                    if(!Button(g.name,g==asset))continue;
+                    if(mode==0)Open(g);else if(mode==1)Insert(g);else Add(g.GetComponent<InterfacePanel>());
+                    GUIUtility.ExitGUI();
+                }
+            }
+            if(mode==0&&theme&&Legacy.Any()){
+                EditorGUILayout.HelpBox("Unassigned V1 elements are available.",MessageType.Info);
+                if(Button("Link existing V1 elements")){foreach(var g in Legacy.ToArray())Link(g);Dirty();GUIUtility.ExitGUI();}
+            }
+            if(mode==0&&theme){
+                var link=(GameObject)EditorGUILayout.ObjectField("Link saved",null,typeof(GameObject),false);
+                if(Element(link)){Link(link);Reload();Open(link);GUIUtility.ExitGUI();}
+            }
+            if(warning.Length>0)EditorGUILayout.HelpBox("Similar asset names: "+warning,MessageType.Warning);
+            EditorGUILayout.EndScrollView();
+            if(mode==0){
+                GUILayout.Label("Create Element",EditorStyles.boldLabel);
+                kind=EditorGUILayout.Popup(kind,InterfaceFactory.Kinds);
+                newName=EditorGUILayout.TextField(newName);
+                using(new EditorGUI.DisabledScope(!theme))if(Button("+ Create "+InterfaceFactory.Kinds[kind])){Create();GUIUtility.ExitGUI();}
+            }
+            if(!theme)GUILayout.Label("Select or create a theme in ED.",EditorStyles.miniLabel);
+            else if(mode==1&&!draft)GUILayout.Label("Open a panel to insert controls.",EditorStyles.miniLabel);
+            else if(mode==2&&!layout)GUILayout.Label("Open a layout to place panels.",EditorStyles.miniLabel);
+            if((mode==2&&layout)||(mode!=2&&asset)){
+                if(Button("Manage selected design…"))Manage(mode==2?(Object)layout:asset);
+            }
+            if(Button("Survivor starter kit")){Starter();GUIUtility.ExitGUI();}
+        }
+        void Inspect(Component c,bool initial=false){
+            if(!c)return;
+            var id=c.GetEntityId();
+            if(initial&&autoOpen.Add(id))expanded.Add(id);
+            if(!EditorGUILayout.Foldout(expanded.Contains(id),c.GetType().Name,true)){expanded.Remove(id);return;}
+            expanded.Add(id);
+            if(!editors.TryGetValue(c,out var ed)||!ed)editors[c]=ed=Inspector.CreateEditor(c);
+            if(ed)ed.OnInspectorGUI();
+        }
+        readonly HashSet<EntityId> autoOpen=new();
+        void Style(InterfaceElement el){
+            var so=new SerializedObject(el);
+            void Field(string name)=>EditorGUILayout.PropertyField(so.FindProperty(name),true);
+            GUILayout.Label(el.localStyle?"Local style":"Inherited · "+el.role,EditorStyles.boldLabel);
+            Field("role");
+            if(el.localStyle&&Button("Reset to inherited style")){
+                so.FindProperty("localStyle").boolValue=false;
+                foreach(var field in new[]{"keepTypography","keepSurface","keepSpacing"})so.FindProperty(field).boolValue=false;
+                foreach(var field in new[]{"useThemeFont","useThemeMaterial","useThemeColour","useThemeSize"})so.FindProperty(field).boolValue=true;
+            }
+            Field("localStyle");
+            if(el.localStyle){
+                Field("local");
+
+            }else if(theme){
+                showTheme=EditorGUILayout.Foldout(showTheme,"Shared style · "+el.role,true);
+                if(showTheme){
+                    var ts=new SerializedObject(theme);
+                    int i=theme.styles.FindIndex(s=>s.role==el.role);
+                    if(i>=0){
+                        var style=ts.FindProperty("styles").GetArrayElementAtIndex(i);
+                        foreach(var key in new[]{"background","text","size","font","preset","sprites","fill","surface","border","outline","spacing","padding","defaultIcon","icon"})
+                            EditorGUILayout.PropertyField(style.FindPropertyRelative(key),true);
+                        if(ts.ApplyModifiedProperties())Changed();
+                    }else if(Button("Add this theme role")){
+                        Undo.RecordObject(theme,"Add role");theme.styles.Add(new InterfaceStyle{role=el.role});EditorUtility.SetDirty(theme);Changed();
+                    }
+                }
+            }
+            if(el.caption){
+                Field("keepTypography");
+                if(!el.keepTypography)foreach(string f in new[]{"useThemeFont","useThemeMaterial","useThemeColour","useThemeSize"})Field(f);
+                EditorGUILayout.HelpBox("Untick inherited fields to use the native TMP values below.",MessageType.Info);
+            }
+            if(el.icon)foreach(string f in new[]{"symbol","iconSide","iconOnly","iconSize","gap"})Field(f);
+            if(el.surface)Field("keepSurface");
+            if(el.GetComponent<LayoutGroup>())Field("keepSpacing");
+            if(so.ApplyModifiedProperties())Changed();
+            Inspect(el);
+        }
+        bool Editable(Transform t)=>t!=draft.transform&&(!PrefabUtility.IsPartOfPrefabInstance(t.gameObject)||PrefabUtility.IsAddedGameObjectOverride(t.gameObject)||PrefabUtility.IsAnyPrefabInstanceRoot(t.gameObject)&&!PrefabUtility.IsPartOfPrefabInstance(t.parent.gameObject));
         void Shift(Transform t,int delta){
-            Undo.RegisterFullObjectHierarchyUndo(t.parent.gameObject,"Reorder");
-            t.SetSiblingIndex(Mathf.Clamp(t.GetSiblingIndex()+delta,0,t.parent.childCount-1));Dirty();GUIUtility.ExitGUI();
+            Undo.RegisterFullObjectHierarchyUndo(t.parent.gameObject,"Move element");
+            t.SetSiblingIndex(Mathf.Clamp(t.GetSiblingIndex()+delta,0,t.parent.childCount-1));Changed();
         }
         void Tree(Transform t,int depth){
             using(new EditorGUILayout.HorizontalScope()){
-                GUILayout.Space(depth*9);
-                if(GUILayout.Toggle(selection==t.gameObject,t.name,"Button"))selection=t.gameObject;
-                if(depth>0&&(!PrefabUtility.IsPartOfPrefabInstance(t.gameObject)||PrefabUtility.IsAnyPrefabInstanceRoot(t.gameObject))){
-                    if(GUILayout.Button("↑",GUILayout.Width(22)))Shift(t,-1);
-                    if(GUILayout.Button("↓",GUILayout.Width(22)))Shift(t,1);
-                    if(GUILayout.Button("×",GUILayout.Width(22))){Undo.DestroyObjectImmediate(t.gameObject);GUIUtility.ExitGUI();}
+                GUILayout.Space(depth*8);
+                if(SuiteNavigation.Button(t.name,selection==t.gameObject)){Select(t.gameObject);GUIUtility.ExitGUI();}
+                var row=GUILayoutUtility.GetLastRect();
+                if(Event.current.type==EventType.MouseDrag&&row.Contains(Event.current.mousePosition)){
+                    GUIUtility.hotControl=0;DragAndDrop.PrepareStartDrag();
+                    DragAndDrop.objectReferences=new Object[]{t.gameObject};DragAndDrop.StartDrag(t.name);Event.current.Use();
                 }
-            }
-            var r=GUILayoutUtility.GetLastRect();var e=Event.current;
-            if((e.type==EventType.DragUpdated||e.type==EventType.DragPerform)&&r.Contains(e.mousePosition)&&DragAndDrop.objectReferences.FirstOrDefault() is GameObject prefab&&EditorUtility.IsPersistent(prefab)&&prefab.GetComponent<InterfaceElement>()&&!prefab.GetComponent<InterfacePanel>()){
-                DragAndDrop.visualMode=DragAndDropVisualMode.Copy;
-                if(e.type==EventType.DragPerform){DragAndDrop.AcceptDrag();Insert(prefab,t);}
-                e.Use();
+                if(Editable(t)){
+                    if(GUILayout.Button("↑",GUILayout.Width(22))){Shift(t,-1);GUIUtility.ExitGUI();}
+                    if(GUILayout.Button("↓",GUILayout.Width(22))){Shift(t,1);GUIUtility.ExitGUI();}
+                    if(GUILayout.Button("×",GUILayout.Width(22))){
+                        Select(t.parent.gameObject);Undo.DestroyObjectImmediate(t.gameObject);Changed();GUIUtility.ExitGUI();
+                    }
+                }
             }
             foreach(Transform child in t)Tree(child,depth+1);
         }
-        void Insert(GameObject g,Transform target){
-            if(target.TryGetComponent<ScrollRect>(out var scroll))target=scroll.content;
-            selection=InterfaceFactory.Add(g,target);Undo.RegisterCreatedObjectUndo(selection,"Add control");Dirty();
-        }
-        void AddSlot(InterfacePanel p){
-            Undo.RecordObject(layout,"Add window");layout.windows.Add(new WindowSlot{panel=p});index=layout.windows.Count-1;EditorUtility.SetDirty(layout);Dirty();
-        }
-        void Library(){
-            left=EditorGUILayout.BeginScrollView(left,GUILayout.Width(250));
-            if(GUILayout.Button("Create Survivor starter kit")){Demo();GUIUtility.ExitGUI();}
-            search=EditorGUILayout.TextField(search,EditorStyles.toolbarSearchField);
-            if(GUILayout.Button("New theme")){Choose(InterfaceFactory.Theme("Theme"));Reload();}
-            if(mode==0&&theme){
-                foreach(var preset in theme.styles)if(preset.role.IndexOf(search,StringComparison.OrdinalIgnoreCase)>=0&&GUILayout.Button("Style · "+preset.role,EditorStyles.miniButton)){
-                    showTheme=true;var stageForRole=PrefabStageUtility.GetCurrentPrefabStage();
-                    if(selection&&stageForRole!=null&&selection.scene==stageForRole.scene&&selection.TryGetComponent<InterfaceElement>(out var chosen)){
-                        Undo.RecordObject(chosen,"Assign theme role");chosen.role=preset.role;chosen.localStyle=false;EditorUtility.SetDirty(chosen);
-                    }
-                }
-            }
-            if(mode==0){
-                kind=EditorGUILayout.Popup(kind,InterfaceFactory.Kinds);
-                if(GUILayout.Button("Create element")){
-                    var k=InterfaceFactory.Kinds[kind];Choose(InterfaceFactory.Save(InterfaceFactory.Create(k),k));Reload();
-                }
-            }else if(mode==1&&GUILayout.Button("New panel")){
-                var library=new Dictionary<string,GameObject>();
-                foreach(var k in new[]{"Header","Title","Button","Scroll","Footer"})
-                    library[k]=catalogue.OfType<GameObject>().FirstOrDefault(g=>g.name==k)??InterfaceFactory.Save(InterfaceFactory.Create(k),k);
-                Choose(InterfaceFactory.Panel(library,false).gameObject);Reload();
-            }else if(mode==2&&GUILayout.Button("New layout")){Choose(InterfaceFactory.Asset<InterfaceLayout>("Layout"));Reload();}
-            var stage=PrefabStageUtility.GetCurrentPrefabStage();
-            bool editing=stage!=null&&asset&&stage.assetPath==AssetDatabase.GetAssetPath(asset);
-            foreach(var o in catalogue.ToArray()){
-                if(!o||o.name.IndexOf(search,StringComparison.OrdinalIgnoreCase)<0)continue;
-                var g=o as GameObject;var p=g?g.GetComponent<InterfacePanel>():null;
-                if((mode==0&&p)||(mode==2&&g&&!p)||(mode!=2&&o is InterfaceLayout))continue;
-                using(new EditorGUILayout.HorizontalScope()){
-                    if(GUILayout.Button(o.name,EditorStyles.miniButton))Choose(o);
-                    var r=GUILayoutUtility.GetLastRect();
-                    if(g&&Event.current.type==EventType.MouseDrag&&r.Contains(Event.current.mousePosition)){
-                        DragAndDrop.PrepareStartDrag();DragAndDrop.objectReferences=new Object[]{g};DragAndDrop.StartDrag(g.name);Event.current.Use();
-                    }
-                    if(mode==2&&layout&&p&&GUILayout.Button("+",GUILayout.Width(23)))AddSlot(p);
-                    if(mode==1&&editing&&g&&!p&&GUILayout.Button("+",GUILayout.Width(23)))Insert(g,selection&&!EditorUtility.IsPersistent(selection)?selection.transform:stage.prefabContentsRoot.transform);
-                    if(GUILayout.Button("⧉",GUILayout.Width(23)))Copy(o);
-                    if(GUILayout.Button("×",GUILayout.Width(23)))Delete(o);
-                }
-            }
-            if(mode!=2&&asset){
-                if(GUILayout.Button("Edit prefab / native hierarchy")){AssetDatabase.OpenAsset(asset);GUIUtility.ExitGUI();}
-                if(editing){GUILayout.Label("Hierarchy",EditorStyles.boldLabel);Tree(stage.prefabContentsRoot.transform,0);}
-            }
-            if(mode==2&&layout){
-                GUILayout.Label("Windows · back to front",EditorStyles.boldLabel);
-                for(int i=0;i<layout.windows.Count;i++){
-                    var slot=layout.windows[i];
-                    using(new EditorGUILayout.HorizontalScope()){
-                        if(GUILayout.Toggle(index==i,slot.panel?slot.panel.name:"Missing","Button"))index=i;
-                        if(GUILayout.Button("↑",GUILayout.Width(22))&&i>0)Move(i,i-1);
-                        if(GUILayout.Button("↓",GUILayout.Width(22))&&i+1<layout.windows.Count)Move(i,i+1);
-                        if(GUILayout.Button("+",GUILayout.Width(22))){
-                            var n=JsonUtility.FromJson<WindowSlot>(JsonUtility.ToJson(slot));n.id=Guid.NewGuid().ToString("N");
-                            Undo.RecordObject(layout,"Duplicate");layout.windows.Add(n);index=layout.windows.Count-1;EditorUtility.SetDirty(layout);Dirty();
-                        }
-                        if(GUILayout.Button("×",GUILayout.Width(22))){Undo.RecordObject(layout,"Remove");layout.windows.RemoveAt(i);index=-1;EditorUtility.SetDirty(layout);Dirty();break;}
-                    }
-                }
-            }
-            EditorGUILayout.EndScrollView();
-        }
-        void Move(int i,int j){Undo.RecordObject(layout,"Reorder");var w=layout.windows[i];layout.windows.RemoveAt(i);layout.windows.Insert(j,w);index=j;EditorUtility.SetDirty(layout);Dirty();}
-        void Properties(){
-            right=EditorGUILayout.BeginScrollView(right,GUILayout.Width(350));
-            theme=(InterfaceTheme)EditorGUILayout.ObjectField("Active theme",theme,typeof(InterfaceTheme),false);
-            showTheme=EditorGUILayout.Foldout(showTheme,"Theme presets and variants",true);
-            if(showTheme){
-                Inspect(theme);
-                EditorGUILayout.HelpBox("Create TMP fonts via Window > TextMeshPro > Font Asset Creator. Duplicate shared material presets before editing outline or underlay. Use sliced sprites for rounded corners.",MessageType.Info);
-                if(Application.isPlaying&&GUILayout.Button("Apply in Play Mode"))Object.FindAnyObjectByType<InterfaceHost>()?.SwitchTheme(theme);
-            }
-            if(mode==2&&layout){
-                var so=new SerializedObject(layout);
-                EditorGUILayout.PropertyField(so.FindProperty("resolution"));EditorGUILayout.PropertyField(so.FindProperty("backdrop"));
-                var windows=so.FindProperty("windows");
-                if(index>=0&&index<windows.arraySize){
-                    var item=windows.GetArrayElementAtIndex(index);
-                    EditorGUILayout.SelectableLabel(item.FindPropertyRelative("id").stringValue,GUILayout.Height(20));
-                    foreach(var field in new[]{"panel","locked","anchor","pivot","offset","size","open","overrideLimits","min","max","allowMove","allowResize","allowClose"})
-                        EditorGUILayout.PropertyField(item.FindPropertyRelative(field));
-                }
-                if(so.ApplyModifiedProperties())Dirty();
-            }else if(selection){
-                var stage=PrefabStageUtility.GetCurrentPrefabStage();
-                if(!EditorUtility.IsPersistent(selection)&&stage!=null&&stage.assetPath==AssetDatabase.GetAssetPath(asset)&&selection.scene==stage.scene){
-                    GUILayout.Label(selection.name,EditorStyles.boldLabel);
-                    var el=selection.GetComponent<InterfaceElement>();
-                    if(el){
-                        GUILayout.Label(el.localStyle?"LOCAL STYLE":"INHERITED · "+el.role,EditorStyles.helpBox);
-                        if(GUILayout.Button("Reset to theme")){Undo.RecordObject(el,"Inherit");el.localStyle=el.keepTypography=el.keepSpacing=el.keepSurface=false;el.useThemeFont=el.useThemeMaterial=el.useThemeColour=el.useThemeSize=true;}
-                    }
-                    foreach(var c in selection.GetComponents<Component>()){
-                        if(!c)continue;var id=c.GetEntityId();
-                        if(EditorGUILayout.Foldout(expanded.Contains(id),c.GetType().Name,true)){
-                            expanded.Add(id);Inspect(c);
-                        }else expanded.Remove(id);
-                    }
-                    if(!selection.GetComponent<InterfaceBinding>()&&GUILayout.Button("Add contextual binding")){
-                        var binding=Undo.AddComponent<InterfaceBinding>(selection);
-                        binding.button=selection.GetComponent<Button>();binding.toggle=selection.GetComponent<Toggle>();
-                        binding.label=selection.GetComponentInChildren<TMP_Text>(true);binding.bar=selection.GetComponent<Slider>();binding.portrait=selection.GetComponent<RawImage>();
-                    }
-                    if(!selection.GetComponent<InterfaceRows>()&&GUILayout.Button("Add survivor collection"))Undo.AddComponent<InterfaceRows>(selection);
-                    if(!selection.GetComponent<InterfaceGrip>()&&GUILayout.Button("Add drag / resize handle"))Undo.AddComponent<InterfaceGrip>(selection);
-                    if(GUILayout.Button("Select in Unity Inspector"))Selection.activeGameObject=selection;
-                }else EditorGUILayout.HelpBox("Open Edit prefab and select a hierarchy node. Expand its native components for TMP, layout, materials and UnityEvents. Save before switching designs.",MessageType.Info);
-            }
-            if(!string.IsNullOrEmpty(message))EditorGUILayout.HelpBox(message,MessageType.Info);
-            EditorGUILayout.EndScrollView();
-        }
-        GameObject Source(){
-            var stage=PrefabStageUtility.GetCurrentPrefabStage();
-            return stage!=null&&asset&&stage.assetPath==AssetDatabase.GetAssetPath(asset)?stage.prefabContentsRoot:asset;
-        }
-        void Preview(Rect area){
-            if(mode!=2&&!asset)return;
-            var screen=mode==2?sizes[resolution]:mode==1?new Vector2(560,680):new Vector2(Mathf.Max(size.x+50,400),Mathf.Max(size.y+50,220));
-            float factor=mode==2&&layout?Mathf.Sqrt(screen.x/Mathf.Max(1,layout.resolution.x)*screen.y/Mathf.Max(1,layout.resolution.y))*zoom:1;
-            var logical=screen/factor;
-            float ratio=Mathf.Min(area.width/screen.x,area.height/screen.y);
-            var view=new Rect(area.center-screen*ratio*.5f,screen*ratio);
-            if(view.width<2||view.height<2)return;
-            var ev=Event.current;
-            if(ev.type==EventType.Repaint){
-                EditorGUI.DrawRect(view,background);
-                if(mode==2&&layout&&layout.backdrop)GUI.DrawTexture(view,layout.backdrop,ScaleMode.ScaleAndCrop);
-                else for(float x=view.x;x<view.xMax;x+=32)EditorGUI.DrawRect(new Rect(x,view.y,1,view.height),new Color(1,1,1,.045f));
-                if(refresh==0||!cached){
-                    Render(logical,view);refresh=EditorApplication.timeSinceStartup;
-                }
-                if(cached)GUI.DrawTexture(view,cached);
-            }
-            if(mode!=2||!layout)return;
-            for(int i=bounds.Count-1;i>=0;i--){
-                var r=bounds[i];if(i>=layout.windows.Count)continue;
+        void SlotProperties(){
+            if(!layout){GUILayout.Label("Open or create a layout.");return;}
+            var so=new SerializedObject(layout);
+            EditorGUILayout.PropertyField(so.FindProperty("resolution"));EditorGUILayout.PropertyField(so.FindProperty("backdrop"));
+            if(so.ApplyModifiedProperties())Changed();
+            GUILayout.Label("Windows · back to front",EditorStyles.boldLabel);
+            for(int i=0;i<layout.windows.Count;i++){
                 var slot=layout.windows[i];
-                if(ev.type==EventType.MouseDown&&r.Contains(ev.mousePosition)){
-                    index=i;dragging=!slot.locked;resize=Vector2.Distance(ev.mousePosition,r.max)<17;previous=ev.mousePosition;
-                    if(dragging)Undo.RecordObject(layout,"Place panel");ev.Use();
-                }
-                if(i==index&&ev.type==EventType.Repaint){
-                    EditorGUI.DrawRect(new Rect(r.x,r.yMax-1,r.width,1),Color.green);
-                    EditorGUI.DrawRect(new Rect(r.xMax-10,r.yMax-10,10,10),Color.green);
-                    EditorGUI.DrawRect(new Rect(view.x,r.y,view.width,1),Color.green);
-                    EditorGUI.DrawRect(new Rect(r.x,view.y,1,view.height),Color.green);
+                using(new EditorGUILayout.HorizontalScope()){
+                    if(SuiteNavigation.Button(slot.panel?slot.panel.name:"Missing",index==i)){index=i;Dirty();}
+                    void Edit(Action a){Undo.RecordObject(layout,"Edit window");a();EditorUtility.SetDirty(layout);Changed();GUIUtility.ExitGUI();}
+                    if(GUILayout.Button("↑",GUILayout.Width(22))&&i>0)Edit(()=>{layout.windows.RemoveAt(i);layout.windows.Insert(--i,slot);index=i;});
+                    if(GUILayout.Button("↓",GUILayout.Width(22))&&i+1<layout.windows.Count)Edit(()=>{layout.windows.RemoveAt(i);layout.windows.Insert(++i,slot);index=i;});
+                    if(GUILayout.Button("+",GUILayout.Width(22)))Edit(()=>{var copy=JsonUtility.FromJson<WindowSlot>(JsonUtility.ToJson(slot));copy.id=Guid.NewGuid().ToString("N");layout.windows.Add(copy);index=layout.windows.Count-1;});
+                    if(GUILayout.Button("×",GUILayout.Width(22)))Edit(()=>{layout.windows.RemoveAt(i);index=-1;});
                 }
             }
-            if(dragging&&index>=0&&index<layout.windows.Count&&ev.type==EventType.MouseDrag){
-                var w=layout.windows[index];Vector2 d=(ev.mousePosition-previous)/(factor*ratio);previous=ev.mousePosition;
-                Undo.RecordObject(layout,"Place panel");
-                if(resize&&w.panel){
-                    var old=w.size;w.size=Vector2.Max(w.overrideLimits?w.min:w.panel.min,Vector2.Min(old+d,w.overrideLimits?w.max:w.panel.max));
-                    w.offset+=Vector2.Scale(w.size-old,w.pivot-Vector2.up);
-                }else w.offset+=new Vector2(d.x,-d.y);
-                EditorUtility.SetDirty(layout);Dirty();ev.Use();
+            if(index<0||index>=layout.windows.Count)return;
+            var item=so.FindProperty("windows").GetArrayElementAtIndex(index);
+            EditorGUILayout.SelectableLabel(item.FindPropertyRelative("id").stringValue,GUILayout.Height(18));
+            foreach(var f in new[]{"panel","locked","anchor","pivot","offset","size","open","allowMove","allowResize","allowClose","overrideLimits"})
+                EditorGUILayout.PropertyField(item.FindPropertyRelative(f));
+            if(item.FindPropertyRelative("overrideLimits").boolValue){
+                EditorGUILayout.PropertyField(item.FindPropertyRelative("min"));EditorGUILayout.PropertyField(item.FindPropertyRelative("max"));
             }
-            if(ev.rawType==EventType.MouseUp)dragging=false;
+            if(so.ApplyModifiedProperties())Changed();
+            if(Button("Reset remembered placement")){
+                PlayerPrefs.DeleteKey("Aftermath.UI.1."+layout.identity+"."+layout.windows[index].id);
+                message="Placement cleared for next load.";
+            }
+        }
+        void Properties(){
+            right=EditorGUILayout.BeginScrollView(right);
+            if(message.Length>0)EditorGUILayout.HelpBox(message,MessageType.Info);
+            if(mode==2)SlotProperties();
+            else if(draft){
+                if(!selection)Select(draft);
+                if(mode==1&&Button("Panel settings")){Select(draft);GUIUtility.ExitGUI();}
+                GUILayout.Label("Hierarchy",EditorStyles.boldLabel);
+                hierarchy=EditorGUILayout.BeginScrollView(hierarchy,GUILayout.Height(112));
+                Tree(draft.transform,0);EditorGUILayout.EndScrollView();
+                EditorGUI.BeginChangeCheck();
+                if(selection.TryGetComponent<InterfaceElement>(out var el)){
+                    Style(el);
+                    if(el.caption is TMP_Text text&&text.gameObject!=selection)Inspect(text,true);
+                }
+                foreach(var c in selection.GetComponents<Component>())if(c&&!(c is InterfaceElement))Inspect(c,c is Selectable||c is InterfacePanel||c is InterfaceBinding||c is TMP_Text);
+                if(!selection.GetComponent<InterfaceBinding>()&&Button("Add contextual binding")){
+                    var b=Undo.AddComponent<InterfaceBinding>(selection);b.button=selection.GetComponent<Button>();b.toggle=selection.GetComponent<Toggle>();
+                    b.label=selection.GetComponentInChildren<TMP_Text>(true);b.bar=selection.GetComponent<Slider>();b.portrait=selection.GetComponent<RawImage>();
+                }
+                if(!selection.GetComponent<InterfaceGrip>()&&Button("Add drag / resize grip"))Undo.AddComponent<InterfaceGrip>(selection);
+                if(!selection.GetComponent<InterfaceRows>()&&Button("Add survivor collection"))Undo.AddComponent<InterfaceRows>(selection);
+                if(EditorGUI.EndChangeCheck())Changed();
+            }else GUILayout.Label(mode==0?"Select or create an element.":"Select or create a panel.");
+            if(Application.isPlaying&&Button("Apply theme in Play Mode"))Object.FindAnyObjectByType<InterfaceHost>()?.SwitchTheme(theme);
+            EditorGUILayout.EndScrollView();
         }
         void Render(Vector2 logical,Rect view){
             var preview=new PreviewRenderUtility();
+            hits.Clear();fallback.Clear();
+            if(cached)Object.DestroyImmediate(cached);
             try{
-                var camera=preview.camera;camera.orthographic=true;camera.orthographicSize=logical.y*.5f;
-                camera.transform.position=new Vector3(0,0,-100);camera.transform.rotation=Quaternion.identity;
-                camera.clearFlags=CameraClearFlags.SolidColor;camera.backgroundColor=Color.clear;camera.nearClipPlane=.1f;camera.farClipPlane=500;
-                var root=new GameObject("UI preview",typeof(RectTransform),typeof(Canvas));
+                var root=new GameObject("IntW isolated preview",typeof(RectTransform),typeof(Canvas));
                 preview.AddSingleGO(root);
-                var canvas=root.GetComponent<Canvas>();canvas.renderMode=RenderMode.WorldSpace;canvas.worldCamera=camera;
-                var rect=(RectTransform)root.transform;rect.sizeDelta=logical;
-                bounds.Clear();
-                int count=mode==2?(layout?layout.windows.Count:0):1;
-                for(int i=0;i<count;i++){
+                var canvas=root.GetComponent<Canvas>();canvas.renderMode=RenderMode.WorldSpace;canvas.worldCamera=preview.camera;
+                var rect=(RectTransform)root.transform;rect.localScale=Vector3.one;rect.sizeDelta=logical;
+                Rect Frame(RectTransform t){
+                    var corners=new Vector3[4];t.GetWorldCorners(corners);
+                    var lo=new Vector2(float.MaxValue,float.MaxValue);var hi=-lo;
+                    foreach(var corner in corners){
+                        var p=rect.InverseTransformPoint(corner);
+                        var q=view.center+new Vector2(p.x*view.width/logical.x,-p.y*view.height/logical.y);
+                        lo=Vector2.Min(lo,q);hi=Vector2.Max(hi,q);
+                    }
+                    return new Rect(lo,hi-lo);
+                }
+                void Gather(Transform copy,Transform original,int slot,Rect clip){
+                    var frame=Frame((RectTransform)copy);
+                    var visible=Rect.MinMaxRect(Mathf.Max(frame.x,clip.x),Mathf.Max(frame.y,clip.y),Mathf.Min(frame.xMax,clip.xMax),Mathf.Min(frame.yMax,clip.yMax));
+                    if(visible.width>0&&visible.height>0){
+                        if(mode==2?copy.parent==rect:original&&original.GetComponent<InterfaceElement>())
+                            hits.Add((original?original.gameObject:null,visible,slot));
+                        if(copy.TryGetComponent<Graphic>(out var graphic)&&graphic.enabled)
+                            fallback.Add((visible,graphic.color,graphic is TMP_Text txt?txt.text:null));
+                    }
+                    if(copy.GetComponent<Mask>()||copy.GetComponent<RectMask2D>())clip=visible;
+                    for(int i=0;i<copy.childCount;i++){
+                        var child=copy.GetChild(i);if(!child.gameObject.activeSelf||!(child is RectTransform))continue;
+                        Gather(child,original&&i<original.childCount?original.GetChild(i):null,slot,clip);
+                    }
+                }
+                for(int i=0;i<(mode==2?layout.windows.Count:1);i++){
                     var slot=mode==2?layout.windows[i]:null;
-                    var source=slot==null?Source():slot.panel?slot.panel.gameObject:null;
-                    if(!source){bounds.Add(default);continue;}
-                    var g=Object.Instantiate(source,root.transform,false);g.SetActive(true);
-                    var r=(RectTransform)g.transform;
-                    foreach(var el in g.GetComponentsInChildren<InterfaceElement>(true)){el.Apply(theme);if(mode==0)el.Paint(state);}
-                    foreach(var b in g.GetComponentsInChildren<InterfaceBinding>(true)){
-                        if(b.value==InspectorValue.Name)b.Text(sample==1?"Alexandra Montgomery-Wetherby":sample==2?"—":"Morgan Ellis");
+                    var source=slot==null?draft:slot.panel?slot.panel.gameObject:null;
+                    if(!source)continue;
+                    var clone=Object.Instantiate(source,rect,false);clone.SetActive(true);
+                    var r=(RectTransform)clone.transform;
+                    foreach(var el in clone.GetComponentsInChildren<InterfaceElement>(true)){
+                        el.Apply(theme);if(mode==0)el.Paint(state);
+                    }
+                    if(mode!=0&&sample!=0)foreach(var b in clone.GetComponentsInChildren<InterfaceBinding>(true)){
+                        if(b.value==InspectorValue.Name)b.Text(sample==1?"Alexandra Montgomery-Wetherby":"—");
                         if(b.bar)b.Meter(sample==2?0:68);
                     }
-                    if(slot!=null)g.GetComponent<InterfacePanel>().Setup(slot,null);
-                    else{r.anchorMin=r.anchorMax=r.pivot=Vector2.one*.5f;r.anchoredPosition=Vector2.zero;if(mode==0)r.sizeDelta=size;}
+                    if(slot!=null)clone.GetComponent<InterfacePanel>().Setup(slot,null);
+                    else{
+                        r.anchorMin=r.anchorMax=r.pivot=Vector2.one*.5f;r.anchoredPosition=Vector2.zero;r.sizeDelta=size;
+                        if(mode==1){
+                            var panel=clone.GetComponent<InterfacePanel>();
+                            panel.Setup(new WindowSlot{panel=panel,anchor=Vector2.one*.5f,pivot=Vector2.one*.5f,offset=Vector2.zero,size=size},null);
+                        }
+                    }
                     LayoutRebuilder.ForceRebuildLayoutImmediate(r);
-                    if(slot!=null)g.GetComponent<InterfacePanel>().Fit();
-                    var pos=(Vector2)r.localPosition+r.rect.min;
-                    bounds.Add(new Rect(view.x+(pos.x/logical.x+.5f)*view.width,view.y+(.5f-(pos.y+r.rect.height)/logical.y)*view.height,
-                        r.rect.width*view.width/logical.x,r.rect.height*view.height/logical.y));
+                    if(mode!=0)clone.GetComponent<InterfacePanel>().Fit();
+                    Canvas.ForceUpdateCanvases();
+                    if(mode==1&&selection&&clone.GetComponent<InterfacePanel>().body&&clone.GetComponent<InterfacePanel>().body.viewport&&clone.GetComponent<InterfacePanel>().body.content){
+                        var scroll=clone.GetComponent<InterfacePanel>().body;
+                        if(selection.transform.IsChildOf(draft.GetComponent<InterfacePanel>().body.content)){
+                            var path=new Stack<int>();
+                            for(var t=selection.transform;t!=draft.transform;t=t.parent)path.Push(t.GetSiblingIndex());
+                            Transform node=r;while(path.Count>0)node=node.GetChild(path.Pop());
+                            var frame=Frame((RectTransform)node);var window=Frame(scroll.viewport);
+                            float range=Frame(scroll.content).height-window.height;
+                            if(range>0&&frame.yMax>window.yMax)scroll.verticalNormalizedPosition=Mathf.Clamp01(1-(frame.yMax-window.yMax)/range);
+                        }
+                    }
+                    Canvas.ForceUpdateCanvases();Gather(r,source.transform,i,view);
                 }
                 preview.BeginPreview(new Rect(0,0,view.width,view.height),GUIStyle.none);
-                camera.aspect=logical.x/logical.y;
+                var camera=preview.camera;camera.orthographic=true;camera.orthographicSize=logical.y*.5f;camera.aspect=logical.x/logical.y;
+                camera.transform.SetPositionAndRotation(new Vector3(0,0,-100),Quaternion.identity);
+                camera.clearFlags=CameraClearFlags.SolidColor;camera.backgroundColor=Color.clear;camera.cullingMask=-1;
+                camera.nearClipPlane=.1f;camera.farClipPlane=500;
                 Canvas.ForceUpdateCanvases();preview.Render(true);
                 var tex=preview.EndPreview();
                 var old=RenderTexture.active;var temp=RenderTexture.GetTemporary(tex.width,tex.height,0,RenderTextureFormat.ARGB32);
                 try{
                     Graphics.Blit(tex,temp);RenderTexture.active=temp;
-                    if(cached)Object.DestroyImmediate(cached);
                     cached=new Texture2D(tex.width,tex.height,TextureFormat.RGBA32,false){hideFlags=HideFlags.HideAndDontSave};
                     cached.ReadPixels(new Rect(0,0,tex.width,tex.height),0,0);cached.Apply();
+                    var pixels=cached.GetRawTextureData<Color32>();
+                    bool visible=false;
+                    for(int j=0;j<pixels.Length;j+=3)if(pixels[j].a>3&&(pixels[j].a!=pixels[0].a||pixels[j].r!=pixels[0].r||pixels[j].g!=pixels[0].g||pixels[j].b!=pixels[0].b)){visible=true;break;}
+                    if(!visible)Object.DestroyImmediate(cached);
                 }finally{RenderTexture.active=old;RenderTexture.ReleaseTemporary(temp);}
-            }finally{preview.Cleanup();}
+            }catch(Exception ex){message="Preview: "+ex.Message;if(cached)Object.DestroyImmediate(cached);}
+            finally{preview.Cleanup();}
         }
-        public void Draw(EditorWindow host){
-            var old=GUI.backgroundColor;GUI.backgroundColor=new Color(.29f,.59f,.43f);
-            EditorGUI.BeginChangeCheck();
-            using(new EditorGUILayout.HorizontalScope(EditorStyles.toolbar)){
-                int next=GUILayout.Toolbar(mode,new[]{"Element Designer","Panel Designer","Layout Builder"});
-                if(next!=mode){mode=next;asset=selection=null;index=-1;Dirty();}
+        void Drag(Vector2 delta,Vector2 pointer){
+            if(mode==2){
+                if(index<0||index>=layout.windows.Count)return;
+                var w=layout.windows[index];if(w.locked||!w.panel)return;
+                Undo.RecordObject(layout,"Place window");
+                if(resize){
+                    var old=w.size;w.size=Vector2.Max(w.overrideLimits?w.min:w.panel.min,Vector2.Min(old+delta,w.overrideLimits?w.max:w.panel.max));
+                    w.offset+=Vector2.Scale(w.size-old,w.pivot-Vector2.up);
+                }else w.offset+=new Vector2(delta.x,-delta.y);
+                EditorUtility.SetDirty(layout);
+            }else if(selection){
+                var r=(RectTransform)selection.transform;
+                if(selection==draft){
+                    if(!resize)return;
+                    Undo.RecordObject(r,"Size panel");size=Vector2.Max(new Vector2(80,60),size+delta);r.sizeDelta=size;
+                }else if(r.parent.GetComponent<LayoutGroup>()&&!(r.GetComponent<LayoutElement>()?.ignoreLayout??false)){
+                    if(resize){
+                        var le=r.GetComponent<LayoutElement>()??Undo.AddComponent<LayoutElement>(selection);
+                        Undo.RecordObject(le,"Size element");
+                        var current=hits.Find(h=>h.node==selection).rect.size/units;
+                        le.preferredWidth=Mathf.Max(8,current.x+delta.x);le.preferredHeight=Mathf.Max(8,current.y+delta.y);
+                        le.minHeight=Mathf.Min(le.minHeight,le.preferredHeight);le.minWidth=Mathf.Min(le.minWidth,le.preferredWidth);
+                        le.flexibleWidth=le.flexibleHeight=0;
+                    }else if(Editable(r)){
+                        foreach(var hit in hits)if(hit.node&&hit.node!=selection&&hit.node.transform.parent==r.parent&&hit.rect.Contains(pointer)){
+                            Shift(r,hit.node.transform.GetSiblingIndex()-r.GetSiblingIndex());break;
+                        }
+                    }
+                }else{
+                    Undo.RecordObject(r,"Edit element");
+                    if(resize){r.sizeDelta+=delta;r.anchoredPosition+=Vector2.Scale(delta,r.pivot-Vector2.up);}
+                    else r.anchoredPosition+=new Vector2(delta.x,-delta.y);
+                }
+            }
+            Changed();
+        }
+        float units=1;
+        int group;
+        void Preview(Rect area){
+            if(mode==2?!layout:!draft){
+                GUI.Label(area,mode==2?"Open or create a layout":mode==1?"Open or create a panel":"Select or create an element",EditorStyles.centeredGreyMiniLabel);return;
+            }
+
+            var logical=mode==2?sizes[resolution]:size*1.22f;
+            if(mode==2)logical/=Mathf.Sqrt(logical.x/Mathf.Max(1,layout.resolution.x)*logical.y/Mathf.Max(1,layout.resolution.y))*zoom;
+            units=Mathf.Min(area.width/logical.x,area.height/logical.y);
+            var view=new Rect(area.center-logical*units*.5f,logical*units);
+            var ev=Event.current;int id=GUIUtility.GetControlID(FocusType.Passive,area);
+            if(ev.type==EventType.Repaint&&area.width>1&&area.height>1){
+                EditorGUI.DrawRect(area,background);
+                for(float x=area.x;x<area.xMax;x+=24)EditorGUI.DrawRect(new Rect(x,area.y,1,area.height),new Color(1,1,1,.04f));
+                if(mode==2){
+                    EditorGUI.DrawRect(view,new Color(.15f,.2f,.18f));
+                    if(layout.backdrop)GUI.DrawTexture(view,layout.backdrop,ScaleMode.ScaleAndCrop);
+                }
+                if(refresh==0||lastView!=view){Render(logical,view);refresh=1;lastView=view;}
+                if(mode==2&&layout.windows.Count==0)GUI.Label(view,"Click an available panel to place it",EditorStyles.centeredGreyMiniLabel);
+                else if(cached)GUI.DrawTexture(view,cached);
+                else{
+                    foreach(var draw in fallback){
+                        if(draw.text==null)EditorGUI.DrawRect(draw.rect,draw.color);
+                        else{var label=new GUIStyle(EditorStyles.boldLabel){alignment=TextAnchor.MiddleCenter,clipping=TextClipping.Clip};label.normal.textColor=draw.color;GUI.Label(draw.rect,draw.text,label);}
+                    }
+                    GUI.Label(area,"Layout fallback · Canvas output unavailable",EditorStyles.miniLabel);
+                }
+                foreach(var hit in hits)if(mode==2?hit.slot==index:hit.node==selection){
+                    var r=hit.rect;
+                    foreach(var edge in new[]{new Rect(r.x,r.y,r.width,1),new Rect(r.x,r.yMax-1,r.width,1),new Rect(r.x,r.y,1,r.height),new Rect(r.xMax-1,r.y,1,r.height)})EditorGUI.DrawRect(edge,SuiteNavigation.Selected);
+                    EditorGUI.DrawRect(new Rect(r.xMax-9,r.yMax-9,9,9),Color.white);
+                }
+            }
+            if(mode==0)return;
+            if(ev.type==EventType.MouseDown&&ev.button==0&&area.Contains(ev.mousePosition)&&!libraryRect.Contains(ev.mousePosition)&&!propertiesRect.Contains(ev.mousePosition)&&GUIUtility.hotControl==0){
+                for(int i=hits.Count-1;i>=0;i--){
+                    var hit=hits[i];if(!hit.rect.Contains(ev.mousePosition))continue;
+                    if(mode==2){index=hit.slot;right=Vector2.zero;}else Select(hit.node);
+                    resize=Vector2.Distance(ev.mousePosition,hit.rect.max)<15;
+                    GUIUtility.hotControl=id;Undo.IncrementCurrentGroup();group=Undo.GetCurrentGroup();ev.Use();Dirty();break;
+                }
+            }
+            if(GUIUtility.hotControl==id){
+                if(ev.type==EventType.MouseDrag){Drag(ev.delta/units,ev.mousePosition);ev.Use();}
+                if(ev.type==EventType.MouseUp){GUIUtility.hotControl=0;Undo.CollapseUndoOperations(group);ev.Use();}
+            }
+        }
+        public void Draw(WorkshopWindow window){
+            host=window;
+            var ev=Event.current;
+            if(ev.type==EventType.KeyDown&&(ev.control||ev.command)&&ev.keyCode==KeyCode.S){Save();ev.Use();}
+            using(new EditorGUILayout.HorizontalScope()){
+                string[] labels={"ED","PD","LB"};
+                for(int i=0;i<3;i++)if(SuiteNavigation.Button(labels[i],i==mode,GUILayout.Width(34),GUILayout.Height(34))&&i!=mode&&Leave()){
+                    Release();mode=i;index=-1;search="";message="";GUIUtility.ExitGUI();
+                }
+                GUILayout.Label(mode==0?"Element Designer":mode==1?"Panel Designer":"Layout Builder",EditorStyles.boldLabel);
+                GUILayout.FlexibleSpace();
+                GUILayout.Label(Modified?"Unsaved":"Saved",EditorStyles.miniLabel);
                 if(GUILayout.Button("Undo"))Undo.PerformUndo();
                 if(GUILayout.Button("Redo"))Undo.PerformRedo();
-                if(GUILayout.Button("Reload")){AssetDatabase.Refresh();Reload();}
-                if(GUILayout.Button("Save"))Save();
-                if(GUILayout.Button("Validate"))Validate(false);
-                if(mode==2&&GUILayout.Button("Publish"))Validate(true);
-                if(mode!=2&&GUILayout.Button("Publish prefab")){Validate(false);if(message=="Validation passed.")message="Saved and validated. Published layouts retain this prefab reference."; }
-                if(Application.isPlaying&&GUILayout.Button("Reset placement"))Object.FindAnyObjectByType<InterfaceHost>()?.ResetLayout();
+                if(GUILayout.Button("Reload")&&Leave()){
+                    var previous=asset;Reload();if(previous)Open(previous);GUIUtility.ExitGUI();
+                }
+                using(new EditorGUI.DisabledScope(mode==2?!layout:!draft)){
+                    if(GUILayout.Button("Save"))Save();
+                    if(GUILayout.Button("Validate"))Validate(false);
+                    if(GUILayout.Button("Publish"))Validate(true);
+                }
             }
             using(new EditorGUILayout.HorizontalScope()){
-                Library();
-                using(new EditorGUILayout.VerticalScope()){
-                    GUILayout.Label(mode==2?"LAYOUT BUILDER  /  Edit placement":"THEME & PANEL DESIGNER  /  Isolated preview",EditorStyles.boldLabel);
-                    using(new EditorGUILayout.HorizontalScope()){
-                        background=EditorGUILayout.ColorField(background,GUILayout.Width(65));
-                        if(mode==0){state=(UIState)EditorGUILayout.EnumPopup(state);size=EditorGUILayout.Vector2Field("",size);}
-                        if(mode==2){resolution=EditorGUILayout.Popup(resolution,resolutions);zoom=GUILayout.HorizontalSlider(zoom,.6f,1.6f);}
-                        sample=EditorGUILayout.Popup(sample,new[]{"Sample","Long name","Empty"});
-                        if(GUILayout.Button("Refresh"))Dirty();
-                    }
-                    Preview(GUILayoutUtility.GetRect(10,10000,10,10000,GUILayout.ExpandHeight(true),GUILayout.ExpandWidth(true)));
+                GUILayout.FlexibleSpace();
+                EditorGUI.BeginChangeCheck();
+                background=EditorGUILayout.ColorField(background,GUILayout.Width(58));
+                if(mode==0)state=(UIState)EditorGUILayout.EnumPopup(state,GUILayout.Width(105));
+                if(mode!=2){
+                    size=Vector2.Max(new Vector2(24,24),EditorGUILayout.Vector2Field("",size,GUILayout.Width(170)));
+                }else{
+                    resolution=EditorGUILayout.Popup(resolution,resolutions,GUILayout.Width(125));
+                    zoom=GUILayout.HorizontalSlider(zoom,.6f,1.6f,GUILayout.Width(84));
                 }
-                Properties();
+                if(mode!=0)sample=EditorGUILayout.Popup(sample,new[]{"Authored","Long name","Empty"},GUILayout.Width(100));
+                if(EditorGUI.EndChangeCheck())Dirty();
+                if(GUILayout.Button("Refresh",GUILayout.Width(70)))Dirty();
+                if(GUILayout.Button("Reset tools",GUILayout.Width(86)))foreach(int id in new[]{49301,49302})foreach(string suffix in new[]{"x","y","w","h"})EditorPrefs.DeleteKey("Aftermath.IntW."+id+suffix);
             }
-            GUI.backgroundColor=old;
-            if(EditorGUI.EndChangeCheck()){Dirty();host.Repaint();}
+            var frame=GUILayoutUtility.GetRect(1,10000,1,10000,GUILayout.ExpandHeight(true),GUILayout.ExpandWidth(true));
+            {
+                float a=Mathf.Clamp(EditorPrefs.GetFloat("Aftermath.IntW.49301w",224),180,frame.width*.32f);
+                float b=Mathf.Clamp(EditorPrefs.GetFloat("Aftermath.IntW.49302w",338),258,frame.width*.42f);
+                Preview(new Rect(frame.x+a+6,frame.y,Mathf.Max(10,frame.width-a-b-12),frame.height));
+                host.InterfaceWindows(frame,Library,Properties,mode==2?"Window placement":selection?selection.name+"  /  Properties":"Properties");
+            }
         }
     }
 }

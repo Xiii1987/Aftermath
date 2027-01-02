@@ -120,7 +120,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(page==Page.World)page=Page.Home;
             void Go(Page next){
                 GUI.FocusControl(null);
-                if(page==Page.Interface){interfaceDesigner?.Dispose();interfaceDesigner=null;}
+                if(page==Page.Interface){if(interfaceDesigner!=null&&!interfaceDesigner.Leave())return;interfaceDesigner?.Dispose();interfaceDesigner=null;}
                 if(page==Page.Props)ReleasePropPreview();
                 if(page==Page.Characters&&characterLab)characterLab.PausePreview();
                 page=next;Repaint();
@@ -164,7 +164,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 case Page.Props: DrawPropWorkshop();break;
                 case Page.Characters: var c=Panel(ref characterLab);c.host=this;c.DrawInSuite();break;
             }
-            hasUnsavedChanges=dirty||(lab&&lab.Modified);
+            hasUnsavedChanges=dirty||(lab&&lab.Modified)||(interfaceDesigner?.Modified??false);
         }
     }
 }

@@ -126,7 +126,7 @@ namespace Aftermath.BuildingWorkshop.Editor
             if(action!=null){b.method=action;b.target=BindingTarget.SelectedSurvivor;}
             return b;
         }
-        internal static InterfacePanel Panel(Dictionary<string,GameObject> library,bool inspector){
+        internal static InterfacePanel Panel(Dictionary<string,GameObject> library,bool inspector,string panelName="Panel"){
             GameObject Put(string kind,Transform parent,string title=null){
                 var g=Add(library[kind],parent);
                 if(title!=null){
@@ -134,7 +134,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 }
                 return g;
             }
-            var root=Create("Shell");root.name=inspector?"Survivor Inspector":"Panel";
+            var root=Create("Shell");root.name=inspector?"Survivor Inspector":panelName;
             Object.DestroyImmediate(root.GetComponent<LayoutElement>());
             ((RectTransform)root.transform).sizeDelta=new Vector2(360,490);
             var p=root.AddComponent<InterfacePanel>();p.survivor=inspector;
