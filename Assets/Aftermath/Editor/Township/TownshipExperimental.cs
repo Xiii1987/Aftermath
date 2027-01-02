@@ -366,12 +366,19 @@ namespace Aftermath.Prototype.Editor
                 // Optional one-sided junction gaps for interior T branches.
                 // They are just unallocated frontage and are packed again if
                 // the branch cannot be accepted.
-                var junctionGaps=new Dictionary<int,(int station,int side,int half)>();
+                var junctionGaps=new Dictionary<int,(int station,int side,int before,int after)>();
+                var turnIntent=new HashSet<int>();
+                var branchIntent=new HashSet<int>();
+                var continuations=new HashSet<int>();
 
                 var sample=patterns[0];
                 foreach(var p in patterns)
                     if((p.width*p.min+2*p.gap)*p.depth<(sample.width*sample.min+2*sample.gap)*sample.depth)sample=p;
                 int sampleWidth=sample.width*sample.min+2*sample.gap;
+                int growthMinimum=minimum;
+                if(cfg.branchGrowth)foreach(var pattern in cfg.tilePatterns)
+                    if(pattern.use==Use.Housing)growthMinimum=Math.Min(growthMinimum,pattern.width*pattern.min+2*pattern.gap);
+                int MinimumRun()=> (cfg.branchGrowth?growthMinimum:minimum)+2*reserve+8;
 
                 bool RootRoom()=>cfg.branchGrowth?v6Roots<cfg.v6StreetTarget:roads.Count<cfg.tileArms;
                 var offshootParents=new HashSet<int>();
@@ -407,13 +414,18 @@ namespace Aftermath.Prototype.Editor
                     return cfg.v3Lots.Count-before;
                 }
                 bool ClearBranch(Vector2 a,Vector2 b,int parent){
-                    if(!Clear(a,b,true))return false;
-                    if(parent<0)return true;
+                    if(!cfg.branchGrowth||parent<0){
+                        if(!Clear(a,b,true))return false;
+                        if(parent<0)return true;
+                    }
                     var source=roads[parent];
                     var own=V3Strip(World(source.a),World(source.b),reserve,reserve);
-                    // Only the actual parent is exempt at this T or L junction.
-                    return !cfg.v3Roads.Check(V3Strip(World(a),World(b),reserve,reserve),
-                        filter:other=>!other.Equals(own));
+                    var body=V3Strip(World(a),World(b),reserve,reserve);
+                    if(cfg.branchGrowth&&(!cfg.V3Inside(body)||cfg.v3Water.Check(body)||cfg.v3Plots.Check(body)||
+                        cfg.v3Arterials.Check(body)||cfg.v4YellowRoads.Check(body)))return false;
+                    // Exempt the real parent only; its square reserve overlaps
+                    // the new junction by design, especially on wide pavements.
+                    return !cfg.v3Roads.Check(body,filter:other=>!other.Equals(own));
                 }
                 bool HookAllowed(Vector2 direction,int parent){
                     if(parent<0)return true;
@@ -445,11 +457,49 @@ namespace Aftermath.Prototype.Editor
                         }
                     return count==0?-1:count*sampleWidth/(float)length;
                 }
-                bool TryStreetAt(Vector2 a,Vector2 direction,int target,int depth,int parent=-1){
-                    if((parent<0 ? !RootRoom() : !ChildRoom(depth-1,parent:parent))||depth>cfg.tileDepth||
+                // Before accepting a side-gap reservation, verify an actual
+                // complete authored unit can face a perpendicular road there.
+                // The temporary reserve is removed before return; no playback
+                // events or changes to the planner RNG are produced.
+                bool GapFrontage(Vector2 a,Vector2 b,Vector2 at,Vector2 direction,out int before,out int after){
+                    before=after=reserve+1;
+                    var own=V3Strip(World(a),World(b),reserve,reserve);
+                    var axisAlong=(World(b)-World(a)).normalized;
+                    int maximum=Math.Min(cfg.tileLength,Math.Max(MinimumRun(),cfg.tileLength/2));
+                    for(int length=maximum;length>=MinimumRun();length-=Math.Max(6,maximum/3)){
+                        var end=at+direction*length;
+                        var body=V3Strip(World(at),World(end),reserve,reserve);
+                        if(!cfg.V3Inside(body)||cfg.v3Water.Check(body)||cfg.v3Plots.Check(body)||
+                            cfg.v3Arterials.Check(body)||cfg.v4YellowRoads.Check(body)||
+                            cfg.v3Roads.Check(body,filter:other=>!other.Equals(own)))continue;
+                        cfg.v3Roads.Add(body);
+                        bool fits=false;
+                        for(int side=-1;side<=1&&!fits;side+=2){
+                            EstateBox corner=default;
+                            if(!cfg.V3Pack(World(at),World(end-direction*reserve),side,offset,patterns,
+                                new System.Random(0),style,this,null,100,roadHalf:reserve,roadKind:4,
+                                probeOnly:true,firstLimit:reserve+7,probeFound:box=>corner=box))continue;
+                            float centre=Vector2.Dot(corner.p-World(at),axisAlong),half=corner.Span(axisAlong);
+                            // Protect one actual corner plot as well as the road.
+                            // A road-width gap alone is blocked by the parent
+                            // gardens as soon as they have been packed.
+                            int left=Math.Max(reserve+1,Mathf.CeilToInt(half-centre));
+                            int right=Math.Max(reserve+1,Mathf.CeilToInt(half+centre));
+                            if((at-a).magnitude-left<reserve+7+growthMinimum||
+                               (b-at).magnitude-right<reserve)continue;
+                            before=left;after=right;fits=true;
+                        }
+                        cfg.v3Roads.Remove(body);
+                        if(fits)return true;
+                    }
+                    return false;
+                }
+                bool TryStreetAt(Vector2 a,Vector2 direction,int target,int depth,int parent=-1,bool continuation=false){
+                    if((!continuation&&(parent<0 ? !RootRoom() : !ChildRoom(depth-1,parent:parent)))||depth>cfg.tileDepth||
                         !HookAllowed(direction,parent))return false;
+                    if(cfg.branchGrowth)target=Math.Min(target,cfg.tileLength);
                     cfg.v4GreyTrials++;
-                    for(int length=target;length>=minimum+2*reserve+8;length-=Math.Max(5,minimum/3)){
+                    for(int length=target;length>=MinimumRun();length-=Math.Max(5,(cfg.branchGrowth?growthMinimum:minimum)/3)){
                         var b=a+direction*length;
                         if(!ClearBranch(a,b,parent))continue;
                         int space=cfg.tileSpace.all.Count,road=cfg.v3Roads.all.Count,local=cfg.v3LocalRoads.all.Count;
@@ -457,11 +507,12 @@ namespace Aftermath.Prototype.Editor
                         int replayId=ReserveRoad(a,b);
                         int first=cfg.v3Lots.Count;
                         var end=b-direction*reserve;
+                        var packStart=continuation?a-direction*reserve:a;
                         int entranceLimit=cfg.branchGrowth?reserve+7:-1;
                         if(cfg.branchGrowth){
                             bool firstFits=false;
                             for(int side=-1;side<=1&&!firstFits;side+=2)
-                                firstFits=cfg.V3Pack(World(a),World(end),side,offset,patterns,new System.Random(0),
+                                firstFits=cfg.V3Pack(World(packStart),World(end),side,offset,patterns,new System.Random(0),
                                     style,this,null,100,roadHalf:reserve,roadKind:4,probeOnly:true,firstLimit:entranceLimit);
                             if(!firstFits){
                                 cfg.tileSpace.Restore(space);cfg.v3Roads.Restore(road);cfg.v3LocalRoads.Restore(local);
@@ -471,23 +522,56 @@ namespace Aftermath.Prototype.Editor
                             }
                         }
                         int gapHalf=Math.Max(reserve+1,(minimum+1)/2),gapStation=0,gapSide=0;
-                        int safe=minimum+reserve+gapHalf+7;
-                        if(depth<cfg.tileDepth&&(cfg.branchGrowth||roads.Count+1<cfg.tileArms)&&length>2*safe&&
-                            rng.Next(100)<cfg.v51BranchChance/2){
-                            gapStation=rng.Next(safe,length-safe+1);gapSide=rng.Next(2)*2-1;
+                        int gapBefore=gapHalf,gapAfter=gapHalf;
+                        bool wantsBranch=false,wantsTurn=false;
+                        if(cfg.branchGrowth){
+                            // Use the actual controls once per accepted candidate.
+                            // A gap needs enough frontage before it, not two long
+                            // symmetrical runs; try several real stations/sides.
+                            bool room=depth<cfg.tileDepth&&(parent<0?v6Offshoots<v6Roots+1:v6Offshoots+1<v6Roots);
+                            wantsBranch=room&&!continuation&&rng.Next(100)<cfg.v51BranchChance;
+                            wantsTurn=room&&!continuation&&rng.Next(100)<cfg.v51TurnChance;
+                            if(wantsBranch){
+                                gapHalf=reserve+1;
+                                int low=reserve+7+growthMinimum+gapHalf;
+                                int high=length-reserve-gapHalf;
+                                if(high>=low){
+                                    int sideFirst=rng.Next(2)*2-1;
+                                    int middle=rng.Next(low,high+1);
+                                    var gapStations=new[]{middle,low,high,(low+high)/2};
+                                    var tested=new HashSet<int>();
+                                    foreach(int station in gapStations){
+                                        if(!tested.Add(station))continue;
+                                        foreach(int side in new[]{sideFirst,-sideFirst}){
+                                            if(!GapFrontage(a,b,a+direction*station,V3Normal(direction)*side,
+                                                out int before,out int after))continue;
+                                            gapStation=station;gapSide=side;gapBefore=before;gapAfter=after;break;
+                                        }
+                                        if(gapSide!=0)break;
+                                    }
+                                }
+                            }
+                        }else{
+                            int safe=minimum+reserve+gapHalf+7;
+                            if(depth<cfg.tileDepth&&roads.Count+1<cfg.tileArms&&length>2*safe&&rng.Next(100)<cfg.v51BranchChance/2){
+                                gapStation=rng.Next(safe,length-safe+1);gapSide=rng.Next(2)*2-1;
+                            }
                         }
                         for(int side=-1;side<=1;side+=2){
                             int startLimit=cfg.v3Lots.Count>first?-1:entranceLimit;
                             if(side==gapSide){
-                                int count=Pack(a,a+direction*(gapStation-gapHalf),side,patterns,firstLimit:startLimit);
-                                if(!cfg.branchGrowth||count>0||cfg.v3Lots.Count>first)Pack(a+direction*(gapStation+gapHalf),end,side,patterns);
-                            }else Pack(a,end,side,patterns,firstLimit:startLimit);
+                                int count=Pack(packStart,a+direction*(gapStation-gapBefore),side,patterns,firstLimit:startLimit);
+                                if(!cfg.branchGrowth||count>0||cfg.v3Lots.Count>first)Pack(a+direction*(gapStation+gapAfter),end,side,patterns);
+                            }else Pack(packStart,end,side,patterns,firstLimit:startLimit);
                         }
                         if(cfg.v3Lots.Count>first){
-                            if(cfg.branchGrowth){if(parent<0)v6Roots++;else{v6Offshoots++;offshootParents.Add(parent);}}
+                            if(cfg.branchGrowth&&!continuation){if(parent<0)v6Roots++;else{v6Offshoots++;offshootParents.Add(parent);}}
                             Accept(a,b,false,replayId);cfg.V5Lots(first,cfg.v3Lots.Count);
                             int index=roads.Count-1;
-                            if(gapSide!=0)junctionGaps[index]=(gapStation,gapSide,gapHalf);
+                            if(gapSide!=0)junctionGaps[index]=(gapStation,gapSide,gapBefore,gapAfter);
+                            if(wantsBranch)branchIntent.Add(index);
+                            if(wantsTurn)turnIntent.Add(index);
+                            if(continuation)continuations.Add(index);
                             pending.Enqueue((index,first,cfg.v3Lots.Count,depth));
                             return true;
                         }
@@ -496,7 +580,7 @@ namespace Aftermath.Prototype.Editor
                     }
                     cfg.V3Reject("V5.1 branch: no legal frontage");return false;
                 }
-                bool TryStreet(Vector2 a,Vector2 direction,int target,int depth,int parent=-1){
+                bool TryStreet(Vector2 a,Vector2 direction,int target,int depth,int parent=-1,bool interiorOnly=false){
                     if(!cfg.branchGrowth)return TryStreetAt(a,direction,target,depth,parent);
                     // Sample integer-grid positions near the proposed corner;
                     // rank actual opposing frontage capacity before trying them.
@@ -525,7 +609,8 @@ namespace Aftermath.Prototype.Editor
                         if(parent>=0){
                             var source=roads[parent];var d=source.b-source.a;
                             float t=Vector2.Dot(at-source.a,d)/d.sqrMagnitude;
-                            if(t<0||t>1||(source.a+d*t-at).sqrMagnitude>.01f)continue;
+                            if(t<0||t>1||(interiorOnly&&(t<=.001f||t>=.999f))||
+                                (source.a+d*t-at).sqrMagnitude>.01f)continue;
                         }
                         float score=PocketScore(at,direction,target,parent);
                         if(score>=0)candidates.Add((at,score-Mathf.Abs(shift)*.001f));
@@ -539,8 +624,10 @@ namespace Aftermath.Prototype.Editor
                 bool FirstStreet(int station,int sign){
                     // Full-length spurs are occasional. Short and medium streets
                     // use random integer lengths on the same rotated metre grid.
-                    int target=Math.Max(minimum+2*reserve+12,
-                        Mathf.RoundToInt(cfg.tileLength*(.43f+.65f*(float)rng.NextDouble())));
+                    int target=cfg.branchGrowth?
+                        Math.Min(cfg.tileLength,Math.Max(MinimumRun(),
+                            Mathf.RoundToInt(cfg.tileLength*(.38f+.62f*(float)rng.NextDouble())))):
+                        Math.Max(minimum+2*reserve+12,Mathf.RoundToInt(cfg.tileLength*(.43f+.65f*(float)rng.NextDouble())));
                     // Two nearby long stems already provide the backbone.
                     // Give the next spur a shorter target instead of building
                     // a third full-length tooth of a comb.
@@ -549,7 +636,7 @@ namespace Aftermath.Prototype.Editor
                         Mathf.Abs(r.b.x-r.a.x)<.01f&&(r.b.y-r.a.y)*sign>=cfg.tileLength*.65f&&
                         Mathf.Abs(r.a.x-station)<=nearby).Count;
                     if(longStems>=2)target=Math.Min(target,
-                        Math.Max(minimum+2*reserve+12,Mathf.RoundToInt(cfg.tileLength*.52f)));
+                        Math.Max(cfg.branchGrowth?MinimumRun():minimum+2*reserve+12,Mathf.RoundToInt(cfg.tileLength*.52f)));
                     return TryStreet(new Vector2(station,0),Vector2.up*sign,target,1);
                 }
                 bool Pocket((int road,int first,int end,int depth) source,bool preferTurn){
@@ -557,33 +644,50 @@ namespace Aftermath.Prototype.Editor
                     var stem=roads[source.road];
                     var along=(stem.b-stem.a).normalized;var normal=V3Normal(along);
                     int span=Mathf.RoundToInt((stem.b-stem.a).magnitude);
-                    var junctionStations=new List<int>{span};
+                    var junctionStations=new List<int>();
+                    if(!cfg.branchGrowth||preferTurn)junctionStations.Add(span);
                     bool reserved=junctionGaps.TryGetValue(source.road,out var gap);
-                    if(reserved)junctionStations.Add(gap.station);
+                    if(reserved&&(!cfg.branchGrowth||!preferTurn))junctionStations.Add(gap.station);
                     // Real interior junctions, offset from each other and from
                     // the existing feeder junction. The clearance check decides.
-                    for(int k=0;k<3&&span>4*reserve+8;k++)
+                    for(int k=0;k<3&&span>4*reserve+8&&(!cfg.branchGrowth||!preferTurn);k++)
                         junctionStations.Add(rng.Next(2*reserve+5,span-2*reserve-1));
                     var choices=new List<(Vector2 at,Vector2 dir,int length,float score)>();
                     foreach(int station in junctionStations)for(int side=-1;side<=1;side+=2){
                         var at=stem.a+along*station;var dir=normal*side;
                         // Probe a few bounded lengths; prefer the best ratio of
                         // available frontage to road, with a corner preference.
-                        int target=Math.Max(minimum+2*reserve+10,
+                        int target=Math.Max(cfg.branchGrowth?MinimumRun():minimum+2*reserve+10,
                             Mathf.RoundToInt(cfg.tileLength*(.34f+.45f*(float)rng.NextDouble())));
-                        for(int length=target;length>=minimum+2*reserve+8;length-=Math.Max(6,target/4)){
+                        if(cfg.branchGrowth)target=Math.Min(target,cfg.tileLength);
+                        for(int length=target;length>=MinimumRun();length-=Math.Max(6,target/4)){
                             float score=PocketScore(at,dir,length,source.road);
-                            if(score<0)continue;
-                            if(reserved&&station==gap.station&&side==gap.side)score+=2;
+                            bool atGap=reserved&&station==gap.station&&side==gap.side;
+                            if(score<0&&!(cfg.branchGrowth&&(atGap||preferTurn)&&ClearBranch(at,at+dir*length,source.road)))continue;
+                            if(atGap)score+=cfg.branchGrowth?10:2;
                             score+=station==span?(preferTurn ? .25f : 0):(!preferTurn ? .20f : 0);
                             score+=.08f*(float)rng.NextDouble();
                             choices.Add((at,dir,length,score));
                         }
                     }
                     choices.Sort((x,y)=>y.score.CompareTo(x.score));
-                    foreach(var choice in choices)
-                        if(TryStreet(choice.at,choice.dir,choice.length,source.depth+1,source.road))return true;
+                    foreach(var choice in choices){
+                        if(cfg.branchGrowth&&(preferTurn||reserved&&
+                            (choice.at-(stem.a+along*gap.station)).sqrMagnitude<.01f)){
+                            if(TryStreetAt(choice.at,choice.dir,choice.length,source.depth+1,source.road))return true;
+                        }else if(TryStreet(choice.at,choice.dir,choice.length,source.depth+1,source.road,
+                            interiorOnly:cfg.branchGrowth&&!preferTurn))return true;
+                    }
                     return false;
+                }
+                bool ContinueStraight((int road,int first,int end,int depth) source){
+                    if(continuations.Contains(source.road)||source.end<=source.first)return false;
+                    var stem=roads[source.road];var direction=(stem.b-stem.a).normalized;
+                    int remaining=cfg.tileLength-Mathf.RoundToInt((stem.b-stem.a).magnitude);
+                    if(remaining<MinimumRun())return false;
+                    // One productive continuation, not a new root or offshoot.
+                    // Its frontage starts at the earlier cap, not a fresh gap.
+                    return TryStreetAt(stem.b,direction,remaining,source.depth,source.road,true);
                 }
                 void FillUnusedJunction(int index){
                     if(!junctionGaps.TryGetValue(index,out var gap))return;
@@ -591,8 +695,8 @@ namespace Aftermath.Prototype.Editor
                     // An accepted perpendicular branch protects this span in
                     // the shared road reserve. Otherwise recover its frontage.
                     int first=cfg.v3Lots.Count;
-                    Pack(stem.a+dir*(gap.station-gap.half),
-                        stem.a+dir*(gap.station+gap.half),gap.side,patterns);
+                    Pack(stem.a+dir*(gap.station-gap.before),
+                        stem.a+dir*(gap.station+gap.after),gap.side,patterns);
                     cfg.V5Lots(first,cfg.v3Lots.Count);
                     junctionGaps.Remove(index);
                 }
@@ -647,13 +751,25 @@ namespace Aftermath.Prototype.Editor
                                 // Prefer the selected corner style, retaining the
                                 // legal direct connection as an alternative.
                                 bool preferWrap=preferTurn;
-                                foreach(bool wrap in new[]{preferWrap,!preferWrap}){
+                                foreach(bool wrap in cfg.branchGrowth&&!preferWrap?new[]{false}:new[]{preferWrap,!preferWrap}){
                                     if(!wrap&&(!RootRoom()||(cfg.branchGrowth&&source.depth!=1)||rearStreets.Contains(source.road)||Mathf.Abs(heading.y)<.99f||
                                         Mathf.Abs(feeder.x)>spineHalf-reserve))continue;
                                     if(wrap&&!ChildRoom(source.depth,2,source.road))continue;
                                     var start=wrap?heading*Vector2.Dot(stem.b,heading)+outward*line:feeder;
                                     var end=wrap?lo:(Mathf.Abs(lo.y)>Mathf.Abs(hi.y)?lo:hi);
                                     end+=(end-start).normalized*reserve;
+                                    var rowLo=lo;var rowHi=hi;
+                                    if(cfg.branchGrowth){
+                                        if(wrap&&(start-stem.b).magnitude>cfg.tileLength)continue;
+                                        if((end-start).magnitude>cfg.tileLength)
+                                            end=start+(end-start).normalized*cfg.tileLength;
+                                        float u=Vector2.Dot(start,heading),v=Vector2.Dot(end,heading);
+                                        float rowStart=Mathf.Max(run.lo,Mathf.Min(u,v));
+                                        float rowEnd=Mathf.Min(run.hi,Mathf.Max(u,v));
+                                        if(rowEnd-rowStart<growthMinimum)continue;
+                                        rowLo=heading*rowStart+outward*line;
+                                        rowHi=heading*rowEnd+outward*line;
+                                    }
                                     // Avoid a pair of opposing same-handed hooks
                                     // arising at substantially the same feeder station.
                                     if(wrap&&!HookAllowed(outward,source.road))continue;
@@ -673,8 +789,8 @@ namespace Aftermath.Prototype.Editor
                                     int first=cfg.v3Lots.Count;
                                     // The inward row is bounded by exactly this rear
                                     // run. It must fit before any road is accepted.
-                                    int side=Vector2.Dot(V3Normal(hi-lo),-outward)>0?1:-1;
-                                    Pack(lo,hi,side,pool,depth,firstLimit:cfg.branchGrowth?1:-1);
+                                    int side=Vector2.Dot(V3Normal(rowHi-rowLo),-outward)>0?1:-1;
+                                    Pack(rowLo,rowHi,side,pool,depth,firstLimit:cfg.branchGrowth?1:-1);
                                     if(cfg.v3Lots.Count==first){
                                         cfg.tileSpace.Restore(space);cfg.v3Roads.Restore(road);cfg.v3LocalRoads.Restore(local);
                                         cfg.ReplayRollback(replayMark);
@@ -694,7 +810,12 @@ namespace Aftermath.Prototype.Editor
                                     Pack(start,end,Vector2.Dot(V3Normal(end-start),outward)>0?1:-1,patterns);
                                     cfg.V5Lots(first,cfg.v3Lots.Count);
                                     rearStreets.Add(roadIndex);
-                                    pending.Enqueue((roadIndex,first,cfg.v3Lots.Count,wrap?source.depth+1:1));
+                                    int nextDepth=wrap?source.depth+1:1;
+                                    if(cfg.branchGrowth&&ChildRoom(nextDepth,parent:roadIndex)){
+                                        if(rng.Next(100)<cfg.v51BranchChance)branchIntent.Add(roadIndex);
+                                        if(rng.Next(100)<cfg.v51TurnChance)turnIntent.Add(roadIndex);
+                                    }
+                                    pending.Enqueue((roadIndex,first,cfg.v3Lots.Count,nextDepth));
                                     return true;
                                 }
                             }
@@ -721,19 +842,36 @@ namespace Aftermath.Prototype.Editor
                     if(FirstStreet(spot.x,spot.sign))
                         while(pending.Count>0){
                             var source=pending.Dequeue();
-                            if(RootRoom()||ChildRoom(source.depth,parent:source.road)){
+                            if(RootRoom()||ChildRoom(source.depth,parent:source.road)||
+                                cfg.branchGrowth&&!continuations.Contains(source.road)){
                                 bool reserved=junctionGaps.ContainsKey(source.road);
-                                bool branch=reserved||rng.Next(100)<cfg.v51BranchChance;
-                                bool turn=rng.Next(100)<cfg.v51TurnChance;
-                                // A reserved T gap or a promising vacant pocket
-                                // can grow first. Otherwise keep the exact rear-row
-                                // connection and optionally wrap the far corner.
-                                bool pocketFirst=branch&&(reserved||!turn);
-                                // V3.1: first recover the coherent back-to-back
-                                // row, then try a vacant-pocket offshoot if it fails.
-                                bool grown=cfg.branchGrowth?Extend(source,turn):pocketFirst&&Pocket(source,false);
-                                if(!grown&&!cfg.branchGrowth)grown=Extend(source,turn);
-                                if(!grown&&branch&&(cfg.branchGrowth||!pocketFirst))Pocket(source,turn);
+                                if(cfg.branchGrowth){
+                                    bool branch=branchIntent.Contains(source.road),turn=turnIntent.Contains(source.road);
+                                    // Try real corners or T gaps before a rear
+                                    // wrap consumes the offshoot allowance. When
+                                    // both probabilities select growth, vary the
+                                    // order; recover the unused T gap afterwards.
+                                    bool turnFirst=turn&&(!branch||rng.Next(100)<35);
+                                    bool grown=turnFirst?Pocket(source,true):branch&&Pocket(source,false);
+                                    if(!grown&&turnFirst&&branch)grown=Pocket(source,false);
+                                    if(!grown&&!turnFirst&&turn)grown=Pocket(source,true);
+                                    // No selected corner/branch: sometimes extend
+                                    // the already productive street straight.
+                                    bool straightTried=!grown&&!branch&&!turn&&rng.Next(100)<45;
+                                    if(straightTried)grown=ContinueStraight(source);
+                                    // Retain the actual back-to-back row solver and
+                                    // recover it even after an independent offshoot.
+                                    if(!grown)grown=Extend(source,turn);
+                                    else if(RootRoom())Extend(source,false);
+                                    if(!grown&&!reserved&&!straightTried&&rng.Next(100)<35)ContinueStraight(source);
+                                }else{
+                                    bool branch=reserved||rng.Next(100)<cfg.v51BranchChance;
+                                    bool turn=rng.Next(100)<cfg.v51TurnChance;
+                                    bool pocketFirst=branch&&(reserved||!turn);
+                                    bool grown=pocketFirst&&Pocket(source,false);
+                                    if(!grown)grown=Extend(source,turn);
+                                    if(!grown&&branch&&!pocketFirst)Pocket(source,turn);
+                                }
                             }
                             FillUnusedJunction(source.road);
                         }
@@ -1705,39 +1843,55 @@ namespace Aftermath.Prototype.Editor
             ReplayStage("Yellow secondary roads");
             var secondaries=new List<List<Vector2>>();
             if(experimentalV4)v4YellowRoads=new EstateSpace(-.001f);
-            // Legacy station order remains unchanged. V6 retries alternate
-            // stations and bearings, round-robin across accepted main routes.
-            var branchStations=new List<(int main,int station,int side)>();
-            if(branchGrowth){
-                v6YellowAccepted=new int[trunks.Count];
-                var perMain=new List<List<(int main,int station,int side)>>();
-                for(int m=0;m<trunks.Count;m++){
-                    var nodes=new List<int>();
-                    for(int n=1;n<trunks[m].Count-1;n++)nodes.Add(n);
-                    int count=trunks[m].Count;
-                    float Priority(int n){
-                        float at=n/(float)(count-1),best=1;
-                        for(int k=0;k<v6YellowTarget;k++)
-                            best=Mathf.Min(best,Mathf.Abs(at-(k+.5f)/Math.Max(1,v6YellowTarget)));
-                        return best;
+            // Walk each main route in its own forward direction. The preferred
+            // side changes only after a route is actually accepted, never after
+            // a rejected bearing or station. Keep round-robin fairness across mains.
+            IEnumerable<(int main,int station,int side)> BranchStations(){
+                if(!branchGrowth){
+                    if(trunks.Count>0)for(int j=0;j<tileCount*2;j++){
+                        int target=j/2,owner=target%trunks.Count;var trunk=trunks[owner];
+                        int station=Mathf.Clamp(Mathf.RoundToInt((trunk.Count-1)*(.08f+.84f*((target/trunks.Count+.5f+(j%2==0?-.16f:.16f))/(Mathf.Ceil(tileCount/(float)trunks.Count))))),1,trunk.Count-2);
+                        yield return (owner,station,j%2==0?1:-1);
                     }
-                    nodes.Sort((x,y)=>{int c=Priority(x).CompareTo(Priority(y));return c!=0?c:x.CompareTo(y);});
-                    var tries=new List<(int main,int station,int side)>();
-                    // Two alternative bearings per station/side, in deterministic
-                    // order, with preferred stations distributed along the trunk.
-                    for(int pass=0;pass<4;pass++)for(int n=0;n<nodes.Count;n++)
-                        tries.Add((m,nodes[n],(n+pass)%2==0?1:-1));
-                    perMain.Add(tries);
+                    yield break;
                 }
-                int longest=0;foreach(var list in perMain)longest=Math.Max(longest,list.Count);
-                for(int i=0;i<longest;i++)foreach(var list in perMain)if(i<list.Count)branchStations.Add(list[i]);
-            }else if(trunks.Count>0)for(int j=0;j<tileCount*2;j++){
-                int target=j/2;int owner=target%trunks.Count;var trunk=trunks[owner];
-                int station=Mathf.Clamp(Mathf.RoundToInt((trunk.Count-1)*(.08f+.84f*((target/trunks.Count+.5f+(j%2==0?-.16f:.16f))/(Mathf.Ceil(tileCount/(float)trunks.Count))))),1,trunk.Count-2);
-                branchStations.Add((owner,station,j%2==0?1:-1));
+                v6YellowAccepted=new int[trunks.Count];
+                var preferred=new int[trunks.Count];var last=new int[trunks.Count];
+                var exhausted=new bool[trunks.Count];
+                for(int m=0;m<trunks.Count;m++)preferred[m]=rng.Next(2)*2-1;
+                for(int slot=0;slot<v6YellowTarget;slot++)for(int m=0;m<trunks.Count;m++){
+                    if(exhausted[m]||v6YellowAccepted[m]>=v6YellowTarget)continue;
+                    int before=v6YellowAccepted[m],count=trunks[m].Count;
+                    // Seeded jitter within the target interval avoids identical,
+                    // evenly-spaced or opposing junction stations.
+                    float pitch=(count-1)/(float)Math.Max(1,v6YellowTarget);
+                    float centre=Mathf.Max(last[m]+1,(before+.5f+Range(-.28f,.28f))*pitch);
+                    var nodes=new List<int>();
+                    for(int n=last[m]+1;n<count-1;n++)nodes.Add(n);
+                    nodes.Sort((x,y)=>{
+                        int c=Mathf.Abs(x-centre).CompareTo(Mathf.Abs(y-centre));
+                        return c!=0?c:x.CompareTo(y);
+                    });
+                    // Exhaust nearby legal alternatives on the preferred side
+                    // before falling back. Widen the search if neither side fits.
+                    int window=Math.Max(3,Mathf.CeilToInt(pitch));
+                    for(int from=0;from<nodes.Count&&v6YellowAccepted[m]==before;from+=window){
+                        int to=Math.Min(nodes.Count,from+window);
+                        foreach(int side in new[]{preferred[m],-preferred[m]}){
+                            for(int pass=0;pass<2&&v6YellowAccepted[m]==before;pass++)
+                                for(int i=from;i<to&&v6YellowAccepted[m]==before;i++){
+                                    yield return (m,nodes[i],side);
+                                    if(v6YellowAccepted[m]>before){
+                                        last[m]=nodes[i];preferred[m]=-side;
+                                    }
+                                }
+                            if(v6YellowAccepted[m]>before)break;
+                        }
+                    }
+                    if(v6YellowAccepted[m]==before)exhausted[m]=true;
+                }
             }
-            foreach(var candidate in branchStations){
-                if(branchGrowth&&v6YellowAccepted[candidate.main]>=v6YellowTarget)continue;
+            foreach(var candidate in BranchStations()){
                 var trunk=trunks[candidate.main];int station=candidate.station;
                 var start=trunk[station];var tangent=(trunk[station+1]-trunk[station-1]).normalized;
                 int side=candidate.side;
