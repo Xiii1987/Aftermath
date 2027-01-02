@@ -119,6 +119,7 @@ namespace Aftermath.Prototype
             public Use use;
             public Vector2[] points;
             public bool plainLocalEnd; // Legacy local routes retain their turning heads.
+            public bool squareEnd; // V3.1 trimmed terminal: straight asphalt, wrapped pavement.
             public Vector2 bridgeStart,bridgeEnd;
             public bool HasBridge=>(bridgeEnd-bridgeStart).sqrMagnitude>0;
         }

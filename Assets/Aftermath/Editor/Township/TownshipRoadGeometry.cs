@@ -41,7 +41,8 @@ namespace Aftermath.Prototype
         public sealed class Route
         {
             public readonly int priority;
-            readonly bool turningHead;
+            readonly bool turningHead,squareEnd;
+            readonly List<(Vector2 p,Vector2 axis)> corners=new();
             public readonly List<Vector2> points=new List<Vector2>();
             public readonly List<float> arc=new List<float>();
             Vector2 min,max;
@@ -55,7 +56,8 @@ namespace Aftermath.Prototype
             public Route(TownshipPlan.Route route,Vector2 origin,TownshipPlan.Rules settings)
             {
                 priority=TownshipPlan.Priority(route.use);
-                turningHead=priority==1&&!route.plainLocalEnd;
+                squareEnd=route.squareEnd;
+                turningHead=priority==1&&!route.plainLocalEnd&&!squareEnd;
                 Half=TownshipPlan.Asphalt(settings,route.use)*.5f;
                 var p=new List<Vector2>();
                 foreach(var v in route.points) p.Add(v-origin);
@@ -85,13 +87,30 @@ namespace Aftermath.Prototype
             }
             internal bool EndsAt(float s)=>(capStart&&s<.25f)||(capEnd&&Length-s<.25f);
             internal float CapDistance(Vector2 p){float d=-1000;if(capStart)d=Mathf.Max(d,Vector2.Dot(p-points[0],startNormal));if(capEnd)d=Mathf.Max(d,Vector2.Dot(p-points[points.Count-1],endNormal));return d;}
+            internal void Corner(Vector2 p,Vector2 axis)=>corners.Add((p,axis));
+            internal bool NearCorner(Vector2 p,float margin){
+                foreach(var corner in corners)if(BoxDistance(p,corner.p,corner.axis,Half)<=margin)return true;
+                return false;
+            }
+            float BoxDistance(Vector2 p,Vector2 centre,Vector2 axis,float half){
+                var side=new Vector2(-axis.y,axis.x);var q=p-centre;
+                return Mathf.Max(Mathf.Abs(Vector2.Dot(q,axis))-half,Mathf.Abs(Vector2.Dot(q,side))-half);
+            }
             public float Distance(Vector2 p)
             {
                 float d=Mathf.Max(Nearest(p,out _)-Half,CapDistance(p));
                 if(turningHead && !capEnd) d=Mathf.Min(d,Vector2.Distance(p,points[points.Count-1])-Half-2.4f);
+                if(squareEnd&&!capEnd){
+                    var tip=points[points.Count-1];var axis=(tip-points[points.Count-2]).normalized;
+                    var side=new Vector2(-axis.y,axis.x);var delta=p-tip;
+                    float along=Vector2.Dot(delta,axis);
+                    float endBox=Mathf.Max(Mathf.Abs(Vector2.Dot(delta,side))-Half,Mathf.Max(along,-along-Half));
+                    d=Mathf.Min(Mathf.Max(d,along),endBox);
+                }
+                foreach(var corner in corners)d=Mathf.Min(d,BoxDistance(p,corner.p,corner.axis,Half));
                 return d;
             }
-            public float LowerBound(Vector2 p){float x=Mathf.Max(0,Mathf.Max(min.x-p.x,p.x-max.x)),y=Mathf.Max(0,Mathf.Max(min.y-p.y,p.y-max.y));return Mathf.Sqrt(x*x+y*y)-Half-(turningHead ? 2.4f : 0);}
+            public float LowerBound(Vector2 p){float x=Mathf.Max(0,Mathf.Max(min.x-p.x,p.x-max.x)),y=Mathf.Max(0,Mathf.Max(min.y-p.y,p.y-max.y));return Mathf.Sqrt(x*x+y*y)*(squareEnd||corners.Count>0 ? .7071068f : 1f)-Half-(turningHead ? 2.4f : 0)-(squareEnd||corners.Count>0?Half:0);}
         }
         public readonly List<Route> routes=new List<Route>();
         public readonly float pavementWidth,rounding;
@@ -106,7 +125,13 @@ namespace Aftermath.Prototype
             foreach(var r in routes)for(int side=0;side<2;side++){bool start=side==0;float s=start?0:r.Length;var p=r.Point(s);if(p.x< -15||p.y< -15||p.x>N+15||p.y>N+15)continue;
                 Route best=null;float bestDistance=float.PositiveInfinity,along=0;
                 foreach(var other in routes){if(other==r)continue;float d=other.Nearest(p,out float t);if(d>other.Half+.35f||d>=bestDistance||Mathf.Abs(Vector2.Dot(r.Direction(s),other.Direction(t)))>.85f)continue;best=other;bestDistance=d;along=t;}
-                if(best!=null)r.Join(start,best,along);
+                if(best!=null){
+                    bool corner=r.priority==1&&best.priority==1&&Mathf.Abs(r.Half-best.Half)<.01f&&
+                        bestDistance<.01f&&(along<.01f||best.Length-along<.01f)&&
+                        Mathf.Abs(Vector2.Dot(r.Direction(s),best.Direction(along)))<.05f;
+                    if(corner)r.Corner(p,r.Direction(s));
+                    else r.Join(start,best,along);
+                }
             }
         }
         // Smooth only the two closest participating boundaries. A capped side street cannot
@@ -129,7 +154,7 @@ namespace Aftermath.Prototype
         public float QuarterPavementDistance(int x,int y)=>QuarterDistance(x,y)-pavementWidth;
         public void ReleaseVisualSamples(){quarterDistances=null;quarterKnown=null;}
         public float Distance(Vector2 p){float d=1000,second=1000;Route nearest=null,next=null;foreach(var r in routes){if(r.LowerBound(p)>Mathf.Min(second,d+rounding))continue;float b=r.Distance(p);if(b<d){second=d;next=nearest;d=b;nearest=r;}else if(b<second){second=b;next=r;}}
-            if(rounding<=.001f||next==null||nearest.CapDistance(p)>0||next.CapDistance(p)>0)return d;
+            if(rounding<=.001f||next==null||nearest.CapDistance(p)>0||next.CapDistance(p)>0||nearest.NearCorner(p,pavementWidth+rounding)||next.NearCorner(p,pavementWidth+rounding))return d;
             float h=Mathf.Max(rounding-(second-d),0)/rounding;return d-h*h*rounding*.25f;
         }
         // Continuous road pavement only. Tile-based frontage connections are

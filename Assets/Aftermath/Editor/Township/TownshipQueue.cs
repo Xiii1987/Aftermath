@@ -67,6 +67,8 @@ namespace Aftermath.Prototype.Editor
             // local geometry. Global plot weights are already resolved into rows.
             var keyBuilder=new StringBuilder("Township-records-v2|").Append(layer).Append('|').Append(r.seed);
             if(layer==0||layer==1||layer==3)keyBuilder.Append("|garden-obstacles-v9|");
+            if(layer!=4)keyBuilder.Append("|road-corners-v31|");
+            if(layer==1||layer==3)keyBuilder.Append("|underplant-v31|");
             if(data.plan.river?.Active==true)
             {
                 keyBuilder.Append(layer==0 || layer==3 ? "|river-v2|" : "|river-v1|").Append(Stable(data.plan.river));

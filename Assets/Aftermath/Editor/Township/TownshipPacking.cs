@@ -2038,14 +2038,18 @@ namespace Aftermath.Prototype.Editor
             if(total<=0)return;
             var random=new System.Random(unchecked(r.seed*16777619^(i%Across)*73856093^(i/Across)*19349663^19319));
             int n=ChunkSize,clear=Mathf.Clamp(cfg.treeClearance,0,20);
-            float spacing=Mathf.Clamp(cfg.treeSpacing,1,ChunkSize);
+            // V3.1 woodland samples reserve ground contact rather than a
+            // full canopy. Keep spacing adjustable, with overlapping crowns.
+            bool denseWoodland=manifest.plan.localEstates&&manifest.plan.layoutInputs!=null&&
+                manifest.plan.layoutInputs.StartsWith("TownshipV3|V3.1|",StringComparison.Ordinal);
+            float spacing=Mathf.Clamp(cfg.treeSpacing*(denseWoodland ? .65f : 1f),1,ChunkSize);
             for(int y=0;y<n;y++)for(int x=0;x<n;x++){
                 var cell=new Vector2Int(x,y);
                 if(!Eligible(cell))continue;
                 bool green=manifest.plan.At((ox+x)/TownshipPlan.Metres,(oy+y)/TownshipPlan.Metres)==TownshipPlan.Use.Green;
                 float chance=manifest.settings.overallTreeDensity*(green?manifest.settings.greenZoneDensity:manifest.settings.greenbeltDensity);
                 if(manifest.plan.localEstates){
-                    // Each approved woodland sample represents a 7 m square. Avoid
+                    // Each approved woodland sample reserves a viable trunk location. Avoid
                     // applying the sparse world probability a second time.
                     if(!woodlandCells.Contains(new Vector2Int(ox+x,oy+y)))continue;
                     chance=Mathf.Clamp01(chance/.0015f);

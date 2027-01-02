@@ -283,14 +283,15 @@ namespace Aftermath.Prototype.Editor
 
         static bool PlantProp(TownshipPayload.GardenProp prop){
             if(!prop.prefab)return false;
-            // Explicit opt-in, or a clearly named non-solid foliage prefab.
+            // Collision bounds of foliage often include the canopy. They
+            // still reserve navigation, but aren't a solid ground surface.
             var name=prop.prefab.name.ToLowerInvariant();
             if(name.Contains("[underplant]"))return true;
-            if(prop.blocked!=null&&prop.blocked.Length!=0)return false;
-            foreach(var word in new[]{"planter","pot","box","fence","wall","bench","shed","paving","concrete","stand"})
-                if(name.Contains(word))return false;
-            return name.Contains("bush")||name.Contains("shrub")||name.Contains("hedge")||
-                name.Contains("plant")||name.Contains("fern")||name.Contains("flower");
+            foreach(var word in new[]{"planter","pot","box","fence","wall","bench","shed","paving","concrete","stand","table","chair","statue","barbecue","bin","fountain"})
+                if(name.Contains(word)&&!(word=="box"&&name.Contains("boxwood")))return false;
+            return name.Contains("tree")||name.Contains("bush")||name.Contains("shrub")||name.Contains("hedge")||
+                name.Contains("plant")||name.Contains("fern")||name.Contains("flower")||name.Contains("foliage")||
+                name.Contains("grass")||name.Contains("ivy")||name.Contains("boxwood")||prop.blocked==null||prop.blocked.Length==0;
         }
 
         static void Exclude(TownshipChunk c,Row row,Vector2 origin)
