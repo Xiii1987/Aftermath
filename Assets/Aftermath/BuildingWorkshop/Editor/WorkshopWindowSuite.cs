@@ -9,8 +9,8 @@ namespace Aftermath.BuildingWorkshop.Editor
     // Keep the existing Workshop window identity so Unity restores saved layouts and drafts.
     public sealed partial class WorkshopWindow
     {
-        internal enum Page { Sandbox, World, Workshop, Materials, Lighting, Props, Characters, Township, Home }
-        static readonly string[] Pages={"Sandbox Manager","World Builder","Building Workshop","Materials Lab","Stylise / Lighting","Prop Workshop","Character Lab","Township","Home"};
+        internal enum Page { Sandbox, World, Workshop, Materials, Lighting, Props, Characters, Township, Home, Interface }
+        static readonly string[] Pages={"Sandbox Manager","World Builder","Building Workshop","Materials Lab","Stylise / Lighting","Prop Workshop","Character Lab","Township","Home","Interface Workshop"};
         [SerializeField] TownshipPanel township;
         [SerializeField] Page page=Page.Home;
         [SerializeField] PrototypeTools sandbox;
@@ -114,12 +114,13 @@ namespace Aftermath.BuildingWorkshop.Editor
                 }finally{EditorGUIUtility.labelWidth=previous;EditorGUILayout.EndScrollView();}
             }
         }
-        static readonly Page[] destinations={Page.Home,Page.Sandbox,Page.Workshop,Page.Materials,Page.Lighting,Page.Props,Page.Characters,Page.Township};
-        static readonly string[] icons={"SettingsIcon","","Prefab Icon","Material Icon","Light Icon","Mesh Icon","Avatar Icon","Terrain Icon"};
+        static readonly Page[] destinations={Page.Home,Page.Sandbox,Page.Workshop,Page.Materials,Page.Lighting,Page.Props,Page.Characters,Page.Township,Page.Interface};
+        static readonly string[] icons={"SettingsIcon","","Prefab Icon","Material Icon","Light Icon","Mesh Icon","Avatar Icon","Terrain Icon","SettingsIcon","Canvas Icon"};
         void DrawSuite(){
             if(page==Page.World)page=Page.Home;
             void Go(Page next){
                 GUI.FocusControl(null);
+                if(page==Page.Interface){interfaceDesigner?.Dispose();interfaceDesigner=null;}
                 if(page==Page.Props)ReleasePropPreview();
                 if(page==Page.Characters&&characterLab)characterLab.PausePreview();
                 page=next;Repaint();
@@ -153,6 +154,7 @@ namespace Aftermath.BuildingWorkshop.Editor
                 }
             }
             switch(page){
+                case Page.Interface: DrawInterfaceWorkshop();break;
                 case Page.Township: Panel(ref township).Draw();break;
                 case Page.Sandbox: Panel(ref sandbox).Draw(this);break;
                 case Page.World: WorldPanel.Draw();break;

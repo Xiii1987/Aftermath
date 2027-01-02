@@ -13,7 +13,7 @@ namespace Aftermath.Prototype
         public List<BuildingState> buildings;public List<RegionState> regions;public List<SurvivorState> survivors;public List<ZombieRecord> zombies;public List<SimulationEvent> events;
     }
     [DisallowMultipleComponent]
-    public sealed class AftermathGame : MonoBehaviour
+    public sealed partial class AftermathGame : MonoBehaviour
     {
         public SandboxSettings preset;
         public UrbanWorldProfile urbanProfile;
@@ -174,7 +174,7 @@ namespace Aftermath.Prototype
             presentation ??= new SurvivorPresentation(cam,actors,worldRoot.transform);
             presentation.Tick(selected,showPaths,showSurvivorNames,hideHud);
         }
-        void OnDisable(){visibility?.Dispose();visibility=null;presentation?.Dispose();presentation=null;}
+        void OnDisable(){if(workshopHUD)workshopHUD.gameObject.SetActive(false);visibility?.Dispose();visibility=null;presentation?.Dispose();presentation=null;}
         internal void OccupiedChunks(HashSet<int> result,int across)
         {
             result.Clear();
@@ -251,6 +251,8 @@ namespace Aftermath.Prototype
 
         void Update()
         {
+            if(workshopHUD&&!workshopHUD.gameObject.activeSelf)workshopHUD.gameObject.SetActive(true);
+            SyncWorkshop();
             if(!ready||Loading) return;
             if(Screen.width!=lastWidth||Screen.height!=lastHeight)
                 using(profileResize.Auto()) Resize();
@@ -262,7 +264,7 @@ namespace Aftermath.Prototype
             }
             for(int i=0;i<3;i++) if(!Input.GetMouseButton(i)) uiMouseCapture&=~(1<<i);
             using(profileCamera.Auto())
-                cameraRig.Tick(real,GUIUtility.keyboardControl==0&&!PointerOverHud(pointer)&&!draggingMenu&&uiMouseCapture==0,mapRect);
+                cameraRig.Tick(real,(!workshopHUD||(!workshopHUD.Blocks&&!workshopHUD.Typing))&&GUIUtility.keyboardControl==0&&!PointerOverHud(pointer)&&!draggingMenu&&uiMouseCapture==0,mapRect);
             if(speed>0)
             {
                 AtmosphereSeconds+=real*speed;
@@ -348,7 +350,7 @@ namespace Aftermath.Prototype
                 ||(showSurvivors&&SurvivorRect.Contains(p))
                 ||(showLog&&logRect.Contains(p))
                 ||(showSandbox&&SandboxRect.Contains(p))
-                ||(showInspector&&!showSandbox&&InspectorRect.Contains(p));
+                ||(showInspector&&(!workshopHUD||!workshopHUD.ReplacesInspector)&&!showSandbox&&InspectorRect.Contains(p));
         }
         static Texture2D CreateAvatarFallback(){
             var tex=new Texture2D(48,48,TextureFormat.RGBA32,false);
@@ -396,6 +398,7 @@ namespace Aftermath.Prototype
             if(!hideHud&&e.type==EventType.Repaint)DrawMapOverlay();
             Vector2 screenPointer=e.mousePosition, pointer=screenPointer/HudScale;
             bool pointerEvent=e.isMouse||e.type==EventType.ScrollWheel;
+            if(workshopHUD&&((pointerEvent&&workshopHUD.Blocks)||(e.isKey&&workshopHUD.Typing))){e.Use();return;}
             bool overHud=PointerOverHud(pointer);
             int bit=e.button>=0&&e.button<3?1<<e.button:0;
             bool captured=uiMouseCapture!=0;
@@ -414,7 +417,7 @@ namespace Aftermath.Prototype
                 if(showColony)DrawColonySelector();
                 if(showSurvivors)DrawSurvivorBar();
                 if(showSandbox)DrawInspectorWindow(true);
-                else if(showInspector)DrawInspectorWindow(false);
+                else if(showInspector&&(!workshopHUD||!workshopHUD.ReplacesInspector))DrawInspectorWindow(false);
                 if(showColony&&colonyDropdown)DrawColonyDropdown();
                 GUI.enabled=enabled&&!logOwnsPointer;
                 DrawMenu();
