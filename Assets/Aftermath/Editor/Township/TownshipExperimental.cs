@@ -175,6 +175,13 @@ namespace Aftermath.Prototype.Editor
                 return false;
             }
             internal void Add(EstateBox b)=>Check(b,true);
+            internal void Remove(EstateBox b){
+                if(!all.Remove(b))return;
+                float dx=b.Span(Vector2.right),dy=b.Span(Vector2.up);
+                for(int i=Mathf.FloorToInt((b.p.x-dx)/40);i<=Mathf.FloorToInt((b.p.x+dx)/40);i++)
+                for(int j=Mathf.FloorToInt((b.p.y-dy)/40);j<=Mathf.FloorToInt((b.p.y+dy)/40);j++)
+                    if(cells.TryGetValue(new Vector2Int(i,j),out var list))list.Remove(b);
+            }
             internal void Restore(int count){
                 var keep=all.GetRange(0,count);
                 cells.Clear();all.Clear();foreach(var box in keep)Add(box);
@@ -393,10 +400,10 @@ namespace Aftermath.Prototype.Editor
                     cfg.v4GreyCount++;
                     cfg.V5Road(this,roads.Count-1);
                 }
-                int Pack(Vector2 a,Vector2 b,int side,List<TownshipPlanner.EstatePattern> pool,int rearDepth=0){
+                int Pack(Vector2 a,Vector2 b,int side,List<TownshipPlanner.EstatePattern> pool,int rearDepth=0,int firstLimit=-1){
                     int before=cfg.v3Lots.Count;
                     cfg.V3Pack(World(a),World(b),side,reserve+cfg.tileSetback,pool,rng,style,this,null,
-                        cfg.tileResidentialDensity,roadHalf:reserve,roadKind:4,rearDepth:rearDepth);
+                        cfg.tileResidentialDensity,roadHalf:reserve,roadKind:4,rearDepth:rearDepth,firstLimit:firstLimit);
                     return cfg.v3Lots.Count-before;
                 }
                 bool ClearBranch(Vector2 a,Vector2 b,int parent){
@@ -438,7 +445,7 @@ namespace Aftermath.Prototype.Editor
                         }
                     return count==0?-1:count*sampleWidth/(float)length;
                 }
-                bool TryStreet(Vector2 a,Vector2 direction,int target,int depth,int parent=-1){
+                bool TryStreetAt(Vector2 a,Vector2 direction,int target,int depth,int parent=-1){
                     if((parent<0 ? !RootRoom() : !ChildRoom(depth-1,parent:parent))||depth>cfg.tileDepth||
                         !HookAllowed(direction,parent))return false;
                     cfg.v4GreyTrials++;
@@ -450,6 +457,19 @@ namespace Aftermath.Prototype.Editor
                         int replayId=ReserveRoad(a,b);
                         int first=cfg.v3Lots.Count;
                         var end=b-direction*reserve;
+                        int entranceLimit=cfg.branchGrowth?reserve+7:-1;
+                        if(cfg.branchGrowth){
+                            bool firstFits=false;
+                            for(int side=-1;side<=1&&!firstFits;side+=2)
+                                firstFits=cfg.V3Pack(World(a),World(end),side,offset,patterns,new System.Random(0),
+                                    style,this,null,100,roadHalf:reserve,roadKind:4,probeOnly:true,firstLimit:entranceLimit);
+                            if(!firstFits){
+                                cfg.tileSpace.Restore(space);cfg.v3Roads.Restore(road);cfg.v3LocalRoads.Restore(local);
+                                cfg.ReplayRollback(replayMark);
+                                cfg.V3Reject("Grey entrance: no complete corner unit");
+                                continue;
+                            }
+                        }
                         int gapHalf=Math.Max(reserve+1,(minimum+1)/2),gapStation=0,gapSide=0;
                         int safe=minimum+reserve+gapHalf+7;
                         if(depth<cfg.tileDepth&&(cfg.branchGrowth||roads.Count+1<cfg.tileArms)&&length>2*safe&&
@@ -457,10 +477,11 @@ namespace Aftermath.Prototype.Editor
                             gapStation=rng.Next(safe,length-safe+1);gapSide=rng.Next(2)*2-1;
                         }
                         for(int side=-1;side<=1;side+=2){
+                            int startLimit=cfg.v3Lots.Count>first?-1:entranceLimit;
                             if(side==gapSide){
-                                Pack(a,a+direction*(gapStation-gapHalf),side,patterns);
-                                Pack(a+direction*(gapStation+gapHalf),end,side,patterns);
-                            }else Pack(a,end,side,patterns);
+                                int count=Pack(a,a+direction*(gapStation-gapHalf),side,patterns,firstLimit:startLimit);
+                                if(!cfg.branchGrowth||count>0||cfg.v3Lots.Count>first)Pack(a+direction*(gapStation+gapHalf),end,side,patterns);
+                            }else Pack(a,end,side,patterns,firstLimit:startLimit);
                         }
                         if(cfg.v3Lots.Count>first){
                             if(cfg.branchGrowth){if(parent<0)v6Roots++;else{v6Offshoots++;offshootParents.Add(parent);}}
@@ -474,6 +495,46 @@ namespace Aftermath.Prototype.Editor
                         cfg.ReplayRollback(replayMark);
                     }
                     cfg.V3Reject("V5.1 branch: no legal frontage");return false;
+                }
+                bool TryStreet(Vector2 a,Vector2 direction,int target,int depth,int parent=-1){
+                    if(!cfg.branchGrowth)return TryStreetAt(a,direction,target,depth,parent);
+                    // Sample integer-grid positions near the proposed corner;
+                    // rank actual opposing frontage capacity before trying them.
+                    var candidates=new List<(Vector2 at,float score)>();
+                    var tangent=V3Normal(direction);
+                    var shifts=new HashSet<int>();
+                    for(int shift=-6;shift<=6;shift++)shifts.Add(shift);
+                    if(parent>=0){
+                        var source=roads[parent];var heading=(source.b-source.a).normalized;
+                        foreach(var lot in cfg.v3Lots){
+                            if(lot.estate!=this||lot.roadKind!=4)continue;
+                            var front=Local(lot.p-lot.rear*lot.offset);
+                            var end=Local(lot.p+lot.along*lot.width-lot.rear*lot.offset);
+                            if(Mathf.Abs(Vector2.Dot(front-source.a,V3Normal(heading)))>.01f||
+                                Mathf.Abs(Vector2.Dot(end-front,V3Normal(heading)))>.01f)continue;
+                            foreach(var edge in new[]{front,end})for(int sign=-1;sign<=1;sign+=2){
+                                int shift=Mathf.RoundToInt(Vector2.Dot(edge-a,tangent))+sign*(reserve+lot.gap);
+                                if(Mathf.Abs(shift)<=24)shifts.Add(shift);
+                            }
+                        }
+                    }
+                    var ordered=new List<int>(shifts);ordered.Sort();
+                    foreach(int shift in ordered){
+                        var at=a+tangent*shift;
+                        if(parent<0&&Mathf.Abs(at.x)>spineHalf-reserve)continue;
+                        if(parent>=0){
+                            var source=roads[parent];var d=source.b-source.a;
+                            float t=Vector2.Dot(at-source.a,d)/d.sqrMagnitude;
+                            if(t<0||t>1||(source.a+d*t-at).sqrMagnitude>.01f)continue;
+                        }
+                        float score=PocketScore(at,direction,target,parent);
+                        if(score>=0)candidates.Add((at,score-Mathf.Abs(shift)*.001f));
+                    }
+                    candidates.Sort((x,y)=>y.score.CompareTo(x.score));
+                    foreach(var candidate in candidates)if(TryStreetAt(candidate.at,direction,target,depth,parent))return true;
+                    // The full-length capacity probe can fail where a shorter
+                    // branch still fits; retain the original shortening trial.
+                    return TryStreetAt(a,direction,target,depth,parent);
                 }
                 bool FirstStreet(int station,int sign){
                     // Full-length spurs are occasional. Short and medium streets
@@ -613,7 +674,7 @@ namespace Aftermath.Prototype.Editor
                                     // The inward row is bounded by exactly this rear
                                     // run. It must fit before any road is accepted.
                                     int side=Vector2.Dot(V3Normal(hi-lo),-outward)>0?1:-1;
-                                    Pack(lo,hi,side,pool,depth);
+                                    Pack(lo,hi,side,pool,depth,firstLimit:cfg.branchGrowth?1:-1);
                                     if(cfg.v3Lots.Count==first){
                                         cfg.tileSpace.Restore(space);cfg.v3Roads.Restore(road);cfg.v3LocalRoads.Restore(local);
                                         cfg.ReplayRollback(replayMark);
@@ -677,9 +738,13 @@ namespace Aftermath.Prototype.Editor
                             FillUnusedJunction(source.road);
                         }
                 }
-                // Fit heads only at genuine dead ends after growth, never in
-                // a corner or over an authored lot / water reserve.
+                if(!cfg.branchGrowth)FinishOrganicHeads(cfg);
+            }
+            internal void FinishOrganicHeads(TownshipPanel cfg){
+                int reserve=(int)organicHalf;
+                // Fit heads only at genuine dead ends after completion and trim.
                 for(int i=0;i<roads.Count;i++){
+                    if(squareEnds.Contains(i))continue;
                     var r=roads[i];
                     if(roads.Exists(other=>!other.Equals(r)&&
                         ((other.a-r.b).sqrMagnitude<.01f||(other.b-r.b).sqrMagnitude<.01f)))continue;
@@ -786,6 +851,94 @@ namespace Aftermath.Prototype.Editor
                 }
             }
 
+            internal void CompleteOrganic(TownshipPanel cfg){
+                int reserve=(int)organicHalf;
+                int original=roads.Count;
+                if(original==0)return;
+                // Revisit every accepted frontage once, before adding any links.
+                // Removed roadside units are committed only as part of a legal
+                // denser replacement, never as speculative road clearance.
+                for(int i=0;i<original;i++){
+                    var r=roads[i];
+                    var a=World(r.a);var b=World(r.b);var direction=(b-a).normalized;
+                    for(int side=-1;side<=1;side+=2){
+                        int occupied=0;
+                        foreach(var lot in cfg.v3Lots){
+                            if(lot.estate!=this||lot.roadKind!=4||Vector2.Dot(lot.along,direction)*side<.999f)continue;
+                            var front=lot.p-lot.rear*lot.offset;
+                            if(Mathf.Abs(Vector2.Dot(front-a,V3Normal(direction)))>.01f)continue;
+                            float u=Vector2.Dot(front-a,direction),v=Vector2.Dot(front+lot.along*lot.width-a,direction);
+                            if(Mathf.Min(u,v)>=-.01f&&Mathf.Max(u,v)<=(b-a).magnitude+.01f)occupied+=lot.width;
+                        }
+                        cfg.V3Pack(a,b,side,reserve+cfg.tileSetback,patterns,rng,style,this,null,
+                            cfg.tileResidentialDensity,roadHalf:reserve,roadKind:4,replaceRoadside:true,occupiedFrontage:occupied);
+                    }
+                }
+                cfg.V5Lots(0,cfg.v3Lots.Count);
+                int budget=Math.Min(4,original),added=0;
+                int maximum=Math.Min(45,Math.Max(24,cfg.tileLength/3));
+                for(int i=0;i<original&&added<budget;i++){
+                    var source=roads[i];var heading=(source.b-source.a).normalized;
+                    var a=World(source.b);
+                    // A dead end with an existing junction must not be extended.
+                    bool AtEnd(Vector2 p,Vector2 u,Vector2 v){
+                        var d=v-u;
+                        return d.sqrMagnitude>.001f&&(u+d*Mathf.Clamp01(Vector2.Dot(p-u,d)/d.sqrMagnitude)-p).sqrMagnitude<1;
+                    }
+                    bool joined=false;
+                    for(int j=0;j<roads.Count&&!joined;j++)if(i!=j)joined=AtEnd(source.b,roads[j].a,roads[j].b);
+                    if(joined||cfg.localLinks.Exists(l=>AtEnd(a,l.a,l.b)))continue;
+                    var own=V3Strip(World(source.a),a,reserve,reserve);
+                    int receiver=-1;float distance=maximum+1;
+                    // Exact heading (zero deviation), same rotated grid, no
+                    // diagonal endpoint stitching. Include collinear ends.
+                    for(int j=0;j<roads.Count;j++){
+                        if(j==i)continue;
+                        var r=roads[j];var d=r.b-r.a;var q=r.a-source.b;
+                        float cross=heading.x*d.y-heading.y*d.x;
+                        float t;
+                        if(Mathf.Abs(cross)<.0001f){
+                            if(Mathf.Abs(Vector2.Dot(q,V3Normal(heading)))>.01f)continue;
+                            t=Mathf.Min(Vector2.Dot(q,heading),Vector2.Dot(r.b-source.b,heading));
+                        }else{
+                            t=(q.x*d.y-q.y*d.x)/cross;
+                            float u=(q.x*heading.y-q.y*heading.x)/cross;
+                            if(u<0||u>1)continue;
+                        }
+                        if(t>2*reserve&&t<=maximum&&t<distance){receiver=j;distance=t;}
+                    }
+                    bool Try(float length,int target){
+                        var end=source.b+heading*length;var b=World(end);
+                        var body=V3Strip(a,b,reserve,reserve);
+                        EstateBox other=default;
+                        if(target>=0){var r=roads[target];other=V3Strip(World(r.a),World(r.b),reserve,reserve);}
+                        if(!cfg.V3Inside(body)||cfg.v3Water.Check(body)||cfg.v3Plots.Check(body)||
+                            cfg.v3Arterials.Check(body)||cfg.v4YellowRoads.Check(body)||
+                            cfg.v3Roads.Check(body,filter:box=>!box.Equals(own)&&(target<0||!box.Equals(other))))return false;
+                        int space=cfg.tileSpace.all.Count,road=cfg.v3Roads.all.Count,local=cfg.v3LocalRoads.all.Count;
+                        var mark=cfg.ReplayMark();
+                        cfg.tileSpace.Add(body);cfg.v3Roads.Add(body);cfg.v3LocalRoads.Add(body);
+                        int id=cfg.recordingReplay!=null?cfg.ReplayRoad(Use.Local,new[]{a,b},road):-1;
+                        int first=cfg.v3Lots.Count;
+                        for(int side=-1;side<=1;side+=2)
+                            cfg.V3Pack(a,b,side,reserve+cfg.tileSetback,patterns,rng,style,this,null,
+                                cfg.tileResidentialDensity,roadHalf:reserve,roadKind:4);
+                        if(target<0&&cfg.v3Lots.Count==first){
+                            cfg.tileSpace.Restore(space);cfg.v3Roads.Restore(road);cfg.v3LocalRoads.Restore(local);
+                            cfg.ReplayRollback(mark);return false;
+                        }
+                        roads.Add((source.b,end,false));cfg.v4GreyCount++;
+                        if(id>=0)replayRoadIds[roads.Count-1]=id;
+                        cfg.V5Road(this,roads.Count-1);cfg.V5Lots(first,cfg.v3Lots.Count);
+                        return true;
+                    }
+                    if(receiver>=0&&Try(distance,receiver)){added++;continue;}
+                    for(int length=maximum;length>=2*reserve+8;length-=8)
+                        if(Try(length,-1)){added++;break;}
+                }
+                BuildOutline();
+            }
+
             internal void TrimRedundantEnds(TownshipPanel cfg){
                 if(!cfg.branchGrowth)return;
                 for(int i=0;i<roads.Count;i++){
@@ -816,9 +969,13 @@ namespace Aftermath.Prototype.Editor
                         V3Strip(end,b,organicHalf).Hits(V3Strip(u,v,organicHalf));
                     for(int j=0;j<roads.Count&&!connected;j++)if(i!=j)connected=TailContact(World(roads[j].a),World(roads[j].b));
                     if(connected||cfg.localLinks.Exists(l=>TailContact(l.a,l.b)))continue;
+                    var old=V3Strip(a,b,organicHalf,organicHalf);
+                    var shortened=V3Strip(a,end,organicHalf,organicHalf);
+                    cfg.v3Roads.Remove(old);cfg.v3LocalRoads.Remove(old);cfg.tileSpace.Remove(old);
+                    cfg.v3Roads.Add(shortened);cfg.v3LocalRoads.Add(shortened);cfg.tileSpace.Add(shortened);
                     roads[i]=(r.a,Local(end),false);squareEnds.Add(i);
                     if(replayRoadIds.TryGetValue(i,out int replayId))
-                        cfg.ReplayRoadEdit(replayId,Use.Local,new[]{a,end},square:true);
+                        cfg.ReplayRoadEdit(replayId,Use.Local,new[]{a,end},square:true,extra:shortened,replaceReserve:true);
                 }
             }
 
@@ -1002,6 +1159,35 @@ namespace Aftermath.Prototype.Editor
         readonly List<(Vector2 a,Vector2 b)> v3Seams=new();
         readonly Dictionary<string,int> v3Rejects=new();
         readonly Dictionary<string,float> v3Eligible=new(),v3Filled=new(),v3Usable=new();
+        readonly Dictionary<int,List<EstateBox>> provisionalRoadside=new();
+        readonly Dictionary<EstateBox,int> provisionalReserves=new();
+        int v3NextUnit;
+        // Only residential frontage is provisional. Commercial allocations and
+        // other estates are never entered in this index.
+        void RemoveProvisional(HashSet<int> units){
+            if(units.Count==0)return;
+            var removed=v3Lots.FindAll(l=>units.Contains(l.unit));
+            if(recordingReplay!=null)ReplayRemovePlots(units,removed.Count);
+            if(productionRoutes==null){
+                int step=++v5Total;
+                foreach(var lot in removed)v5Removed[lot]=step;
+            }
+            foreach(int id in units){
+                foreach(var box in provisionalRoadside[id]){
+                    v3Plots.Remove(box);tileSpace.Remove(box);provisionalReserves.Remove(box);
+                }
+                provisionalRoadside.Remove(id);
+            }
+            foreach(var lot in removed){
+                var box=lot.Box;
+                var key=(lot.asset,Mathf.FloorToInt((box.p.x+mapHalf)/125),Mathf.FloorToInt((box.p.y+mapHeight)/125));
+                if(v3Counts.TryGetValue(key,out int used)){if(used<=1)v3Counts.Remove(key);else v3Counts[key]=used-1;}
+                v3Used-=lot.width*lot.depth;
+                if(lot.metric!=null)V3AddMetric(v3Filled,lot.metric,-lot.width);
+            }
+            v3Lots.RemoveAll(l=>units.Contains(l.unit));
+            tileCatalogueAudit.Add($"Estate completion replaced {removed.Count} provisional roadside homes.");
+        }
         readonly Dictionary<(BuildingTemplate,int,int),int> v3Counts=new();
         EstateSpace v3Roads,v3Water,v3Plots,v3EarlierEstatePlots,v3Arterials,v3LocalRoads;
         float v3Used,v3Developable;
@@ -1010,6 +1196,7 @@ namespace Aftermath.Prototype.Editor
         {
             internal Vector2 p,along,rear;
             internal int width,depth,core,party,group,unit,roadKind,gap;
+            internal string metric;
             internal float offset,sourceHalf;
             internal bool mirror;
             internal Use use;
@@ -1107,7 +1294,8 @@ namespace Aftermath.Prototype.Editor
         // Length and weight belong to actual authored units. A semi or terrace is
         // accepted atomically, including its full optional rear mask and side gap.
         bool V3Pack(Vector2 a,Vector2 b,int side,float offset,List<TownshipPlanner.EstatePattern> pool,
-            System.Random rng,int group,LocalEstate estate,string metric,int chance,bool placeholder=false,Use zone=Use.Housing,float roadHalf=7,int roadKind=2,int rearDepth=0,bool probeOnly=false,EstateSpace probeAvoid=null,Action<EstateBox> probeFound=null)
+            System.Random rng,int group,LocalEstate estate,string metric,int chance,bool placeholder=false,Use zone=Use.Housing,float roadHalf=7,int roadKind=2,int rearDepth=0,bool probeOnly=false,EstateSpace probeAvoid=null,Action<EstateBox> probeFound=null,
+            int firstLimit=-1,bool replaceRoadside=false,int occupiedFrontage=0)
         {
             float length=(b-a).magnitude;
             if(length<4)return false;
@@ -1135,7 +1323,7 @@ namespace Aftermath.Prototype.Editor
             bool continuous=branchGrowth&&zone==Use.Housing&&!placeholder;
             // The density slider becomes a contiguous occupied-frontage target,
             // rather than random holes between otherwise legal housing units.
-            int packed=0,target=continuous?Mathf.CeilToInt(limit*chance/100f):limit;
+            int packed=occupiedFrontage,target=continuous?Mathf.CeilToInt(limit*chance/100f):limit;
             var preferred=pool;
             if(continuous&&estate!=null&&pool.Count>0){
                 int widest=0;foreach(var p in pool)widest=Math.Max(widest,p.width*p.min+2*p.gap);
@@ -1154,6 +1342,7 @@ namespace Aftermath.Prototype.Editor
                 }
             }
             while(cursor<limit&&(!continuous||packed<target)){
+                if(firstLimit>=0&&packed==0&&cursor>firstLimit)break;
                 var choices=new List<TownshipPlanner.EstatePattern>(pool.FindAll(p=>p.width*p.min+2*p.gap<=limit-cursor));
                 if(placeholder&&choices.Count==0&&pool.Count==0){
                     int width=zone==Use.Shops?14:32,depth=zone==Use.Shops?20:38;
@@ -1162,12 +1351,20 @@ namespace Aftermath.Prototype.Editor
                 }
                 if(choices.Count==0){Reject("No fitting catalogue unit");break;}
                 bool placed=false,skipped=false;
+                int attempts=0;
                 string reason="Road or junction";
                 while(choices.Count>0){
                     // Exhaust preferred types at this exact station before
                     // selecting narrower eligible units from other groups.
                     var candidates=continuous?choices.FindAll(p=>preferred.Contains(p)):choices;
                     if(candidates.Count==0)candidates=choices;
+                    // First retain weighted variety; at the same edge, retry
+                    // the narrowest complete eligible units before advancing.
+                    if(continuous&&attempts++>0){
+                        int narrow=int.MaxValue;
+                        foreach(var p in candidates)narrow=Math.Min(narrow,p.width*p.min+2*p.gap);
+                        candidates=candidates.FindAll(p=>p.width*p.min+2*p.gap==narrow);
+                    }
                     double total=0;
                     double Weight(TownshipPlanner.EstatePattern p)=>(double)Math.Max(1,p.weight)*(estate==null?(p.group==null?100:p.group.weight*100):p.pair?tileMix:100-tileMix);
                     int remaining=limit-cursor;
@@ -1199,6 +1396,16 @@ namespace Aftermath.Prototype.Editor
                     int span=2*choice.gap;foreach(var p in unit)span+=p.width;
                     if(cursor+span>limit){reason="Unit width";continue;}
                     var batch=new List<V3Lot>();
+                    var displaced=replaceRoadside&&!probeOnly?new HashSet<int>():null;
+                    bool PlotBlocked(EstateBox box){
+                        if(displaced==null)return v3Plots.Check(box);
+                        return v3Plots.Check(box,filter:other=>{
+                            if(provisionalReserves.TryGetValue(other,out int id)&&other.Hits(box,.001f)){
+                                displaced.Add(id);return false;
+                            }
+                            return true;
+                        });
+                    }
                     // Maintain the authored facing frame but traverse both sides
                     // from the original junction outwards.
                     int station=continuous&&side<0?limit-cursor-span:cursor;
@@ -1214,11 +1421,11 @@ namespace Aftermath.Prototype.Editor
                     var apron=new EstateBox(start+along*(station+span*.5f)-rear*(half*.5f),along,span*.5f,half*.5f);
                     if(!V3Inside(access)){reason="Map edge";Rejected(access,reason);continue;}
                     if(probeAvoid!=null&&probeAvoid.Check(access))continue;
-                    if(half>.001f&&(v3Roads.Check(apron)||v3Water.Check(apron)||v3Plots.Check(apron))){reason="Access or junction";Rejected(access,reason);continue;}
+                    if(half>.001f&&(v3Roads.Check(apron)||v3Water.Check(apron)||PlotBlocked(apron))){reason="Access or junction";Rejected(access,reason);continue;}
                     foreach(var p in unit){
                         bool mirror=p.pair&&((batch.Count%2==1)^p.mirror);
                         var lot=new V3Lot{gap=choice.gap,offset=offset,sourceHalf=roadHalf,p=start+along*at,along=along,rear=rear,width=p.width,depth=p.depth,core=p.core,
-                            mirror=mirror,party=p.pair?(batch.Count%2==0?1:-1):0,group=p.group==null?group:GroupIndex(p.group.title),unit=v3Lots.Count+1,use=p.use,asset=p.asset,estate=estate,footprint=p.footprint,roadKind=roadKind};
+                            mirror=mirror,party=p.pair?(batch.Count%2==0?1:-1):0,group=p.group==null?group:GroupIndex(p.group.title),unit=Math.Max(v3NextUnit,v3Lots.Count)+1,metric=metric,use=p.use,asset=p.asset,estate=estate,footprint=p.footprint,roadKind=roadKind};
                         var box=lot.Box;
                         var chunk=(p.asset,Mathf.FloorToInt((box.p.x+mapHalf)/125),Mathf.FloorToInt((box.p.y+mapHeight)/125));
                         v3Counts.TryGetValue(chunk,out int used);
@@ -1230,7 +1437,7 @@ namespace Aftermath.Prototype.Editor
                         if(!V3Inside(box)){reason="Map edge";break;}
                         if(v3Water.Check(box)){reason="Water clearance";break;}
                         if(v3Roads.Check(box)){reason="Road or junction";break;}
-                        if(v3Plots.Check(box)){reason="Protected plot";break;}
+                        if(PlotBlocked(box)){reason="Protected plot";break;}
                         if(estate!=null&&tileSeparation>0&&v3EarlierEstatePlots.Check(new EstateBox(box.p,box.u,box.x+tileSeparation,box.y+tileSeparation))){
                             reason="Estate separation";break;
                         }
@@ -1241,11 +1448,19 @@ namespace Aftermath.Prototype.Editor
                     if(choice.gap>0){
                         var leftGap=new EstateBox(start+along*(station+choice.gap*.5f)+rear*(maxDepth*.5f),along,choice.gap*.5f,maxDepth*.5f);
                         var rightGap=new EstateBox(start+along*(station+span-choice.gap*.5f)+rear*(maxDepth*.5f),along,choice.gap*.5f,maxDepth*.5f);
-                        if(v3Water.Check(leftGap)||v3Roads.Check(leftGap)||v3Plots.Check(leftGap)||
-                            v3Water.Check(rightGap)||v3Roads.Check(rightGap)||v3Plots.Check(rightGap)){reason="Authored side gap";Rejected(access,reason);continue;}
+                        if(v3Water.Check(leftGap)||v3Roads.Check(leftGap)||PlotBlocked(leftGap)||
+                            v3Water.Check(rightGap)||v3Roads.Check(rightGap)||PlotBlocked(rightGap)){reason="Authored side gap";Rejected(access,reason);continue;}
                     }
                     if(probeOnly){probeFound?.Invoke(access);return true;}
                     if(!continuous&&chance<100&&rng.Next(100)>=chance){cursor+=span;skipped=true;break;}
+                    if(displaced!=null&&displaced.Count>0){
+                        // Validate every member and side/access reserve first.
+                        // Replace only if the new complete unit increases homes;
+                        // otherwise the original units remain entirely untouched.
+                        int oldHomes=v3Lots.FindAll(l=>displaced.Contains(l.unit)).Count;
+                        if(batch.Count<=oldHomes){Rejected(access,"Replacement would not increase housing");continue;}
+                        RemoveProvisional(displaced);
+                    }
                     int reserveFirst=v3Plots.all.Count;
                     if(choice.gap>0){
                         foreach(float x in new[]{station+choice.gap*.5f,station+span-choice.gap*.5f}){
@@ -1262,13 +1477,20 @@ namespace Aftermath.Prototype.Editor
                         if(estate!=null){estate.V3Mark(lot,v3Lots.Count,tileSetback);estate.plotCount++;}
                     }
                     if(estate!=null&&choice.pair)estate.pairs+=batch.Count/2;
+                    v3NextUnit=Math.Max(batch[0].unit,v3Lots.Count);
+                    if(branchGrowth&&estate==null&&zone==Use.Housing&&(roadKind==2||roadKind==3)){
+                        var boxes=v3Plots.all.GetRange(reserveFirst,v3Plots.all.Count-reserveFirst);
+                        provisionalRoadside[batch[0].unit]=boxes;
+                        foreach(var box in boxes)provisionalReserves[box]=batch[0].unit;
+                    }
                     ReplayPlots(batch,reserveFirst);
+                    if(replaceRoadside)V5Lots(0,v3Lots.Count);
                     if(metric!=null)V3AddMetric(v3Filled,metric,span-2*choice.gap);
                     packed+=span;cursor+=span;placed=true;break;
                 }
                 if(!placed&&!skipped){Reject(reason);cursor++;}
             }
-            return packed>0;
+            return packed>occupiedFrontage;
         }
 
         // Capture continuous routes before the preview splits them into drawing strips.
@@ -1298,7 +1520,7 @@ namespace Aftermath.Prototype.Editor
         void GenerateLocalEstatesV3(bool experimentalV4)
         {
             localLinks.Clear();woods.Clear();districts.Clear();tileBanks.Clear();tileBridges.Clear();
-            v3Lots.Clear();v3Zones.Clear();tileCatalogueAudit.Clear();v3Seams.Clear();v3Rejects.Clear();v3Eligible.Clear();v3Filled.Clear();v3Usable.Clear();v3Counts.Clear();
+            v3Lots.Clear();v3Zones.Clear();provisionalRoadside.Clear();provisionalReserves.Clear();v3NextUnit=0;tileCatalogueAudit.Clear();v3Seams.Clear();v3Rejects.Clear();v3Eligible.Clear();v3Filled.Clear();v3Usable.Clear();v3Counts.Clear();
             // Single-precision rotated coordinates need a millimetre seam
             // tolerance at kilometre offsets. V2.1 keeps its original epsilon.
             tileSpace=new EstateSpace(.001f);v3Roads=new EstateSpace(.001f);v3Water=new EstateSpace(.001f);v3Plots=new EstateSpace(.001f);v3EarlierEstatePlots=new EstateSpace(.001f);v3Arterials=new EstateSpace(-.01f);v3LocalRoads=new EstateSpace(.001f);
@@ -2035,6 +2257,7 @@ namespace Aftermath.Prototype.Editor
         readonly Dictionary<int,int> v5Links=new();
         readonly Dictionary<(LocalEstate,int),int> v5Roads=new();
         readonly Dictionary<V3Lot,int> v5Plots=new();
+        readonly Dictionary<V3Lot,int> v5Removed=new();
 
         bool V5Active=>v5Generated && organicExperiment;
         bool V5Complete=>!V5Active||v5Step>=v5Total;
@@ -2055,7 +2278,7 @@ namespace Aftermath.Prototype.Editor
         bool V5Visible(V3Lot lot)=>!V5Active||!v5Plots.TryGetValue(lot,out int step)||step<=v5Step;
         void V5Reset(){
             v5Playing=false;v5Step=v5Total=0;v5Credit=0;
-            v5Links.Clear();v5Roads.Clear();v5Plots.Clear();v5Generated=false;
+            v5Links.Clear();v5Roads.Clear();v5Plots.Clear();v5Removed.Clear();v5Generated=false;
         }
         void V5PlaybackControls(){
             using(new EditorGUILayout.HorizontalScope()){
@@ -2106,6 +2329,7 @@ namespace Aftermath.Prototype.Editor
             }
             if(branchGrowth&&v6BlueTarget==0){finishRoadside?.Invoke();ReplayStage("Organic estate growth");return;}
             var growAccepted=new List<Action>();
+            var finaliseAccepted=new List<Action>();
             var verifyAccepted=new List<Func<bool>>();
             float blueHalf=V3BlueHalf;
             int blueSeparation=branchGrowth?Mathf.Clamp(v6BlueSeparation,0,250):0;
@@ -2260,6 +2484,41 @@ namespace Aftermath.Prototype.Editor
                     // connector is beyond it rather than stretching its metre cells.
                     approach.Add(finish);
                     if(through)approach.Add(first+dir*hit);
+                    bool bent=false;
+                    // Occasional orthogonal terminal arms, on the same local
+                    // metre grid. Straight through routes retain their original
+                    // valid yellow-to-yellow connection.
+                    if(branchGrowth&&!through&&reach>=48&&rng.Next(100)<25){
+                        int firstSide=rng.Next(2)*2-1;
+                        int bendLength=Math.Min(64,Math.Max(28,size/4));
+                        foreach(int sign in new[]{firstSide,-firstSide}){
+                            var bendEnd=finish+V3Normal(dir)*(sign*bendLength);
+                            var strip=V3Strip(finish,bendEnd,blueHalf);
+                            if(!Dry(strip)||GreyHit(strip)||YellowHit(strip)||v3Roads.Check(strip))continue;
+                            bool selfHit=false;
+                            for(int k=1;k<approach.Count-1;k++)
+                                if(strip.Hits(V3Strip(approach[k-1],approach[k],blueHalf),-.001f)){selfHit=true;break;}
+                            if(selfHit)continue;
+                            bool hasJoin=V3JoinBox(first,finish,bendEnd,blueHalf,out var bendJoin);
+                            if(hasJoin&&(!Dry(bendJoin)||GreyHit(bendJoin)||YellowHit(bendJoin)||v3Roads.Check(bendJoin)))continue;
+                            if(blueSeparation>0&&residentialSpineReserves.Exists(old=>
+                                ParallelSpinesTooClose(strip,old,blueSeparation)||
+                                hasJoin&&ParallelSpinesTooClose(bendJoin,old,blueSeparation)))continue;
+                            // Test complete authored frontage on the corner arm
+                            // against its prospective road geometry (not a new
+                            // committed plot or random template dimension).
+                            var avoid=new EstateSpace(.001f);
+                            if(yellowFrontage!=null)foreach(var box in yellowFrontage.all)avoid.Add(box);
+                            for(int k=1;k<approach.Count;k++)avoid.Add(V3Strip(approach[k-1],approach[k],blueHalf));
+                            avoid.Add(strip);if(hasJoin)avoid.Add(bendJoin);
+                            bool viable=false;
+                            for(int side=-1;side<=1&&!viable;side+=2)
+                                viable=V3Pack(finish,bendEnd,side,blueHalf+tileSetback,preferred.Count>0?preferred:housing,
+                                    new System.Random(0),-1,null,null,100,roadHalf:blueHalf,roadKind:1,probeOnly:true,probeAvoid:avoid);
+                            if(!viable)continue;
+                            approach.Add(bendEnd);bent=true;break;
+                        }
+                    }
                     for(int k=1;k+1<approach.Count;k++)
                         if(V3JoinBox(approach[k-1],approach[k],approach[k+1],blueHalf,out var join)&&(!Dry(join)||GreyHit(join)||YellowHit(join))){clear=false;break;}
                     if(!clear)continue;
@@ -2304,7 +2563,16 @@ namespace Aftermath.Prototype.Editor
                                         probeFound:b=>witness=b))return true;
                                 return false;
                             }
-                            bool viable=through||FindFrontage();
+                            EstateBox bendWitness=default;
+                            bool FindBendFrontage(){
+                                if(!bent)return true;
+                                for(int side=-1;side<=1;side+=2)
+                                    if(V3Pack(finish,approach[approach.Count-1],side,blueHalf+tileSetback,pool,
+                                        new System.Random(0),estate.style,estate,null,100,roadHalf:blueHalf,roadKind:1,
+                                        probeOnly:true,probeAvoid:yellowFrontage,probeFound:b=>bendWitness=b))return true;
+                                return false;
+                            }
+                            bool viable=(through||FindFrontage())&&FindBendFrontage();
                             // A later blue road may replace a feasibility witness only
                             // if another full unit still fits. These boxes are never
                             // inserted into the shared occupancy or reserved from yellow.
@@ -2322,6 +2590,7 @@ namespace Aftermath.Prototype.Editor
                             v6BlueAccepted[station.owner]++;
                             if(spineReserves!=null)residentialSpineReserves.AddRange(spineReserves);
                             if(!through)verifyAccepted.Add(()=>!v3Roads.Check(witness)||FindFrontage());
+                            if(bent)verifyAccepted.Add(()=>!v3Roads.Check(bendWitness)||FindBendFrontage());
                             growAccepted.Add(()=>{
                                 int initial=v3Lots.Count;
                                 estate.GrowOrganic(this);
@@ -2335,30 +2604,43 @@ namespace Aftermath.Prototype.Editor
                                             tileResidentialDensity,roadHalf:blueHalf,roadKind:1);
                                 }
                                 estate.BuildOutline();
-                                estate.TrimRedundantEnds(this);
                                 V5Lots(spineFirst,v3Lots.Count);
+                                if(v3Lots.Count==initial&&!through)V3Reject("V6 spine: frontage unavailable after roadside pass");
+                                int earlierFirst=v3EarlierEstatePlots.all.Count;
+                                for(int i=initial;i<v3Lots.Count;i++)v3EarlierEstatePlots.Add(v3Lots[i].Box);
+                                ReplayEstate(earlierFirst);
+                            });
+                            finaliseAccepted.Add(()=>{
+                                estate.TrimRedundantEnds(this);
+                                estate.FinishOrganicHeads(this);
                                 bool squareSpine=false;
                                 if(branchGrowth&&!through){
-                                    var heading=(finish-first).normalized;
-                                    float length=(finish-first).magnitude,far=0;
+                                    var trimFrom=bent?finish:first;
+                                    var trimTo=bent?approach[approach.Count-1]:finish;
+                                    var heading=(trimTo-trimFrom).normalized;
+                                    float length=(trimTo-trimFrom).magnitude,far=0;
                                     foreach(var lot in v3Lots){
                                         if(lot.estate!=estate||lot.roadKind!=1||Mathf.Abs(Vector2.Dot(lot.along,heading))<.9999f)continue;
                                         var front=lot.p-lot.rear*lot.offset;
-                                        if(Mathf.Abs(Vector2.Dot(front-first,V3Normal(heading)))>.01f)continue;
-                                        float a=Vector2.Dot(front-first,heading),b=Vector2.Dot(front+lot.along*lot.width-first,heading);
+                                        if(Mathf.Abs(Vector2.Dot(front-trimFrom,V3Normal(heading)))>.01f)continue;
+                                        float a=Vector2.Dot(front-trimFrom,heading),b=Vector2.Dot(front+lot.along*lot.width-trimFrom,heading);
                                         if(Mathf.Min(a,b)<-.01f||Mathf.Max(a,b)>length+.01f)continue;
                                         far=Mathf.Max(far,Mathf.Max(a,b)+lot.gap);
                                     }
                                     // Never remove a grey junction or an access-only spine.
                                     if(far>12&&far<length-.01f){
-                                        var end=first+heading*far;
-                                        var tail=V3Strip(end,finish,blueHalf);
+                                        var end=trimFrom+heading*far;
+                                        var tail=V3Strip(end,trimTo,blueHalf);
                                         bool connected=districts.Exists(e=>e.roads.Exists(street=>tail.Hits(
                                             V3Strip(e.World(street.a),e.World(street.b),e.organicHalf,e.organicHalf))));
                                         for(int i=0;i<localLinks.Count&&!connected;i++)
                                             if(i!=spineLink&&localLinks[i].kind==1)
                                                 connected=tail.Hits(V3Strip(localLinks[i].a,localLinks[i].b,blueHalf));
                                         if(!connected){
+                                            var old=V3Strip(trimFrom,trimTo,blueHalf);
+                                            var shortened=V3Strip(trimFrom,end,blueHalf);
+                                            v3Roads.Remove(old);v3LocalRoads.Remove(old);tileSpace.Remove(old);
+                                            v3Roads.Add(shortened);v3LocalRoads.Add(shortened);tileSpace.Add(shortened);
                                             approach[approach.Count-1]=end;
                                             var last=localLinks[spineLink];
                                             localLinks[spineLink]=(last.a,end,last.kind);
@@ -2367,15 +2649,17 @@ namespace Aftermath.Prototype.Editor
                                     }
                                 }
                                 if(squareSpine&&captured!=null)CaptureRoute(approach,Use.Link,squareEnd:true,existing:captured);
-                                if(squareSpine&&replayId>=0)ReplayRoadEdit(replayId,Use.Link,approach.ToArray(),square:true);
+                                if(squareSpine&&replayId>=0){
+                                    var reserves=new List<EstateBox>();
+                                    for(int k=1;k<approach.Count;k++)reserves.Add(V3Strip(approach[k-1],approach[k],blueHalf));
+                                    for(int k=1;k+1<approach.Count;k++)
+                                        if(V3JoinBox(approach[k-1],approach[k],approach[k+1],blueHalf,out var join))reserves.Add(join);
+                                    ReplayRoadEdit(replayId,Use.Link,approach.ToArray(),square:true,replaceReserve:true,updatedReserves:reserves.ToArray());
+                                }
                                 if(productionRoutes!=null)for(int i=0;i<estate.roads.Count;i++){
                                     var street=estate.roads[i];
                                     CaptureRoute(new List<Vector2>{estate.World(street.a),estate.World(street.b)},Use.Local,street.turn,estate.squareEnds.Contains(i));
                                 }
-                                if(v3Lots.Count==initial&&!through)V3Reject("V6 spine: frontage unavailable after roadside pass");
-                                int earlierFirst=v3EarlierEstatePlots.all.Count;
-                                for(int i=initial;i<v3Lots.Count;i++)v3EarlierEstatePlots.Add(v3Lots[i].Box);
-                                ReplayEstate(earlierFirst);
                             });
                             accepted=true;break;
                         }
@@ -2415,6 +2699,17 @@ namespace Aftermath.Prototype.Editor
             ReplayStage("Organic estate growth");
             foreach(var grow in growAccepted)grow();
             if(branchGrowth){
+                ReplayStage("Estate completion");
+                foreach(var estate in districts){
+                    // The spacing buffer applies across estates, not against
+                    // the estate's own already accepted frontage.
+                    v3EarlierEstatePlots=new EstateSpace(.001f);
+                    foreach(var lot in v3Lots)if(lot.estate!=null&&lot.estate!=estate)v3EarlierEstatePlots.Add(lot.Box);
+                    estate.CompleteOrganic(this);
+                }
+                ReplayStage("Final road trimming");
+                foreach(var finalise in finaliseAccepted)finalise();
+
                 foreach(int count in v6BlueAccepted)if(count<v6BlueTarget)V3Reject("V6 secondary: available legal estate entrances exhausted");
                 foreach(var estate in districts)if(estate.v6Roots<v6StreetTarget)V3Reject("V6 spine: available legal street frontage exhausted");
             }
@@ -2424,7 +2719,7 @@ namespace Aftermath.Prototype.Editor
         const string BranchLayoutVersion="TownshipV3|";
         static string EstateInputs(Options options){
             var key=new System.Text.StringBuilder(BranchLayoutVersion);
-            key.Append("V3.2-SpineSpacing|").Append(options.depth).Append('|').Append(options.fill);
+            key.Append("V3.3-EstateCompletion|").Append(options.depth).Append('|').Append(options.fill);
             string Id(UnityEngine.Object asset)=>asset?AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(asset)):"-";
             if(options.catalogue!=null)foreach(var asset in options.catalogue)
                 key.Append('|').Append(Id(asset));
@@ -2993,7 +3288,9 @@ namespace Aftermath.Prototype.Editor
                         Strip(l.a-a,l.a+a,l.b+b,l.b-b,c);
                     }
                     int id=0;
-                    foreach(var lot in v3Lots){
+                    var displayedLots=new List<V3Lot>(v3Lots);
+                    if(V5Active)foreach(var removed in v5Removed)if(v5Step<removed.Value)displayedLots.Add(removed.Key);
+                    foreach(var lot in displayedLots){
                         if(!V5Visible(lot))continue;
                         var point=Screen(lot.p);float margin=(lot.width+lot.depth)*scale;
                         if(point.x+mapRect.x< -margin||point.y+mapRect.y< -margin||point.x+mapRect.x>area.width+margin||point.y+mapRect.y>area.height+margin)continue;

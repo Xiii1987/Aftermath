@@ -11,14 +11,15 @@ namespace Aftermath.Prototype.Editor
     {
         // Editor-session-only diagnostics. The accepted plan and bake never contain
         // these events. Geometry is copied at the actual reservation/commit sites.
-        enum ReplayKind { Stage, River, Road, RoadEdit, Plots, Estate, Woodland }
+        enum ReplayKind { Stage, River, Road, RoadEdit, Plots, PlotRemoval, Estate, Woodland }
         sealed class ReplayStep
         {
             internal ReplayKind kind;
             internal string stage, description;
-            internal int roadId;
+            internal int roadId, unit;
+            internal int[] removedUnits;
             internal Use use;
-            internal bool head, square;
+            internal bool head, square, replaceReserve;
             internal Vector2[] points;
             internal EstateBox[] reserves;
             internal ReplayParcel[] parcels;
@@ -99,11 +100,11 @@ namespace Aftermath.Prototype.Editor
                 points=path,use=use,reserves=reserves.ToArray()});
             return id;
         }
-        void ReplayRoadEdit(int id,Use use,Vector2[] path,bool head=false,bool square=false,EstateBox? extra=null)
+        void ReplayRoadEdit(int id,Use use,Vector2[] path,bool head=false,bool square=false,EstateBox? extra=null,bool replaceReserve=false,EstateBox[] updatedReserves=null)
         {
             if(recordingReplay==null||id<0)return;
             recordingReplay.Add(new ReplayStep{kind=ReplayKind.RoadEdit,description=head?"Turning head accepted":"Redundant road end trimmed",
-                roadId=id,use=use,points=path,head=head,square=square,reserves=extra.HasValue?new[]{extra.Value}:null});
+                roadId=id,use=use,points=path,head=head,square=square,replaceReserve=replaceReserve,reserves=updatedReserves??(extra.HasValue?new[]{extra.Value}:null)});
         }
         void ReplayPlots(List<V3Lot> batch,int reserveFirst)
         {
@@ -118,7 +119,14 @@ namespace Aftermath.Prototype.Editor
             // side gaps; reveal all its members at the same planner step.
             recordingReplay.Add(new ReplayStep{kind=ReplayKind.Plots,
                 description=batch.Count==1?"Plot accepted":batch.Count+" plots accepted together",
-                parcels=parcels,reserves=v3Plots.all.GetRange(reserveFirst,v3Plots.all.Count-reserveFirst).ToArray()});
+                unit=batch[0].unit,parcels=parcels,reserves=v3Plots.all.GetRange(reserveFirst,v3Plots.all.Count-reserveFirst).ToArray()});
+        }
+        void ReplayRemovePlots(HashSet<int> units,int count)
+        {
+            if(recordingReplay==null)return;
+            var ids=new List<int>(units);ids.Sort();
+            recordingReplay.Add(new ReplayStep{kind=ReplayKind.PlotRemoval,description=$"{count} provisional roadside plots replaced",
+                removedUnits=ids.ToArray()});
         }
         void ReplayEstate(int reserveFirst)
         {
@@ -276,11 +284,21 @@ namespace Aftermath.Prototype.Editor
                 if(item.head&&points.Length>0)Disc(points[points.Length-1],radius+3,colour);
             }
             var roads=new Dictionary<int,ReplayStep>();
+            var removedUnits=new HashSet<int>();
+            var replacedRoads=new Dictionary<int,int>();
+            for(int i=0;i<replayStep;i++){
+                var item=mockupReplay.steps[i];
+                if(item.kind==ReplayKind.PlotRemoval)foreach(int id in item.removedUnits)removedUnits.Add(id);
+                if(item.replaceReserve)replacedRoads[item.roadId]=i;
+            }
             var reserved=new Color32(39,60,57,255);
             var outline=new Color32(67,111,98,255);
             for(int i=0;i<replayStep;i++){
                 var item=mockupReplay.steps[i];
-                if(item.reserves!=null&&item.kind!=ReplayKind.Estate)
+                bool removed=item.kind==ReplayKind.Plots&&removedUnits.Contains(item.unit);
+                bool replaced=(item.kind==ReplayKind.Road||item.kind==ReplayKind.RoadEdit)&&
+                    replacedRoads.TryGetValue(item.roadId,out int update)&&i<update;
+                if(item.reserves!=null&&item.kind!=ReplayKind.Estate&&!removed&&!replaced)
                     foreach(var box in item.reserves)Box(box,reserved,outline,true);
                 if(item.kind==ReplayKind.Road||item.kind==ReplayKind.RoadEdit)roads[item.roadId]=item;
             }
@@ -289,7 +307,7 @@ namespace Aftermath.Prototype.Editor
                 if(item.kind==ReplayKind.River)River(item.points);
                 if(item.kind==ReplayKind.Woodland)
                     foreach(var point in item.points)Disc(point,1.5f,new Color32(43,85,54,255));
-                if(item.parcels!=null)foreach(var parcel in item.parcels){
+                if(item.parcels!=null&&!removedUnits.Contains(item.unit))foreach(var parcel in item.parcels){
                     Color32 colour=parcel.asset?Shade(parcel.asset):(Color32)ZoneColour(parcel.use);
                     if(landOverlay)colour=ZoneColour(parcel.use);
                     if(groupOverlay&&parcel.use==Use.Housing)colour=GroupColour(parcel.group);
