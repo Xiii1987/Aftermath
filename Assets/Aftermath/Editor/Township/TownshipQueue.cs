@@ -433,7 +433,8 @@ namespace Aftermath.Prototype.Editor
             var owned=new List<Object>();
             var scene=EditorSceneManager.NewPreviewScene();
             var output=ScriptableObject.CreateInstance<TownshipPayload>();
-            int vertices=0, triangles=0, marks=0, plants=0;
+            int vertices=0, triangles=0, marks=0, plants=0, boundaryGroups=0,boundaryParts=0,groupedParts=0;
+            var bakedMeshes=new List<Mesh>();
             try
             {
                 var root=new GameObject("Layer "+layer);
@@ -456,16 +457,34 @@ namespace Aftermath.Prototype.Editor
                         order=renderer.sortingOrder,paved=filter.name=="Workshop pavement"||filter.name.StartsWith("Workshop hard • ",StringComparison.Ordinal)||filter.name=="Industrial concrete",vertices=mesh.vertices,uv=mesh.uv,
                         colours=mesh.colors32,triangles=mesh.triangles};
                     if(piece.texture==Texture2D.whiteTexture) piece.texture=null;
-                    if(layer==0) piece.PackRoad();
+                    if(layer==0)piece.PackRoad();
                     vertices+=piece.VertexCount;
                     triangles+=piece.IndexCount/3;
                     output.surfaces.Add(piece);
                 }
-                foreach(var g in output.marks) marks+=g.records.Count;
+                for(int i=0;i<output.surfaces.Count;i++){
+                    var piece=output.surfaces[i];piece.BakeMesh(owned);output.surfaces[i]=piece;bakedMeshes.Add(piece.bakedMesh);
+                }
+                foreach(var g in output.marks){
+                    marks+=g.records.Count;
+                    if(g.records.Count==0)continue;
+                    var piece=TownshipPayload.MarkSurface(g);piece.BakeMesh(owned);g.bakedMesh=piece.bakedMesh;bakedMeshes.Add(g.bakedMesh);
+                }
+                for(int i=0;i<output.rows.Count;i++){
+                    var row=output.rows[i];row.boundaryPlan=UrbanBuildingVisuals.BakeBoundaryPlan(row,root.transform,owned);
+                    output.rows[i]=row;boundaryParts+=row.boundaryPlan.parts.Count;
+                    foreach(var group in row.boundaryPlan.groups){
+                        boundaryGroups++;groupedParts+=group.parts.Length;bakedMeshes.Add(group.mesh);
+                    }
+                }
+                output.BakeStaticPrototypes();
                 foreach(var g in output.plants) plants+=g.records.Length;
                 string path=pending+"/"+index+".asset";
                 double built=timer.Elapsed.TotalMilliseconds;
                 AssetDatabase.CreateAsset(output,path);
+                foreach(var mesh in bakedMeshes)AssetDatabase.AddObjectToAsset(mesh,output);
+                EditorUtility.SetDirty(output);
+                AssetDatabase.SaveAssetIfDirty(output);
                 if(!EditorUtility.IsPersistent(output) || !File.Exists(path)) throw new IOException("Failed to write "+path);
                 long size=new FileInfo(path).Length;
                 bytes+=size;
@@ -489,7 +508,8 @@ namespace Aftermath.Prototype.Editor
                 lastStats=$"{SizeText(size)} layer file • {written:0} ms ({built:0} build, {written-built:0} write)\n"+
                     $"{vertices:N0} vertices • {triangles:N0} triangles • {output.surfaces.Count} fitted surfaces\n"+
                     $"{output.rows.Count} building rows • {marks:N0} decals • {plants:N0} plants\n"+
-                    $"{output.trees.Count} trees • {output.lamps.Count} lights • {houses} buildings in chunk";
+                    $"{output.trees.Count} trees • {output.lamps.Count} lights • {houses} buildings in chunk\n"+
+                    $"{groupedParts}/{boundaryParts} boundary parts → {boundaryGroups} runs • {bakedMeshes.Count} baked meshes";
             }
             finally
             {

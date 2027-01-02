@@ -193,6 +193,32 @@ namespace Aftermath.Prototype
             public int gap,phase;
             public bool pair,firstMirrored;
             public BuildingTemplate[] members;
+            public BoundaryPlan boundaryPlan;
+        }
+        // Part indices are stable within the baked row. Endpoints and plot
+        // member remain available independently of grouped rendering.
+        [Serializable] public struct BoundaryPart
+        {
+            public int plot,group;
+            public GameObject prefab;
+            public Vector2 a,b;
+            public Vector3 position,scale;
+            public Quaternion rotation;
+            public string name;
+            public bool fence,debugFence;
+        }
+        [Serializable] public sealed class BoundaryGroup
+        {
+            public int plot;
+            public Mesh mesh;
+            public MeshRenderer source;
+            public int[] parts;
+        }
+        [Serializable] public sealed class BoundaryPlan
+        {
+            public int version;
+            public List<BoundaryPart> parts=new List<BoundaryPart>();
+            public List<BoundaryGroup> groups=new List<BoundaryGroup>();
         }
         [Serializable] public struct Lamp
         {
@@ -217,8 +243,27 @@ namespace Aftermath.Prototype
             [SerializeField] byte[] deflatedV1;
             [SerializeField] int vertexCount,indexCount;
             bool Packed=>deflatedV1!=null && deflatedV1.Length>0;
-            public int VertexCount=>Packed?vertexCount:vertices.Length;
-            public int IndexCount=>Packed?indexCount:triangles.Length;
+            public Mesh bakedMesh;
+            public int VertexCount=>bakedMesh?bakedMesh.vertexCount:Packed?vertexCount:vertices.Length;
+            public int IndexCount=>bakedMesh?(int)bakedMesh.GetIndexCount(0):Packed?indexCount:triangles.Length;
+            public Mesh CreateMesh()
+            {
+                UnpackRoad();
+                var mesh=new Mesh{indexFormat=vertices.Length>65535?UnityEngine.Rendering.IndexFormat.UInt32:UnityEngine.Rendering.IndexFormat.UInt16};
+                mesh.vertices=vertices;mesh.colors32=colours;mesh.uv=uv;mesh.triangles=triangles;
+                if(riverShader){mesh.RecalculateNormals();if(riverMaterial)mesh.RecalculateTangents();}
+                return mesh;
+            }
+#if UNITY_EDITOR
+            public void BakeMesh(List<UnityEngine.Object> owned)
+            {
+                bakedMesh=CreateMesh();
+                bakedMesh.name="Baked township surface";
+                owned.Add(bakedMesh);
+                // Keep legacy decoding for old payloads; new assets need only the mesh.
+                vertices=null;colours=null;uv=null;triangles=null;deflatedV1=null;
+            }
+#endif
 
 #if UNITY_EDITOR
             public void PackRoad()
@@ -296,6 +341,7 @@ namespace Aftermath.Prototype
             public Texture2D texture;
             public int order;
             public List<Decal> records=new List<Decal>();
+            public Mesh bakedMesh;
         }
         [Serializable] public struct Plants
         {
@@ -306,6 +352,69 @@ namespace Aftermath.Prototype
             public bool upright,floating;
             public TownshipPlants.Plant[] records;
         }
+        [Serializable] public sealed class StaticPart
+        {
+            public MeshRenderer source;
+            public Mesh mesh;
+            public Material[] materials;
+            public Matrix4x4 relative;
+        }
+        [Serializable] public sealed class StaticPrototype
+        {
+            public GameObject prefab;
+            public StaticPart[] parts;
+        }
+        public List<StaticPrototype> instancedTrees=new List<StaticPrototype>();
+        public List<StaticPrototype> instancedOutdoor=new List<StaticPrototype>();
+#if UNITY_EDITOR
+        public void BakeStaticPrototypes()
+        {
+            var seen=new HashSet<GameObject>();
+            foreach(var tree in trees)
+                if(tree!=null&&tree.prefab&&seen.Add(tree.prefab)){
+                    var prototype=Describe(tree.prefab,true);
+                    if(prototype!=null)instancedTrees.Add(prototype);
+                }
+            seen.Clear();
+            foreach(var row in rows)if(row.outdoorProps!=null)foreach(var prop in row.outdoorProps)
+                if(prop.prefab&&seen.Add(prop.prefab)){
+                    var prototype=Describe(prop.prefab,false);
+                    if(prototype!=null)instancedOutdoor.Add(prototype);
+                }
+        }
+        static StaticPrototype Describe(GameObject prefab,bool tree)
+        {
+            if(!prefab.activeSelf)return null;
+            var parts=new List<StaticPart>();
+            foreach(var c in prefab.GetComponentsInChildren<Component>(true)){
+                if(c is Transform t){
+                    // Native/auto-generated LOD selection stays on Unity's
+                    // original GameObject path; never approximate authored LOD.
+                    if(tree&&t.name.IndexOf("LOD",StringComparison.OrdinalIgnoreCase)>=0)return null;
+                    continue;
+                }
+                if(c is MeshFilter)continue;
+                // Tree physics are disabled by the existing visual loader.
+                // Outdoor props with any independent component stay as objects.
+                if(tree&&(c is Collider||c is Rigidbody))continue;
+                if(!(c is MeshRenderer r)||!r.enabled||r.forceRenderingOff||r.HasPropertyBlock()||
+                    r.isPartOfStaticBatch||r.probeAnchor||r.additionalVertexStreams||r.sortingOrder!=0||r.sortingLayerID!=0||
+                    r.lightProbeUsage==UnityEngine.Rendering.LightProbeUsage.UseProxyVolume||
+                    r.lightProbeUsage==UnityEngine.Rendering.LightProbeUsage.CustomProvided)return null;
+                for(var node=r.transform;node;node=node.parent){if(!node.gameObject.activeSelf)return null;if(node==prefab.transform)break;}
+                var filter=r.GetComponent<MeshFilter>();var mesh=filter?filter.sharedMesh:null;
+                var materials=r.sharedMaterials;
+                if(!mesh||mesh.subMeshCount!=materials.Length)return null;
+                foreach(var m in materials)
+                    if(!m||m.shader.name!="Aftermath/Stylise/World"||m.renderQueue>2500||
+                        m.GetVector("_AMPlotSize").x>0||m.GetFloat("_AMCutawayKind")!=0||m.GetFloat("_AMTreeHide")!=0)return null;
+                var relative=prefab.transform.worldToLocalMatrix*r.localToWorldMatrix;
+                if(relative.determinant<=0)return null;
+                parts.Add(new StaticPart{source=r,mesh=mesh,materials=materials,relative=relative});
+            }
+            return parts.Count==0?null:new StaticPrototype{prefab=prefab,parts=parts.ToArray()};
+        }
+#endif
         public Vector2 origin,treeRange;
         public float treeZoom,wind,lampHeight,intensity;
         public Shader groundShader,plantShader,litShader;
@@ -316,6 +425,31 @@ namespace Aftermath.Prototype
         public List<Plants> plants=new List<Plants>();
         public List<UrbanTreePlacement> trees=new List<UrbanTreePlacement>();
         public List<Lamp> lamps=new List<Lamp>();
+
+        public static Surface MarkSurface(Marks group)
+        {
+            if(group.bakedMesh)return new Surface{position=Vector3.forward*WorldPlane.GroundOverlayLocalZ(group.order),
+                rotation=Quaternion.identity,texture=group.texture,order=group.order,bakedMesh=group.bakedMesh};
+            int n=group.records.Count;
+            var s=new Surface{position=Vector3.forward*WorldPlane.GroundOverlayLocalZ(group.order),
+                rotation=Quaternion.identity,texture=group.texture,order=group.order,vertices=new Vector3[n*4],
+                uv=new Vector2[n*4],colours=new Color32[n*4],triangles=new int[n*6]};
+            for(int j=0;j<n;j++)
+            {
+                var d=group.records[j];
+                int i=j*4,k=j*6;
+                var a=new Vector2(d.forward.y,-d.forward.x)*(d.size.x*.5f);
+                var b=d.forward*(d.size.y*.5f);
+                s.vertices[i]=d.point-a-b; s.vertices[i+1]=d.point+a-b;
+                s.vertices[i+2]=d.point+a+b; s.vertices[i+3]=d.point-a+b;
+                s.uv[i]=Vector2.zero; s.uv[i+1]=Vector2.right; s.uv[i+2]=Vector2.one; s.uv[i+3]=Vector2.up;
+                Color c=group.tint; c.a*=d.opacity;
+                for(int m=0;m<4;m++) s.colours[i+m]=c;
+                s.triangles[k]=i; s.triangles[k+1]=i+2; s.triangles[k+2]=i+1;
+                s.triangles[k+3]=i; s.triangles[k+4]=i+3; s.triangles[k+5]=i+2;
+            }
+            return s;
+        }
 
         public void AddMark(Texture2D texture,int order,Vector2 point,Vector2 forward,Vector2 size,float opacity,Color? tint=null)
         {

@@ -136,6 +136,10 @@ namespace Aftermath.Prototype
             public BuildingFocus focus;
             public readonly int ownerId;
             public long EstimatedBytes {get;private set;}
+            public int boundaryGroups,boundaryParts,bakedSurfaces,instancedTrees,nativeTrees,instancedParts,instancedOutdoor;
+            public int RentalCount=>rented.Count;
+            readonly HashSet<Mesh> bakedMeshes=new();
+            public void TrackBakedMesh(Mesh mesh){if(mesh)bakedMeshes.Add(mesh);}
             readonly List<GameObject> visualRoots=new();
             readonly HashSet<GameObject> knownRoots=new();
             readonly List<bool> activeBeforeWarm=new();
@@ -189,6 +193,12 @@ namespace Aftermath.Prototype
                     yield return null;
                 }
                 if(focus!=null)EstimatedBytes+=focus.EstimatedBytes;
+                EstimatedBytes+=instancedParts*192L;
+                foreach(var range in trees){if(range)EstimatedBytes+=range.InstancedBytes;yield return null;}
+                foreach(var mesh in bakedMeshes){
+                    if(mesh)EstimatedBytes+=UnityEngine.Profiling.Profiler.GetRuntimeMemorySizeLong(mesh);
+                    yield return null;
+                }
             }
             public readonly List<Renderer> renderers=new List<Renderer>();
             readonly HashSet<Renderer> knownRenderers=new HashSet<Renderer>();

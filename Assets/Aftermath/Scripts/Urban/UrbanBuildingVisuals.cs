@@ -13,6 +13,9 @@ namespace Aftermath.Prototype
         readonly bool[] spawned;
         readonly System.Func<GameObject,Transform,GameObject> rent;
         System.Action<Renderer> boundaryRenderer;
+        System.Action<TownshipPayload.BoundaryPart> captureBoundary;
+        static readonly Unity.Profiling.ProfilerMarker GroupMarker=new Unity.Profiling.ProfilerMarker("Township.Activation.BoundaryGroup");
+        static readonly Unity.Profiling.ProfilerMarker PartMarker=new Unity.Profiling.ProfilerMarker("Township.Activation.BoundaryPart");
         GameObject SpawnModel(GameObject prefab,Transform parent)=>
             rent==null?Object.Instantiate(prefab,parent,false):rent(prefab,parent);
         readonly List<GameObject> roofs=new List<GameObject>();
@@ -292,6 +295,12 @@ namespace Aftermath.Prototype
                 if(item.kind==BoundaryKind.Fence&&item.flipDirection)rotation*=Quaternion.AngleAxis(180,Vector3.up);
                 if(item.kind==BoundaryKind.Gate&&item.open)rotation*=Quaternion.AngleAxis(item.reverseSwing?90:-90,Vector3.up);
                 void Spawn(GameObject model,Vector2 at,Quaternion rot,Vector3 scale,string name){
+                    if(captureBoundary!=null){
+                        captureBoundary(new TownshipPayload.BoundaryPart{plot=edge.plot.id,prefab=model,a=a,b=b,
+                            position=new Vector3(at.x,at.y,WorldPlane.TerrainLocalZ),rotation=rot*Quaternion.Euler(item.style.modelRotationX,0,0),
+                            scale=scale,name=name,fence=item.kind==BoundaryKind.Fence,debugFence=item.kind==BoundaryKind.Fence||item.kind==BoundaryKind.Gate});
+                        return;
+                    }
                     void Materialise(){
                     var go=boundaryRent==null?SpawnModel(model,parent):boundaryRent(model,parent);go.name=name;
                     if(boundaryRenderer!=null&&(item.kind==BoundaryKind.Fence||item.kind==BoundaryKind.Gate))
@@ -341,6 +350,148 @@ namespace Aftermath.Prototype
                 yield return null;
             }
         }
+        IEnumerable BuildBakedBoundaries(TownshipPayload.BoundaryPlan plan,
+            System.Func<GameObject,Transform,GameObject> boundaryRent,System.Action<GameObject> groupPrepared,System.Action boundaryPartPrepared)
+        {
+            var covered=new HashSet<int>();
+            foreach(var group in plan.groups){
+                if(!group.mesh||!group.source||!boundaryBuildings.TryGetValue(group.plot,out var meta))continue;
+                using(GroupMarker.Auto()){
+                    var go=new GameObject("Shared fence run");go.transform.SetParent(meta.transform,false);
+                    go.layer=group.source.gameObject.layer;
+                    go.AddComponent<MeshFilter>().sharedMesh=group.mesh;
+                    var r=go.AddComponent<MeshRenderer>();var source=group.source;
+                    r.sharedMaterial=source.sharedMaterial;r.shadowCastingMode=source.shadowCastingMode;
+                    r.receiveShadows=source.receiveShadows;r.sortingLayerID=source.sortingLayerID;r.sortingOrder=source.sortingOrder;
+                    r.renderingLayerMask=source.renderingLayerMask;r.motionVectorGenerationMode=source.motionVectorGenerationMode;
+                    r.lightProbeUsage=source.lightProbeUsage;r.reflectionProbeUsage=source.reflectionProbeUsage;
+                    r.allowOcclusionWhenDynamic=source.allowOcclusionWhenDynamic;
+                    groupPrepared?.Invoke(go);boundaryRenderer?.Invoke(r);
+                    foreach(var id in group.parts)covered.Add(id);
+                }
+                yield return null;
+            }
+            for(int i=0;i<plan.parts.Count;i++){
+                if(covered.Contains(i))continue;
+                var part=plan.parts[i];
+                if(!part.prefab||!boundaryBuildings.TryGetValue(part.plot,out var meta))continue;
+                using(PartMarker.Auto()){
+                    var go=boundaryRent==null?SpawnModel(part.prefab,meta.transform):boundaryRent(part.prefab,meta.transform);
+                    boundaryPartPrepared?.Invoke();
+                    go.name=part.name;go.transform.localPosition=part.position;
+                    go.transform.localRotation=part.rotation;go.transform.localScale=part.scale;
+                    if(part.debugFence)foreach(var r in go.GetComponentsInChildren<Renderer>(true))boundaryRenderer?.Invoke(r);
+                    foreach(var c in go.GetComponentsInChildren<Collider>(true))c.enabled=false;
+                    foreach(var c in go.GetComponentsInChildren<Collider2D>(true))c.enabled=false;
+                    foreach(var body in go.GetComponentsInChildren<Rigidbody>(true)){body.useGravity=false;body.isKinematic=true;}
+                    foreach(var body in go.GetComponentsInChildren<Rigidbody2D>(true))body.simulated=false;
+                }
+                yield return null;
+            }
+        }
+
+#if UNITY_EDITOR
+        // Use the same boundary solver and the same published-model poses as
+        // activation. Temporary metadata models are never included in the layer.
+        public static TownshipPayload.BoundaryPlan BakeBoundaryPlan(TownshipPayload.Row row,Transform world,List<Object> owned)
+        {
+            var plan=new TownshipPayload.BoundaryPlan{version=1};
+            var basis=new GameObject("Boundary bake").transform;basis.SetParent(world,false);
+            basis.localPosition=row.origin;
+            basis.localRotation=Quaternion.AngleAxis(Mathf.Atan2(row.right.y,row.right.x)*Mathf.Rad2Deg,Vector3.forward);
+            var grid=new GameObject("Workshop").transform;grid.SetParent(basis,false);grid.localPosition=Vector3.down*row.phase;
+            try{
+                var chunk=new UrbanChunk(0,Vector2Int.zero);int x=row.gap;
+                for(int j=0;j<row.members.Length;j++){
+                    var t=row.members[j];bool sideways=t.frontage==Frontage.East||t.frontage==Frontage.West;
+                    int w=sideways?t.height:t.width;
+                    chunk.plots.Add(new UrbanPlot{id=j,width=w,depth=(sideways?t.width:t.height)+Mathf.CeilToInt(row.garden),
+                        template=t,front=new Vector2Int(x,row.phase),right=Vector2Int.right,away=Vector2Int.up,
+                        mirrored=row.pair&&((j%2==1)^row.firstMirrored)});
+                    x+=w;
+                }
+                var visuals=new UrbanBuildingVisuals(chunk,grid,owned,garden:row.garden,sharedRear:row.sharedRear,
+                    rearLink:row.rearLink,rearFit:row.rearFit,linkDirection:row.linkDirection,sideJoins:row.sideJoins,
+                    gardens:row.gardens,incremental:true);
+                foreach(var plot in chunk.plots){
+                    if(!ValidPrefab(plot.template))continue;
+                    var go=Object.Instantiate(plot.template.visualPrefab,visuals.root.transform,false);
+                    Pose(plot,plot.template,out var pos,out var rot,out var scale);
+                    go.transform.localPosition=pos;go.transform.localRotation=rot;go.transform.localScale=scale;
+                    visuals.boundaryBuildings.Add(plot.id,go.GetComponent<WorkshopBuilding>());
+                }
+                visuals.captureBoundary=part=>plan.parts.Add(part);
+                foreach(var step in visuals.BuildBoundariesIncrementally()){}
+                GroupFenceParts(plan,owned);
+                return plan;
+            }finally{Object.DestroyImmediate(basis.gameObject);}
+        }
+
+        static void GroupFenceParts(TownshipPayload.BoundaryPlan plan,List<Object> owned)
+        {
+            var sources=new Dictionary<GameObject,MeshRenderer>();
+            var runs=new Dictionary<(int,Vector2Int,int,int,Material,UnityEngine.Rendering.ShadowCastingMode,bool,int,int,int,uint,
+                MotionVectorGenerationMode,UnityEngine.Rendering.LightProbeUsage,UnityEngine.Rendering.ReflectionProbeUsage,bool),List<int>>();
+            for(int i=0;i<plan.parts.Count;i++){
+                var part=plan.parts[i];if(!part.fence||!part.prefab||!part.prefab.activeSelf)continue;
+                if(!sources.TryGetValue(part.prefab,out var r)){
+                    r=StaticFenceSource(part.prefab);sources.Add(part.prefab,r);
+                }
+                if(!r)continue;
+                var dir=(part.b-part.a).normalized;
+                if(dir.x<-.001f||(Mathf.Abs(dir.x)<.001f&&dir.y<0))dir=-dir;
+                var axis=Vector2Int.RoundToInt(dir*100);
+                int line=Mathf.RoundToInt(Vector2.Dot(part.a,new Vector2(-dir.y,dir.x))*100);
+                int block=Mathf.FloorToInt(Vector2.Dot((part.a+part.b)*.5f,dir)/16f);
+                var key=(part.plot,axis,line,block,r.sharedMaterial,r.shadowCastingMode,r.receiveShadows,r.sortingLayerID,
+                    r.sortingOrder,r.gameObject.layer,r.renderingLayerMask,r.motionVectorGenerationMode,r.lightProbeUsage,
+                    r.reflectionProbeUsage,r.allowOcclusionWhenDynamic);
+                if(!runs.TryGetValue(key,out var ids))runs.Add(key,ids=new List<int>());
+                ids.Add(i);
+            }
+            foreach(var ids in runs.Values){
+                if(ids.Count<2)continue;
+                var combines=new CombineInstance[ids.Count];long vertices=0;bool valid=true;
+                for(int i=0;i<ids.Count;i++){
+                    var part=plan.parts[ids[i]];var r=sources[part.prefab];var mesh=r.GetComponent<MeshFilter>().sharedMesh;
+                    var matrix=Matrix4x4.TRS(part.position,part.rotation,part.scale)*part.prefab.transform.worldToLocalMatrix*r.localToWorldMatrix;
+                    if(matrix.determinant<=0){valid=false;break;}
+                    if(i>0){
+                        var before=combines[0].mesh.GetVertexAttributes();var after=mesh.GetVertexAttributes();
+                        if(before.Length!=after.Length){valid=false;break;}
+                        for(int j=0;j<before.Length;j++)if(!before[j].Equals(after[j])){valid=false;break;}
+                        if(!valid)break;
+                    }
+                    combines[i]=new CombineInstance{mesh=mesh,subMeshIndex=0,transform=matrix};vertices+=mesh.vertexCount;
+                }
+                if(!valid||vertices>100000)continue;
+                var combined=new Mesh{name="Township fence run",indexFormat=vertices>65535?UnityEngine.Rendering.IndexFormat.UInt32:UnityEngine.Rendering.IndexFormat.UInt16};
+                try{combined.CombineMeshes(combines,true,true,false);combined.RecalculateBounds();}
+                catch(System.Exception e){Object.DestroyImmediate(combined);Debug.LogWarning("Fence group fallback: "+e.Message);continue;}
+                owned.Add(combined);
+                plan.groups.Add(new TownshipPayload.BoundaryGroup{plot=plan.parts[ids[0]].plot,mesh=combined,
+                    source=sources[plan.parts[ids[0]].prefab],parts=ids.ToArray()});
+                foreach(int id in ids){var part=plan.parts[id];part.group=plan.groups.Count;plan.parts[id]=part;}
+            }
+        }
+        static MeshRenderer StaticFenceSource(GameObject prefab)
+        {
+            MeshRenderer result=null;
+            foreach(var c in prefab.GetComponentsInChildren<Component>(true)){
+                if(c is Transform||c is MeshFilter||c is Collider||c is Collider2D||c is Rigidbody||c is Rigidbody2D)continue;
+                if(!(c is MeshRenderer r)||result||!r.enabled||r.forceRenderingOff||r.HasPropertyBlock()||r.isPartOfStaticBatch)return null;
+                for(var t=r.transform;t;t=t.parent){if(!t.gameObject.activeSelf)return null;if(t==prefab.transform)break;}
+                var filter=r.GetComponent<MeshFilter>();var mesh=filter?filter.sharedMesh:null;
+                if(!mesh||!mesh.isReadable||mesh.subMeshCount!=1||r.sharedMaterials.Length!=1||
+                    !r.sharedMaterial||r.sharedMaterial.shader.name!="Aftermath/Stylise/World"||r.sharedMaterial.renderQueue>2500||
+                    r.probeAnchor||r.additionalVertexStreams||r.sharedMaterial.GetVector("_AMPlotSize").x>0||
+                    r.sharedMaterial.GetFloat("_AMCutawayKind")!=0)return null;
+                result=r;
+            }
+            return result;
+        }
+#endif
+
         Material defaultRoof,defaultProp,commercialProp;
         bool roofVisible;
         public int Count {get;private set;}
@@ -392,7 +543,8 @@ namespace Aftermath.Prototype
             System.Func<GameObject,Transform,GameObject> rent=null,float garden=0,Vector2[] sharedRear=null,float rearLink=0,Vector2 rearFit=default,Vector2 linkDirection=default,TownshipPayload.SideJoin[] sideJoins=null,UrbanSurfaceLibrary plotSurfaces=null,Dictionary<BuildingTemplate,Texture2D> sharedWetMasks=null,List<Object> sharedWetAssets=null,TownshipPayload.Garden[] gardens=null,System.Action<Renderer> boundaryRenderer=null,
             bool incremental=false,System.Action<GameObject> prepared=null,
             System.Func<GameObject,int,bool> modelReady=null,System.Func<GameObject,Transform,GameObject> boundaryRent=null,
-            System.Action<UrbanPlot,GameObject,GameObject> registered=null)
+            System.Action<UrbanPlot,GameObject,GameObject> registered=null,
+            TownshipPayload.BoundaryPlan bakedBoundaries=null,System.Action<GameObject> groupPrepared=null,System.Action boundaryPartPrepared=null)
         {
             this.boundaryRenderer=boundaryRenderer;
             this.rent=rent;
@@ -401,7 +553,9 @@ namespace Aftermath.Prototype
             root=new GameObject("3D buildings");root.transform.SetParent(grid,false);
             CollectWallEdges(chunk);
             modelSteps=BuildModels(chunk,plotSurfaces,sharedWetMasks,sharedWetAssets,incremental,prepared,modelReady,registered);
-            boundarySteps=BuildSharedBoundaries(incremental?chunk.plots.ToArray(): (IReadOnlyList<UrbanPlot>)chunk.plots,garden,sharedRear,rearLink,rearFit,linkDirection,sideJoins,gardens,incremental,boundaryRent);
+            boundarySteps=bakedBoundaries!=null&&bakedBoundaries.version==1?
+                BuildBakedBoundaries(bakedBoundaries,boundaryRent,groupPrepared,boundaryPartPrepared):
+                BuildSharedBoundaries(incremental?chunk.plots.ToArray(): (IReadOnlyList<UrbanPlot>)chunk.plots,garden,sharedRear,rearLink,rearFit,linkDirection,sideJoins,gardens,incremental,boundaryRent);
             if(!incremental){
                 foreach(var _ in BuildModelsIncrementally()){}
                 foreach(var _ in BuildBoundariesIncrementally()){}

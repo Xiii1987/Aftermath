@@ -308,7 +308,24 @@ namespace Aftermath.Prototype
             return meshes.Count>0;
         }
 
-        internal long EstimatedBytes=>batches.Count*500L*64+copies.Count*2048L+houses.Count*512L+originals.Count*128L;
+        TownshipStaticDraws outdoorDraws;
+        readonly List<TownshipStaticDraws.Instance> outdoor=new();
+        static readonly ProfilerMarker OutdoorMarker=new ProfilerMarker("Township.Focus.OutdoorInstanced");
+        internal bool RegisterOutdoor(TownshipPayload.StaticPrototype prototype,Matrix4x4 matrix){
+            using var sample=OutdoorMarker.Auto();
+            if(lease==null||matrix.determinant<=0)return false;
+            outdoorDraws??=new TownshipStaticDraws(lease.ownerId,lease.owned);
+            outdoor.AddRange(outdoorDraws.Register(prototype,matrix));
+            return true;
+        }
+        void DrawOutdoor(bool cull){
+            if(outdoorDraws==null||!camera)return;
+            using(OutdoorMarker.Auto()){
+                foreach(var part in outdoor)if(!cull||GeometryUtility.TestPlanesAABB(planes,part.bounds))part.Draw(0,camera);
+                outdoorDraws.Flush(camera);
+            }
+        }
+        internal long EstimatedBytes=>(outdoorDraws?.EstimatedBytes??0)+outdoor.Count*160L+batches.Count*500L*64+copies.Count*2048L+houses.Count*512L+originals.Count*128L;
         SurvivorActor previousSelection;
         public void Update(VisibilityOptions options,SurvivorActor selected)
         {
@@ -354,6 +371,7 @@ namespace Aftermath.Prototype
                     if(!h.props[d.propIndex].inside||interior)d.batch.Add(d.matrix);
             }
             foreach(var batch in batches.Values)batch.Flush();
+            DrawOutdoor(true);
         }
 
         // While debug visibility exposes unfinished activation, the
@@ -363,6 +381,7 @@ namespace Aftermath.Prototype
             if(disposed||!camera||TownshipStream.StreamingFogEnabled)return;
             foreach(var h in houses)foreach(var d in h.draws)d.batch.Add(d.matrix);
             foreach(var batch in batches.Values)batch.Flush();
+            DrawOutdoor(false);
         }
 
         internal IEnumerator DisposeSteps(bool retiring)

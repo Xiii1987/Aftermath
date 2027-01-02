@@ -1108,7 +1108,7 @@ namespace Aftermath.Prototype
                     if(!initial)Transition(next,1);
                 }
                 if(UnityEngine.Profiling.Profiler.enabled)
-                    Debug.Log($"Township.Activation: chunk {next+1} complete in {(Time.realtimeSinceStartupAsDouble-activationStarted)*1000:F1} ms (wall time).",this);
+                    Debug.Log($"Township.Activation: chunk {next+1} complete in {(Time.realtimeSinceStartupAsDouble-activationStarted)*1000:F1} ms (wall time). Rentals {lease.RentalCount}, renderers {lease.renderers.Count}, fence groups {lease.boundaryGroups}, separate baked boundary parts {lease.boundaryParts}, baked surfaces {lease.bakedSurfaces}, instanced trees {lease.instancedTrees} ({lease.instancedParts} mesh slots), native trees {lease.nativeTrees}, instanced outdoor props {lease.instancedOutdoor}.",this);
                 yield return null;
             }
         }

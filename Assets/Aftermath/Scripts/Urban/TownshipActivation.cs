@@ -108,23 +108,20 @@ namespace Aftermath.Prototype
             return t;
         }
 
+        static readonly ProfilerMarker BakedSurfaceMarker=new ProfilerMarker("Township.Activation.BakedSurface");
+        static readonly ProfilerMarker LegacySurfaceMarker=new ProfilerMarker("Township.Activation.LegacySurface");
         void DrawSurface(TownshipPayload.Surface s,Transform root,Shader shader,TownshipPool.Lease lease)
         {
-            s.UnpackRoad();
+            using var sample=(s.bakedMesh?BakedSurfaceMarker:LegacySurfaceMarker).Auto();
             var t=Node("Town surface",root,s.position);
             t.localRotation=s.rotation;
-            var mesh=new Mesh{indexFormat=s.vertices.Length>65535?IndexFormat.UInt32:IndexFormat.UInt16};
-            lease.owned.Add(mesh);
-            mesh.vertices=s.vertices;
-            mesh.colors32=s.colours;
-            mesh.uv=s.uv;
-            mesh.triangles=s.triangles;
-            if(s.riverShader)
-            {
-                mesh.RecalculateNormals();
-                if(s.riverMaterial)mesh.RecalculateTangents();
+            var mesh=s.bakedMesh;
+            if(mesh){lease.bakedSurfaces++;lease.TrackBakedMesh(mesh);}
+            if(!mesh){
+                mesh=s.CreateMesh();
+                lease.owned.Add(mesh);
+                mesh.UploadMeshData(true);
             }
-            mesh.UploadMeshData(true);
             t.gameObject.AddComponent<MeshFilter>().sharedMesh=mesh;
             var renderer=t.gameObject.AddComponent<MeshRenderer>();
             renderer.sharedMaterial=s.riverMaterial?s.riverMaterial:
@@ -140,29 +137,6 @@ namespace Aftermath.Prototype
             renderer.shadowCastingMode=ShadowCastingMode.Off;
             renderer.receiveShadows=false;
             lease.HideWhileLoading(t.gameObject);
-        }
-
-        static TownshipPayload.Surface Batch(TownshipPayload.Marks group)
-        {
-            int n=group.records.Count;
-            var s=new TownshipPayload.Surface{position=Vector3.forward*WorldPlane.GroundOverlayLocalZ(group.order),
-                rotation=Quaternion.identity,texture=group.texture,order=group.order,vertices=new Vector3[n*4],
-                uv=new Vector2[n*4],colours=new Color32[n*4],triangles=new int[n*6]};
-            for(int j=0;j<n;j++)
-            {
-                var d=group.records[j];
-                int i=j*4,k=j*6;
-                var a=new Vector2(d.forward.y,-d.forward.x)*(d.size.x*.5f);
-                var b=d.forward*(d.size.y*.5f);
-                s.vertices[i]=d.point-a-b; s.vertices[i+1]=d.point+a-b;
-                s.vertices[i+2]=d.point+a+b; s.vertices[i+3]=d.point-a+b;
-                s.uv[i]=Vector2.zero; s.uv[i+1]=Vector2.right; s.uv[i+2]=Vector2.one; s.uv[i+3]=Vector2.up;
-                Color c=group.tint; c.a*=d.opacity;
-                for(int m=0;m<4;m++) s.colours[i+m]=c;
-                s.triangles[k]=i; s.triangles[k+1]=i+2; s.triangles[k+2]=i+1;
-                s.triangles[k+3]=i; s.triangles[k+4]=i+3; s.triangles[k+5]=i+2;
-            }
-            return s;
         }
 
         int indexedSites;
@@ -305,7 +279,9 @@ namespace Aftermath.Prototype
                     var visuals=new UrbanBuildingVisuals(scratch,Node("Workshop",basis,Vector3.down*row.phase),lease.owned,
                         (prefab,modelParent)=>lease.Workshop(prefab,modelParent,supply),row.garden,row.sharedRear,row.rearLink,row.rearFit,row.linkDirection,row.sideJoins,
                         payload.plotSurfaces,wetMasks,shared,row.gardens,lease.Fence,incremental:true,prepared:lease.HideWhileLoading,modelReady:supply.Prepare,boundaryRent:lease.Workshop,
-                        registered:(plot,model,roof)=>RegisterSite(row,plot,model,roof,lease));
+                        registered:(plot,model,roof)=>RegisterSite(row,plot,model,roof,lease),
+                        bakedBoundaries:row.boundaryPlan,groupPrepared:go=>{lease.HideWhileLoading(go);lease.boundaryGroups++;lease.TrackBakedMesh(go.GetComponent<MeshFilter>().sharedMesh);},
+                        boundaryPartPrepared:()=>lease.boundaryParts++);
                     foreach(var step in visuals.BuildModelsIncrementally())yield return step;
                     layer.rows.Add(new ActivationRow{data=row,basis=basis});
                     state.fences.Enqueue(visuals.BuildBoundariesIncrementally().GetEnumerator());
@@ -325,6 +301,9 @@ namespace Aftermath.Prototype
                     var range=forest.gameObject.AddComponent<TownshipTreeRange>();
                     range.range=payload.treeRange;range.zoom=payload.treeZoom;
                     range.BeginRegistration();
+                    var prototypes=new Dictionary<GameObject,TownshipPayload.StaticPrototype>();
+                    if(payload.instancedTrees!=null)foreach(var prototype in payload.instancedTrees)
+                        if(prototype!=null&&prototype.prefab&&TownshipStaticDraws.Usable(prototype,Matrix4x4.identity))prototypes[prototype.prefab]=prototype;
                     lease.trees.Add(range);
                     // Group by prefab only for bounded native batches; authored
                     // placement, rotation and scale remain unchanged.
@@ -332,7 +311,14 @@ namespace Aftermath.Prototype
                         var batch=group.ToArray();
                         for(int i=0;i<batch.Length;i++){
                         var tree=batch[i];
-                        while(!supply.Prepare(tree.prefab,Mathf.Min(4,batch.Length-i)))yield return false;
+                        if(prototypes.TryGetValue(tree.prefab,out var prototype)){
+                            var matrix=forest.localToWorldMatrix*Matrix4x4.TRS(
+                                new Vector3(tree.cell.x+.5f,tree.cell.y+.5f,WorldPlane.TerrainLocalZ),
+                                Quaternion.Inverse(WorldPlane.GridRotation)*Quaternion.Euler(0,tree.yaw,0)*Quaternion.Euler(-90f,0f,0f),
+                                tree.prefab.transform.localScale*tree.scale);
+                            if(range.RegisterInstanced(prototype,matrix,lease)){yield return null;continue;}
+                        }
+                        while(!supply.Prepare(tree.prefab,prototypes.ContainsKey(tree.prefab)?1:Mathf.Min(4,batch.Length-i)))yield return false;
                         var go=lease.Rent(tree.prefab,forest,true,supply,TownshipPool.Category.Trees);
                         if(!go.GetComponent<LODGroup>())UrbanTrees.ConfigureLods(go);
                         go.transform.localPosition=new Vector3(tree.cell.x+.5f,tree.cell.y+.5f,WorldPlane.TerrainLocalZ);
@@ -344,7 +330,7 @@ namespace Aftermath.Prototype
                         foreach(var body in go.GetComponentsInChildren<Rigidbody>(true)){body.isKinematic=true;body.useGravity=false;}
                         lease.TrackRenderers(renderers);
                         go.SetActive(tree.prefab.activeSelf);
-                        range.RegisterTree(renderers);
+                        range.RegisterTree(renderers);lease.nativeTrees++;
                         lease.focus.MarkCanopies(go.transform,renderers);
                         yield return null;
                         }
@@ -387,7 +373,7 @@ namespace Aftermath.Prototype
                     yield return null;
                 }
                 foreach(var marks in payload.marks){
-                    DrawSurface(Batch(marks),layer.grid,payload.groundShader,lease);
+                    DrawSurface(TownshipPayload.MarkSurface(marks),layer.grid,payload.groundShader,lease);
                     yield return null;
                 }
             }
@@ -415,10 +401,22 @@ namespace Aftermath.Prototype
                     }
                     continue;
                 }
+                var prototypes=new Dictionary<GameObject,TownshipPayload.StaticPrototype>();
+                if(payload.instancedOutdoor!=null)foreach(var prototype in payload.instancedOutdoor)
+                    if(prototype!=null&&prototype.prefab&&TownshipStaticDraws.Usable(prototype,Matrix4x4.identity))prototypes[prototype.prefab]=prototype;
                 int budget=0;
                 foreach(var row in layer.rows){
                     if(row.data.outdoorProps!=null)foreach(var prop in row.data.outdoorProps){
                         if(!prop.prefab)continue;
+                        if(prototypes.TryGetValue(prop.prefab,out var prototype)){
+                            var matrix=row.basis.localToWorldMatrix*Matrix4x4.TRS(
+                                new Vector3(prop.position.x,prop.position.y,WorldPlane.TerrainLocalZ),prop.rotation,prop.scale);
+                            if(lease.focus.RegisterOutdoor(prototype,matrix)){
+                                lease.instancedOutdoor++;
+                                if(++budget>=4){budget=0;yield return null;}
+                                continue;
+                            }
+                        }
                         var instance=lease.Rent(prop.prefab,row.basis).transform;
                         instance.localPosition=new Vector3(prop.position.x,prop.position.y,WorldPlane.TerrainLocalZ);
                         instance.localRotation=prop.rotation;
