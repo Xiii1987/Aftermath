@@ -606,6 +606,8 @@ namespace Aftermath.Prototype
             release=true;
         }
 
+        static readonly Unity.Profiling.ProfilerMarker PublishChunk=new Unity.Profiling.ProfilerMarker("Township.Activation.Publish");
+
         IEnumerator StreamChunks()
         {
             yield return null;
@@ -662,6 +664,7 @@ namespace Aftermath.Prototype
                     yield return new WaitForSecondsRealtime(.15f);
                     continue;
                 }
+                double activationStarted=Time.realtimeSinceStartupAsDouble;
                 var root=pendingRoot=new GameObject("Chunk "+(next+1));
                 root.transform.SetParent(container,false);
                 pendingId=next;
@@ -715,14 +718,18 @@ namespace Aftermath.Prototype
                     yield return null;continue;
                 }
 
-                leases.Add(next,lease);
-                live.Add(next,root);
-                pendingRoot=null;pendingLease=null;pendingId=-1;
-                if(lampPositions.ContainsKey(next))lampsDirty=true;
-                if(initial){loaded+=layers.Length;Reveal(next,1);}
-                ApplyDiagnostics(next,root,lease);
-                Shown?.Invoke(root);
-                if(!initial)StartCoroutine(Transition(next,root,1));
+                using(PublishChunk.Auto()){
+                    leases.Add(next,lease);
+                    live.Add(next,root);
+                    pendingRoot=null;pendingLease=null;pendingId=-1;
+                    if(lampPositions.ContainsKey(next))lampsDirty=true;
+                    if(initial){loaded+=layers.Length;Reveal(next,1);}
+                    ApplyDiagnostics(next,root,lease);
+                    Shown?.Invoke(root);
+                    if(!initial)StartCoroutine(Transition(next,root,1));
+                }
+                if(UnityEngine.Profiling.Profiler.enabled)
+                    Debug.Log($"Township.Activation: chunk {next+1} complete in {(Time.realtimeSinceStartupAsDouble-activationStarted)*1000:F1} ms (wall time).",this);
                 yield return null;
             }
         }

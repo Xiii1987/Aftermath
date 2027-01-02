@@ -29,9 +29,10 @@ namespace Aftermath.Prototype
             public Vector2Int a,b;
             public TownshipPayload.GardenLine? resolved;
         }
-        public static Dictionary<(Vector2Int,Vector2Int),BoundaryEdge> PlanBoundaries(UrbanChunk chunk){
+        public static Dictionary<(Vector2Int,Vector2Int),BoundaryEdge> PlanBoundaries(UrbanChunk chunk)=>PlanBoundaries(chunk.plots);
+        static Dictionary<(Vector2Int,Vector2Int),BoundaryEdge> PlanBoundaries(IReadOnlyList<UrbanPlot> plots){
             var result=new Dictionary<(Vector2Int,Vector2Int),BoundaryEdge>();
-            foreach(var plot in chunk.plots){
+            foreach(var plot in plots){
                 var t=plot.template;if(t==null||t.boundaries==null)continue;
                 bool sideways=t.frontage==Frontage.East||t.frontage==Frontage.West;
                 int w=sideways?t.height:t.width,h=sideways?t.width:t.height;
@@ -140,14 +141,15 @@ namespace Aftermath.Prototype
             foreach(var part in meta.boundaryVisuals)
                 if(part.visual&&!part.bollard)part.visual.SetActive(false);
         }
-        IEnumerable BuildSharedBoundaries(UrbanChunk chunk,float garden,Vector2[] sharedRear,float rearLink,Vector2 rearFit,Vector2 linkDirection,TownshipPayload.SideJoin[] sideJoins,TownshipPayload.Garden[] gardens){
-            var plan=PlanBoundaries(chunk);
+        IEnumerable BuildSharedBoundaries(IReadOnlyList<UrbanPlot> plots,float garden,Vector2[] sharedRear,float rearLink,Vector2 rearFit,Vector2 linkDirection,TownshipPayload.SideJoin[] sideJoins,TownshipPayload.Garden[] gardens,
+            bool incremental,System.Func<GameObject,Transform,GameObject> boundaryRent){
+            var plan=PlanBoundaries(plots);
             var edges=new List<BoundaryEdge>();
             foreach(var pair in plan)
                 if(!sharedWalls.Contains(pair.Key)&&boundaryBuildings.ContainsKey(pair.Value.plot.id))edges.Add(pair.Value);
             int linkStart=0;
-            if(rearLink>0 && chunk.plots.Count>0){
-                var last=chunk.plots[chunk.plots.Count-1];
+            if(rearLink>0 && plots.Count>0){
+                var last=plots[plots.Count-1];
                 linkStart=last.front.x+last.width;
                 var corner=new Vector2Int(linkStart,last.front.y+last.depth);
                 if(plan.TryGetValue(EdgeKey(corner-Vector2Int.right,corner),out var terminal)){
@@ -168,7 +170,7 @@ namespace Aftermath.Prototype
                 return (a.a.x*ad.x+a.a.y*ad.y).CompareTo(b.a.x*bd.x+b.a.y*bd.y);
             });
             if(gardens!=null)foreach(var gardenPlan in gardens){
-                var plot=chunk.plots[gardenPlan.member];
+                var plot=plots[gardenPlan.member];
                 edges.RemoveAll(e=>e.plot==plot&&e.source.kind==BoundaryKind.Fence&&
                     gardenPlan.Removes(((Vector2)e.a+(Vector2)e.b)*.5f-(Vector2)plot.front));
                 if(!boundaryBuildings.ContainsKey(plot.id))continue;
@@ -179,6 +181,10 @@ namespace Aftermath.Prototype
                 }
             }
             var posts=new HashSet<Vector2Int>();
+            // Compute ownership, merges and post deduplication in the original
+            // order. Only the materialisation order changes in runtime streaming.
+            var queues=new Dictionary<int,Queue<System.Action>>();
+            var roundRobin=new Queue<Queue<System.Action>>();
             int batch=0;
             for(int i=0;i<edges.Count;i++){
                 var edge=edges[i];var item=edge.source.Copy();int span=1;var finish=edge.b;
@@ -222,7 +228,7 @@ namespace Aftermath.Prototype
                             span=item.span=hi-lo>1.001f&&max==2?2:1;
                             Render(Vector2.Lerp(a,b,lo/length)+phase,Vector2.Lerp(a,b,hi/length)+phase,
                                 k>0||postA,k<count-1||postB);
-                            if(++batch>=4){batch=0;yield return null;}
+                            if(incremental&&++batch>=16){batch=0;yield return null;}
                         }
                     }
                     if(edge.resolved.HasValue){
@@ -235,7 +241,7 @@ namespace Aftermath.Prototype
                             var end=line.Point(k+1,width)+offset+phase;
                             span=item.span=width==2&&Vector2.Distance(start,end)>1.001f?2:1;
                             Render(start,end,line.Post(k),line.Post(k+1));
-                            if(++batch>=4){batch=0;yield return null;}
+                            if(incremental&&++batch>=16){batch=0;yield return null;}
                         }
                         continue;
                     }
@@ -257,7 +263,7 @@ namespace Aftermath.Prototype
                         var end=new Vector2(from.x<to.x?piece.y:piece.x,rear);
                         start.y=Fit(start);end.y=Fit(end);
                         Render(start,end);
-                        if(++batch>=4){batch=0;yield return null;}
+                        if(incremental&&++batch>=16){batch=0;yield return null;}
                     }
                     continue;
                 }
@@ -270,7 +276,7 @@ namespace Aftermath.Prototype
                     }else{from.y=Fit(from);to.y=Fit(to);}
                 }
                 Render(from,to);
-                if(++batch>=4){batch=0;yield return null;}
+                if(incremental&&++batch>=16){batch=0;yield return null;}
 
                 void Render(Vector2 a,Vector2 b,bool postA=true,bool postB=true){
                 if((b-a).sqrMagnitude<.000001f)return;
@@ -286,7 +292,8 @@ namespace Aftermath.Prototype
                 if(item.kind==BoundaryKind.Fence&&item.flipDirection)rotation*=Quaternion.AngleAxis(180,Vector3.up);
                 if(item.kind==BoundaryKind.Gate&&item.open)rotation*=Quaternion.AngleAxis(item.reverseSwing?90:-90,Vector3.up);
                 void Spawn(GameObject model,Vector2 at,Quaternion rot,Vector3 scale,string name){
-                    var go=SpawnModel(model,parent);go.name=name;
+                    void Materialise(){
+                    var go=boundaryRent==null?SpawnModel(model,parent):boundaryRent(model,parent);go.name=name;
                     if(boundaryRenderer!=null&&(item.kind==BoundaryKind.Fence||item.kind==BoundaryKind.Gate))
                         foreach(var renderer in go.GetComponentsInChildren<Renderer>(true))boundaryRenderer(renderer);
                     go.transform.localPosition=new Vector3(at.x,at.y,WorldPlane.TerrainLocalZ);
@@ -296,6 +303,13 @@ namespace Aftermath.Prototype
                     foreach(var collider in go.GetComponentsInChildren<Collider2D>(true))collider.enabled=false;
                     foreach(var body in go.GetComponentsInChildren<Rigidbody>(true)){body.useGravity=false;body.isKinematic=true;}
                     foreach(var body in go.GetComponentsInChildren<Rigidbody2D>(true))body.simulated=false;
+                    }
+                    if(!incremental){Materialise();return;}
+                    if(!queues.TryGetValue(edge.plot.id,out var queue)){
+                        queues.Add(edge.plot.id,queue=new Queue<System.Action>());
+                        roundRobin.Enqueue(queue);
+                    }
+                    queue.Enqueue(Materialise);
                 }
                 var modelScale=item.ModelScale;
                 if(item.kind==BoundaryKind.Fence) modelScale.x*=Vector2.Distance(a,b)/span;
@@ -317,6 +331,14 @@ namespace Aftermath.Prototype
                 }
                 if(postA)Post(a,start);if(postB)Post(b,end);
                 }
+            }
+            // A quantum is one actual fence/gate/post instance, not a whole
+            // panel. Rotate through every plot without altering deduplication.
+            while(roundRobin.Count>0){
+                var queue=roundRobin.Dequeue();
+                queue.Dequeue()();
+                if(queue.Count>0)roundRobin.Enqueue(queue);
+                yield return null;
             }
         }
         Material defaultRoof,defaultProp,commercialProp;
@@ -368,7 +390,8 @@ namespace Aftermath.Prototype
         }
         public UrbanBuildingVisuals(UrbanChunk chunk,Transform grid,List<Object> owned,
             System.Func<GameObject,Transform,GameObject> rent=null,float garden=0,Vector2[] sharedRear=null,float rearLink=0,Vector2 rearFit=default,Vector2 linkDirection=default,TownshipPayload.SideJoin[] sideJoins=null,UrbanSurfaceLibrary plotSurfaces=null,Dictionary<BuildingTemplate,Texture2D> sharedWetMasks=null,List<Object> sharedWetAssets=null,TownshipPayload.Garden[] gardens=null,System.Action<Renderer> boundaryRenderer=null,
-            bool incremental=false,System.Action<GameObject> prepared=null)
+            bool incremental=false,System.Action<GameObject> prepared=null,
+            System.Func<GameObject,int,bool> modelReady=null,System.Func<GameObject,Transform,GameObject> boundaryRent=null)
         {
             this.boundaryRenderer=boundaryRenderer;
             this.rent=rent;
@@ -376,8 +399,8 @@ namespace Aftermath.Prototype
             spawned=new bool[chunk.plots.Count];
             root=new GameObject("3D buildings");root.transform.SetParent(grid,false);
             CollectWallEdges(chunk);
-            modelSteps=BuildModels(chunk,plotSurfaces,sharedWetMasks,sharedWetAssets,incremental,prepared);
-            boundarySteps=BuildSharedBoundaries(chunk,garden,sharedRear,rearLink,rearFit,linkDirection,sideJoins,gardens);
+            modelSteps=BuildModels(chunk,plotSurfaces,sharedWetMasks,sharedWetAssets,incremental,prepared,modelReady);
+            boundarySteps=BuildSharedBoundaries(incremental?chunk.plots.ToArray(): (IReadOnlyList<UrbanPlot>)chunk.plots,garden,sharedRear,rearLink,rearFit,linkDirection,sideJoins,gardens,incremental,boundaryRent);
             if(!incremental){
                 foreach(var _ in BuildModelsIncrementally()){}
                 foreach(var _ in BuildBoundariesIncrementally()){}
@@ -386,13 +409,18 @@ namespace Aftermath.Prototype
 
         IEnumerable BuildModels(UrbanChunk chunk,UrbanSurfaceLibrary plotSurfaces,
             Dictionary<BuildingTemplate,Texture2D> sharedWetMasks,List<Object> sharedWetAssets,
-            bool incremental,System.Action<GameObject> prepared)
+            bool incremental,System.Action<GameObject> prepared,System.Func<GameObject,int,bool> modelReady)
         {
             var usedNames=new HashSet<string>(System.StringComparer.OrdinalIgnoreCase);
             var fonts=new Dictionary<Font,Material>();
             var wetMasks=sharedWetMasks??new Dictionary<BuildingTemplate,Texture2D>();
-            foreach(var p in chunk.plots){
-                var t=p.template;if(!ValidPrefab(t))continue;
+            for(int modelIndex=0;modelIndex<chunk.plots.Count;modelIndex++){
+                var p=chunk.plots[modelIndex];var t=p.template;if(!ValidPrefab(t))continue;
+                if(modelReady!=null){
+                    int count=1;
+                    while(count<4&&modelIndex+count<chunk.plots.Count&&chunk.plots[modelIndex+count].template==t)count++;
+                    while(!modelReady(t.visualPrefab,count))yield return false;
+                }
                 // Generated previews are independent scene snapshots; mesh and material assets stay shared.
                 var go=SpawnModel(t.visualPrefab,root.transform);
                 Pose(p,t,out var position,out var rotation,out var scale);

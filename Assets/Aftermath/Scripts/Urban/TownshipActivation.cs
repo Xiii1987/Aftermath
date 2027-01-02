@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using Aftermath.Buildings;
 using UnityEngine;
 using UnityEngine.Rendering;
+using Unity.Profiling;
+using System.Linq;
 
 namespace Aftermath.Prototype
 {
@@ -185,8 +187,6 @@ namespace Aftermath.Prototype
         {
             internal TownshipPayload.Row data;
             internal Transform basis;
-            internal UrbanPlot[] plots;
-            internal UrbanBuildingVisuals visuals;
         }
         sealed class ActivationLayer
         {
@@ -196,25 +196,88 @@ namespace Aftermath.Prototype
             internal readonly List<ActivationRow> rows=new List<ActivationRow>();
         }
 
-        // One flat iterator, advanced by the existing serial chunk queue.
-        // Never start independent coroutines for individual layers or rows.
+        sealed class ActivationState
+        {
+            internal bool buildingsDone;
+            internal readonly Queue<IEnumerator> fences=new Queue<IEnumerator>();
+        }
+
+        static readonly ProfilerMarker ActivationFrame=new ProfilerMarker("Township.Activation.Frame");
+        static readonly ProfilerMarker[] LaneMarkers={
+            new ProfilerMarker("Township.Activation.Buildings"),
+            new ProfilerMarker("Township.Activation.Trees"),
+            new ProfilerMarker("Township.Activation.Fences"),
+            new ProfilerMarker("Township.Activation.GroundPropsLighting")
+        };
+        const double LaneBudgetMs=3.0;
+        const int MaxLaneSteps=96;
+
+        // One serial chunk lease, up to four cooperative lanes. No Unity API
+        // runs on worker threads; InstantiateAsync performs native work behind
+        // the scenes. A false yield parks that lane until the next frame.
         IEnumerator Activate(List<ActivationLayer> pending,Transform parent,TownshipPool.Lease lease,int owner,bool initial)
         {
-            if(initial)stage="Buildings • chunk "+(owner+1);
+            if(initial)stage="Loading chunk "+(owner+1)+" • four lanes";
+            foreach(var layer in pending){
+                if(!layer.payload)continue;
+                layer.world=Node("Township layer",parent,Vector3.zero);
+                layer.world.localRotation=WorldPlane.GridRotation;
+                layer.grid=Node("Local",layer.world,layer.payload.origin);
+            }
+            var state=new ActivationState();
+            var buildingSupply=lease.CreateSupply();
+            var treeSupply=lease.CreateSupply();
+            var lanes=new IEnumerator[]{
+                BuildingsLane(pending,parent,lease,state,buildingSupply),
+                TreesLane(pending,lease,treeSupply),
+                FencesLane(state),
+                GroundLane(pending,parent,lease,state,owner,initial)
+            };
+            int cursor=0,remaining=lanes.Length;
+            try{
+                while(remaining>0){
+                    using(ActivationFrame.Auto()){
+                        long began=System.Diagnostics.Stopwatch.GetTimestamp();
+                        int blocked=0,steps=0;
+                        // Round robin across lanes, and carry the cursor across
+                        // frames so a slow building cannot starve other work.
+                        while(remaining>0&&steps<MaxLaneSteps&&
+                              (steps==0||(System.Diagnostics.Stopwatch.GetTimestamp()-began)*1000.0/System.Diagnostics.Stopwatch.Frequency<LaneBudgetMs)){
+                            int index=-1;
+                            for(int i=0;i<lanes.Length;i++){
+                                int candidate=cursor;cursor=(cursor+1)%lanes.Length;
+                                if(lanes[candidate]!=null&&(blocked&(1<<candidate))==0){index=candidate;break;}
+                            }
+                            if(index<0)break;
+                            var lane=lanes[index];steps++;
+                            bool moved;
+                            using(LaneMarkers[index].Auto())moved=lane.MoveNext();
+                            if(!moved){
+                                (lane as System.IDisposable)?.Dispose();
+                                lanes[index]=null;remaining--;
+                            }else if(lane.Current is bool ready&&!ready)blocked|=1<<index;
+                        }
+                    }
+                    if(remaining>0)yield return null;
+                }
+            }finally{
+                foreach(var lane in lanes)(lane as System.IDisposable)?.Dispose();
+                while(state.fences.Count>0)(state.fences.Dequeue() as System.IDisposable)?.Dispose();
+                lease.FinishAsync();
+            }
+        }
+
+        IEnumerator BuildingsLane(List<ActivationLayer> pending,Transform parent,TownshipPool.Lease lease,ActivationState state,TownshipPool.AsyncSupply supply)
+        {
             for(int layerIndex=0;layerIndex<pending.Count;layerIndex++){
                 var layer=pending[layerIndex];var payload=layer.payload;
                 if(!payload){
-                    // Unsplittable old prefab layers retain their original
-                    // order; the current binary payloads are fully staged.
                     if(layerIndex==0&&layer.legacy){
                         var old=Instantiate(layer.legacy,parent,false);lease.HideWhileLoading(old);
                         yield return null;
                     }
                     continue;
                 }
-                layer.world=Node("Township layer",parent,Vector3.zero);
-                layer.world.localRotation=WorldPlane.GridRotation;
-                layer.grid=Node("Local",layer.world,payload.origin);
                 if(payload.rows.Count==0)continue;
                 scratch??=new UrbanChunk(0,Vector2Int.zero);
                 foreach(var row in payload.rows){
@@ -232,18 +295,72 @@ namespace Aftermath.Prototype
                         x+=w;
                     }
                     var visuals=new UrbanBuildingVisuals(scratch,Node("Workshop",basis,Vector3.down*row.phase),lease.owned,
-                        lease.Workshop,row.garden,row.sharedRear,row.rearLink,row.rearFit,row.linkDirection,row.sideJoins,
-                        payload.plotSurfaces,wetMasks,shared,row.gardens,lease.Fence,incremental:true,prepared:lease.HideWhileLoading);
+                        (prefab,modelParent)=>lease.Workshop(prefab,modelParent,supply),row.garden,row.sharedRear,row.rearLink,row.rearFit,row.linkDirection,row.sideJoins,
+                        payload.plotSurfaces,wetMasks,shared,row.gardens,lease.Fence,incremental:true,prepared:lease.HideWhileLoading,modelReady:supply.Prepare,boundaryRent:lease.Workshop);
                     foreach(var step in visuals.BuildModelsIncrementally())yield return step;
                     BindSites(basis,row,scratch);
-                    layer.rows.Add(new ActivationRow{data=row,basis=basis,plots=scratch.plots.ToArray(),visuals=visuals});
+                    layer.rows.Add(new ActivationRow{data=row,basis=basis});
+                    state.fences.Enqueue(visuals.BuildBoundariesIncrementally().GetEnumerator());
                     scratch.plots.Clear();
                     yield return null;
                 }
             }
+            state.buildingsDone=true;
+        }
 
-            if(initial)stage="Roads and pavements • chunk "+(owner+1);
-            yield return null;
+        IEnumerator TreesLane(List<ActivationLayer> pending,TownshipPool.Lease lease,TownshipPool.AsyncSupply supply)
+        {
+            foreach(var layer in pending){
+                var payload=layer.payload;if(!payload)continue;
+                if(payload.trees.Count>0){
+                    var forest=Node("Trees",layer.grid,Vector3.zero);
+                    // Group by prefab only for bounded native batches; authored
+                    // placement, rotation and scale remain unchanged.
+                    foreach(var group in payload.trees.Where(t=>t.prefab).GroupBy(t=>t.prefab)){
+                        var batch=group.ToArray();
+                        for(int i=0;i<batch.Length;i++){
+                        var tree=batch[i];
+                        while(!supply.Prepare(tree.prefab,Mathf.Min(4,batch.Length-i)))yield return false;
+                        var go=lease.Rent(tree.prefab,forest,true,supply);
+                        if(!go.GetComponent<LODGroup>())UrbanTrees.ConfigureLods(go);
+                        go.transform.localPosition=new Vector3(tree.cell.x+.5f,tree.cell.y+.5f,WorldPlane.TerrainLocalZ);
+                        go.transform.localRotation=Quaternion.Inverse(WorldPlane.GridRotation)*Quaternion.Euler(0,tree.yaw,0)*Quaternion.Euler(-90f,0f,0f);
+                        go.transform.localScale=tree.prefab.transform.localScale*tree.scale;
+                        foreach(var r in go.GetComponentsInChildren<Renderer>(true))r.forceRenderingOff=false;
+                        foreach(var c in go.GetComponentsInChildren<Collider>(true))c.enabled=false;
+                        foreach(var body in go.GetComponentsInChildren<Rigidbody>(true)){body.isKinematic=true;body.useGravity=false;}
+                        lease.HideWhileLoading(go);
+                        go.SetActive(tree.prefab.activeSelf);
+                        yield return null;
+                        }
+                    }
+                    var range=forest.gameObject.AddComponent<TownshipTreeRange>();
+                    range.range=payload.treeRange;range.zoom=payload.treeZoom;
+                    lease.trees.Add(range);
+                    yield return null;
+                }
+            }
+
+        }
+
+        IEnumerator FencesLane(ActivationState state)
+        {
+            while(!state.buildingsDone||state.fences.Count>0){
+                if(state.fences.Count==0){yield return false;continue;}
+                // Each row internally rotates through plots; rows rotate here.
+                var row=state.fences.Dequeue();
+                bool moved=false;
+                try{moved=row.MoveNext();}
+                finally{
+                    if(moved)state.fences.Enqueue(row);
+                    else (row as System.IDisposable)?.Dispose();
+                }
+                yield return null;
+            }
+        }
+
+        IEnumerator GroundLane(List<ActivationLayer> pending,Transform parent,TownshipPool.Lease lease,ActivationState state,int owner,bool initial)
+        {
             for(int layerIndex=0;layerIndex<pending.Count;layerIndex++){
                 var layer=pending[layerIndex];var payload=layer.payload;
                 if(!payload){
@@ -263,8 +380,20 @@ namespace Aftermath.Prototype
                 }
             }
 
-            if(initial)stage="Vegetation and props • chunk "+(owner+1);
-            yield return null;
+            foreach(var layer in pending){
+                var payload=layer.payload;if(!payload)continue;
+                foreach(var p in payload.plants){
+                    var group=Node("Plants",layer.grid,Vector3.forward*p.z).gameObject.AddComponent<TownshipPlants>();
+                    group.plants=p.records;group.upright=p.upright;group.zoom=p.zoom;group.range=p.range;
+                    group.quad=Card(p.upright);group.material=Art(payload.plantShader,p.texture,p.tint,p.floating?0:payload.wind);
+                    group.hidden=initial?0:1;
+                    lease.foliage.Add(group);
+                    group.Prepare();
+                    yield return null;
+                }
+            }
+            // Outdoor props depend on the frontage transforms, not fences.
+            while(!state.buildingsDone)yield return false;
             for(int layerIndex=0;layerIndex<pending.Count;layerIndex++){
                 var layer=pending[layerIndex];var payload=layer.payload;
                 if(!payload){
@@ -276,9 +405,6 @@ namespace Aftermath.Prototype
                 }
                 int budget=0;
                 foreach(var row in layer.rows){
-                    scratch.plots.Clear();scratch.plots.AddRange(row.plots);
-                    foreach(var step in row.visuals.BuildBoundariesIncrementally())yield return step;
-                    scratch.plots.Clear();
                     if(row.data.outdoorProps!=null)foreach(var prop in row.data.outdoorProps){
                         if(!prop.prefab)continue;
                         var instance=lease.Rent(prop.prefab,row.basis).transform;
@@ -287,43 +413,9 @@ namespace Aftermath.Prototype
                         instance.localScale=prop.scale;
                         if(++budget>=4){budget=0;yield return null;}
                     }
-                    // A small row must not run into the next row's fence work
-                    // in the same frame.
                     budget=0;yield return null;
                 }
-                foreach(var p in payload.plants){
-                    var group=Node("Plants",layer.grid,Vector3.forward*p.z).gameObject.AddComponent<TownshipPlants>();
-                    group.plants=p.records;group.upright=p.upright;group.zoom=p.zoom;group.range=p.range;
-                    group.quad=Card(p.upright);group.material=Art(payload.plantShader,p.texture,p.tint,p.floating?0:payload.wind);
-                    group.hidden=initial?0:1;
-                    lease.foliage.Add(group);
-                    group.Prepare();
-                    yield return null;
-                }
-                if(payload.trees.Count>0){
-                    var forest=Node("Trees",layer.grid,Vector3.zero);
-                    budget=0;
-                    foreach(var tree in payload.trees){
-                        if(!tree.prefab)continue;
-                        var go=lease.Rent(tree.prefab,forest);
-                        if(!go.GetComponent<LODGroup>())UrbanTrees.ConfigureLods(go);
-                        go.transform.localPosition=new Vector3(tree.cell.x+.5f,tree.cell.y+.5f,WorldPlane.TerrainLocalZ);
-                        go.transform.localRotation=Quaternion.Inverse(WorldPlane.GridRotation)*Quaternion.Euler(0,tree.yaw,0)*Quaternion.Euler(-90f,0f,0f);
-                        go.transform.localScale=tree.prefab.transform.localScale*tree.scale;
-                        foreach(var r in go.GetComponentsInChildren<Renderer>(true))r.forceRenderingOff=false;
-                        foreach(var c in go.GetComponentsInChildren<Collider>(true))c.enabled=false;
-                        foreach(var body in go.GetComponentsInChildren<Rigidbody>(true)){body.isKinematic=true;body.useGravity=false;}
-                        if(++budget>=4){budget=0;yield return null;}
-                    }
-                    var range=forest.gameObject.AddComponent<TownshipTreeRange>();
-                    range.range=payload.treeRange;range.zoom=payload.treeZoom;
-                    lease.trees=range;
-                    yield return null;
-                }
             }
-
-            if(initial)stage="Lighting • chunk "+(owner+1);
-            yield return null;
             for(int layerIndex=0;layerIndex<pending.Count;layerIndex++){
                 var layer=pending[layerIndex];var payload=layer.payload;
                 if(!payload){
