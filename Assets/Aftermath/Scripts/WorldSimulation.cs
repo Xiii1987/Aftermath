@@ -13,7 +13,17 @@ namespace Aftermath.Prototype
         public string message,kind,location;
         public int[] survivorIds;
         public bool colony;
-        public string Display=>$"Day {minute/1440+1}  {minute/60%24:00}:{minute%60:00}  {message}";
+        [NonSerialized] string displayCache,displayMessage;
+        [NonSerialized] int displayMinute;
+        public string Display{
+            get{
+                if(displayCache==null||displayMinute!=minute||displayMessage!=message){
+                    displayMinute=minute;displayMessage=message;
+                    displayCache=$"Day {minute/1440+1}  {minute/60%24:00}:{minute%60:00}  {message}";
+                }
+                return displayCache;
+            }
+        }
     }
     // No NPC references. Each scheduled module reads world state, or submits a generic request.
     public sealed class WorldSimulation
@@ -50,7 +60,8 @@ namespace Aftermath.Prototype
             log.Add(e.Display);if(log.Count>80)log.RemoveAt(0);
         }
         public int Day=>minute/1440; public int Hour=>minute/60%24; public int MinuteOfHour=>minute%60;
-        public string Season=>new[]{"Winter","Spring","Summer","Autumn"}[(Day%360+30)/90%4];
+        static readonly string[] Seasons={"Winter","Spring","Summer","Autumn"};
+        public string Season=>Seasons[(Day%360+30)/90%4];
         public string Clock=>$"Day {Day+1}  {Hour:00}:{MinuteOfHour:00}";
         public WorldSimulation(Town town,SandboxSettings s){this.town=town;settings=s;minute=Mathf.Max(0,s.startDay)*1440+Mathf.Clamp(s.startHour,0,23)*60;
             Register(Module.Weather,60,Weather);Register(Module.Infrastructure,60,Infrastructure);Register(Module.Fire,10,Fire);

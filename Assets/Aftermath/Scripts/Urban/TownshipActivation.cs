@@ -280,7 +280,11 @@ namespace Aftermath.Prototype
                         (prefab,modelParent)=>lease.Workshop(prefab,modelParent,supply),row.garden,row.sharedRear,row.rearLink,row.rearFit,row.linkDirection,row.sideJoins,
                         payload.plotSurfaces,wetMasks,shared,row.gardens,lease.Fence,incremental:true,prepared:lease.HideWhileLoading,modelReady:supply.Prepare,boundaryRent:lease.Workshop,
                         registered:(plot,model,roof)=>RegisterSite(row,plot,model,roof,lease),
-                        bakedBoundaries:row.boundaryPlan,groupPrepared:go=>{lease.HideWhileLoading(go);lease.boundaryGroups++;lease.TrackBakedMesh(go.GetComponent<MeshFilter>().sharedMesh);},
+                        bakedBoundaries:row.boundaryPlan,groupPrepared:(go,group)=>{
+                            lease.HideWhileLoading(go);lease.boundaryGroups++;lease.groupedBoundaryParts+=group.parts.Length;
+                            if(group.sections!=null&&group.sections.Count>0)foreach(var section in group.sections)lease.TrackBakedMesh(section.mesh);
+                            else lease.TrackBakedMesh(group.mesh);
+                        },
                         boundaryPartPrepared:()=>lease.boundaryParts++);
                     foreach(var step in visuals.BuildModelsIncrementally())yield return step;
                     layer.rows.Add(new ActivationRow{data=row,basis=basis});

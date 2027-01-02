@@ -403,7 +403,7 @@ namespace Aftermath.Prototype
                 yield return null;
             }
             foreach(var m in copies.Values){
-                using(Disposal.Auto())Object.Destroy(m);
+                using(Disposal.Auto()){if(retiring&&lease!=null)lease.DeferDestroy(m);else Object.Destroy(m);}
                 yield return null;
             }
         }

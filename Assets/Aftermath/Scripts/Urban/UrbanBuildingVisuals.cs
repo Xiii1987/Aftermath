@@ -351,24 +351,32 @@ namespace Aftermath.Prototype
             }
         }
         IEnumerable BuildBakedBoundaries(TownshipPayload.BoundaryPlan plan,
-            System.Func<GameObject,Transform,GameObject> boundaryRent,System.Action<GameObject> groupPrepared,System.Action boundaryPartPrepared)
+            System.Func<GameObject,Transform,GameObject> boundaryRent,System.Action<GameObject,TownshipPayload.BoundaryGroup> groupPrepared,System.Action boundaryPartPrepared)
         {
             var covered=new HashSet<int>();
             foreach(var group in plan.groups){
-                if(!group.mesh||!group.source||!boundaryBuildings.TryGetValue(group.plot,out var meta))continue;
-                using(GroupMarker.Auto()){
-                    var go=new GameObject("Shared fence run");go.transform.SetParent(meta.transform,false);
-                    go.layer=group.source.gameObject.layer;
-                    go.AddComponent<MeshFilter>().sharedMesh=group.mesh;
-                    var r=go.AddComponent<MeshRenderer>();var source=group.source;
-                    r.sharedMaterial=source.sharedMaterial;r.shadowCastingMode=source.shadowCastingMode;
-                    r.receiveShadows=source.receiveShadows;r.sortingLayerID=source.sortingLayerID;r.sortingOrder=source.sortingOrder;
-                    r.renderingLayerMask=source.renderingLayerMask;r.motionVectorGenerationMode=source.motionVectorGenerationMode;
-                    r.lightProbeUsage=source.lightProbeUsage;r.reflectionProbeUsage=source.reflectionProbeUsage;
-                    r.allowOcclusionWhenDynamic=source.allowOcclusionWhenDynamic;
-                    groupPrepared?.Invoke(go);boundaryRenderer?.Invoke(r);
-                    foreach(var id in group.parts)covered.Add(id);
+                if(group==null||group.parts==null||!boundaryBuildings.TryGetValue(group.plot,out var meta))continue;
+                bool multiple=group.sections!=null&&group.sections.Count>0;
+                bool valid=multiple;
+                if(multiple)foreach(var section in group.sections)
+                    if(section==null||!section.mesh||!section.source||!section.material){valid=false;break;}
+                if(!multiple)valid=group.mesh&&group.source;
+                if(!valid)continue; // all-or-nothing: never hide a part with an incomplete group
+                var go=new GameObject("Shared fence run");go.transform.SetParent(meta.transform,false);go.SetActive(false);
+                if(multiple){
+                    foreach(var section in group.sections){
+                        using(GroupMarker.Auto()){
+                            var node=go;
+                            if(group.sections.Count>1){node=new GameObject("Fence material");node.transform.SetParent(go.transform,false);}
+                            CreateBoundaryRenderer(node,section.mesh,section.source,section.material);
+                        }
+                        yield return null;
+                    }
+                }else{
+                    using(GroupMarker.Auto())CreateBoundaryRenderer(go,group.mesh,group.source,group.source.sharedMaterial);
                 }
+                groupPrepared?.Invoke(go,group);go.SetActive(true);
+                foreach(var id in group.parts)covered.Add(id);
                 yield return null;
             }
             for(int i=0;i<plan.parts.Count;i++){
@@ -390,12 +398,24 @@ namespace Aftermath.Prototype
             }
         }
 
+        void CreateBoundaryRenderer(GameObject go,Mesh mesh,MeshRenderer source,Material material)
+        {
+            go.layer=source.gameObject.layer;go.AddComponent<MeshFilter>().sharedMesh=mesh;
+            var r=go.AddComponent<MeshRenderer>();
+            r.sharedMaterial=material;r.shadowCastingMode=source.shadowCastingMode;
+            r.receiveShadows=source.receiveShadows;r.sortingLayerID=source.sortingLayerID;r.sortingOrder=source.sortingOrder;
+            r.renderingLayerMask=source.renderingLayerMask;r.motionVectorGenerationMode=source.motionVectorGenerationMode;
+            r.lightProbeUsage=source.lightProbeUsage;r.reflectionProbeUsage=source.reflectionProbeUsage;
+            r.allowOcclusionWhenDynamic=source.allowOcclusionWhenDynamic;
+            boundaryRenderer?.Invoke(r);
+        }
+
 #if UNITY_EDITOR
         // Use the same boundary solver and the same published-model poses as
         // activation. Temporary metadata models are never included in the layer.
-        public static TownshipPayload.BoundaryPlan BakeBoundaryPlan(TownshipPayload.Row row,Transform world,List<Object> owned)
+        public static TownshipPayload.BoundaryPlan BakeBoundaryPlan(TownshipPayload.Row row,Transform world,List<Object> owned,Dictionary<string,int> diagnostics)
         {
-            var plan=new TownshipPayload.BoundaryPlan{version=1};
+            var plan=new TownshipPayload.BoundaryPlan{version=2};
             var basis=new GameObject("Boundary bake").transform;basis.SetParent(world,false);
             basis.localPosition=row.origin;
             basis.localRotation=Quaternion.AngleAxis(Mathf.Atan2(row.right.y,row.right.x)*Mathf.Rad2Deg,Vector3.forward);
@@ -422,73 +442,180 @@ namespace Aftermath.Prototype
                 }
                 visuals.captureBoundary=part=>plan.parts.Add(part);
                 foreach(var step in visuals.BuildBoundariesIncrementally()){}
-                GroupFenceParts(plan,owned);
+                GroupFenceParts(plan,owned,diagnostics);
                 return plan;
             }finally{Object.DestroyImmediate(basis.gameObject);}
         }
 
-        static void GroupFenceParts(TownshipPayload.BoundaryPlan plan,List<Object> owned)
+        sealed class FenceSource
         {
-            var sources=new Dictionary<GameObject,MeshRenderer>();
-            var runs=new Dictionary<(int,Vector2Int,int,int,Material,UnityEngine.Rendering.ShadowCastingMode,bool,int,int,int,uint,
-                MotionVectorGenerationMode,UnityEngine.Rendering.LightProbeUsage,UnityEngine.Rendering.ReflectionProbeUsage,bool),List<int>>();
-            for(int i=0;i<plan.parts.Count;i++){
-                var part=plan.parts[i];if(!part.fence||!part.prefab||!part.prefab.activeSelf)continue;
-                if(!sources.TryGetValue(part.prefab,out var r)){
-                    r=StaticFenceSource(part.prefab);sources.Add(part.prefab,r);
-                }
-                if(!r)continue;
-                var dir=(part.b-part.a).normalized;
-                if(dir.x<-.001f||(Mathf.Abs(dir.x)<.001f&&dir.y<0))dir=-dir;
-                var axis=Vector2Int.RoundToInt(dir*100);
-                int line=Mathf.RoundToInt(Vector2.Dot(part.a,new Vector2(-dir.y,dir.x))*100);
-                int block=Mathf.FloorToInt(Vector2.Dot((part.a+part.b)*.5f,dir)/16f);
-                var key=(part.plot,axis,line,block,r.sharedMaterial,r.shadowCastingMode,r.receiveShadows,r.sortingLayerID,
-                    r.sortingOrder,r.gameObject.layer,r.renderingLayerMask,r.motionVectorGenerationMode,r.lightProbeUsage,
-                    r.reflectionProbeUsage,r.allowOcclusionWhenDynamic);
-                if(!runs.TryGetValue(key,out var ids))runs.Add(key,ids=new List<int>());
-                ids.Add(i);
-            }
-            foreach(var ids in runs.Values){
-                if(ids.Count<2)continue;
-                var combines=new CombineInstance[ids.Count];long vertices=0;bool valid=true;
-                for(int i=0;i<ids.Count;i++){
-                    var part=plan.parts[ids[i]];var r=sources[part.prefab];var mesh=r.GetComponent<MeshFilter>().sharedMesh;
-                    var matrix=Matrix4x4.TRS(part.position,part.rotation,part.scale)*part.prefab.transform.worldToLocalMatrix*r.localToWorldMatrix;
-                    if(matrix.determinant<=0){valid=false;break;}
-                    if(i>0){
-                        var before=combines[0].mesh.GetVertexAttributes();var after=mesh.GetVertexAttributes();
-                        if(before.Length!=after.Length){valid=false;break;}
-                        for(int j=0;j<before.Length;j++)if(!before[j].Equals(after[j])){valid=false;break;}
-                        if(!valid)break;
+            public List<MeshRenderer> renderers=new List<MeshRenderer>();
+            public string rejection;
+        }
+        sealed class SectionWork
+        {
+            public MeshRenderer source;
+            public Material material;
+            public readonly List<CombineInstance> meshes=new List<CombineInstance>();
+            public long vertices;
+        }
+        static void CountBoundary(Dictionary<string,int> counts,GameObject prefab,string reason)
+        {
+            if(counts==null)return;
+            string key=(prefab?prefab.name:"Missing prefab")+" ["+reason+"]";
+            counts.TryGetValue(key,out int count);counts[key]=count+1;
+        }
+        static void GroupFenceParts(TownshipPayload.BoundaryPlan plan,List<Object> owned,Dictionary<string,int> diagnostics)
+        {
+            var sources=new Dictionary<GameObject,FenceSource>();
+            var readable=new Dictionary<Mesh,Mesh>();
+            var layouts=new Dictionary<Mesh,string>();
+            var runs=new Dictionary<(int,Vector2Int,int,int),List<int>>();
+            try{
+                for(int i=0;i<plan.parts.Count;i++){
+                    var part=plan.parts[i];
+                    if(!part.fence){CountBoundary(diagnostics,part.prefab,"gate/non-fence");continue;}
+                    if(!part.prefab){CountBoundary(diagnostics,part.prefab,"missing");continue;}
+                    if(!sources.TryGetValue(part.prefab,out var source)){
+                        source=StaticFenceSource(part.prefab);sources.Add(part.prefab,source);
                     }
-                    combines[i]=new CombineInstance{mesh=mesh,subMeshIndex=0,transform=matrix};vertices+=mesh.vertexCount;
+                    if(source.rejection!=null){CountBoundary(diagnostics,part.prefab,source.rejection);continue;}
+                    bool positive=true;
+                    foreach(var r in source.renderers){
+                        var matrix=Matrix4x4.TRS(part.position,part.rotation,part.scale)*part.prefab.transform.worldToLocalMatrix*r.localToWorldMatrix;
+                        if(matrix.determinant<=0){positive=false;break;}
+                    }
+                    if(!positive){CountBoundary(diagnostics,part.prefab,"mirrored/degenerate local mesh");continue;}
+                    var dir=(part.b-part.a).normalized;
+                    if(dir.x<-.001f||(Mathf.Abs(dir.x)<.001f&&dir.y<0))dir=-dir;
+                    var axis=Vector2Int.RoundToInt(dir*100);
+                    int line=Mathf.RoundToInt(Vector2.Dot(part.a,new Vector2(-dir.y,dir.x))*100);
+                    int block=Mathf.FloorToInt(Vector2.Dot((part.a+part.b)*.5f,dir)/16f);
+                    var key=(part.plot,axis,line,block);
+                    if(!runs.TryGetValue(key,out var ids))runs.Add(key,ids=new List<int>());
+                    ids.Add(i);
                 }
-                if(!valid||vertices>100000)continue;
-                var combined=new Mesh{name="Township fence run",indexFormat=vertices>65535?UnityEngine.Rendering.IndexFormat.UInt32:UnityEngine.Rendering.IndexFormat.UInt16};
-                try{combined.CombineMeshes(combines,true,true,false);combined.RecalculateBounds();}
-                catch(System.Exception e){Object.DestroyImmediate(combined);Debug.LogWarning("Fence group fallback: "+e.Message);continue;}
-                owned.Add(combined);
-                plan.groups.Add(new TownshipPayload.BoundaryGroup{plot=plan.parts[ids[0]].plot,mesh=combined,
-                    source=sources[plan.parts[ids[0]].prefab],parts=ids.ToArray()});
-                foreach(int id in ids){var part=plan.parts[id];part.group=plan.groups.Count;plan.parts[id]=part;}
+                foreach(var ids in runs.Values){
+                    if(ids.Count<2){CountBoundary(diagnostics,plan.parts[ids[0]].prefab,"single part in run");continue;}
+                    var sections=new Dictionary<(Material,UnityEngine.Rendering.ShadowCastingMode,bool,int,int,int,uint,
+                        MotionVectorGenerationMode,UnityEngine.Rendering.LightProbeUsage,UnityEngine.Rendering.ReflectionProbeUsage,bool,string),SectionWork>();
+                    var built=new List<TownshipPayload.BoundarySection>();
+                    string failure=null;int originalRenderers=0;
+                    try{
+                        foreach(int id in ids){
+                            var part=plan.parts[id];
+                            foreach(var r in sources[part.prefab].renderers){
+                                originalRenderers++;
+                                var original=r.GetComponent<MeshFilter>().sharedMesh;
+                                if(!readable.TryGetValue(original,out var mesh)){
+                                    mesh=original.isReadable?original:ReadableFenceMesh(original);
+                                    readable.Add(original,mesh);
+                                }
+                                if(!layouts.TryGetValue(mesh,out string layout)){
+                                    var description=new System.Text.StringBuilder();
+                                    foreach(var a in mesh.GetVertexAttributes())
+                                        description.Append((int)a.attribute).Append(':').Append((int)a.format).Append(':').Append(a.dimension).Append(':').Append(a.stream).Append(';');
+                                    layouts.Add(mesh,layout=description.ToString());
+                                }
+                                var matrix=Matrix4x4.TRS(part.position,part.rotation,part.scale)*part.prefab.transform.worldToLocalMatrix*r.localToWorldMatrix;
+                                var materials=r.sharedMaterials;
+                                for(int slot=0;slot<materials.Length;slot++){
+                                    var material=materials[slot];
+                                    var key=(material,r.shadowCastingMode,r.receiveShadows,r.sortingLayerID,r.sortingOrder,r.gameObject.layer,
+                                        r.renderingLayerMask,r.motionVectorGenerationMode,r.lightProbeUsage,r.reflectionProbeUsage,r.allowOcclusionWhenDynamic,layout);
+                                    if(!sections.TryGetValue(key,out var section))sections.Add(key,section=new SectionWork{source=r,material=material});
+                                    section.meshes.Add(new CombineInstance{mesh=mesh,subMeshIndex=slot,transform=matrix});
+                                    section.vertices+=mesh.vertexCount;
+                                }
+                            }
+                        }
+                        // Only combine when the run reduces renderer count. Distinct
+                        // materials/layouts remain separate, with no appearance loss.
+                        if(sections.Count>=originalRenderers)failure="no renderer reduction";
+                        if(failure==null)foreach(var section in sections.Values){
+                            if(section.vertices>200000){failure="section vertex ceiling";break;}
+                            var combined=new Mesh{name="Township fence run",indexFormat=section.vertices>65535?UnityEngine.Rendering.IndexFormat.UInt32:UnityEngine.Rendering.IndexFormat.UInt16};
+                            built.Add(new TownshipPayload.BoundarySection{mesh=combined,source=section.source,material=section.material});
+                            combined.CombineMeshes(section.meshes.ToArray(),true,true,false);
+                            combined.RecalculateBounds();
+                            if(combined.vertexCount==0){failure="empty combined mesh";break;}
+                        }
+                    }catch(System.Exception error){failure="mesh copy/combine: "+error.GetType().Name;}
+                    if(failure!=null){
+                        foreach(var section in built)if(section.mesh)Object.DestroyImmediate(section.mesh);
+                        foreach(int id in ids)CountBoundary(diagnostics,plan.parts[id].prefab,failure);
+                        continue;
+                    }
+                    foreach(var section in built)owned.Add(section.mesh);
+                    plan.groups.Add(new TownshipPayload.BoundaryGroup{plot=plan.parts[ids[0]].plot,parts=ids.ToArray(),sections=built});
+                    foreach(int id in ids){
+                        var part=plan.parts[id];part.group=plan.groups.Count;plan.parts[id]=part;
+                        CountBoundary(diagnostics,part.prefab,"grouped");
+                    }
+                }
+            }finally{
+                foreach(var pair in readable)if(pair.Value!=pair.Key&&pair.Value)Object.DestroyImmediate(pair.Value);
             }
         }
-        static MeshRenderer StaticFenceSource(GameObject prefab)
+        // Imported FBX meshes commonly disable Read/Write. Editor-only MeshData
+        // acquisition bypasses that restriction without modifying the importer,
+        // reimporting art, or dropping normals/tangents/UV/colour channels.
+        static Mesh ReadableFenceMesh(Mesh original)
         {
-            MeshRenderer result=null;
+            using var source=UnityEditor.MeshUtility.AcquireReadOnlyMeshData(original);
+            var input=source[0];var writable=Mesh.AllocateWritableMeshData(1);
+            var mesh=new Mesh{name=original.name+" (boundary bake temporary)"};
+            bool applied=false;
+            try{
+                var output=writable[0];
+                output.SetVertexBufferParams(input.vertexCount,original.GetVertexAttributes());
+                for(int stream=0;stream<input.vertexBufferCount;stream++)
+                    output.GetVertexData<byte>(stream).CopyFrom(input.GetVertexData<byte>(stream));
+                if(input.indexFormat==UnityEngine.Rendering.IndexFormat.UInt16){
+                    var indices=input.GetIndexData<ushort>();
+                    output.SetIndexBufferParams(indices.Length,input.indexFormat);output.GetIndexData<ushort>().CopyFrom(indices);
+                }else{
+                    var indices=input.GetIndexData<uint>();
+                    output.SetIndexBufferParams(indices.Length,input.indexFormat);output.GetIndexData<uint>().CopyFrom(indices);
+                }
+                output.subMeshCount=input.subMeshCount;
+                for(int i=0;i<input.subMeshCount;i++)output.SetSubMesh(i,input.GetSubMesh(i),
+                    UnityEngine.Rendering.MeshUpdateFlags.DontRecalculateBounds|UnityEngine.Rendering.MeshUpdateFlags.DontValidateIndices);
+                Mesh.ApplyAndDisposeWritableMeshData(writable,mesh);applied=true;mesh.bounds=original.bounds;
+                return mesh;
+            }catch{
+                Object.DestroyImmediate(mesh);throw;
+            }finally{if(!applied)writable.Dispose();}
+        }
+        static FenceSource StaticFenceSource(GameObject prefab)
+        {
+            var result=new FenceSource();
+            FenceSource Reject(string reason){result.rejection=reason;return result;}
+            if(!prefab.activeSelf)return Reject("inactive prefab");
             foreach(var c in prefab.GetComponentsInChildren<Component>(true)){
                 if(c is Transform||c is MeshFilter||c is Collider||c is Collider2D||c is Rigidbody||c is Rigidbody2D)continue;
-                if(!(c is MeshRenderer r)||result||!r.enabled||r.forceRenderingOff||r.HasPropertyBlock()||r.isPartOfStaticBatch)return null;
-                for(var t=r.transform;t;t=t.parent){if(!t.gameObject.activeSelf)return null;if(t==prefab.transform)break;}
+                if(!(c is MeshRenderer r))return Reject(c?"component "+c.GetType().Name:"missing script");
+                if(!r.enabled||r.forceRenderingOff||r.isPartOfStaticBatch)return Reject("disabled/static-batched renderer");
+                if(r.HasPropertyBlock()||r.probeAnchor||r.additionalVertexStreams)return Reject("renderer-specific appearance");
+                if(r.lightProbeUsage==UnityEngine.Rendering.LightProbeUsage.UseProxyVolume||r.lightProbeUsage==UnityEngine.Rendering.LightProbeUsage.CustomProvided)
+                    return Reject("custom probe usage");
+                for(var t=r.transform;t;t=t.parent){if(!t.gameObject.activeSelf)return Reject("inactive child");if(t==prefab.transform)break;}
                 var filter=r.GetComponent<MeshFilter>();var mesh=filter?filter.sharedMesh:null;
-                if(!mesh||!mesh.isReadable||mesh.subMeshCount!=1||r.sharedMaterials.Length!=1||
-                    !r.sharedMaterial||r.sharedMaterial.shader.name!="Aftermath/Stylise/World"||r.sharedMaterial.renderQueue>2500||
-                    r.probeAnchor||r.additionalVertexStreams||r.sharedMaterial.GetVector("_AMPlotSize").x>0||
-                    r.sharedMaterial.GetFloat("_AMCutawayKind")!=0)return null;
-                result=r;
+                var slots=r.sharedMaterials;
+                if(!mesh||mesh.subMeshCount==0||slots.Length!=mesh.subMeshCount)return Reject("mesh/material slot mismatch");
+                for(int i=0;i<slots.Length;i++){
+                    var m=slots[i];if(!m||!m.shader)return Reject("missing material/shader");
+                    string shader=m.shader.name;
+                    if(shader!="Aftermath/Stylise/World"&&shader!="Universal Render Pipeline/Lit"&&
+                       shader!="Universal Render Pipeline/Simple Lit"&&shader!="Universal Render Pipeline/Unlit")return Reject("shader "+shader);
+                    if(m.renderQueue>2500||(m.HasProperty("_Surface")&&m.GetFloat("_Surface")>0))return Reject("transparent material");
+                    if((m.HasProperty("_AMPlotSize")&&m.GetVector("_AMPlotSize").x>0)||
+                        (m.HasProperty("_AMCutawayKind")&&m.GetFloat("_AMCutawayKind")!=0))return Reject("plot/cutaway material");
+                    if(mesh.GetTopology(i)!=MeshTopology.Triangles)return Reject("non-triangle mesh");
+                }
+                result.renderers.Add(r);
             }
-            return result;
+            return result.renderers.Count==0?Reject("no mesh renderer"):result;
         }
 #endif
 
@@ -544,7 +671,7 @@ namespace Aftermath.Prototype
             bool incremental=false,System.Action<GameObject> prepared=null,
             System.Func<GameObject,int,bool> modelReady=null,System.Func<GameObject,Transform,GameObject> boundaryRent=null,
             System.Action<UrbanPlot,GameObject,GameObject> registered=null,
-            TownshipPayload.BoundaryPlan bakedBoundaries=null,System.Action<GameObject> groupPrepared=null,System.Action boundaryPartPrepared=null)
+            TownshipPayload.BoundaryPlan bakedBoundaries=null,System.Action<GameObject,TownshipPayload.BoundaryGroup> groupPrepared=null,System.Action boundaryPartPrepared=null)
         {
             this.boundaryRenderer=boundaryRenderer;
             this.rent=rent;
@@ -553,7 +680,7 @@ namespace Aftermath.Prototype
             root=new GameObject("3D buildings");root.transform.SetParent(grid,false);
             CollectWallEdges(chunk);
             modelSteps=BuildModels(chunk,plotSurfaces,sharedWetMasks,sharedWetAssets,incremental,prepared,modelReady,registered);
-            boundarySteps=bakedBoundaries!=null&&bakedBoundaries.version==1?
+            boundarySteps=bakedBoundaries!=null&&(bakedBoundaries.version==1||bakedBoundaries.version==2)?
                 BuildBakedBoundaries(bakedBoundaries,boundaryRent,groupPrepared,boundaryPartPrepared):
                 BuildSharedBoundaries(incremental?chunk.plots.ToArray(): (IReadOnlyList<UrbanPlot>)chunk.plots,garden,sharedRear,rearLink,rearFit,linkDirection,sideJoins,gardens,incremental,boundaryRent);
             if(!incremental){
@@ -585,7 +712,7 @@ namespace Aftermath.Prototype
                 int seed=unchecked(chunk.seed*486187739+p.id*16777619+p.front.x*397+p.front.y);
                 var rng=new System.Random(seed);
                 int paletteRoll=WorkshopBuilding.PaletteRoll(seed);
-                go.GetComponent<WorkshopBuilding>().Dress(paletteRoll);
+                var meta=go.GetComponent<WorkshopBuilding>();meta.Dress(paletteRoll);
                 p.businessName=null;
                 foreach(var sign in go.GetComponentsInChildren<ShopSign>(true)){
                     if(sign.settings==null||!sign.settings.lettering)continue;
@@ -637,7 +764,6 @@ namespace Aftermath.Prototype
                 foreach(var c in go.GetComponentsInChildren<Collider2D>(true))if(c.enabled)c.enabled=false;
                 foreach(var body in go.GetComponentsInChildren<Rigidbody>(true)){body.useGravity=false;body.isKinematic=true;}
                 foreach(var body in go.GetComponentsInChildren<Rigidbody2D>(true))body.simulated=false;
-                var meta=go.GetComponent<WorkshopBuilding>();
                 HideBakedBoundaries(meta);boundaryBuildings[p.id]=meta;
                 var roof=meta.roof!=null&&meta.roof!=go?meta.roof:MakeRoof(t,go.transform);
                 MakeProps(t,meta,go.transform);

@@ -26,9 +26,52 @@ namespace Aftermath.Prototype
         long retainedBytes;
         public long RetainedBytes=>retainedBytes;
         public bool MemoryPressure;
-        public TownshipPool(Transform parent,long byteLimit)
+        readonly System.Func<bool> nativeStartAllowed;
+        readonly Queue<Object> deferredDestroy=new Queue<Object>();
+        readonly HashSet<Object> queuedDestroy=new HashSet<Object>();
+        const int DestroyBacklogLimit=64;
+        public int PendingDestroyCount=>deferredDestroy.Count;
+        public bool DestructionBacklogFull=>PendingDestroyCount>=DestroyBacklogLimit;
+        public int NativePending {get;private set;}
+        public int NativeActivityFrame {get;private set;}=-1;
+        int lastNativeStart=-1,nativeCompleted,destroyScheduled;
+        double slowestNativeMs;
+        string slowestNativePrefab="";
+        static readonly ProfilerMarker DestroySubmit=new ProfilerMarker("Township.Retire.DeferredDestroy");
+        static readonly ProfilerMarker NativeSubmit=new ProfilerMarker("Township.Async.Submit");
+        static readonly ProfilerMarker NativeComplete=new ProfilerMarker("Township.Async.Complete");
+        public void DeferDestroy(Object item){
+            if(item&&queuedDestroy.Add(item))deferredDestroy.Enqueue(item);
+        }
+        // Destroy is integrated by Unity at frame end. Limit submissions as
+        // well as managed preparation, rather than issuing hundreds in a slice.
+        public int FlushDestroy(int limit){
+            int count=0,gameObjects=0;
+            while(count<limit&&deferredDestroy.Count>0){
+                var item=deferredDestroy.Peek();
+                bool hierarchy=item is GameObject;
+                if(limit!=int.MaxValue&&hierarchy&&gameObjects>=3)break;
+                deferredDestroy.Dequeue();queuedDestroy.Remove(item);
+                if(!item)continue;
+                bool large=hierarchy&&((GameObject)item).transform.childCount>8;
+                using(DestroySubmit.Auto())Object.Destroy(item);
+                count++;destroyScheduled++;
+                if(hierarchy)gameObjects++;
+                if(limit!=int.MaxValue&&large)break;
+            }
+            return count;
+        }
+        bool MayStartNative()=>lastNativeStart!=Time.frameCount&&(nativeStartAllowed==null||nativeStartAllowed());
+        void NativeStarted(){lastNativeStart=NativeActivityFrame=Time.frameCount;NativePending++;}
+        void NativeFinished(GameObject prefab,double started,bool cancelled){
+            NativePending=Mathf.Max(0,NativePending-1);NativeActivityFrame=Time.frameCount;
+            if(cancelled)return;
+            nativeCompleted++;double ms=(Time.realtimeSinceStartupAsDouble-started)*1000;
+            if(ms>slowestNativeMs){slowestNativeMs=ms;slowestNativePrefab=prefab?prefab.name:"missing";}
+        }
+        public TownshipPool(Transform parent,long byteLimit,System.Func<bool> nativeStartAllowed=null)
         {
-            this.byteLimit=byteLimit;
+            this.byteLimit=byteLimit;this.nativeStartAllowed=nativeStartAllowed;
             storage=new GameObject("Reusable township objects").transform;
             storage.SetParent(parent,false);
             storage.gameObject.SetActive(false);
@@ -63,6 +106,9 @@ namespace Aftermath.Prototype
                     .Append(item.hits).Append(" hits, ").Append(item.misses).Append(" misses, ")
                     .Append(item.evictions).Append(" evictions; ");
             }
+            report.Append("Native requests ").Append(nativeCompleted).Append(" complete, ").Append(NativePending)
+                .Append(" pending, longest request wall time ").Append(slowestNativeMs.ToString("F1")).Append(" ms (").Append(slowestNativePrefab)
+                .Append("); destruction ").Append(destroyScheduled).Append(" scheduled, ").Append(PendingDestroyCount).Append(" queued.");
             return report.ToString();
         }
 
@@ -77,6 +123,7 @@ namespace Aftermath.Prototype
             readonly Queue<GameObject> ready=new Queue<GameObject>();
             AsyncInstantiateOperation<GameObject> operation;
             GameObject requested;
+            double requestedAt;
             public AsyncSupply(TownshipPool pool,Category category)
             {
                 this.pool=pool;this.category=category;
@@ -87,8 +134,8 @@ namespace Aftermath.Prototype
             {
                 if(operation!=null){
                     if(!operation.isDone)return false;
-                    foreach(var go in operation.Result)if(go)ready.Enqueue(go);
-                    operation=null;
+                    using(NativeComplete.Auto())foreach(var go in operation.Result)if(go)ready.Enqueue(go);
+                    operation=null;pool.NativeFinished(requested,requestedAt,false);
                     if(ready.Count==0)throw new System.InvalidOperationException("Township async prefab creation returned no instances.");
                 }
                 if(ready.Count>0){
@@ -97,9 +144,14 @@ namespace Aftermath.Prototype
                 }
                 // Never create a new instance when an existing rental is free.
                 if(pool.HasAvailable(prefab,category))return true;
+                if(!pool.MayStartNative())return false;
                 requested=prefab;
-                int batch=Mathf.Clamp(count,1,4);pool.Miss(category,batch);
-                operation=Object.InstantiateAsync(prefab,batch,staging);
+                // Buildings are the largest Awake/integration units. Keep
+                // their requests single-instance; trees retain small batches.
+                int batch=Mathf.Clamp(count,1,category==Category.Buildings?1:2);
+                pool.Miss(category,batch);requestedAt=Time.realtimeSinceStartupAsDouble;
+                using(NativeSubmit.Auto())operation=Object.InstantiateAsync(prefab,batch,staging);
+                pool.NativeStarted();
                 return false;
             }
             public GameObject Take(GameObject prefab,Transform parent,bool deferred)
@@ -114,10 +166,12 @@ namespace Aftermath.Prototype
             {
                 // Cancel guarantees no further instances will be created;
                 // completed but unclaimed results are children of staging.
-                if(operation!=null&&!operation.isDone)operation.Cancel();
-                operation=null;
+                if(operation!=null){
+                    if(!operation.isDone)operation.Cancel();
+                    pool.NativeFinished(requested,requestedAt,true);operation=null;
+                }
                 ready.Clear();
-                if(staging)Object.Destroy(staging.gameObject);
+                if(staging)pool.DeferDestroy(staging.gameObject);
             }
         }
 
@@ -136,8 +190,9 @@ namespace Aftermath.Prototype
             public BuildingFocus focus;
             public readonly int ownerId;
             public long EstimatedBytes {get;private set;}
-            public int boundaryGroups,boundaryParts,bakedSurfaces,instancedTrees,nativeTrees,instancedParts,instancedOutdoor;
+            public int boundaryGroups,boundaryParts,groupedBoundaryParts,bakedSurfaces,instancedTrees,nativeTrees,instancedParts,instancedOutdoor;
             public int RentalCount=>rented.Count;
+            public void DeferDestroy(Object item)=>pool.DeferDestroy(item);
             readonly HashSet<Mesh> bakedMeshes=new();
             public void TrackBakedMesh(Mesh mesh){if(mesh)bakedMeshes.Add(mesh);}
             readonly List<GameObject> visualRoots=new();
@@ -333,8 +388,9 @@ namespace Aftermath.Prototype
             public GameObject Workshop(GameObject prefab,Transform parent)=>Workshop(prefab,parent,null);
             public GameObject Workshop(GameObject prefab,Transform parent,AsyncSupply supply)
             {
-                var go=Rent(prefab,parent,true,supply,prefab.GetComponent<WorkshopBuilding>()?Category.Buildings:Category.Boundaries);
-                if(!go.GetComponent<WorkshopBuilding>()){HideWhileLoading(go);go.SetActive(prefab.activeSelf);return go;}
+                bool building=prefab.GetComponent<WorkshopBuilding>()!=null;
+                var go=Rent(prefab,parent,true,supply,building?Category.Buildings:Category.Boundaries);
+                if(!building){HideWhileLoading(go);go.SetActive(prefab.activeSelf);return go;}
                 // Remember authored children. Row-specific signs, socket props
                 // and generated roof/prop meshes must not survive recycling.
                 generated.Add((go.transform,go.transform.childCount));
@@ -431,7 +487,7 @@ namespace Aftermath.Prototype
                         using(Destruction.Auto()){
                             var extra=entry.parent.GetChild(i);
                             extra.SetParent(pool.storage,false);
-                            Object.Destroy(extra.gameObject);
+                            pool.DeferDestroy(extra.gameObject);
                         }
                         yield return null;
                     }
@@ -444,10 +500,10 @@ namespace Aftermath.Prototype
                     yield return null;
                 }
                 foreach(var item in owned){
-                    using(Destruction.Auto())if(item)Object.Destroy(item);
+                    using(Destruction.Auto())if(item)pool.DeferDestroy(item);
                     yield return null;
                 }
-                using(Destruction.Auto())if(root)Object.Destroy(root);
+                using(Destruction.Auto())if(root)pool.DeferDestroy(root);
                 rented.Clear();generated.Clear();props.Clear();fences.Clear();
                 lampMaterials.Clear();renderers.Clear();knownRenderers.Clear();
                 foliage.Clear();owned.Clear();trees.Clear();focus=null;originals.Clear();materialOriginals.Clear();ownershipOnly.Clear();visualRoots.Clear();knownRoots.Clear();activeBeforeWarm.Clear();
@@ -493,7 +549,7 @@ namespace Aftermath.Prototype
             long bytes=Estimate(prefab);int index=(int)category;
             if(MemoryPressure||item.retained>=CategoryLimits[index]||(stack!=null&&stack.Count>=PerPrefab[index])||retainedBytes+bytes>byteLimit){
                 using(item.evict.Auto())item.evictions++;
-                Object.Destroy(go);return;
+                DeferDestroy(go);return;
             }
             if(stack==null)free.Add(key,stack=new Stack<GameObject>());
             stack.Push(go);item.retained++;item.bytes+=bytes;retainedBytes+=bytes;
@@ -506,7 +562,7 @@ namespace Aftermath.Prototype
                     var go=stack.Pop();Decrement(key.Item1,key.Item2);
                     if(stack.Count==0)free.Remove(key);
                     using(item.evict.Auto())item.evictions++;
-                    if(go)Object.Destroy(go);
+                    if(go)DeferDestroy(go);
                     yield return null;
                 }
             }

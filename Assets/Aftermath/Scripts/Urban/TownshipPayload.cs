@@ -213,6 +213,13 @@ namespace Aftermath.Prototype
             public Mesh mesh;
             public MeshRenderer source;
             public int[] parts;
+            public List<BoundarySection> sections;
+        }
+        [Serializable] public sealed class BoundarySection
+        {
+            public Mesh mesh;
+            public MeshRenderer source;
+            public Material material;
         }
         [Serializable] public sealed class BoundaryPlan
         {

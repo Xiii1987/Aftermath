@@ -32,7 +32,7 @@ namespace Aftermath.Prototype
         int pendingId=-1;
 
         internal static bool StreamingFogEnabled=>owner && owner.ShowStreamingFog;
-        internal bool ShowStreamingFog {get;private set;}
+        internal bool ShowStreamingFog {get;private set;}=true;
         internal void SetStreamingFog(bool enabled)
         {
             if(ShowStreamingFog==enabled)return;
@@ -395,8 +395,9 @@ namespace Aftermath.Prototype
                 RefreshWanted(initialLoad,out _,out _);
                 ScheduleDepartures();
                 UpdatePressure();
-                PumpStreamingWork();
                 PumpPrefetch();
+                FlushDeferredDestruction();
+                PumpStreamingWork();
                 pendingLease?.focus.DrawPending();
                 ReportTelemetry();
             }
@@ -668,7 +669,7 @@ namespace Aftermath.Prototype
             retirement.Enqueue(new RetireWork{id=id,steps=lease.ReleaseSteps(root)});
         }
         bool AdvanceRetirement(){
-            if(retirement.Count==0)return false;
+            if(retirement.Count==0||(!tearingDown&&pool.DestructionBacklogFull))return false;
             var work=retirement.Dequeue();
             using(RetireMarker.Auto()){
                 if(work.steps.MoveNext())retirement.Enqueue(work);
@@ -679,7 +680,25 @@ namespace Aftermath.Prototype
             }
             return true;
         }
-        int serviceCursor;
+        int serviceCursor,nextDestroyFrame,lastDestroyFrame=-1,lastPayloadActivityFrame=-1;
+        bool tearingDown;
+        static readonly ProfilerMarker DestroyWindowMarker=new ProfilerMarker("Township.Retire.DestroyWindow");
+        bool DestructionDue=>pool!=null&&pool.PendingDestroyCount>0&&Time.frameCount>=nextDestroyFrame;
+        bool CanStartNativeWork()=>!DestructionDue&&lastDestroyFrame!=Time.frameCount&&cleanupOperation==null;
+        // When destruction is due, don't issue new native loads. Already
+        // issued requests finish normally, then one bounded destruction window
+        // runs without a new loading lock acquisition in that frame.
+        void FlushDeferredDestruction(){
+            if(!DestructionDue||OutstandingRequests()!=0||pool.NativePending!=0||cleanupOperation!=null||
+                lastPayloadActivityFrame==Time.frameCount||pool.NativeActivityFrame==Time.frameCount)return;
+            ResetBudget();
+            long began=System.Diagnostics.Stopwatch.GetTimestamp();
+            using(DestroyWindowMarker.Auto())pool.FlushDestroy(8);
+            ChargeBudget(began);
+            lastDestroyFrame=Time.frameCount;
+            // Always give demand a launch opportunity between windows.
+            nextDestroyFrame=Time.frameCount+(memoryPressure?2:3);
+        }
         void PumpStreamingWork(){
             ResetBudget();
             long began=System.Diagnostics.Stopwatch.GetTimestamp();
@@ -700,7 +719,7 @@ namespace Aftermath.Prototype
         void OnDestroy()
         {
             Application.lowMemory-=LowMemory;
-            DiscardPending();
+            tearingDown=true;DiscardPending();
             // Warm leases also own resources, including retained foliage buffers.
             foreach(var entry in warm.Values)QueueRetirement(entry.id,entry.root,entry.lease);
             foreach(var entry in warm.Values)leases.Remove(entry.id);
@@ -722,6 +741,7 @@ namespace Aftermath.Prototype
             if(chunkVisibility)Destroy(chunkVisibility);
             foreach(var lease in leases.Values) lease.DisposeResources();
             leases.Clear();
+            if(pool!=null)pool.FlushDestroy(int.MaxValue);
             foreach(var asset in shared) if(asset) Destroy(asset);
             if(container) Destroy(container.gameObject);
         }
@@ -763,7 +783,7 @@ namespace Aftermath.Prototype
             // The terrain is lowered to clear the authored XY ground overlays.
             // The logical grid and simulation share world zero, not the terrain height.
             container.position=Vector3.zero;
-            pool=new TownshipPool(container,(long)poolMemoryMB*1048576L);
+            pool=new TownshipPool(container,(long)poolMemoryMB*1048576L,CanStartNativeWork);
             Application.lowMemory+=LowMemory;
             initialized=true;
             worker=StartCoroutine(StreamChunks());
@@ -805,7 +825,7 @@ namespace Aftermath.Prototype
             CancelDemand(pendingId);
             if(lampPositions.Remove(pendingId))lampsDirty=true;
             if(pendingLease!=null)QueueRetirement(pendingId,pendingRoot,pendingLease);
-            else if(pendingRoot)Destroy(pendingRoot);
+            else if(pendingRoot){if(pool!=null)pool.DeferDestroy(pendingRoot);else Destroy(pendingRoot);}
             pendingRoot=null;pendingLease=null;pendingId=-1;
         }
 
@@ -871,18 +891,18 @@ namespace Aftermath.Prototype
             if(entry.Complete||entry.failed)return;
             if(entry.request!=null){
                 if(!entry.request.isDone)return;
-                var asset=entry.request.asset;entry.request=null;
+                var asset=entry.request.asset;entry.request=null;lastPayloadActivityFrame=Time.frameCount;
                 if(asset){entry.assets[entry.index++]=asset;entry.legacy=false;}
                 else if(!entry.legacy)entry.legacy=true;
                 else entry.failed=true;
                 return;
             }
-            if(OutstandingRequests()>=RequestLimit)return;
+            if(OutstandingRequests()>=RequestLimit||!CanStartNativeWork())return;
             using(PrefetchRequest.Auto()){
                 string path=layers[entry.index]+"/"+entry.id;
                 entry.request=entry.legacy?Resources.LoadAsync<GameObject>(path):Resources.LoadAsync<TownshipPayload>(path);
                 entry.request.priority=demand?10:-1;
-                prefetchRequests++;
+                prefetchRequests++;lastPayloadActivityFrame=Time.frameCount;
             }
         }
         int PrefetchCandidate(){
@@ -976,7 +996,7 @@ namespace Aftermath.Prototype
             }
         }
         bool AdvancePoolTrim(){
-            if(poolTrim==null)return false;
+            if(poolTrim==null||pool.DestructionBacklogFull)return false;
             using(PoolTrimMarker.Auto())if(poolTrim.MoveNext())return true;
             (poolTrim as System.IDisposable)?.Dispose();poolTrim=null;return true;
         }
@@ -985,7 +1005,7 @@ namespace Aftermath.Prototype
             // Ordinary travel/retirement never triggers global asset GC.
             // Even pressure-triggered cleanup waits for a quiet handover.
             if(!memoryPressure||Time.unscaledTime<nextCleanup||Time.unscaledTime-lastMovement<15||
-                pendingId>=0||retirement.Count>0||warm.Count>0||fadeQueue.Count>0||poolTrim!=null||OutstandingRequests()>0||payloads.Count>0)return;
+                pendingId>=0||retirement.Count>0||warm.Count>0||fadeQueue.Count>0||poolTrim!=null||pool.PendingDestroyCount>0||pool.NativePending>0||OutstandingRequests()>0||payloads.Count>0)return;
             using(CleanupMarker.Auto())cleanupOperation=Resources.UnloadUnusedAssets();
             nextCleanup=Time.unscaledTime+120;
         }
@@ -1108,7 +1128,7 @@ namespace Aftermath.Prototype
                     if(!initial)Transition(next,1);
                 }
                 if(UnityEngine.Profiling.Profiler.enabled)
-                    Debug.Log($"Township.Activation: chunk {next+1} complete in {(Time.realtimeSinceStartupAsDouble-activationStarted)*1000:F1} ms (wall time). Rentals {lease.RentalCount}, renderers {lease.renderers.Count}, fence groups {lease.boundaryGroups}, separate baked boundary parts {lease.boundaryParts}, baked surfaces {lease.bakedSurfaces}, instanced trees {lease.instancedTrees} ({lease.instancedParts} mesh slots), native trees {lease.nativeTrees}, instanced outdoor props {lease.instancedOutdoor}.",this);
+                    Debug.Log($"Township.Activation: chunk {next+1} complete in {(Time.realtimeSinceStartupAsDouble-activationStarted)*1000:F1} ms (wall time). Rentals {lease.RentalCount}, renderers {lease.renderers.Count}, fence groups {lease.boundaryGroups} ({lease.groupedBoundaryParts} parts), separate baked boundary parts {lease.boundaryParts}, baked surfaces {lease.bakedSurfaces}, instanced trees {lease.instancedTrees} ({lease.instancedParts} mesh slots), native trees {lease.nativeTrees}, instanced outdoor props {lease.instancedOutdoor}.",this);
                 yield return null;
             }
         }

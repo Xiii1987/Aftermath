@@ -47,7 +47,7 @@ namespace Aftermath.Prototype.Editor
                     return match.Value;
                 string identity=guid+":"+local;
                 // Template dimensions and ground masks affect generated surfaces.
-                if(obj is Aftermath.Buildings.BuildingTemplate)
+                if(obj is Aftermath.Buildings.BuildingTemplate || ((layer==0||layer==3)&&obj is GameObject))
                     identity+=":"+AssetDatabase.GetAssetDependencyHash(AssetDatabase.GetAssetPath(obj));
                 return references[id]=identity;
             });
@@ -66,6 +66,11 @@ namespace Aftermath.Prototype.Editor
             // Version the construction format separately from the seed and actual
             // local geometry. Global plot weights are already resolved into rows.
             var keyBuilder=new StringBuilder("Township-records-v2|").Append(layer).Append('|').Append(r.seed);
+            // Visual payload schema versions are per pass; lighting is unchanged.
+            if(layer==0)keyBuilder.Append("|boundary-groups-v24|surface-mesh-v23|outdoor-instances-v23|");
+            if(layer==1)keyBuilder.Append("|surface-mesh-v23|");
+            if(layer==2)keyBuilder.Append("|decal-mesh-v23|");
+            if(layer==3)keyBuilder.Append("|tree-prototypes-v23|");
             if(layer==0||layer==1||layer==3)keyBuilder.Append("|garden-obstacles-v9|");
             if(layer!=4)keyBuilder.Append("|road-corners-v31|");
             if(layer==1||layer==3)keyBuilder.Append("|underplant-v31|");
@@ -435,6 +440,7 @@ namespace Aftermath.Prototype.Editor
             var output=ScriptableObject.CreateInstance<TownshipPayload>();
             int vertices=0, triangles=0, marks=0, plants=0, boundaryGroups=0,boundaryParts=0,groupedParts=0;
             var bakedMeshes=new List<Mesh>();
+            var boundaryDiagnostics=new Dictionary<string,int>();
             try
             {
                 var root=new GameObject("Layer "+layer);
@@ -471,11 +477,18 @@ namespace Aftermath.Prototype.Editor
                     var piece=TownshipPayload.MarkSurface(g);piece.BakeMesh(owned);g.bakedMesh=piece.bakedMesh;bakedMeshes.Add(g.bakedMesh);
                 }
                 for(int i=0;i<output.rows.Count;i++){
-                    var row=output.rows[i];row.boundaryPlan=UrbanBuildingVisuals.BakeBoundaryPlan(row,root.transform,owned);
+                    var row=output.rows[i];row.boundaryPlan=UrbanBuildingVisuals.BakeBoundaryPlan(row,root.transform,owned,boundaryDiagnostics);
                     output.rows[i]=row;boundaryParts+=row.boundaryPlan.parts.Count;
                     foreach(var group in row.boundaryPlan.groups){
-                        boundaryGroups++;groupedParts+=group.parts.Length;bakedMeshes.Add(group.mesh);
+                        boundaryGroups++;groupedParts+=group.parts.Length;
+                        foreach(var section in group.sections)bakedMeshes.Add(section.mesh);
                     }
+                }
+                if(boundaryParts>0){
+                    var report=new StringBuilder($"Township boundary bake chunk {index+1}: {groupedParts}/{boundaryParts} parts in {boundaryGroups} runs. ");
+                    var names=new List<string>(boundaryDiagnostics.Keys);names.Sort(StringComparer.Ordinal);
+                    foreach(var name in names)report.Append(name).Append(": ").Append(boundaryDiagnostics[name]).Append("; ");
+                    if(groupedParts==0)Debug.LogWarning(report.ToString());else Debug.Log(report.ToString());
                 }
                 output.BakeStaticPrototypes();
                 foreach(var g in output.plants) plants+=g.records.Length;
