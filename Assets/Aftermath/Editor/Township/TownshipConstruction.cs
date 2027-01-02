@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 using Aftermath.Buildings;
+using Aftermath.BuildingWorkshop;
 using Object=UnityEngine.Object;
 using static Aftermath.Prototype.Editor.TownshipBake;
 using SurfaceBatch=Aftermath.Prototype.TownshipRoadVisuals.Geometry;
@@ -294,6 +295,59 @@ namespace Aftermath.Prototype.Editor
                 name.Contains("grass")||name.Contains("ivy")||name.Contains("boxwood")||prop.blocked==null||prop.blocked.Length==0;
         }
 
+        // Industrial vegetation uses the actual authored building footprint,
+        // not the plot rectangle or the broad zoning district. Keep this mask
+        // separate from ground, access, navigation and garden reservations.
+        internal static bool HasIndustry(Row row){
+            for(int i=0;i<row.count;i++)if(row.At(i)&&row.At(i).category==BuildingCategory.Industrial)return true;
+            return false;
+        }
+        internal static void IndustrialVegetationBuffer(bool[] mask,int size,Vector2 origin,Row row){
+            const float buffer=5;
+            for(int member=0;member<row.count;member++){
+                var t=row.At(member);
+                if(!t||t.category!=BuildingCategory.Industrial)continue;
+                var plot=Member(row,member);
+                var cells=new HashSet<Vector2Int>();
+                void Add(int x,int y){
+                    if(t.Contains(x,y))cells.Add(UrbanSurfaceConnections.WorldCell(plot,t,x,y));
+                }
+                var meta=t.visualPrefab?t.visualPrefab.GetComponent<WorkshopBuilding>():null;
+                // Project all structural storey footprints, including authored
+                // upper overhangs. Do not infer a building from yard surfacing.
+                if(meta&&meta.storeys!=null)foreach(var storey in meta.storeys){
+                    if(storey?.floors==null)continue;
+                    foreach(var floor in storey.floors)if(floor!=null)Add(floor.x,floor.y);
+                }
+                // Legacy published templates may have logical floor/structure
+                // cells instead of the Workshop structural snapshot.
+                if(cells.Count==0&&t.placements!=null)foreach(var item in t.placements)
+                    if(item!=null&&item.piece&&(item.piece.layer==BuildingLayer.Floor||
+                        item.piece.layer==BuildingLayer.Structure))Add(item.x,item.y);
+                if(cells.Count==0)continue;
+                // Merge each contiguous metre run to avoid repeating the
+                // radius scan for each interior cell of a large warehouse.
+                for(int y=0;y<plot.depth;y++)for(int x=plot.front.x;x<plot.front.x+plot.width;){
+                    if(!cells.Contains(new Vector2Int(x,y))){x++;continue;}
+                    int end=x+1;
+                    while(end<plot.front.x+plot.width&&cells.Contains(new Vector2Int(end,y)))end++;
+                    float half=(end-x)*.5f;
+                    var centre=row.origin-origin+row.right*(x+half)+row.Away*(y+.5f);
+                    var extent=new Vector2(Mathf.Abs(row.right.x)*half+Mathf.Abs(row.Away.x)*.5f,
+                        Mathf.Abs(row.right.y)*half+Mathf.Abs(row.Away.y)*.5f)+Vector2.one*buffer;
+                    for(int py=Mathf.Max(0,Mathf.FloorToInt(centre.y-extent.y));py<Mathf.Min(size,Mathf.CeilToInt(centre.y+extent.y));py++)
+                    for(int px=Mathf.Max(0,Mathf.FloorToInt(centre.x-extent.x));px<Mathf.Min(size,Mathf.CeilToInt(centre.x+extent.x));px++){
+                        int i=py*size+px;if(mask[i])continue;
+                        var d=new Vector2(px+.5f,py+.5f)-centre;
+                        float a=Mathf.Max(0,Mathf.Abs(Vector2.Dot(d,row.right))-half);
+                        float b=Mathf.Max(0,Mathf.Abs(Vector2.Dot(d,row.Away))-.5f);
+                        if(a*a+b*b<=buffer*buffer)mask[i]=true;
+                    }
+                    x=end;
+                }
+            }
+        }
+
         static void Exclude(TownshipChunk c,Row row,Vector2 origin)
         {
             Vector2 centre=row.origin-origin+(row.right*row.span+row.Away*row.depth)*.5f;
@@ -386,6 +440,7 @@ namespace Aftermath.Prototype.Editor
                         continue;
                     }
                     Exclude(c,row,origin);
+                    if(pass==3)details.ExcludeIndustry(row);
                     if(row.outdoorProps!=null)foreach(var prop in row.outdoorProps){
                         var point=row.origin+row.right*prop.position.x+row.Away*prop.position.y;
                         bool plant=PlantProp(prop);
@@ -465,6 +520,7 @@ namespace Aftermath.Prototype.Editor
             {
                 var row=bake.rows[id];
                 Exclude(c,row,origin);
+                details.ExcludeIndustry(row);
                 Buildings(id,row,details);
             }
             if (slice.routes.Count>0) TownshipRoadVisuals.Build(c,geo,lib,grid,ground,resources);

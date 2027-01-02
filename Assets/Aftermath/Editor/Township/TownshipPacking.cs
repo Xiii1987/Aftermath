@@ -333,54 +333,163 @@ namespace Aftermath.Prototype.Editor
             }
         }
 
-        void Lamps(int id,Street street)
+        struct LampAccess
         {
-            var opt=manifest.settings;
-            if (!opt.lights) return;
-            var use=roads[id].use;
-            float spacing=opt.spacing[4-Priority(use)];
-            if (spacing<1) return;
-            // Project each actual plot boundary to the pavement along the row normal.
-            // The apron overlaps the pavement by .4 m. Never fall back to mid-frontage.
-            var candidates=new List<(Vector2 point,Vector2 inward)>();
-            foreach(var row in manifest.rows)
-            {
-                if(row.route!=id) continue;
-                int x=row.gap;
-                for(int j=0;j<=row.count;j++)
-                {
-                    var edge=row.origin+row.right*x;
-                    var point=edge-row.Away*(row.apron[x]-.4f+r.pavement*.4f);
-                    candidates.Add((point,-row.Away));
-                    if(j<row.count) x+=Row.WidthOf(row.At(j));
+            internal Vector2 centre,along,outward;
+            internal float half,reach;
+            internal bool Blocks(Vector2 point,Vector2 inward){
+                var d=point-centre;
+                float distance=Vector2.Dot(d,outward);
+                return distance>=-.1f&&distance<=reach&&Vector2.Dot(inward,outward)>.5f&&
+                    Mathf.Abs(Vector2.Dot(d,along))<=half+.6f;
+            }
+        }
+
+        // Authored exterior garage/shutter apertures, transformed through the
+        // same frontage and mirroring frame as the baked Workshop building.
+        List<LampAccess> LampEntrances(){
+            var result=new List<LampAccess>();
+            foreach(var row in manifest.rows)for(int j=0;j<row.count;j++){
+                var t=row.At(j);if(!t||!t.visualPrefab)continue;
+                var meta=t.visualPrefab.GetComponent<WorkshopBuilding>();
+                if(!meta||meta.storeys==null||meta.storeys.Length==0||meta.storeys[0]?.walls==null)continue;
+                var plot=TownshipConstruction.Member(row,j);
+                var ground=meta.storeys[0];
+                var floors=new HashSet<Vector2Int>();
+                if(ground.floors!=null)foreach(var floor in ground.floors)
+                    if(floor!=null)floors.Add(new Vector2Int(floor.x,floor.y));
+                Vector2 LocalCell(Vector2Int cell){
+                    var p=UrbanSurfaceConnections.WorldCell(plot,t,cell.x,cell.y);
+                    return (Vector2)p+Vector2.one*.5f;
+                }
+                Vector2 World(Vector2 local)=>row.origin+row.right*local.x+row.Away*local.y;
+                foreach(var wall in ground.walls){
+                    if(wall==null||!wall.exterior||wall.partyWall||wall.openingOffset>0)continue;
+                    string name=wall.insertPrefab?wall.insertPrefab.name:"";
+                    bool vehicle=name.IndexOf("garage",StringComparison.OrdinalIgnoreCase)>=0||
+                        name.IndexOf("shutter",StringComparison.OrdinalIgnoreCase)>=0;
+                    bool shutter=wall.kind!=WallKind.Solid&&wall.openingStyle==WorkshopOpeningStyle.Shutter;
+                    bool wide=wall.kind==WallKind.Door&&(wall.openingSpan>=2||wall.openingWidth>=1.8f);
+                    bool shop=wall.hasShop&&wall.shop!=null&&wall.shop.shutters&&!wall.shop.surroundOnly;
+                    if(!vehicle&&!shutter&&!wide&&!shop)continue;
+                    if(wall.kind==WallKind.Solid&&!shop&&!vehicle)continue;
+                    var raw=wall.Start;
+                    int span=Math.Max(1,shop?wall.shop.span:wall.openingSpan);
+                    var step=wall.vertical?Vector2Int.up:Vector2Int.right;
+                    var across=wall.vertical?Vector2Int.right:Vector2Int.up;
+                    int a=0,b=0;
+                    for(int k=0;k<span;k++){
+                        if(floors.Contains(raw+step*k))a++;
+                        if(floors.Contains(raw+step*k-across))b++;
+                    }
+                    var tangent=(LocalCell(raw+step)-LocalCell(raw)).normalized;
+                    var side=(LocalCell(raw)-LocalCell(raw-across)).normalized;
+                    if(tangent.sqrMagnitude<.5f||side.sqrMagnitude<.5f)continue;
+                    // Building floor is on the interior side. A missing legacy
+                    // floor snapshot falls back to the closest plot boundary.
+                    var start=(LocalCell(raw)+LocalCell(raw-across))*.5f-tangent*.5f;
+                    var centre=start+tangent*(span*.5f);
+                    if(shop){
+                        float startDoor=Mathf.Clamp(wall.shop.door,0,span-1);
+                        float doorWidth=Mathf.Clamp(wall.shop.doorSpan,1,span-startDoor);
+                        centre=start+tangent*(startDoor+doorWidth*.5f);
+                        span=Mathf.CeilToInt(doorWidth);
+                    }else centre+=tangent*wall.openingAlignment;
+                    float ToEdge(Vector2 dir)=>dir.x>.5f?plot.front.x+plot.width-centre.x:
+                        dir.x<-.5f?centre.x-plot.front.x:dir.y>.5f?plot.depth-centre.y:centre.y;
+                    var outward=a>b?-side:b>a?side:ToEdge(side)<ToEdge(-side)?side:-side;
+                    float width=shop?span:Mathf.Max(span,wall.openingWidth);
+                    float apron=0;if(row.apron!=null)foreach(float v in row.apron)apron=Mathf.Max(apron,v);
+                    result.Add(new LampAccess{centre=World(centre),along=row.right*tangent.x+row.Away*tangent.y,
+                        outward=row.right*outward.x+row.Away*outward.y,half=width*.5f,
+                        reach=Mathf.Max(0,ToEdge(outward))+apron+Mathf.Max(r.pavement,2)+2});
                 }
             }
-            for(float s=spacing*.5f;s<street.Length-5;s+=spacing)
-            {
-                var target=street.At(s);
-                float best=spacing*spacing*.36f+100;
-                int pick=-1;
-                for(int j=0;j<candidates.Count;j++)
-                {
-                    float d=(target-candidates[j].point).sqrMagnitude;
-                    if(d<best){ pick=j; best=d; }
+            return result;
+        }
+
+        void PlanLamps(){
+            var opt=manifest.settings;
+            if(!opt.lights||r.pavement<=.05f)return;
+            var entrances=LampEntrances();
+            var geometry=new Dictionary<int,TownshipRoadGeometry>();
+            var accepted=new List<Vector2>();
+            TownshipRoadGeometry Geometry(int owner){
+                if(!geometry.TryGetValue(owner,out var geo)){
+                    geo=new TownshipRoadGeometry(manifest.plan,manifest.slices[owner].routes.ToArray(),manifest.Origin(owner));
+                    geometry.Add(owner,geo);
                 }
-                if(pick<0) continue;
-                var (at,direction)=candidates[pick];
-                candidates.RemoveAt(pick);
-                if (!Inside(at)) continue;
-                int owner=manifest.Owner(at);
-                bool clear=true;
-                foreach(int other in manifest.slices[owner].routes)
-                {
-                    if (other==id) continue;
-                    foreach(var point in roads[other].points)
-                        if ((point-at).sqrMagnitude<144) { clear=false; break; }
-                    if (!clear) break;
+                return geo;
+            }
+            // Higher classes have first refusal at their junctions. Offsets are
+            // measured along the continuous route, not per plot or chunk.
+            for(int priority=4;priority>=1;priority--)for(int id=0;id<roads.Count;id++){
+                var route=roads[id];
+                if(Priority(route.use)!=priority||route.points==null||route.points.Length<2)continue;
+                float spacing=opt.spacing[4-priority];
+                if(spacing<1)continue;
+                var street=new Street(route.points);
+                if(street.Length<2)continue;
+                // Keep the pole just inside the outer pavement edge.
+                float pavementOffset=r.pavement-Mathf.Min(.25f,r.pavement*.35f);
+                float edge=Asphalt(r,route.use)*.5f+pavementOffset;
+                int side=unchecked(r.seed*397+id*7919)%2==0?1:-1,acceptedSide=side;
+                bool Try(float station,int sign){
+                    if(station<1||station>street.Length-1)return false;
+                    var centre=street.At(station);
+                    var direction=(street.At(station+.08f)-street.At(station-.08f)).normalized;
+                    if(direction.sqrMagnitude<.5f)return false;
+                    var inward=-Normal(direction)*sign;
+                    var point=centre-inward*edge;
+                    if(!Inside(point))return false;
+                    int owner=manifest.Owner(point);
+                    var slice=manifest.slices[owner];
+                    int index=slice.routes.IndexOf(id);
+                    // Validate against the very same continuous and rounded
+                    // pavement geometry used by the baked chunk.
+                    if(index<0)return false;
+                    var geo=Geometry(owner);var origin=manifest.Origin(owner);
+                    var own=geo.routes[index];
+                    own.Nearest(centre-origin,out float along);
+                    var actual=own.Direction(along);
+                    if(actual.sqrMagnitude<.5f)return false;
+                    inward=-Normal(actual)*sign;
+                    var localCentre=own.Point(along);
+                    var local=localCentre-inward*(own.Half+pavementOffset);
+                    point=origin+local;
+                    if(!Inside(point)||manifest.Owner(point)!=owner)return false;
+                    float margin=Mathf.Min(.12f,r.pavement*.15f);
+                    if(geo.Distance(local)<margin||geo.PavementDistance(local)>-margin)return false;
+                    foreach(var other in geo.routes){
+                        if(other==own)continue;
+                        float d=other.Nearest(localCentre,out float t);
+                        // Collinear continuations are not junctions; actual
+                        // crossing or merging approaches are kept lamp-free.
+                        if(d<other.Half+r.pavement+3&&
+                            Mathf.Abs(Vector2.Dot(actual,other.Direction(t)))<.98f)return false;
+                        if(other.Distance(local)<r.pavement+margin&&
+                            Mathf.Abs(Vector2.Dot(actual,other.Direction(t)))<.98f)return false;
+                    }
+                    foreach(var access in entrances)if(access.Blocks(point,inward))return false;
+                    float duplicate=Mathf.Min(8,spacing*.5f);
+                    foreach(var prior in accepted)if((prior-point).sqrMagnitude<duplicate*duplicate)return false;
+                    accepted.Add(point);acceptedSide=sign;
+                    slice.lamps.Add(new Lamp{point=point,inward=inward});
+                    manifest.lampCount++;
+                    return true;
                 }
-                if (!clear) continue;
-                manifest.slices[owner].lamps.Add(new Lamp{point=at,inward=direction});
-                manifest.lampCount++;
+                // A short street can still have a light at its midpoint.
+                // One spacing interval = one staggered lamp, not one per side.
+                for(float station=Mathf.Min(spacing*.5f,street.Length*.5f);station<street.Length-1;station+=spacing){
+                    bool placed=Try(station,side);
+                    float shift=Mathf.Min(5,spacing*.25f);
+                    for(float delta=.5f;delta<=shift&&!placed;delta+=.5f)
+                        placed=Try(station+delta,side)||Try(station-delta,side);
+                    if(!placed)placed=Try(station,-side);
+                    for(float delta=.5f;delta<=shift&&!placed;delta+=.5f)
+                        placed=Try(station+delta,-side)||Try(station-delta,-side);
+                    if(placed)side=-acceptedSide;
+                }
             }
         }
 
@@ -1995,6 +2104,7 @@ namespace Aftermath.Prototype.Editor
         UrbanDecorationLibrary.TreeVariant[] variants;
         readonly HashSet<Vector2Int> treeCells=new HashSet<Vector2Int>();
         readonly HashSet<Vector2Int> woodlandCells=new HashSet<Vector2Int>();
+        bool[] industrialBuffer;
         void SelectTrees()
         {
             woodlandCells.Clear();
@@ -2002,6 +2112,12 @@ namespace Aftermath.Prototype.Editor
                 foreach(var p in manifest.plan.woodland)
                     woodlandCells.Add(new Vector2Int(Mathf.FloorToInt(p.x),Mathf.FloorToInt(p.y)));
             treeCells.Clear();
+            industrialBuffer=null;
+            if(manifest.settings.trees)foreach(var row in manifest.rows){
+                if(!TownshipConstruction.HasIndustry(row))continue;
+                industrialBuffer??=new bool[Size*Size];
+                TownshipConstruction.IndustrialVegetationBuffer(industrialBuffer,Size,Vector2.zero,row);
+            }
             var cfg=manifest.settings.surfaces.decorations;
             variants=cfg?cfg.trees:null;
             const string folder="Assets/Models/Trees/Prefab";
@@ -2031,7 +2147,7 @@ namespace Aftermath.Prototype.Editor
             bool Eligible(Vector2Int cell)
             {
                 int x=ox+cell.x,y=oy+cell.y;
-                return (uint)x<Size && (uint)y<Size && !occupied[y*Size+x] && !manifest.plan.IndustrialAt(new Vector2(x+.5f,y+.5f));
+                return (uint)x<Size && (uint)y<Size && !occupied[y*Size+x];
             }
             double total=0;
             foreach(var v in variants)if(v!=null&&v.prefab&&v.weight>0)total+=v.weight;
@@ -2045,7 +2161,7 @@ namespace Aftermath.Prototype.Editor
             float spacing=Mathf.Clamp(cfg.treeSpacing*(denseWoodland ? .65f : 1f),1,ChunkSize);
             for(int y=0;y<n;y++)for(int x=0;x<n;x++){
                 var cell=new Vector2Int(x,y);
-                if(!Eligible(cell))continue;
+                if(!Eligible(cell)||(industrialBuffer!=null&&industrialBuffer[(oy+y)*Size+ox+x]))continue;
                 bool green=manifest.plan.At((ox+x)/TownshipPlan.Metres,(oy+y)/TownshipPlan.Metres)==TownshipPlan.Use.Green;
                 float chance=manifest.settings.overallTreeDensity*(green?manifest.settings.greenZoneDensity:manifest.settings.greenbeltDensity);
                 if(manifest.plan.localEstates){
@@ -2106,7 +2222,7 @@ namespace Aftermath.Prototype.Editor
             {
                 data.lampCount=0;
                 foreach(var slice in data.slices) slice.lamps.Clear();
-                for(int i=0;i<roads.Count;i++) Lamps(i,new Street(roads[i].points));
+                PlanLamps();
             }
         }
 
