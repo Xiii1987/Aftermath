@@ -19,7 +19,9 @@ namespace Aftermath.Prototype
             public int propState=-1;
             public Bounds bounds;
             public readonly List<(GameObject root,bool inside,bool batched)> props=new();
-            public readonly List<(Batch batch,Matrix4x4 matrix,bool inside)> draws=new();
+            public readonly List<(Batch batch,Matrix4x4 matrix,int propIndex)> draws=new();
+            public Bounds drawBounds;
+            public bool hasDrawBounds;
         }
         sealed class Batch
         {
@@ -49,6 +51,8 @@ namespace Aftermath.Prototype
         readonly List<Component> components=new();
         readonly List<MeshRenderer> meshes=new();
         readonly Transform root;
+        readonly TownshipPool.Lease lease;
+        readonly MaterialPropertyBlock batchProperties;
         readonly MaterialPropertyBlock block=new();
         readonly Dictionary<Renderer,MaterialPropertyBlock> originals=new();
         static readonly int Hidden=Shader.PropertyToID("_AMHidden"),Cutaway=Shader.PropertyToID("_AMCutawayKind");
@@ -109,9 +113,16 @@ namespace Aftermath.Prototype
         }
         // Streamed data owns these records even before a Town exists. The
         // director only binds its simulation/camera and publishes the lease.
-        internal BuildingFocus(Transform root){this.root=root;}
+        internal BuildingFocus(Transform root,TownshipPool.Lease lease){
+            this.root=root;this.lease=lease;
+            batchProperties=new MaterialPropertyBlock();
+            batchProperties.SetFloat("_AMChunkOwner",lease.ownerId+1);
+        }
         internal void Bind(Town value,Camera view){
-            camera=view;
+            if(camera!=view){
+                camera=view;
+                foreach(var batch in batches.Values){var parameters=batch.parameters;parameters.camera=view;batch.parameters=parameters;}
+            }
             if(town==value)return;
             town=value;
             // Initial startup and world/save replacement only. No hierarchy
@@ -122,6 +133,7 @@ namespace Aftermath.Prototype
             if(town==null||h.id<0||h.id>=town.buildings.Count)return;
             var b=town.buildings[h.id];
             h.bounds=new Bounds(new Vector3(b.x+b.w*.5f,3,b.y+b.h*.5f),new Vector3(b.w+6,12,b.h+6));
+            if(h.hasDrawBounds)h.bounds.Encapsulate(h.drawBounds);
             for(int i=0;i<h.props.Count;i++){
                 var p=h.props[i];
                 if(p.root)h.props[i]=(p.root,Interior(h.id,WorldPlane.ToLogical(p.root.transform.position)),p.batched);
@@ -154,11 +166,15 @@ namespace Aftermath.Prototype
                 Fade(h,h.dissolve);
             }
             using(Props.Auto()){
-                // Streamed Town.Geometry is null: preserve V2 batching eligibility.
+                // Streamed and standalone props use the same conservative
+                // eligibility; only the lease-owned shader tag is exempt.
                 foreach(var prop in child.GetComponentsInChildren<PropInstance>(false)){
+                    if(!prop.gameObject.activeInHierarchy)continue;
                     var t=prop.transform;
                     if(t==child||t.parent.GetComponentInParent<PropInstance>()||(roof&&t.IsChildOf(roof.transform)))continue;
-                    h.props.Add((prop.gameObject,false,false));
+                    bool batched=TryBatch(prop,h,h.props.Count);
+                    h.props.Add((prop.gameObject,false,batched));
+                    if(batched)prop.gameObject.SetActive(false);
                 }
                 Resolve(h);
             }
@@ -244,14 +260,14 @@ namespace Aftermath.Prototype
                     if(t==child||t.parent.GetComponentInParent<PropInstance>()||
                         (roof&&t.IsChildOf(roof.transform)))continue;
                     bool inside=Interior(id,WorldPlane.ToLogical(t.position));
-                    bool batched=town.Geometry!=null && TryBatch(prop,h,inside);
+                    bool batched=town.Geometry!=null && TryBatch(prop,h,h.props.Count);
                     h.props.Add((prop.gameObject,inside,batched));
                 }
             }
         }
 
         // Keep animated, interactive, transparent and custom-shader props on their authored path.
-        bool TryBatch(PropInstance prop,House house,bool inside)
+        bool TryBatch(PropInstance prop,House house,int propIndex)
         {
             using var sample=Props.Auto();
             if(!SystemInfo.supportsInstancing)return false;
@@ -259,7 +275,7 @@ namespace Aftermath.Prototype
             meshes.Clear();
             foreach(var c in components){
                 if(c is Transform || c is PropInstance || c is MeshFilter)continue;
-                if(!(c is MeshRenderer r)||!r.enabled||r.forceRenderingOff||r.HasPropertyBlock()
+                if(!(c is MeshRenderer r)||!r.enabled||r.forceRenderingOff||(r.HasPropertyBlock()&&(lease==null||!lease.OwnershipOnly(r)||Marked(r)))
                     ||r.isPartOfStaticBatch||r.localToWorldMatrix.determinant<=0)return false;
                 var filter=r.GetComponent<MeshFilter>();
                 var mesh=filter?filter.sharedMesh:null;
@@ -280,16 +296,19 @@ namespace Aftermath.Prototype
                             copies.Add(m,copy);
                         }
                         batch=new Batch{mesh=mesh,submesh=i,
-                            parameters=new RenderParams(copy){camera=camera,layer=r.gameObject.layer}};
+                            parameters=new RenderParams(copy){camera=camera,layer=r.gameObject.layer,matProps=batchProperties}};
                         batches.Add(key,batch);
                     }
-                    house.draws.Add((batch,r.localToWorldMatrix,inside));
+                    house.draws.Add((batch,r.localToWorldMatrix,propIndex));
                 }
                 house.bounds.Encapsulate(r.bounds);
+                if(!house.hasDrawBounds){house.drawBounds=r.bounds;house.hasDrawBounds=true;}
+                else house.drawBounds.Encapsulate(r.bounds);
             }
             return meshes.Count>0;
         }
 
+        internal long EstimatedBytes=>batches.Count*500L*64+copies.Count*2048L+houses.Count*512L+originals.Count*128L;
         SurvivorActor previousSelection;
         public void Update(VisibilityOptions options,SurvivorActor selected)
         {
@@ -332,8 +351,17 @@ namespace Aftermath.Prototype
                     }
                 }
                 if(visible)foreach(var d in h.draws)
-                    if(!d.inside||interior)d.batch.Add(d.matrix);
+                    if(!h.props[d.propIndex].inside||interior)d.batch.Add(d.matrix);
             }
+            foreach(var batch in batches.Values)batch.Flush();
+        }
+
+        // While debug visibility exposes unfinished activation, the
+        // original prop object is already suspended; draw its identical mesh
+        // here until the prepared focus is handed to the director.
+        internal void DrawPending(){
+            if(disposed||!camera||TownshipStream.StreamingFogEnabled)return;
+            foreach(var h in houses)foreach(var d in h.draws)d.batch.Add(d.matrix);
             foreach(var batch in batches.Values)batch.Flush();
         }
 
@@ -349,11 +377,10 @@ namespace Aftermath.Prototype
                 }
                 yield return null;
             }
-            foreach(var pair in originals){
-                using(Disposal.Auto())if(pair.Key){
-                    if(retiring)pair.Value.SetFloat("_AMStreamHide",0);
-                    pair.Key.SetPropertyBlock(pair.Value);
-                }
+            // The streamed lease restores its pre-ownership property blocks
+            // exactly once; standalone preview retains its original path.
+            if(!retiring||lease==null)foreach(var pair in originals){
+                using(Disposal.Auto())if(pair.Key)pair.Key.SetPropertyBlock(pair.Value);
                 yield return null;
             }
             foreach(var m in copies.Values){

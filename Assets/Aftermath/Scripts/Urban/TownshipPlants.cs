@@ -17,7 +17,8 @@ namespace Aftermath.Prototype
         public Vector2 range;
         public float zoom;
         public bool upright;
-        internal float hidden;
+        internal int ownerId=-1;
+        internal bool warm;
         internal bool debugHidden;
         // Match the two float4s in TownshipPlants.shader. One immutable upload per group.
         struct Instance
@@ -44,7 +45,7 @@ namespace Aftermath.Prototype
         static readonly int First=Shader.PropertyToID("_AMFirst");
         static readonly int FocusDensity=Shader.PropertyToID("_AMFocusDensity");
         static readonly int Limits=Shader.PropertyToID("_AMLimits");
-        static readonly int Hide=Shader.PropertyToID("_AMStreamHide");
+        static readonly int Owner=Shader.PropertyToID("_AMChunkOwner");
 
         static int Patch(Vector2 p) =>
             Mathf.Clamp(Mathf.FloorToInt(p.y/PatchSize),0,Across-1)*Across+
@@ -92,6 +93,7 @@ namespace Aftermath.Prototype
             props=new MaterialPropertyBlock();
             props.SetBuffer(Data,instances);
             props.SetVector(Limits,new Vector4(range.x,range.y,upright?1:0,0));
+            props.SetFloat(Owner,ownerId+1);
             lastRevision=-1;
         }
 
@@ -102,7 +104,8 @@ namespace Aftermath.Prototype
             props=null;
         }
 
-        void OnDisable()=>ReleaseBuffer();
+        void OnDisable(){if(!warm)ReleaseBuffer();}
+        void OnDestroy()=>ReleaseBuffer();
 
         // Adjacent visible patches share a draw. No per-plant CPU work after Prepare.
         void Cull()
@@ -129,7 +132,7 @@ namespace Aftermath.Prototype
 
         void LateUpdate()
         {
-            if(debugHidden) return;
+            if(debugHidden||warm)return;
             if(frame!=Time.frameCount)
             {
                 frame=Time.frameCount;
@@ -146,13 +149,12 @@ namespace Aftermath.Prototype
             }
             if(!view || !material || !quad || plants==null || plants.Length==0) return;
             float density=view.orthographic?1-Mathf.InverseLerp(zoom*.45f,zoom,view.orthographicSize):1;
-            float streamHidden=TownshipStream.StreamingFogEnabled?hidden:0;
-            if(density<=0 || streamHidden>=1) return;
+            if(density<=0)return;
+            if(TownshipStream.StreamingFogEnabled&&TownshipStream.ChunkFullyHidden(ownerId))return;
             if(instances==null) Prepare();
             if(instances==null) { DrawLegacy(density); return; }
             if(lastRevision!=revision) Cull();
             if(runCount==0) return;
-            props.SetFloat(Hide,streamHidden);
             props.SetVector(FocusDensity,new Vector4(focus.x,focus.y,focus.z,density));
             var rp=new RenderParams(material){camera=view,worldBounds=bounds,matProps=props,
                 shadowCastingMode=ShadowCastingMode.Off,receiveShadows=false};
@@ -169,12 +171,9 @@ namespace Aftermath.Prototype
             var box=new Bounds(transform.TransformPoint(new Vector3(62.5f,62.5f,0)),new Vector3(140,20,140));
             if(box.SqrDistance(focus)>range.y*range.y || !GeometryUtility.TestPlanesAABB(planes,box)) return;
             var rp=new RenderParams(material){camera=view,shadowCastingMode=ShadowCastingMode.Off,receiveShadows=false};
-            if(TownshipStream.StreamingFogEnabled && hidden>0)
-            {
-                props??=new MaterialPropertyBlock();
-                props.SetFloat("_AMStreamHide",hidden);
-                rp.matProps=props;
-            }
+            props??=new MaterialPropertyBlock();
+            props.SetFloat(Owner,ownerId+1);
+            rp.matProps=props;
             int n=0;
             var matrix=transform.localToWorldMatrix;
             foreach(var p in plants)

@@ -8,7 +8,7 @@ namespace Aftermath.Prototype
         public Vector2 range;
         public float zoom;
         readonly List<Renderer> trees=new List<Renderer>();
-        bool registered,retiring;
+        bool registered,retiring,warm,started;
         bool debugHidden;
         sealed class Canopy
         {
@@ -48,6 +48,12 @@ namespace Aftermath.Prototype
                 r.SetPropertyBlock(fadeBlock);
             }
         }
+        internal void SetWarm(bool value){
+            if(warm==value)return;
+            warm=value;
+            if(warm)CancelInvoke(nameof(Refresh));
+            else if(started&&!retiring)InvokeRepeating(nameof(Refresh),0,.3f);
+        }
         internal void BeginRetirement(){retiring=true;CancelInvoke();}
         internal System.Collections.IEnumerator ResetOcclusionSteps()
         {
@@ -61,10 +67,10 @@ namespace Aftermath.Prototype
         {
             foreach(var tree in canopies){tree.target=0;if(tree.fade>0){Apply(tree,0);tree.fade=0;}}
         }
-        void OnDisable()=>ResetOcclusion();
+        void OnDisable(){if(!warm)ResetOcclusion();}
         void LateUpdate()
         {
-            if(retiring)return;
+            if(retiring||warm)return;
             // The visibility director owns the selected survivor and X-ray toggle.
             // No physics queries, simulation changes or material instances.
             if(Time.unscaledTime>=nextOcclusion)
@@ -108,9 +114,9 @@ namespace Aftermath.Prototype
             if(hidden){foreach(var tree in trees)if(tree)tree.forceRenderingOff=true;}
             else Refresh();
         }
-        internal System.Collections.IEnumerator DebugSteps(bool hidden)
+        internal System.Collections.IEnumerator DebugSteps(bool hidden,bool force=false)
         {
-            if(debugHidden==hidden)yield break;
+            if(debugHidden==hidden&&!force)yield break;
             debugHidden=hidden;
             var view=Camera.main;
             var focus=view?TownshipStream.Focus(view):Vector3.zero;
@@ -128,10 +134,12 @@ namespace Aftermath.Prototype
         void Start()
         {
             if(!registered)FindCanopies();
-            InvokeRepeating(nameof(Refresh),0,.3f);
+            started=true;
+            if(!warm&&!retiring)InvokeRepeating(nameof(Refresh),0,.3f);
         }
         void Refresh()
         {
+            if(warm||retiring)return;
             var view=Camera.main;
             if(!view) return;
             Vector3 focus=TownshipStream.Focus(view);

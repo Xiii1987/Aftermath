@@ -13,7 +13,7 @@ Shader "Aftermath/Stylise/River"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #define AM_URP_TEXTURES 1
             #include "../StyliseCommon.hlsl"
-            float _AMStreamHide;
+
             struct Varyings { float4 pos:SV_POSITION; float3 world:TEXCOORD0; float across:TEXCOORD1; };
             Varyings vert(float3 p:POSITION,float2 uv:TEXCOORD0)
             {
@@ -36,7 +36,8 @@ Shader "Aftermath/Stylise/River"
             }
             float4 frag(Varyings i):SV_Target
             {
-                if(_AM_StreamingFog>.5&&_AMStreamHide>0)clip(frac(52.9829189*frac(dot(floor(i.pos.xy),float2(.06711056,.00583715))))-_AMStreamHide);
+                float streamHide=AMChunkHide();
+    if(streamHide>0)clip(frac(52.9829189*frac(dot(floor(i.pos.xy),float2(.06711056,.00583715))))-streamHide);
                 float2 p=i.world.xz;
                 float time=_AM_VisualTime;
                 float bank=min(i.across,1-i.across);

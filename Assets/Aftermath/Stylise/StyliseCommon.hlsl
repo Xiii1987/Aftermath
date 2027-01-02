@@ -70,16 +70,32 @@ sampler2D _AM_Surfaces, _AM_Lights;
 // Stream coverage is independent of both survivor sight and the weather clock.
 float _AM_TownScale;
 float _AM_StreamingFog;
+// Stable owner = baked chunk index + 1. Zero is unowned artwork.
+float _AMChunkOwner, _AM_ChunkAcross;
 #ifdef AM_URP_TEXTURES
 TEXTURE2D(_AM_Reveal);
 TEXTURE2D(_AM_Sodium);
+TEXTURE2D(_AM_ChunkVisibility);
+SAMPLER(sampler_AM_ChunkVisibility);
 SAMPLER(sampler_AM_Reveal);
 SAMPLER(sampler_AM_Sodium);
 #define AM_STREAM(tex,samp,uv) SAMPLE_TEXTURE2D_LOD(tex,samp,uv,0)
 #else
-sampler2D _AM_Reveal, _AM_Sodium;
+sampler2D _AM_Reveal, _AM_Sodium, _AM_ChunkVisibility;
 #define AM_STREAM(tex,samp,uv) tex2Dlod(tex,float4(uv,0,0))
 #endif
+
+float AMChunkHide()
+{
+    if(_AMChunkOwner<.5 || _AM_ChunkAcross<1) return 0;
+    float id=floor(_AMChunkOwner+.5)-1;
+    float y=floor(id/_AM_ChunkAcross);
+    float2 uv=(float2(id-y*_AM_ChunkAcross,y)+.5)/_AM_ChunkAcross;
+    float2 state=AM_STREAM(_AM_ChunkVisibility,sampler_AM_ChunkVisibility,uv).rg;
+    // Warm/cold residency is hidden even in debug; pending/active fade
+    // is bypassed when Streaming Fog is off.
+    return state.g>.5?1:(_AM_StreamingFog>.5?state.r:0);
+}
 
 float3 AMVisibility(float3 c,float3 worldPos)
 {

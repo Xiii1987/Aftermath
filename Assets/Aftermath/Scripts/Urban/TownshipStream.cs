@@ -20,6 +20,13 @@ namespace Aftermath.Prototype
         Coroutine worker;
         bool initialized, initialLoad=true, simulationStarted, cameraPositioned;
         float nextCleanup;
+        [Header("Streaming residency")]
+        [Range(0,6)] public int warmChunks=4;
+        [Range(0,15)] public float warmSeconds=8;
+        [Min(16)] public int warmMemoryMB=128;
+        [Min(8)] public int poolMemoryMB=32;
+        [Tooltip("Unity allocated-memory pressure threshold in MiB; 0 disables the threshold (OS low-memory signals still apply).")]
+        [Min(0)] public int streamingMemoryCeilingMB=4096;
         GameObject pendingRoot;
         TownshipPool.Lease pendingLease;
         int pendingId=-1;
@@ -47,10 +54,10 @@ namespace Aftermath.Prototype
         }
 
         readonly Dictionary<int,List<Vector2>> lampPositions=new Dictionary<int,List<Vector2>>();
-        Texture2D reveal, lighting;
-        byte[] visibility, lux;
+        Texture2D reveal, lighting, chunkVisibility;
+        byte[] visibility, lux, chunkStates;
         const int Feather=16;
-        bool maskDirty, lampsDirty;
+        bool maskDirty, lampsDirty, chunkDirty;
         float lampRadius;
         static TownshipStream owner;
 
@@ -64,6 +71,11 @@ namespace Aftermath.Prototype
             int side=chunksAcross*TownshipPlan.ChunkSize;
             reveal=Field(chunksAcross*Feather,"Township streaming visibility",TextureFormat.RG16);
             lighting=Field((side+1)/2,"Township sodium light");
+            chunkVisibility=Field(chunksAcross,"Township owner visibility",TextureFormat.RG16);
+            chunkVisibility.filterMode=FilterMode.Point;
+            chunkStates=new byte[2*chunksAcross*chunksAcross];
+            for(int i=0;i<chunkStates.Length;i++)chunkStates[i]=255;
+            chunkVisibility.LoadRawTextureData(chunkStates);chunkVisibility.Apply(false,false);
             visibility=new byte[2*reveal.width*reveal.height];
             lux=new byte[lighting.width*lighting.height];
             maskDirty=lampsDirty=true;
@@ -75,10 +87,19 @@ namespace Aftermath.Prototype
         {
             Shader.SetGlobalFloat("_AM_StreamingFog",ShowStreamingFog?1:0);
             Shader.SetGlobalTexture("_AM_Reveal",reveal);
+            Shader.SetGlobalTexture("_AM_ChunkVisibility",chunkVisibility);
+            Shader.SetGlobalFloat("_AM_ChunkAcross",chunksAcross);
             Shader.SetGlobalTexture("_AM_Sodium",lighting);
             Shader.SetGlobalFloat("_AM_TownScale",1f/(chunksAcross*TownshipPlan.ChunkSize));
         }
 
+        void SetChunkState(int id,float hide,bool dormant){
+            int index=id*2;
+            byte value=(byte)Mathf.RoundToInt(Mathf.Clamp01(hide)*255),state=dormant?(byte)255:(byte)0;
+            if(chunkStates[index]==value&&chunkStates[index+1]==state)return;
+            chunkStates[index]=value;chunkStates[index+1]=state;chunkDirty=true;
+        }
+        internal static bool ChunkFullyHidden(int id)=>owner&&owner.chunkStates!=null&&id>=0&&id*2<owner.chunkStates.Length&&owner.chunkStates[id*2]==255;
         void Reveal(int id,float amount)
         {
             int corner=(id/chunksAcross*reveal.width+id%chunksAcross)*Feather;
@@ -370,9 +391,20 @@ namespace Aftermath.Prototype
         void LateUpdate()
         {
             if(Loading)RefreshLoadingScreen();
-            if(initialized){if(fadeQueue.Count>0)RefreshWanted(initialLoad,out _,out _);PumpStreamingWork();}
+            if(initialized){
+                RefreshWanted(initialLoad,out _,out _);
+                ScheduleDepartures();
+                UpdatePressure();
+                PumpStreamingWork();
+                PumpPrefetch();
+                pendingLease?.focus.DrawPending();
+                ReportTelemetry();
+            }
             if(owner!=this || !reveal) return;
             RefreshDiffusers();
+            if(chunkDirty){
+                chunkVisibility.LoadRawTextureData(chunkStates);chunkVisibility.Apply(false,false);chunkDirty=false;
+            }
             if(maskDirty)
             {
                 reveal.LoadRawTextureData(visibility);
@@ -394,7 +426,7 @@ namespace Aftermath.Prototype
             }
             if(loadingGroup)loadingGroup.gameObject.SetActive(false);
             RestoreTerrainFoliage();
-            if(owner==this) Shader.SetGlobalFloat("_AM_TownScale",0);
+            if(owner==this)Shader.SetGlobalFloat("_AM_TownScale",0);
         }
 
         void OnEnable()
@@ -514,8 +546,8 @@ namespace Aftermath.Prototype
         bool ActivationBudgetAvailable(){ResetBudget();return managedMs<3;}
         void ChargeBudget(long start){ResetBudget();managedMs+=ElapsedMs(start);}
         sealed class FadeWork{
-            public int id,cursor,frame=-1;
-            public float hidden,next;
+            public int id,frame=-1;
+            public float hidden;
             public bool first=true;
         }
         sealed class RetireWork{
@@ -526,12 +558,10 @@ namespace Aftermath.Prototype
         readonly Queue<FadeWork> fadeQueue=new Queue<FadeWork>();
         readonly HashSet<int> retiringIds=new HashSet<int>();
         readonly Queue<RetireWork> retirement=new Queue<RetireWork>();
-        readonly MaterialPropertyBlock fadeBlock=new MaterialPropertyBlock();
-        static readonly int StreamHide=Shader.PropertyToID("_AMStreamHide");
         void Transition(int id,float hidden){
             using(TransitionSetup.Auto()){
                 if(!fading.Add(id))return;
-                fadeQueue.Enqueue(new FadeWork{id=id,hidden=hidden,next=hidden});
+                fadeQueue.Enqueue(new FadeWork{id=id,hidden=hidden});
             }
         }
         bool AdvanceFade(){
@@ -539,45 +569,101 @@ namespace Aftermath.Prototype
             while(attempts-->0){
                 var work=fadeQueue.Dequeue();
                 if(!leases.TryGetValue(work.id,out var lease)){fading.Remove(work.id);continue;}
-                if(work.cursor==0&&work.frame==Time.frameCount){fadeQueue.Enqueue(work);continue;}
+                if(work.frame==Time.frameCount){fadeQueue.Enqueue(work);continue;}
                 using((work.first?TransitionFirst:TransitionFade).Auto()){
-                    if(work.cursor==0){
-                        work.frame=Time.frameCount;
-                        float target=wanted.Contains(work.id)||occupied.Contains(work.id)?0:1;
-                        work.next=Mathf.MoveTowards(work.hidden,target,Time.unscaledDeltaTime);
-                    }
-                    // Continue a single fade sample across frames when dense.
-                    int end=Mathf.Min(work.cursor+32,lease.renderers.Count);
-                    if(work.next!=work.hidden){
-                        for(;work.cursor<end;work.cursor++){
-                            var r=lease.renderers[work.cursor];
-                            if(!r)continue;
-                            r.GetPropertyBlock(fadeBlock);fadeBlock.SetFloat(StreamHide,work.next);r.SetPropertyBlock(fadeBlock);
-                        }
-                    }else work.cursor=lease.renderers.Count;
-                    if(work.cursor>=lease.renderers.Count){
-                        work.hidden=work.next;work.cursor=0;work.frame=Time.frameCount;work.first=false;
-                        foreach(var group in lease.foliage)if(group)group.hidden=work.hidden;
-                        Reveal(work.id,Mathf.SmoothStep(0,1,1-work.hidden*1.6f));
-                        // Recheck residency before committing irreversible retirement.
-                        bool keep=wanted.Contains(work.id)||occupied.Contains(work.id);
-                        if(work.hidden==0&&keep){fading.Remove(work.id);return true;}
-                        if(work.hidden==1&&!keep){
-                            fading.Remove(work.id);
-                            var root=live[work.id];
-                            using(RetireFocusNotify.Auto())Releasing?.Invoke(root);
-                            preparedFocus.Remove(root);live.Remove(work.id);leases.Remove(work.id);
-                            if(lampPositions.Remove(work.id))lampsDirty=true;
-                            QueueRetirement(work.id,root,lease);return true;
-                        }
+                    work.frame=Time.frameCount;work.first=false;
+                    bool keep=wanted.Contains(work.id)||occupied.Contains(work.id);
+                    work.hidden=Mathf.MoveTowards(work.hidden,keep?0:1,Time.unscaledDeltaTime);
+                    SetChunkState(work.id,work.hidden,false);
+                    Reveal(work.id,Mathf.SmoothStep(0,1,1-work.hidden*1.6f));
+                    if(work.hidden==0&&keep){fading.Remove(work.id);return true;}
+                    if(work.hidden==1&&!keep){
+                        fading.Remove(work.id);MakeWarm(work.id,live[work.id],lease);return true;
                     }
                 }
                 fadeQueue.Enqueue(work);return true;
             }
             return false;
         }
+
+        sealed class WarmEntry{
+            public int id;
+            public GameObject root;
+            public TownshipPool.Lease lease;
+            public float departed;
+            public bool waking;
+        }
+        readonly Dictionary<int,WarmEntry> warm=new Dictionary<int,WarmEntry>();
+        readonly Queue<WarmEntry> warmQueue=new Queue<WarmEntry>();
+        long warmBytes;
+        int warmHits,warmMisses,warmEvictions;
+        static readonly ProfilerMarker WarmHit=new ProfilerMarker("Township.Warm.Hit");
+        static readonly ProfilerMarker WarmMiss=new ProfilerMarker("Township.Warm.Miss");
+        static readonly ProfilerMarker WarmSuspend=new ProfilerMarker("Township.Warm.Suspend");
+        static readonly ProfilerMarker WarmResume=new ProfilerMarker("Township.Warm.Resume");
+        static readonly ProfilerMarker WarmEvict=new ProfilerMarker("Township.Warm.Evict");
+        void ScheduleDepartures(){
+            expired.Clear();
+            foreach(var entry in live)if(!wanted.Contains(entry.Key)&&!fading.Contains(entry.Key))expired.Add(entry.Key);
+            foreach(int id in expired)Transition(id,0);
+        }
+        void MakeWarm(int id,GameObject root,TownshipPool.Lease lease){
+            using(RetireFocusNotify.Auto())Releasing?.Invoke(root);
+            live.Remove(id);
+            if(lampPositions.ContainsKey(id))lampsDirty=true;
+            SetChunkState(id,1,true);
+            lease.BeginWarm();
+            var entry=new WarmEntry{id=id,root=root,lease=lease,departed=Time.unscaledTime};
+            warm.Add(id,entry);warmQueue.Enqueue(entry);warmBytes+=lease.EstimatedBytes;
+        }
+        void EvictWarm(WarmEntry entry){
+            using(WarmEvict.Auto()){
+                warm.Remove(entry.id);warmBytes-=entry.lease.EstimatedBytes;warmEvictions++;
+                preparedFocus.Remove(entry.root);leases.Remove(entry.id);
+                lampPositions.Remove(entry.id);
+                QueueRetirement(entry.id,entry.root,entry.lease);
+            }
+        }
+        bool AdvanceWarm(){
+            // Never evict a newly wanted or occupied lease. Oldest eligible
+            // entry is removed first on count, age or estimated memory pressure.
+            WarmEntry victim=null;
+            foreach(var entry in warm.Values){
+                if(wanted.Contains(entry.id)||occupied.Contains(entry.id))continue;
+                if(victim==null||entry.departed<victim.departed)victim=entry;
+            }
+            if(victim!=null&&(warm.Count>Mathf.Clamp(warmChunks,0,6)||warmBytes>(long)warmMemoryMB*1048576L||
+                Time.unscaledTime-victim.departed>=warmSeconds||memoryPressure)){
+                EvictWarm(victim);return true;
+            }
+            int attempts=warmQueue.Count;
+            while(attempts-->0){
+                var entry=warmQueue.Dequeue();
+                if(!warm.TryGetValue(entry.id,out var current)||current!=entry)continue;
+                bool wake=wanted.Contains(entry.id)||occupied.Contains(entry.id);
+                if(wake&&!entry.waking){using(WarmHit.Auto())warmHits++;entry.waking=true;}
+                if(!wake)entry.waking=false;
+                if(!wake&&entry.lease.WarmReady){warmQueue.Enqueue(entry);continue;}
+                using((wake?WarmResume:WarmSuspend).Auto())entry.lease.WarmStep(!wake);
+                if(wake&&entry.lease.AwakeReady){
+                    warm.Remove(entry.id);warmBytes-=entry.lease.EstimatedBytes;
+                    live.Add(entry.id,entry.root);
+                    if(lampPositions.ContainsKey(entry.id))lampsDirty=true;
+                    SetChunkState(entry.id,1,false);
+                    // Cached diagnostics are updated only if the settings
+                    // have changed while the lease was suspended.
+                    if(AnyDiagnostics||entry.lease.plotOverlay||entry.lease.plotStages!=null||entry.lease.DiagnosticsDirty)
+                        QueueDiagnostics(entry.id,entry.root,entry.lease);
+                    using(ShownMarker.Auto())Shown?.Invoke(entry.root);
+                    Transition(entry.id,1);return true;
+                }
+                warmQueue.Enqueue(entry);return true;
+            }
+            return false;
+        }
         void QueueRetirement(int id,GameObject root,TownshipPool.Lease lease){
             if(!retiringIds.Add(id))return;
+            SetChunkState(id,1,true);
             lease.FinishAsync();
             retirement.Enqueue(new RetireWork{id=id,steps=lease.ReleaseSteps(root)});
         }
@@ -588,7 +674,7 @@ namespace Aftermath.Prototype
                 if(work.steps.MoveNext())retirement.Enqueue(work);
                 else{
                     (work.steps as System.IDisposable)?.Dispose();
-                    retiringIds.Remove(work.id);release=true;
+                    retiringIds.Remove(work.id);
                 }
             }
             return true;
@@ -602,19 +688,23 @@ namespace Aftermath.Prototype
             for(int step=0;step<256&&managedMs<5&&ElapsedMs(began)<3;step++){
                 long quantum=System.Diagnostics.Stopwatch.GetTimestamp();
                 bool moved=false;
-                for(int i=0;i<3&&!moved;i++){
-                    int lane=serviceCursor;serviceCursor=(serviceCursor+1)%3;
-                    moved=lane==0?AdvanceFade():lane==1?AdvanceRetirement():AdvanceDiagnostics();
+                for(int i=0;i<5&&!moved;i++){
+                    int lane=serviceCursor;serviceCursor=(serviceCursor+1)%5;
+                    moved=lane==0?AdvanceFade():lane==1?AdvanceRetirement():lane==2?AdvanceDiagnostics():lane==3?AdvanceWarm():AdvancePoolTrim();
                 }
                 ChargeBudget(quantum);
                 if(!moved)break;
             }
         }
-        bool release;
 
         void OnDestroy()
         {
+            Application.lowMemory-=LowMemory;
             DiscardPending();
+            // Warm leases also own resources, including retained foliage buffers.
+            foreach(var entry in warm.Values)QueueRetirement(entry.id,entry.root,entry.lease);
+            foreach(var entry in warm.Values)leases.Remove(entry.id);
+            warm.Clear();warmQueue.Clear();payloads.Clear();
             // Scene teardown is not a streaming frame; drain ownership before
             // destroying the pool, including partially recycled leases.
             while(retirement.Count>0)AdvanceRetirement();
@@ -624,10 +714,12 @@ namespace Aftermath.Prototype
             {
                 Shader.SetGlobalFloat("_AM_TownScale",0);
                 Shader.SetGlobalFloat("_AM_StreamingFog",0);
+                Shader.SetGlobalFloat("_AM_ChunkAcross",0);
                 owner=null;
             }
             if(reveal) Destroy(reveal);
             if(lighting) Destroy(lighting);
+            if(chunkVisibility)Destroy(chunkVisibility);
             foreach(var lease in leases.Values) lease.DisposeResources();
             leases.Clear();
             foreach(var asset in shared) if(asset) Destroy(asset);
@@ -671,7 +763,8 @@ namespace Aftermath.Prototype
             // The terrain is lowered to clear the authored XY ground overlays.
             // The logical grid and simulation share world zero, not the terrain height.
             container.position=Vector3.zero;
-            pool=new TownshipPool(container);
+            pool=new TownshipPool(container,(long)poolMemoryMB*1048576L);
+            Application.lowMemory+=LowMemory;
             initialized=true;
             worker=StartCoroutine(StreamChunks());
             yield break;
@@ -685,9 +778,14 @@ namespace Aftermath.Prototype
             wantedFrame=Time.frameCount;wantedInitial=initial;
             var cam=Camera.main;
             Vector3 centre=cam?Focus(cam):home;
+            if(!cameraSampled){lastCameraFocus=lastMovementFocus=centre;cameraSampled=true;lastMovement=Time.unscaledTime;}
+            var delta=centre-lastCameraFocus;
+            if(delta.sqrMagnitude>.04f){travelDirection=new Vector2(delta.x,delta.z).normalized;lastCameraFocus=centre;}
+            if((centre-lastMovementFocus).sqrMagnitude>4){lastMovementFocus=centre;lastMovement=Time.unscaledTime;}
             x=Mathf.Clamp(Mathf.FloorToInt(centre.x/TownshipPlan.ChunkSize),0,chunksAcross-1);
             y=Mathf.Clamp(Mathf.FloorToInt(centre.z/TownshipPlan.ChunkSize),0,chunksAcross-1);
             if(initial){x=start%chunksAcross;y=start/chunksAcross;}
+            if(x!=wantedX||y!=wantedY)lastMovement=Time.unscaledTime;
             wantedX=x;wantedY=y;
             wanted.Clear();
             wanted.Add(start);
@@ -704,11 +802,197 @@ namespace Aftermath.Prototype
         {
             if(pendingId<0)return;
             scratch?.plots.Clear();
+            CancelDemand(pendingId);
             if(lampPositions.Remove(pendingId))lampsDirty=true;
             if(pendingLease!=null)QueueRetirement(pendingId,pendingRoot,pendingLease);
             else if(pendingRoot)Destroy(pendingRoot);
             pendingRoot=null;pendingLease=null;pendingId=-1;
-            release=true;
+        }
+
+        // At most two native ResourceRequests overall and three chunk
+        // entries (including the demanded entry). Requests cannot be cancelled
+        // by Unity; obsolete requests are drained instead of abandoned.
+        sealed class PayloadEntry{
+            public int id,index;
+            public Object[] assets;
+            public ResourceRequest request;
+            public bool legacy,failed;
+            public float touched;
+            public bool Complete=>index==assets.Length;
+        }
+        const int PayloadCapacity=3,RequestLimit=2;
+        readonly Dictionary<int,PayloadEntry> payloads=new Dictionary<int,PayloadEntry>();
+        int demandId=-1,prefetchHits,prefetchMisses,prefetchRequests,prefetchEvictions;
+        Vector3 lastCameraFocus,lastMovementFocus;
+        Vector2 travelDirection;
+        bool cameraSampled;
+        static readonly ProfilerMarker PrefetchMarker=new ProfilerMarker("Township.Prefetch.Poll");
+        static readonly ProfilerMarker PrefetchHit=new ProfilerMarker("Township.Prefetch.Hit");
+        static readonly ProfilerMarker PrefetchMiss=new ProfilerMarker("Township.Prefetch.Miss");
+        static readonly ProfilerMarker PrefetchRequest=new ProfilerMarker("Township.Prefetch.Request");
+        static readonly ProfilerMarker PrefetchEvict=new ProfilerMarker("Township.Prefetch.Evict");
+        int OutstandingRequests(){
+            int count=0;
+            foreach(var entry in payloads.Values)if(entry.request!=null)count++;
+            return count;
+        }
+        void DropPayload(int id){
+            using(PrefetchEvict.Auto())if(payloads.Remove(id))prefetchEvictions++;
+        }
+        bool MakePayloadRoom(int protectedId){
+            if(payloads.Count<PayloadCapacity)return true;
+            PayloadEntry oldest=null;
+            foreach(var entry in payloads.Values){
+                if(entry.id==demandId||entry.id==protectedId||entry.request!=null)continue;
+                if(oldest==null||entry.touched<oldest.touched)oldest=entry;
+            }
+            if(oldest==null)return false;
+            DropPayload(oldest.id);return true;
+        }
+        PayloadEntry DemandPayload(int id){
+            demandId=id;
+            if(payloads.TryGetValue(id,out var entry)){
+                using(PrefetchHit.Auto())prefetchHits++;
+                if(entry.request!=null)entry.request.priority=10;
+                entry.touched=Time.unscaledTime;return entry;
+            }
+            using(PrefetchMiss.Auto())prefetchMisses++;
+            if(!MakePayloadRoom(id))throw new System.InvalidOperationException("Township payload cache has no demand slot.");
+            entry=new PayloadEntry{id=id,assets=new Object[layers.Length],touched=Time.unscaledTime};
+            payloads.Add(id,entry);return entry;
+        }
+        void CancelDemand(int id){
+            if(demandId==id)demandId=-1;
+            if(!payloads.TryGetValue(id,out var entry))return;
+            if(entry.request!=null)entry.request.priority=-1;
+            else if(entry.failed||memoryPressure)DropPayload(id);
+        }
+        void AdvancePayload(PayloadEntry entry,bool demand){
+            if(entry.Complete||entry.failed)return;
+            if(entry.request!=null){
+                if(!entry.request.isDone)return;
+                var asset=entry.request.asset;entry.request=null;
+                if(asset){entry.assets[entry.index++]=asset;entry.legacy=false;}
+                else if(!entry.legacy)entry.legacy=true;
+                else entry.failed=true;
+                return;
+            }
+            if(OutstandingRequests()>=RequestLimit)return;
+            using(PrefetchRequest.Auto()){
+                string path=layers[entry.index]+"/"+entry.id;
+                entry.request=entry.legacy?Resources.LoadAsync<GameObject>(path):Resources.LoadAsync<TownshipPayload>(path);
+                entry.request.priority=demand?10:-1;
+                prefetchRequests++;
+            }
+        }
+        int PrefetchCandidate(){
+            // Fill the next current-window/occupied demand before predicting
+            // the leading edge of the future camera window.
+            int candidate=-1;float best=float.PositiveInfinity;
+            foreach(int id in wanted){
+                if(id==demandId||id==pendingId||live.ContainsKey(id)||warm.ContainsKey(id)||retiringIds.Contains(id))continue;
+                if(payloads.TryGetValue(id,out var existing)&&(existing.Complete||existing.failed))continue;
+                float distance=occupied.Contains(id)?-1:Mathf.Abs(id%chunksAcross-wantedX)+Mathf.Abs(id/chunksAcross-wantedY);
+                if(distance<best){best=distance;candidate=id;}
+            }
+            if(candidate>=0||travelDirection.sqrMagnitude<.01f)return candidate;
+            int dx=0,dy=0;
+            if(Mathf.Abs(travelDirection.x)>=Mathf.Abs(travelDirection.y))dx=travelDirection.x>0?1:-1;
+            else dy=travelDirection.y>0?1:-1;
+            for(int offset=0;offset<=radius*2;offset++){
+                int side=offset==0?0:((offset+1)/2)*(offset%2==1?1:-1);
+                int x=wantedX+dx*(radius+1)+(dy!=0?side:0),y=wantedY+dy*(radius+1)+(dx!=0?side:0);
+                if((uint)x>=chunksAcross||(uint)y>=chunksAcross)continue;
+                int id=y*chunksAcross+x;
+                if(wanted.Contains(id)||live.ContainsKey(id)||warm.ContainsKey(id)||retiringIds.Contains(id)||id==pendingId)continue;
+                if(payloads.TryGetValue(id,out var entry)&&(entry.Complete||entry.failed))continue;
+                return id;
+            }
+            return -1;
+        }
+        bool UsefulPayload(int id){
+            if(wanted.Contains(id))return true;
+            if(travelDirection.sqrMagnitude<.01f)return false;
+            int x=id%chunksAcross-wantedX,y=id/chunksAcross-wantedY;
+            if(Mathf.Abs(travelDirection.x)>=Mathf.Abs(travelDirection.y))
+                return x==(travelDirection.x>0?radius+1:-radius-1)&&Mathf.Abs(y)<=radius;
+            return y==(travelDirection.y>0?radius+1:-radius-1)&&Mathf.Abs(x)<=radius;
+        }
+        bool MakeSpeculativeRoom(){
+            if(payloads.Count<PayloadCapacity)return true;
+            PayloadEntry oldest=null;
+            foreach(var entry in payloads.Values){
+                if(entry.id==demandId||entry.request!=null||UsefulPayload(entry.id))continue;
+                if(oldest==null||entry.touched<oldest.touched)oldest=entry;
+            }
+            if(oldest==null)return false;
+            DropPayload(oldest.id);return true;
+        }
+        void PumpPrefetch(){
+            using var sample=PrefetchMarker.Auto();
+            // Drain outstanding speculative/cancelled work even under pressure.
+            bool speculativeOutstanding=false;
+            foreach(var entry in payloads.Values){
+                if(entry.id==demandId||entry.request==null)continue;
+                AdvancePayload(entry,false);
+                if(entry.request!=null)speculativeOutstanding=true;
+            }
+            if(memoryPressure||cleanupOperation!=null){
+                int evict=-1;
+                foreach(var entry in payloads.Values)if(entry.id!=demandId&&entry.request==null){evict=entry.id;break;}
+                if(evict>=0)DropPayload(evict);
+                return;
+            }
+            if(initialLoad||speculativeOutstanding||OutstandingRequests()>=RequestLimit)return;
+            int id=PrefetchCandidate();
+            if(id<0)return;
+            if(!payloads.TryGetValue(id,out var work)){
+                if(!MakeSpeculativeRoom())return;
+                work=new PayloadEntry{id=id,assets=new Object[layers.Length]};
+                payloads.Add(id,work);
+            }
+            work.touched=Time.unscaledTime;
+            AdvancePayload(work,false);
+        }
+
+        bool memoryPressure,lowMemorySignal;
+        float pressureCheck,lastMovement,nextTelemetry;
+        AsyncOperation cleanupOperation;
+        IEnumerator poolTrim;
+        static readonly ProfilerMarker PressureMarker=new ProfilerMarker("Township.Resources.MemoryPressure");
+        static readonly ProfilerMarker PoolTrimMarker=new ProfilerMarker("Township.Pool.Trim");
+        void LowMemory(){lowMemorySignal=true;pressureCheck=0;}
+        void UpdatePressure(){
+            if(cleanupOperation!=null&&cleanupOperation.isDone){
+                cleanupOperation=null;lowMemorySignal=false;pressureCheck=0;
+            }
+            if(Time.unscaledTime<pressureCheck)return;
+            pressureCheck=Time.unscaledTime+1;
+            using(PressureMarker.Auto()){
+                bool high=streamingMemoryCeilingMB>0&&UnityEngine.Profiling.Profiler.GetTotalAllocatedMemoryLong()>(long)streamingMemoryCeilingMB*1048576L;
+                bool next=high||lowMemorySignal;
+                if(next&&!memoryPressure)poolTrim=pool.Trim();
+                memoryPressure=next;pool.MemoryPressure=next;
+            }
+        }
+        bool AdvancePoolTrim(){
+            if(poolTrim==null)return false;
+            using(PoolTrimMarker.Auto())if(poolTrim.MoveNext())return true;
+            (poolTrim as System.IDisposable)?.Dispose();poolTrim=null;return true;
+        }
+        void MaybeCleanup(){
+            if(cleanupOperation!=null)return;
+            // Ordinary travel/retirement never triggers global asset GC.
+            // Even pressure-triggered cleanup waits for a quiet handover.
+            if(!memoryPressure||Time.unscaledTime<nextCleanup||Time.unscaledTime-lastMovement<15||
+                pendingId>=0||retirement.Count>0||warm.Count>0||fadeQueue.Count>0||poolTrim!=null||OutstandingRequests()>0||payloads.Count>0)return;
+            using(CleanupMarker.Auto())cleanupOperation=Resources.UnloadUnusedAssets();
+            nextCleanup=Time.unscaledTime+120;
+        }
+        void ReportTelemetry(){
+            if(!UnityEngine.Profiling.Profiler.enabled||Time.unscaledTime<nextTelemetry)return;
+            nextTelemetry=Time.unscaledTime+10;
+            Debug.Log($"Township residency: active {live.Count}, warm {warm.Count} ({warmBytes/1048576.0:F1} MiB est), retiring {retirement.Count}; warm hits {warmHits}, misses {warmMisses}, evictions {warmEvictions}. Prefetch: {payloads.Count} entries/{OutstandingRequests()} requests, hits {prefetchHits}, misses {prefetchMisses}, requests {prefetchRequests}, evictions {prefetchEvictions}. Pool: {pool.Telemetry()}",this);
         }
 
         static readonly Unity.Profiling.ProfilerMarker PublishChunk=new Unity.Profiling.ProfilerMarker("Township.Activation.Publish");
@@ -725,22 +1009,19 @@ namespace Aftermath.Prototype
             {
                 bool initial=initialLoad;
                 RefreshWanted(initial,out int x,out int y);
-                expired.Clear();
-                foreach(var entry in live)
-                    if(!wanted.Contains(entry.Key) && !fading.Contains(entry.Key)) expired.Add(entry.Key);
-                foreach(int index in expired) Transition(index,0);
+                ScheduleDepartures();
                 if(initial) total=wanted.Count*layers.Length;
                 int next=-1;
                 float best=float.PositiveInfinity;
                 foreach(int index in wanted)
                 {
-                    if(live.ContainsKey(index)||retiringIds.Contains(index)) continue;
+                    if(live.ContainsKey(index)||warm.ContainsKey(index)||retiringIds.Contains(index))continue;
                     float distance=index==start?-2:occupied.Contains(index)?-1:Mathf.Abs(index%chunksAcross-x)+Mathf.Abs(index/chunksAcross-y);
                     if(distance<best){ next=index; best=distance; }
                 }
                 if(next<0)
                 {
-                    if(retiringIds.Count>0){yield return null;continue;}
+                    if(initial&&retiringIds.Count>0){yield return null;continue;}
                     if(initial)
                     {
                         stage="Starting simulation";
@@ -761,50 +1042,37 @@ namespace Aftermath.Prototype
                         if(loadingGroup)Destroy(loadingGroup.gameObject);
                         initialLoad=false;
                     }
-                    if(release && Time.unscaledTime>nextCleanup)
-                    {
-                        AsyncOperation cleanup;
-                        using(CleanupMarker.Auto())cleanup=Resources.UnloadUnusedAssets();
-                        yield return cleanup;
-                        release=false;
-                        nextCleanup=Time.unscaledTime+5;
-                    }
-                    yield return new WaitForSecondsRealtime(.15f);
+                    MaybeCleanup();
+                    yield return null;
                     continue;
                 }
+                using(WarmMiss.Auto())warmMisses++;
                 double activationStarted=Time.realtimeSinceStartupAsDouble;
                 var root=pendingRoot=new GameObject("Chunk "+(next+1));
                 root.transform.SetParent(container,false);
                 pendingId=next;
+                SetChunkState(next,initial?0:1,false);
                 if(initial)stage=next==start?"Loading colony chunk":"Loading surrounding chunk "+(next+1);
-                var lease=pendingLease=new TownshipPool.Lease(pool,!initial);
-                lease.focus=new BuildingFocus(root.transform);
+                var lease=pendingLease=new TownshipPool.Lease(pool,next);
+                lease.focus=new BuildingFocus(root.transform,lease);
                 lease.focus.Bind(game?game.CurrentTown:null,Camera.main);
-                var data=new List<ActivationLayer>(layers.Length);
+                var payload=DemandPayload(next);
                 bool cancelled=false;
-                foreach(string path in layers){
-                    var request=Resources.LoadAsync<TownshipPayload>(path+"/"+next);
-                    while(!request.isDone){RefreshWanted(initial,out _,out _);yield return null;}
+                while(!payload.Complete&&!payload.failed){
                     RefreshWanted(initial,out _,out _);
                     if(!wanted.Contains(next)){cancelled=true;break;}
-                    if(request.asset)data.Add(new ActivationLayer{payload=(TownshipPayload)request.asset});
-                    else{
-                        // Preserve older prefab-only towns; their baked hierarchy
-                        // cannot be split into individual models at runtime.
-                        var legacy=Resources.LoadAsync<GameObject>(path+"/"+next);
-                        while(!legacy.isDone){RefreshWanted(initial,out _,out _);yield return null;}
-                        RefreshWanted(initial,out _,out _);
-                        if(!wanted.Contains(next)){cancelled=true;break;}
-                        if(legacy.asset)data.Add(new ActivationLayer{legacy=(GameObject)legacy.asset});
-                        else{
-                            stage="Missing Township layer "+path+"/"+next+". Rebuild this layer in Generation.";
-                            Debug.LogError(stage,this);
-                            DiscardPending();worker=null;yield break;
-                        }
-                    }
-                    yield return null;
+                    AdvancePayload(payload,true);
+                    if(!payload.Complete&&!payload.failed)yield return null;
                 }
-                if(cancelled){DiscardPending();yield return null;continue;}
+                if(cancelled){CancelDemand(next);DiscardPending();yield return null;continue;}
+                if(payload.failed){
+                    stage="Missing Township layer "+layers[payload.index]+"/"+next+". Rebuild this layer in Generation.";
+                    Debug.LogError(stage,this);CancelDemand(next);DiscardPending();worker=null;yield break;
+                }
+                var data=new List<ActivationLayer>(layers.Length);
+                foreach(var asset in payload.assets)data.Add(asset is TownshipPayload baked?
+                    new ActivationLayer{payload=baked}:new ActivationLayer{legacy=(GameObject)asset});
+                payloads.Remove(next);demandId=-1;
 
                 // Only this worker advances the visual builder. Keep the lease
                 // private until all stages finish; cancellation returns it once.

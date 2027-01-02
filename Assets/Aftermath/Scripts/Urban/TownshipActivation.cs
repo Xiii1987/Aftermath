@@ -217,8 +217,8 @@ namespace Aftermath.Prototype
                 layer.grid=Node("Local",layer.world,layer.payload.origin);
             }
             var state=new ActivationState();
-            var buildingSupply=lease.CreateSupply();
-            var treeSupply=lease.CreateSupply();
+            var buildingSupply=lease.CreateSupply(TownshipPool.Category.Buildings);
+            var treeSupply=lease.CreateSupply(TownshipPool.Category.Trees);
             var lanes=new IEnumerator[]{
                 BuildingsLane(pending,parent,lease,state,buildingSupply),
                 TreesLane(pending,lease,treeSupply),
@@ -252,6 +252,13 @@ namespace Aftermath.Prototype
                         }
                     }
                     if(remaining>0)yield return null;
+                }
+                var estimates=lease.EstimateResources();
+                while(true){
+                    if(!ActivationBudgetAvailable()){yield return null;continue;}
+                    long quantum=System.Diagnostics.Stopwatch.GetTimestamp();
+                    bool moved=estimates.MoveNext();ChargeBudget(quantum);
+                    if(!moved)break;
                 }
             }finally{
                 foreach(var lane in lanes)(lane as System.IDisposable)?.Dispose();
@@ -326,7 +333,7 @@ namespace Aftermath.Prototype
                         for(int i=0;i<batch.Length;i++){
                         var tree=batch[i];
                         while(!supply.Prepare(tree.prefab,Mathf.Min(4,batch.Length-i)))yield return false;
-                        var go=lease.Rent(tree.prefab,forest,true,supply);
+                        var go=lease.Rent(tree.prefab,forest,true,supply,TownshipPool.Category.Trees);
                         if(!go.GetComponent<LODGroup>())UrbanTrees.ConfigureLods(go);
                         go.transform.localPosition=new Vector3(tree.cell.x+.5f,tree.cell.y+.5f,WorldPlane.TerrainLocalZ);
                         go.transform.localRotation=Quaternion.Inverse(WorldPlane.GridRotation)*Quaternion.Euler(0,tree.yaw,0)*Quaternion.Euler(-90f,0f,0f);
@@ -391,7 +398,7 @@ namespace Aftermath.Prototype
                     var group=Node("Plants",layer.grid,Vector3.forward*p.z).gameObject.AddComponent<TownshipPlants>();
                     group.plants=p.records;group.upright=p.upright;group.zoom=p.zoom;group.range=p.range;
                     group.quad=Card(p.upright);group.material=Art(payload.plantShader,p.texture,p.tint,p.floating?0:payload.wind);
-                    group.hidden=initial?0:1;
+                    group.ownerId=owner;
                     lease.foliage.Add(group);
                     group.Prepare();
                     yield return null;

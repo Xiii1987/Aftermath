@@ -6,7 +6,7 @@ Shader "Aftermath/Township Plants"
     #include "../Stylise/StyliseCommon.hlsl"
     sampler2D _MainTex;
     fixed4 _Color; float _Wind;
-    float _AMStreamHide;
+
     #if defined(AM_PLANT_BUFFER)
         struct PlantInstance { float4 centreRank; float4 sizeRotation; };
         StructuredBuffer<PlantInstance> _AMPlants;
@@ -37,7 +37,7 @@ Shader "Aftermath/Township Plants"
         v2f o;
         o.uv=v.uv;
         o.color=v.color*_Color;
-        o.hide=_AM_StreamingFog>.5?_AMStreamHide:0;
+        o.hide=AMChunkHide();
         #if defined(AM_PLANT_BUFFER)
             PlantInstance plant=_AMPlants[(uint)_AMFirst+v.index];
             float3 centre=plant.centreRank.xyz;
