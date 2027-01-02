@@ -35,6 +35,7 @@ namespace Aftermath.Prototype.Editor
         void Release()
         {
             layerPreview=0;
+            ReleaseReplay();
             if (preview) DestroyImmediate(preview);
             if (baked && !EditorUtility.IsPersistent(baked)) DestroyImmediate(baked);
             baked=null;
@@ -331,13 +332,14 @@ namespace Aftermath.Prototype.Editor
                     GUI.backgroundColor=old;
                 }
             }
+            TickReplay();
             EditorGUI.BeginChangeCheck();
             var area=GUILayoutUtility.GetRect(1,10000,1,10000,GUILayout.ExpandWidth(true),GUILayout.ExpandHeight(true));
             if(tab==14)ExperimentMap(area);
             else if(plan){
-                if(!preview&&Event.current.type==EventType.Repaint)Bake();
+                if(!preview&&!ReplayPartial&&Event.current.type==EventType.Repaint)Bake();
                 float size=Mathf.Min(area.width,area.height);
-                if(size>1&&preview)Map(new Rect(area.center.x-size*.5f,area.center.y-size*.5f,size,size));
+                if(size>1&&(preview||ReplayPartial))Map(new Rect(area.center.x-size*.5f,area.center.y-size*.5f,size,size));
             }else GUI.Label(area,"Create or open a town in Main, then update the mockup.",EditorStyles.centeredGreyMiniLabel);
             if(EditorGUI.EndChangeCheck()&&tab!=14)Remember();
             Splitter();
@@ -386,6 +388,8 @@ namespace Aftermath.Prototype.Editor
                 if(!string.IsNullOrEmpty(notice))EditorGUILayout.HelpBox(notice,failedUpdate?MessageType.Error:MessageType.None);
             }
             if(EditorGUI.EndChangeCheck()&&tab!=14)Remember();
+            // Diagnostic UI is outside the settings change check and is never saved.
+            DrawGenerationReplay();
             bool current=CurrentMockup;
             var tint=GUI.contentColor;
             GUI.contentColor=failedUpdate?new Color(1,.42f,.35f):current?new Color(.47f,1,.63f):new Color(1,.75f,.24f);
@@ -817,6 +821,7 @@ namespace Aftermath.Prototype.Editor
             GUI.BeginGroup(rect);
             var bounds=new Rect(0,0,size,size);
             var e=Event.current;
+            bool partial=ReplayPartial;
             var offset=e.mousePosition/size-new Vector2(.5f,.5f);
             offset.y=-offset.y;
             if (GUIUtility.hotControl==0 && bounds.Contains(e.mousePosition))
@@ -835,7 +840,7 @@ namespace Aftermath.Prototype.Editor
                 }
                 else if (e.type==EventType.MouseDown && e.button==0)
                 {
-                    if(tab==3) InspectBuilding((focus+offset/zoom)*Size);
+                    if(tab==3&&!partial) InspectBuilding((focus+offset/zoom)*Size);
                     var p=(focus+offset/zoom)*Across;
                     int oldSelection=selected;
                     selected=Mathf.Clamp((int)p.x,0,Across-1)+Across*Mathf.Clamp((int)p.y,0,Across-1);
@@ -850,9 +855,10 @@ namespace Aftermath.Prototype.Editor
             }
             float half=.5f/zoom;
             focus=new Vector2(Mathf.Clamp(focus.x,half,1-half),Mathf.Clamp(focus.y,half,1-half));
-            GUI.DrawTextureWithTexCoords(bounds,preview,new Rect(focus.x-half,focus.y-half,2*half,2*half));
+            var texture=partial?ReplayMapTexture():preview;
+            if(texture)GUI.DrawTextureWithTexCoords(bounds,texture,new Rect(focus.x-half,focus.y-half,2*half,2*half));
             Vector2 ScreenPoint(float x,float y) => new Vector2((x-focus.x+half)*size*zoom,(focus.y+half-y)*size*zoom);
-            if(plan.localEstates&&estateOverlay&&plan.areas!=null){
+            if(!partial&&plan.localEstates&&estateOverlay&&plan.areas!=null){
                 if(bounds.Contains(e.mousePosition)&&EditorWindow.mouseOverWindow){
                     EditorWindow.mouseOverWindow.wantsMouseMove=true;
                     if(e.type==EventType.MouseMove)EditorWindow.mouseOverWindow.Repaint();
@@ -923,7 +929,7 @@ namespace Aftermath.Prototype.Editor
                     EditorGUI.DrawRect(new Rect(0,p.y,size,1),Color.black);
                 }
             }
-            if (labels && plan.districts!=null)
+            if (!partial && labels && plan.districts!=null)
             {
                 int shops=0, works=0;
                 foreach (var district in plan.districts)
@@ -951,7 +957,7 @@ namespace Aftermath.Prototype.Editor
                 var middle=ScreenPoint((selected%Across+.5f)/Across,(selected/Across+.5f)/Across);
                 EditorGUI.DrawRect(new Rect(middle.x-4,middle.y-4,8,8),edge);
             }
-            if(tab==3 && !roadsOnly && inspectedPlot>=0 && inspectedPlot<plotTemplates.Count)
+            if(!partial&&tab==3 && !roadsOnly && inspectedPlot>=0 && inspectedPlot<plotTemplates.Count)
             {
                 var lot=plan.plots[inspectedPlot];
                 var template=plotTemplates[inspectedPlot];
@@ -971,8 +977,9 @@ namespace Aftermath.Prototype.Editor
                 }
             }
             if(tab==11 && e.type==EventType.Repaint)DrawBoundaryLab(bounds,p=>ScreenPoint(p.x/Size,p.y/Size));
+            if(ReplayAvailable)DrawReplayRejections(bounds,p=>ScreenPoint(p.x/mockupReplay.size,p.y/mockupReplay.size));
             float metres=zoom>5 ? 25 : 100;
-            EditorGUI.DrawRect(new Rect(12,size-13,size*zoom*metres/Size,2),Color.white);
+            EditorGUI.DrawRect(new Rect(12,size-13,size*zoom*metres/(partial?mockupReplay.size:Size),2),Color.white);
             GUI.Label(new Rect(12,size-32,65,18),metres+" m",EditorStyles.whiteMiniLabel);
             GUI.EndGroup();
         }

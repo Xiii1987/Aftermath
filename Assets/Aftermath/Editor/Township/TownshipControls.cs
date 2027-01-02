@@ -328,7 +328,9 @@ namespace Aftermath.Prototype.Editor
         {
             if(!baked || EditorUtility.IsPersistent(baked) || settings.stage!=3) return;
             var saved=SavePacked(baked,Folder);
+            var replay=mockupReplay;
             Show(saved.plan);
+            AttachReplay(replay);
             baked=saved;
             Recount();
             Remember();
@@ -368,14 +370,16 @@ namespace Aftermath.Prototype.Editor
             result.plan.name="Resolved township";
             result.settings=JsonUtility.FromJson<TownshipBake.Options>(JsonUtility.ToJson(setup));
             result.settings.surfaces=setup.surfaces;
+            GenerationReplay nextReplay=fullLayout?null:mockupReplay;
             try
             {
                 // The single accepted layout goes into both preview and bake.
                 // Repacking here only resolves rows/boundaries from saved placements.
-                if(fullLayout)BuildEstatePlan(result.plan,result.settings);
+                if(fullLayout)nextReplay=BuildEstatePlan(result.plan,result.settings);
                 if(fullLayout && result.plan.placements.Length==0){
                     // An empty catalogue can still preview the road network and eligibility warnings.
                     Show(result.plan);
+                    AttachReplay(nextReplay);
                     DestroyImmediate(result);
                     settings.stage=2;settings.completed=0;settings.start=-1;
                     Recount();Remember();
@@ -402,6 +406,7 @@ namespace Aftermath.Prototype.Editor
                 }
                 roadsOnly=false;
                 Show(result.plan);
+                AttachReplay(nextReplay);
                 baked=result;
                 settings.stage=3; settings.completed=0; settings.start=-1;
                 Remember();
