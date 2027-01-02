@@ -22,6 +22,7 @@ namespace Aftermath.Prototype
     {
         public SurvivorState state;public GameObject view;public CharacterSpriteAnimator visual;public CharacterHumanoidAnimator humanoid;public readonly List<Vector2> path=new List<Vector2>();public int next;public float think,work,attack,repath;public bool defensive;public bool manual,arrived;public float stalled;
         internal Navigation.Request pending;
+        internal readonly SurvivorRouteSmoother.Job smoothing=new SurvivorRouteSmoother.Job();
         internal bool queued;
         internal int retries;
         internal readonly Dictionary<Vector2Int,(float until,int exits,Vector2Int origin)> failed=new Dictionary<Vector2Int,(float,int,Vector2Int)>();
@@ -83,6 +84,157 @@ namespace Aftermath.Prototype
                 }else result.Add(b);
             }
             result.Add(path[path.Count-1]);path.Clear();path.AddRange(result);
+        }
+    }
+    // Survivor A* post-processing only. Work is resumed by PumpRoutes, not by locomotion.
+    internal sealed class SurvivorRouteSmoother
+    {
+        const int Lookahead=64, AttemptReserve=512;
+        internal const int ChecksPerUpdate=4096, ChecksPerJob=1536;
+        static readonly Unity.Profiling.ProfilerMarker profile=new Unity.Profiling.ProfilerMarker("Aftermath.Navigation.SurvivorSmoothing");
+        // One reusable job per survivor; no new route arrays or per-cell allocations.
+        internal sealed class Job
+        {
+            internal readonly List<Vector2> raw=new List<Vector2>();
+            internal readonly List<Vector2> result=new List<Vector2>();
+            internal bool found;
+            internal Vector2 start;
+            internal int anchor,previous,candidate;
+            internal void Reset(){raw.Clear();result.Clear();found=false;anchor=previous=-1;candidate=-1;}
+        }
+        readonly Dictionary<int,int> original=new Dictionary<int,int>(Lookahead+1);
+        readonly int[] maximum=new int[Lookahead+1];
+        readonly int[] total=new int[Lookahead+1];
+
+        static Vector2 Point(Job job,int i)=>i<0?job.start:job.raw[i];
+        static int Building(Town town,Vector2 p){
+            var c=Town.Cell(p);return town.Contains(c.x,c.y)?town.buildingIds[town.Offset(c.x,c.y)]:-1;
+        }
+        static bool Protected(Town town,Job job,int i){
+            Vector2 p=job.raw[i];
+            if(ActorPathSmoothing.NearDoor(town,p))return true;
+            int building=Building(town,p);
+            return building!=Building(town,Point(job,i-1))||
+                (i+1<job.raw.Count&&building!=Building(town,job.raw[i+1]));
+        }
+        static bool Fire(Town town,int id){
+            int building=town.buildingIds[id];
+            return building>=0&&town.buildings[building].fire>.05f;
+        }
+        bool Allowed(Town town,Navigation.Request request,Vector2Int c,int end,int maxTerrain,bool terrain,ref int budget){
+            --budget;
+            if(!town.Walk(c.x,c.y))return false;
+            int id=town.Offset(c.x,c.y);
+            // Never introduce a risky cell omitted by A*, including cells touched at a corner
+            // or by the clearance probes. Unexpected doorways must not be shortcut either.
+            if((request.DangerAt(id)>0||Fire(town,id)||town.tiles[id]==Tile.Door)&&
+                (!original.TryGetValue(id,out int index)||index>end))return false;
+            return !terrain||town.Cost(c.x,c.y)<=maxTerrain;
+        }
+        // Exact grid-boundary traversal rather than fixed-distance sampling. At a corner
+        // both side cells and all four incident edges must be clear (CanTraverse diagonal).
+        bool Trace(Town town,Navigation.Request request,Vector2 a,Vector2 b,int end,
+            int maxTerrain,double average,bool weighted,ref int budget){
+            var c=Town.Cell(a);var goal=Town.Cell(b);
+            double dx=(double)b.x-a.x,dy=(double)b.y-a.y;
+            const double epsilon=1e-9;
+            // A line lying on a grid boundary is ambiguous: keep the original route instead.
+            if((dx==0&&a.x==Mathf.Floor(a.x))||(dy==0&&a.y==Mathf.Floor(a.y)))return false;
+            int sx=System.Math.Sign(dx),sy=System.Math.Sign(dy);
+            double tx=sx==0?double.PositiveInfinity:((sx>0?c.x+1:c.x)-a.x)/dx;
+            double ty=sy==0?double.PositiveInfinity:((sy>0?c.y+1:c.y)-a.y)/dy;
+            double ix=sx==0?double.PositiveInfinity:1/System.Math.Abs(dx);
+            double iy=sy==0?double.PositiveInfinity:1/System.Math.Abs(dy);
+            double t=0,integral=0;
+            while(true){
+                if(!Allowed(town,request,c,end,maxTerrain,weighted,ref budget))return false;
+                if(c==goal){
+                    if(weighted)integral+=(1-t)*town.Cost(c.x,c.y);
+                    return !weighted||integral<=average+1e-6;
+                }
+                double x=c.x==goal.x?double.PositiveInfinity:tx;
+                double y=c.y==goal.y?double.PositiveInfinity:ty;
+                double crossing=System.Math.Min(x,y);
+                if(crossing>1+epsilon||crossing<t-epsilon)return false;
+                if(weighted)integral+=System.Math.Max(0,crossing-t)*town.Cost(c.x,c.y);
+                bool stepX=x<=y+epsilon,stepY=y<=x+epsilon;
+                var next=new Vector2Int(c.x+(stepX?sx:0),c.y+(stepY?sy:0));
+                if(stepX&&stepY){
+                    if(!Allowed(town,request,new Vector2Int(next.x,c.y),end,maxTerrain,false,ref budget)||
+                       !Allowed(town,request,new Vector2Int(c.x,next.y),end,maxTerrain,false,ref budget))return false;
+                }
+                if(!town.CanTraverse(c,next))return false;
+                if(stepX)tx+=ix;if(stepY)ty+=iy;
+                c=next;t=System.Math.Min(1,crossing);
+            }
+        }
+        bool Shortcut(Town town,Navigation.Request request,Job job,int end,ref int budget){
+            Vector2 a=Point(job,job.anchor),b=job.raw[end],delta=b-a;
+            if(delta.sqrMagnitude<.0001f)return false;
+            int n=end-job.anchor;
+            // Compare distance-normalised surface cost, not just the (shorter) geometric
+            // total: a straight shortcut across a garden must not beat an intentional road detour.
+            double average=(double)total[n]/n;
+            int maxTerrain=maximum[n];
+            var normal=new Vector2(-delta.y,delta.x).normalized*.18f;
+            return Trace(town,request,a,b,end,maxTerrain,average,true,ref budget)&&
+                Trace(town,request,a+normal,b+normal,end,maxTerrain,average,false,ref budget)&&
+                Trace(town,request,a-normal,b-normal,end,maxTerrain,average,false,ref budget);
+        }
+        static void Accept(Town town,Job job,int end){
+            Vector2 b=Point(job,job.anchor),c=job.raw[end];
+            // Only round a retained, non-entrance corner adjoining a simplified run.
+            // All three new points and their .18m clearance stay inside the original
+            // centre cell (.24+.18 < .5m); incoming/outgoing rays are unchanged subsets.
+            if(job.anchor>=0&&(job.anchor-job.previous>1||end-job.anchor>1)&&!Protected(town,job,job.anchor)){
+                Vector2 a=Point(job,job.previous),incoming=b-a,outgoing=c-b;
+                float il=incoming.magnitude,ol=outgoing.magnitude;
+                if(il>.48f&&ol>.48f){
+                    Vector2 u=incoming/il,v=outgoing/ol;float dot=Vector2.Dot(u,v);
+                    if(dot<.95f&&dot>-.8f){
+                        float r=Mathf.Min(.24f,.25f*Mathf.Min(il,ol));
+                        Vector2 entry=b-u*r,exit=b+v*r;
+                        job.result[job.result.Count-1]=entry;
+                        job.result.Add((entry+2*b+exit)*.25f);
+                        job.result.Add(exit);
+                    }
+                }
+            }
+            job.result.Add(c);job.previous=job.anchor;job.anchor=end;job.candidate=-1;
+        }
+        internal bool Step(Town town,Navigation.Request request,Job job,ref int budget){
+            using(profile.Auto()){
+                while(job.anchor+1<job.raw.Count){
+                    if(budget<AttemptReserve)return false;
+                    original.Clear();
+                    Vector2Int from=Town.Cell(Point(job,job.anchor));
+                    if(!town.Walk(from.x,from.y)){
+                        // The search's fallback is unchanged; no speculative shortcut.
+                        Accept(town,job,job.anchor+1);--budget;continue;
+                    }
+                    original[town.Offset(from.x,from.y)]=job.anchor;
+                    maximum[0]=town.Cost(from.x,from.y);total[0]=0;
+                    int last=Mathf.Min(job.raw.Count-1,job.anchor+Lookahead);
+                    for(int i=job.anchor+1;i<=last;i++){
+                        --budget;
+                        var cell=Town.Cell(job.raw[i]);int id=town.Offset(cell.x,cell.y);
+                        if(!original.ContainsKey(id))original.Add(id,i);
+                        int n=i-job.anchor,cost=town.Cost(cell.x,cell.y);
+                        maximum[n]=Mathf.Max(maximum[n-1],cost);total[n]=total[n-1]+cost;
+                        if(Protected(town,job,i)){last=i;break;}
+                    }
+                    int candidate=job.candidate<0?last:Mathf.Min(last,job.candidate);
+                    while(candidate>job.anchor+1){
+                        if(budget<AttemptReserve){job.candidate=candidate;return false;}
+                        --budget;
+                        if(Shortcut(town,request,job,candidate,ref budget))break;
+                        candidate--;
+                    }
+                    // If none of the shortcuts is safe, retain the next exact A* waypoint.
+                    Accept(town,job,candidate);--budget;
+                }
+                return true;
+            }
         }
     }
     // Individual needs are here, never in the world simulation.
@@ -155,6 +307,7 @@ namespace Aftermath.Prototype
             }
         }
         int cursor,escapeBudget;
+        readonly SurvivorRouteSmoother survivorSmoother=new SurvivorRouteSmoother();
         float clock;
         int Exits(Vector2Int p)=>(town.CanTraverse(p,p+Vector2Int.up)?1:0)|
             (town.CanTraverse(p,p+Vector2Int.down)?2:0)|(town.CanTraverse(p,p+Vector2Int.left)?4:0)|
@@ -167,6 +320,7 @@ namespace Aftermath.Prototype
         void PumpRoutes(float dt){
             clock+=dt;escapeBudget=2;
             int budget=Mathf.Clamp(settings.survivorRouteBudget,64,2048);
+            int smoothingBudget=SurvivorRouteSmoother.ChecksPerUpdate;
             for(int left=survivors.Count;left>0&&budget>0;left--){
                 cursor%=survivors.Count;
                 var a=survivors[cursor++];var s=a.state;
@@ -177,19 +331,31 @@ namespace Aftermath.Prototype
                     int distance=Mathf.CeilToInt(Vector2.Distance(s.position,Town.Center(s.destination)));
                     int limit=!a.manual&&s.activity==Activity.Scavenge?8192:
                         s.activity==Activity.Flee?512:Mathf.Clamp(distance*128,8192,262144);
+                    a.smoothing.Reset();
                     a.pending=new Navigation.Request(nav,s.position,s.destination,limit,ThreatMap(a),touchedDanger);
                 }
                 var q=a.pending;
-                int before=q.pops;
-                var result=q.Step(Mathf.Min(budget,256),a.path);
-                budget-=Mathf.Max(1,q.pops-before);
-                q.milliseconds+=(System.Diagnostics.Stopwatch.GetTimestamp()-started)*1000.0/System.Diagnostics.Stopwatch.Frequency;
-                if(settings.traceSurvivorRoutes&&(result!=Navigation.Outcome.Pending||before==0))
-                    Debug.Log($"Route {s.activity} manual={a.manual} {Town.Cell(q.start)}->{s.destination} {result} explored={q.explored} pops={q.pops} elapsed={q.milliseconds:F2}ms retries={a.retries}");
-                if(result==Navigation.Outcome.Pending)continue;
+                var job=a.smoothing;
+                var result=Navigation.Outcome.Found;
+                if(!job.found){
+                    int before=q.pops;
+                    result=q.Step(Mathf.Min(budget,256),job.raw);
+                    budget-=Mathf.Max(1,q.pops-before);
+                    q.milliseconds+=(System.Diagnostics.Stopwatch.GetTimestamp()-started)*1000.0/System.Diagnostics.Stopwatch.Frequency;
+                    if(settings.traceSurvivorRoutes&&(result!=Navigation.Outcome.Pending||before==0))
+                        Debug.Log($"Route {s.activity} manual={a.manual} {Town.Cell(q.start)}->{s.destination} {result} explored={q.explored} pops={q.pops} elapsed={q.milliseconds:F2}ms retries={a.retries}");
+                    if(result==Navigation.Outcome.Pending)continue;
+                    if(result==Navigation.Outcome.Found){job.found=true;job.start=s.position;}
+                }
+                if(result==Navigation.Outcome.Found){
+                    int allowance=Mathf.Min(smoothingBudget,SurvivorRouteSmoother.ChecksPerJob),leftover=allowance;
+                    bool ready=survivorSmoother.Step(town,q,job,ref leftover);
+                    smoothingBudget-=allowance-leftover;
+                    if(!ready)continue;
+                    a.path.Clear();a.path.AddRange(job.result);job.Reset();
+                }
                 a.queued=false;a.pending=null;
                 if(result==Navigation.Outcome.Found){
-                    ActorPathSmoothing.Polish(town,s.position,a.path);
                     a.retries=0;a.failed.Remove(s.destination);a.repath=Mathf.Max(.2f,settings.repathInterval);
                 }else{
                     if(a.failed.Count>=32)a.failed.Clear();
@@ -296,7 +462,24 @@ namespace Aftermath.Prototype
                 return dangerMap;
             }
         }
-        bool PathThreatened(SurvivorActor a){if(a.next>=a.path.Count)return false;foreach(var z in zombies){if(Vector2.Distance(a.state.position,z.position)>settings.threatDetection||!Visible(a.state.position,z.position))continue;float distance=0;Vector2 last=a.state.position;for(int i=a.next;i<a.path.Count&&distance<7;i++){distance+=Vector2.Distance(last,a.path[i]);last=a.path[i];if(Vector2.Distance(last,z.position)<settings.avoidanceRadius)return true;}}return false;}
+        bool PathThreatened(SurvivorActor a){
+            if(a.next>=a.path.Count)return false;
+            foreach(var z in zombies){
+                if(Vector2.Distance(a.state.position,z.position)>settings.threatDetection||!Visible(a.state.position,z.position))continue;
+                float remaining=7;Vector2 last=a.state.position;
+                // A single pulled segment may now span many cells; inspect the route's
+                // existing seven-metre lookahead, not just the distant waypoint.
+                for(int i=a.next;i<a.path.Count&&remaining>0;i++){
+                    Vector2 delta=a.path[i]-last;float length=delta.magnitude;
+                    if(length<.0001f)continue;
+                    Vector2 direction=delta/length;
+                    float along=Mathf.Clamp(Vector2.Dot(z.position-last,direction),0,Mathf.Min(length,remaining));
+                    if(Vector2.Distance(last+direction*along,z.position)<settings.avoidanceRadius)return true;
+                    remaining-=length;last=a.path[i];
+                }
+            }
+            return false;
+        }
         void Repath(SurvivorActor a)=>Schedule(a);
         static void Recover(SurvivorState s,float dt){
             s.stamina=Mathf.Min(s.motion.capacity,s.stamina+s.motion.recovery*dt);

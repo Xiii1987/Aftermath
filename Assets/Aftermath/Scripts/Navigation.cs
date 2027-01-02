@@ -27,6 +27,7 @@ namespace Aftermath.Prototype
             public readonly Vector2 start;
             public int explored=>done.Count;
             public int pops;
+            internal int DangerAt(int index)=>danger.TryGetValue(index,out int extra)?extra:0;
             public double milliseconds;
             internal Request(Navigation nav,Vector2 start,Vector2Int goal,int limit,int[] map,IEnumerable<int> touched){
                 town=nav.town;this.start=start;this.limit=limit;
