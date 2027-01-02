@@ -15,12 +15,12 @@ namespace Aftermath.Prototype
         CharacterPoolEntry chosen;
         AnimationClip audition;
         bool rest,framing,autoPortrait=true;
-        static readonly string[] Pages={"Animation Preview","Characters","Zombies","Professions","Attributes","Spawn Settings"};
+        static readonly string[] Pages={"Animation Preview","Characters","Zombies","Professions","Attributes","Spawn Settings","Pathfinding"};
         internal void DrawInSuite(){
             mode=PreviewMode.Humanoid3D;
             using(new EditorGUILayout.HorizontalScope()){
                 using(new EditorGUILayout.VerticalScope(GUILayout.Width(145))){
-                    int page=GUILayout.SelectionGrid(labPage,Pages,1,GUILayout.Height(180));
+                    int page=GUILayout.SelectionGrid(labPage,Pages,1,GUILayout.Height(210));
                     if(page!=labPage){PausePreview();labPage=page;query=jobFilter="";scroll=details=cards=Vector2.zero;GUIUtility.ExitGUI();}
                     // DrawCharacterLibrary can populate library later in this same layout pass.
                     using(new EditorGUI.DisabledScope(!library))
@@ -34,10 +34,12 @@ namespace Aftermath.Prototype
                     using(var area=new EditorGUILayout.ScrollViewScope(scroll)){
                         scroll=area.scrollPosition;
                         if(labPage==5){SpawnWeights();return;}
+                        if(labPage==6){PathfindingCards();return;}
                         using(var data=new SerializedObject(library)){
                             if(labPage==4){
                                 foreach(var field in new[]{"baseStats","minimum","maximum","variation","defaults"})
                                     EditorGUILayout.PropertyField(data.FindProperty(field),true);
+                                MovementDurationCards(data.FindProperty("defaults"));
                                 EditorGUILayout.HelpBox("Base + profession + personal modifier ± variation, clamped at spawn. Movement defaults apply to new survivors.",MessageType.Info);
                             }else{
                                 var jobs=data.FindProperty("professions");
@@ -63,6 +65,81 @@ namespace Aftermath.Prototype
                         }
                     }
                 }
+            }
+        }
+        // Same 88px transparent green-border cards and centred 72px diagram
+        // used in Township, with a short explanatory line below the control.
+        float PathCard(string title,string explanation,float value,float min,float max,int diagram=0,bool integer=false){
+            Rect frame=EditorGUILayout.GetControlRect(false,88);
+            Rect aid=new Rect(frame.xMax-80,frame.y+8,72,72);
+            Rect left=new Rect(frame.x+10,frame.y+8,Mathf.Max(40,frame.width-101),19);
+            EditorGUI.LabelField(left,title,EditorStyles.boldLabel);
+            left.y+=23;
+            EditorGUI.BeginChangeCheck();
+            float next=integer?EditorGUI.IntSlider(left,Mathf.RoundToInt(value),(int)min,(int)max):
+                EditorGUI.Slider(left,value,min,max);
+            if(EditorGUI.EndChangeCheck())value=next;
+            left.y+=22;left.height=32;
+            EditorGUI.LabelField(left,explanation,EditorStyles.wordWrappedMiniLabel);
+            if(Event.current.type==EventType.Repaint){
+                var green=new Color(.28f,.77f,.48f);
+                EditorGUI.DrawRect(new Rect(frame.x,frame.y,frame.width,1),green);
+                EditorGUI.DrawRect(new Rect(frame.x,frame.yMax-1,frame.width,1),green);
+                EditorGUI.DrawRect(new Rect(frame.x,frame.y,1,frame.height),green);
+                EditorGUI.DrawRect(new Rect(frame.xMax-1,frame.y,1,frame.height),green);
+                EditorGUI.DrawRect(aid,new Color(.08f,.16f,.15f));
+                float t=Mathf.InverseLerp(min,max,value);
+                Color old=Handles.color;Handles.color=new Color(.52f,.84f,.6f);
+                if(diagram==1){
+                    float r=30*t;
+                    Handles.DrawAAPolyLine(2,new Vector3[]{new Vector3(aid.x+12,aid.y+12),new Vector3(aid.x+12,aid.y+60-r),
+                        new Vector3(aid.x+12+r*.30f,aid.y+60-r*.30f),new Vector3(aid.x+12+r,aid.y+60),new Vector3(aid.x+60,aid.y+60)});
+                }else if(diagram==2){
+                    float spacing=3+19*t;
+                    for(int i=-1;i<=1;i++)Handles.DrawAAPolyLine(i==0?3:1,new Vector3[]{
+                        new Vector3(aid.center.x+i*spacing,aid.y+10),new Vector3(aid.center.x+i*spacing,aid.yMax-10)});
+                }else{
+                    EditorGUI.DrawRect(new Rect(aid.x+9,aid.center.y-6,54,12),new Color(.21f,.31f,.26f));
+                    EditorGUI.DrawRect(new Rect(aid.x+9,aid.center.y-6,54*t,12),green);
+                }
+                Handles.color=old;
+            }
+            return value;
+        }
+        void FloatCard(SerializedProperty property,string title,string hint,float min,float max,int diagram=0){
+            property.floatValue=PathCard(title,hint,property.floatValue,min,max,diagram);
+        }
+        void MovementDurationCards(SerializedProperty movement){
+            var capacity=movement.FindPropertyRelative("capacity");
+            var drain=movement.FindPropertyRelative("drain");
+            var recovery=movement.FindPropertyRelative("recovery");
+            float cap=Mathf.Max(1,capacity.floatValue);
+            float jog=drain.floatValue>0?cap/drain.floatValue:180;
+            float walk=recovery.floatValue>0?cap/recovery.floatValue:90;
+            float next=PathCard("Jog duration (seconds)","Full stamina to empty at 1× speed.",jog,5,180);
+            if(!Mathf.Approximately(next,jog))drain.floatValue=cap/next;
+            next=PathCard("Walking recovery (seconds)","Empty to full while walking at 1×.",walk,2,90);
+            if(!Mathf.Approximately(next,walk))recovery.floatValue=cap/next;
+        }
+        void PathfindingCards(){
+            using(var data=new SerializedObject(library)){
+                FloatCard(data.FindProperty("maximumTurnRadius"),"Maximum turn radius (m)","Shrinks at tight corners; zero retains sharp turns.",0,3,1);
+                FloatCard(data.FindProperty("pathClearance"),"Path clearance (m)","Extra clearance checked on each side of shortcuts and curves.",0,.45f,2);
+                if(data.ApplyModifiedProperties())EditorUtility.SetDirty(library);
+            }
+            var game=Object.FindFirstObjectByType<AftermathGame>(FindObjectsInactive.Include);
+            var preset=game&&game.preset?game.preset:Resources.Load<SandboxSettings>("AftermathDefault");
+            if(!preset){
+                EditorGUILayout.HelpBox("Assign a Sandbox preset to edit shared A* search and retry settings.",MessageType.Info);
+                return;
+            }
+            EditorGUILayout.LabelField("Sandbox preset",preset.name);
+            using(var data=new SerializedObject(preset)){
+                var budget=data.FindProperty("survivorRouteBudget");
+                budget.intValue=(int)PathCard("A* search budget","Maximum search pops per actor update.",budget.intValue,64,2048,0,true);
+                FloatCard(data.FindProperty("repathInterval"),"Repath interval (seconds)","Minimum interval for existing route retries.",.2f,5);
+                EditorGUILayout.PropertyField(data.FindProperty("traceSurvivorRoutes"));
+                if(data.ApplyModifiedProperties()){EditorUtility.SetDirty(preset);AssetDatabase.SaveAssetIfDirty(preset);}
             }
         }
         void SelectProfile(CharacterPoolEntry e){

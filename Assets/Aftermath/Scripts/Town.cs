@@ -65,6 +65,15 @@ namespace Aftermath.Prototype
             }
             return !BoundaryTraversal.Blocked(boundaries,Side,Side,a,b);
         }
+        // Open edge flanked by authored boundary panels: retain the gate approach
+        // and departure cells even if a shortcut would technically fit through it.
+        internal bool GatePassage(Vector2Int a,Vector2Int b){
+            var d=b-a;
+            if(boundaries==null||Mathf.Abs(d.x)+Mathf.Abs(d.y)!=1||!CanTraverse(a,b))return false;
+            var side=new Vector2Int(-d.y,d.x);
+            return BoundaryTraversal.Blocked(boundaries,Side,Side,a+side,b+side)||
+                BoundaryTraversal.Blocked(boundaries,Side,Side,a-side,b-side);
+        }
         public int Cost(int x,int y)=>tiles[Offset(x,y)]==Tile.Road?10:tiles[Offset(x,y)]==Tile.Pavement?11:tiles[Offset(x,y)]==Tile.Garden?15:12;
         public BuildingState BuildingAt(Vector2Int p){if(!Contains(p.x,p.y))return null;int id=buildingIds[Offset(p.x,p.y)];return id>=0?buildings[id]:null;}
         public Vector2Int NearestWalk(Vector2Int p){p.x=Mathf.Clamp(p.x,0,Side-1);p.y=Mathf.Clamp(p.y,0,Side-1);if(Walk(p.x,p.y))return p;for(int r=1;r<12;r++)for(int dy=-r;dy<=r;dy++)for(int dx=-r;dx<=r;dx++)if(Mathf.Abs(dx)==r||Mathf.Abs(dy)==r)if(Walk(p.x+dx,p.y+dy))return p+new Vector2Int(dx,dy);return Colony.Interior;}

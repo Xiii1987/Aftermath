@@ -113,6 +113,9 @@ namespace Aftermath.Prototype
         static bool Protected(Town town,Job job,int i){
             Vector2 p=job.raw[i];
             if(ActorPathSmoothing.NearDoor(town,p))return true;
+            var cell=Town.Cell(p);
+            if(town.GatePassage(Town.Cell(Point(job,i-1)),cell)||
+                (i+1<job.raw.Count&&town.GatePassage(cell,Town.Cell(job.raw[i+1]))))return true;
             int building=Building(town,p);
             return building!=Building(town,Point(job,i-1))||
                 (i+1<job.raw.Count&&building!=Building(town,job.raw[i+1]));
@@ -122,6 +125,7 @@ namespace Aftermath.Prototype
             return building>=0&&town.buildings[building].fire>.05f;
         }
         bool Allowed(Town town,Navigation.Request request,Vector2Int c,int end,int maxTerrain,bool terrain,ref int budget){
+            if(budget<=0)return false;
             --budget;
             if(!town.Walk(c.x,c.y))return false;
             int id=town.Offset(c.x,c.y);
@@ -164,11 +168,18 @@ namespace Aftermath.Prototype
                        !Allowed(town,request,new Vector2Int(c.x,next.y),end,maxTerrain,false,ref budget))return false;
                 }
                 if(!town.CanTraverse(c,next))return false;
+                if(end==int.MinValue){
+                    if(stepX&&stepY){
+                        var sideX=new Vector2Int(next.x,c.y);var sideY=new Vector2Int(c.x,next.y);
+                        if(town.GatePassage(c,sideX)||town.GatePassage(c,sideY)||
+                           town.GatePassage(sideX,next)||town.GatePassage(sideY,next))return false;
+                    }else if(town.GatePassage(c,next))return false;
+                }
                 if(stepX)tx+=ix;if(stepY)ty+=iy;
                 c=next;t=System.Math.Min(1,crossing);
             }
         }
-        bool Shortcut(Town town,Navigation.Request request,Job job,int end,ref int budget){
+        bool Shortcut(Town town,Navigation.Request request,Job job,int end,float clearance,ref int budget){
             Vector2 a=Point(job,job.anchor),b=job.raw[end],delta=b-a;
             if(delta.sqrMagnitude<.0001f)return false;
             int n=end-job.anchor;
@@ -176,33 +187,52 @@ namespace Aftermath.Prototype
             // total: a straight shortcut across a garden must not beat an intentional road detour.
             double average=(double)total[n]/n;
             int maxTerrain=maximum[n];
-            var normal=new Vector2(-delta.y,delta.x).normalized*.18f;
+            var normal=new Vector2(-delta.y,delta.x).normalized*clearance;
             return Trace(town,request,a,b,end,maxTerrain,average,true,ref budget)&&
                 Trace(town,request,a+normal,b+normal,end,maxTerrain,average,false,ref budget)&&
                 Trace(town,request,a-normal,b-normal,end,maxTerrain,average,false,ref budget);
         }
-        static void Accept(Town town,Job job,int end){
+        // Curves are part of the actual route, validated chord by chord with the
+        // same supercover traversal and clearance as the string pull. No new
+        // risk or doorway cells are permitted during rounding.
+        readonly Vector2[] arc=new Vector2[13];
+        bool CurveChord(Town town,Navigation.Request request,Vector2 a,Vector2 b,int terrain,float clearance,ref int budget){
+            Vector2 delta=b-a,normal=new Vector2(-delta.y,delta.x).normalized*clearance;
+            return Trace(town,request,a,b,int.MinValue,terrain,terrain,true,ref budget)&&
+                (clearance<=0||Trace(town,request,a+normal,b+normal,int.MinValue,terrain,terrain,false,ref budget)&&
+                Trace(town,request,a-normal,b-normal,int.MinValue,terrain,terrain,false,ref budget));
+        }
+        void Accept(Town town,Navigation.Request request,Job job,int end,float maxRadius,float clearance,ref int budget){
             Vector2 b=Point(job,job.anchor),c=job.raw[end];
-            // Only round a retained, non-entrance corner adjoining a simplified run.
-            // All three new points and their .18m clearance stay inside the original
-            // centre cell (.24+.18 < .5m); incoming/outgoing rays are unchanged subsets.
-            if(job.anchor>=0&&(job.anchor-job.previous>1||end-job.anchor>1)&&!Protected(town,job,job.anchor)){
+            if(job.anchor>=0&&maxRadius>0&&(job.anchor-job.previous>1||end-job.anchor>1)&&!Protected(town,job,job.anchor)){
                 Vector2 a=Point(job,job.previous),incoming=b-a,outgoing=c-b;
                 float il=incoming.magnitude,ol=outgoing.magnitude;
-                if(il>.48f&&ol>.48f){
+                if(il>.25f&&ol>.25f){
                     Vector2 u=incoming/il,v=outgoing/ol;float dot=Vector2.Dot(u,v);
-                    if(dot<.95f&&dot>-.8f){
-                        float r=Mathf.Min(.24f,.25f*Mathf.Min(il,ol));
-                        Vector2 entry=b-u*r,exit=b+v*r;
-                        job.result[job.result.Count-1]=entry;
-                        job.result.Add((entry+2*b+exit)*.25f);
-                        job.result.Add(exit);
+                    if(dot<.98f&&dot>-.8f){
+                        // Each adjacent corner uses at most 45% of its shared run.
+                        float r=Mathf.Min(maxRadius,.45f*Mathf.Min(il,ol));
+                        var cell=Town.Cell(b);int terrain=town.Cost(cell.x,cell.y);
+                        for(int attempt=0;attempt<7&&r>=.10f&&budget>40;attempt++,r*=.65f){
+                            Vector2 entry=b-u*r,exit=b+v*r;
+                            int count=Mathf.Clamp(Mathf.CeilToInt(2*r/.4f),2,12);
+                            arc[0]=entry;bool safe=true;
+                            for(int i=1;i<=count;i++){
+                                float t=i/(float)count;
+                                arc[i]=Vector2.Lerp(Vector2.Lerp(entry,b,t),Vector2.Lerp(b,exit,t),t);
+                                if(!CurveChord(town,request,arc[i-1],arc[i],terrain,clearance,ref budget)){safe=false;break;}
+                            }
+                            if(!safe)continue;
+                            job.result[job.result.Count-1]=entry;
+                            for(int i=1;i<=count;i++)job.result.Add(arc[i]);
+                            break;
+                        }
                     }
                 }
             }
             job.result.Add(c);job.previous=job.anchor;job.anchor=end;job.candidate=-1;
         }
-        internal bool Step(Town town,Navigation.Request request,Job job,ref int budget){
+        internal bool Step(Town town,Navigation.Request request,Job job,float maxRadius,float clearance,ref int budget){
             using(profile.Auto()){
                 while(job.anchor+1<job.raw.Count){
                     if(budget<AttemptReserve)return false;
@@ -210,7 +240,7 @@ namespace Aftermath.Prototype
                     Vector2Int from=Town.Cell(Point(job,job.anchor));
                     if(!town.Walk(from.x,from.y)){
                         // The search's fallback is unchanged; no speculative shortcut.
-                        Accept(town,job,job.anchor+1);--budget;continue;
+                        Accept(town,request,job,job.anchor+1,0,clearance,ref budget);--budget;continue;
                     }
                     original[town.Offset(from.x,from.y)]=job.anchor;
                     maximum[0]=town.Cost(from.x,from.y);total[0]=0;
@@ -227,11 +257,13 @@ namespace Aftermath.Prototype
                     while(candidate>job.anchor+1){
                         if(budget<AttemptReserve){job.candidate=candidate;return false;}
                         --budget;
-                        if(Shortcut(town,request,job,candidate,ref budget))break;
+                        if(Shortcut(town,request,job,candidate,clearance,ref budget))break;
                         candidate--;
                     }
                     // If none of the shortcuts is safe, retain the next exact A* waypoint.
-                    Accept(town,job,candidate);--budget;
+                    // Defer corner work rather than silently losing a curve at the frame budget.
+                    if(budget<AttemptReserve){job.candidate=candidate;return false;}
+                    Accept(town,request,job,candidate,maxRadius,clearance,ref budget);--budget;
                 }
                 return true;
             }
@@ -285,6 +317,8 @@ namespace Aftermath.Prototype
         void Add(SurvivorState s){if(s.gender!=SurvivorGender.Male&&s.gender!=SurvivorGender.Female)s.gender=settings.InferLegacyGender(s.name,s.id);if(s.appearanceId==null)s.appearanceId=pickSurvivor?.Invoke(s)??"";
             var profile=library?library.Resolve(s.appearanceId,s.gender==SurvivorGender.Female?CharacterPool.FemaleSurvivor:CharacterPool.MaleSurvivor):null;
             if(library)library.Initialise(s,profile,town.seed);
+            if(profile==null||!profile.overrideMovement)s.motion?.UpgradeLegacyTiming();
+            if(s.motion==null){s.motion=library&&library.defaults!=null?library.defaults.Copy():new LabMovement();s.stamina=s.motion.capacity;}
             if(string.IsNullOrWhiteSpace(s.name))s.name=profile!=null&&profile.fixedName?profile.Label:RandomName(s.id,s.gender);
             usedNames.Add(s.name);
             var a=new SurvivorActor(s);a.view=makeSurvivor!=null?makeSurvivor(s):make(s.name,s.position,new Color(.24f,.79f,.97f),.64f);a.visual=a.view.GetComponent<CharacterSpriteAnimator>();a.humanoid=a.view.GetComponent<CharacterHumanoidAnimator>();if(a.visual!=null)a.visual.ResetForSpawn(s.id,ActorSurfaceHeight(s.position));if(a.humanoid!=null)a.humanoid.ResetForSpawn(s.id,ActorSurfaceHeight(s.position));if(s.health<=0)a.view.SetActive(false);a.think=(float)rng.NextDouble();survivors.Add(a);}
@@ -349,7 +383,9 @@ namespace Aftermath.Prototype
                 }
                 if(result==Navigation.Outcome.Found){
                     int allowance=Mathf.Min(smoothingBudget,SurvivorRouteSmoother.ChecksPerJob),leftover=allowance;
-                    bool ready=survivorSmoother.Step(town,q,job,ref leftover);
+                    bool ready=survivorSmoother.Step(town,q,job,
+                        library?Mathf.Clamp(library.maximumTurnRadius,0,3):1.75f,
+                        library?Mathf.Clamp(library.pathClearance,0,.45f):.18f,ref leftover);
                     smoothingBudget-=allowance-leftover;
                     if(!ready)continue;
                     a.path.Clear();a.path.AddRange(job.result);job.Reset();
@@ -748,7 +784,7 @@ namespace Aftermath.Prototype
                 else if(z.humanoid!=null)z.humanoid.SetDebugMode(show);
             }
         }
-        float ActorSurfaceHeight(Vector2 position)
+        internal float ActorSurfaceHeight(Vector2 position)
         {
             var cell=Town.Cell(position);
             if(!town.Contains(cell.x,cell.y))return -WorldPlane.TerrainLocalZ;

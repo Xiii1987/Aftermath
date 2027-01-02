@@ -20,7 +20,16 @@ namespace Aftermath.Prototype
         [Min(.1f)] public float walk=1.45f,jog=2.6f;
         [Tooltip("Zero uses Sandbox survivor speed.")] [Min(0)] public float sprint;
         [Min(1)] public float capacity=100;
-        [Min(0)] public float drain=12,recovery=8;
+        [Min(0)] public float drain=100f/60f,recovery=100f/20f;
+        [SerializeField,HideInInspector] int timingVersion;
+        // Only migrate the untouched old shared defaults; individual overrides stay authored.
+        internal void UpgradeLegacyTiming(){
+            if(timingVersion!=0)return;
+            if(Mathf.Approximately(capacity,100)&&Mathf.Approximately(drain,12)&&Mathf.Approximately(recovery,8)){
+                drain=capacity/60;recovery=capacity/20;
+            }
+            timingVersion=1;
+        }
         [Range(.1f,1)] public float resume=.65f;
         public LabMovement Copy()=>(LabMovement)MemberwiseClone();
     }
@@ -57,13 +66,20 @@ namespace Aftermath.Prototype
     public sealed class CharacterLibrary : ScriptableObject
     {
         public LabMovement defaults=new LabMovement();
+        [Range(0,3)] public float maximumTurnRadius=1.75f;
+        [Range(0,.45f)] public float pathClearance=.18f;
+        void OnEnable(){defaults?.UpgradeLegacyTiming();}
         public LabStats baseStats=new LabStats{strength=10,dexterity=10,constitution=10,intelligence=10,wisdom=10,charisma=10};
         public int minimum=1,maximum=20;
         [Range(0,10)] public int variation;
         public List<LabProfession> professions=new List<LabProfession>();
         public LabProfession Profession(string id)=>string.IsNullOrEmpty(id)?null:professions?.Find(p=>p!=null&&p.id==id);
         public void Initialise(SurvivorState state,CharacterPoolEntry entry,int seed){
-            if(entry==null||state.attributes?.Length==6)return;
+            if(state.attributes?.Length==6){
+                if(entry==null||!entry.overrideMovement)state.motion?.UpgradeLegacyTiming();
+                return;
+            }
+            if(entry==null)return;
             var job=Profession(entry.professionId);
             state.age=entry.age;state.profession=job?.name??"";
             state.skills=job?.skills?.ConvertAll(s=>new LabSkill{skill=s.skill,bonus=s.bonus})??new List<LabSkill>();

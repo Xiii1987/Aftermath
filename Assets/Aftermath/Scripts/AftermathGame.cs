@@ -22,6 +22,7 @@ namespace Aftermath.Prototype
         public Camera gameplayCamera;
         [Header("Character visuals (3D)")]
         public bool showZombieMarkers;
+        public bool showSurvivorNames=true;
         public CharacterLibrary characterLibrary;
         [Min(0)] public float autosaveSeconds=120;
         [Header("Observation HUD portraits (optional)")]
@@ -160,6 +161,7 @@ namespace Aftermath.Prototype
         // The supplied scene has no dependencies. If the component was removed, this is a fallback.
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)] static void Bootstrap(){if(SceneManager.GetActiveScene().name=="AftermathDemo"&&FindFirstObjectByType<AftermathGame>()==null)new GameObject("Aftermath Game").AddComponent<AftermathGame>();}
         VisibilityDirector visibility;
+        SurvivorPresentation presentation;
         bool tracking,selectedXray=true;
         void LateUpdate(){
             if(!ready||Loading)return;
@@ -169,8 +171,10 @@ namespace Aftermath.Prototype
             if(selected==null)tracking=false;
             if(tracking)cameraTarget=selected.state.position;
             visibility.Tick(selected!=null&&selected.state.health>0?selected:null,selectedXray);
+            presentation ??= new SurvivorPresentation(cam,actors,worldRoot.transform);
+            presentation.Tick(selected,showPaths,showSurvivorNames,hideHud);
         }
-        void OnDisable(){visibility?.Dispose();visibility=null;}
+        void OnDisable(){visibility?.Dispose();visibility=null;presentation?.Dispose();presentation=null;}
         internal void OccupiedChunks(HashSet<int> result,int across)
         {
             result.Clear();
@@ -199,7 +203,7 @@ namespace Aftermath.Prototype
             seedText=settings.seed.ToString();
             NewWorld(settings.seed,null);
         }
-        void NewWorld(int seed,SavedTown saved){if(!stream && (bakedChunk==null||editorPreview==null||seed!=bakedChunk.seed))throw new InvalidDataException("Generate the requested baseline in World Builder first.");var nextTown=stream?new Town(stream,settings):Town.FromGeometry(settings,bakedChunk.Restore());visibility?.Dispose();visibility=null;tracking=false;selectedXray=true;ready=false;selected=null;selectedBuilding=null;placingFire=false;manualOrders=false;historyLimit=100;lastHistorySurvivor=-2;hudHistory=null;avatars.Clear();populationHudFrame=-1;autosaveTimer=0;colonyDropdown=false;logScroll=Vector2.zero;survivorScroll=Vector2.zero;if(view!=null)view.Dispose();if(worldRoot!=null){worldRoot.SetActive(false);Destroy(worldRoot);}worldRoot=new GameObject("Aftermath runtime actors");worldRoot.transform.SetParent(transform,false);settings.seed=seed;town=nextTown;sim=new WorldSimulation(town,settings);
+        void NewWorld(int seed,SavedTown saved){if(!stream && (bakedChunk==null||editorPreview==null||seed!=bakedChunk.seed))throw new InvalidDataException("Generate the requested baseline in World Builder first.");var nextTown=stream?new Town(stream,settings):Town.FromGeometry(settings,bakedChunk.Restore());visibility?.Dispose();visibility=null;presentation?.Dispose();presentation=null;tracking=false;selectedXray=true;ready=false;selected=null;selectedBuilding=null;placingFire=false;manualOrders=false;historyLimit=100;lastHistorySurvivor=-2;hudHistory=null;avatars.Clear();populationHudFrame=-1;autosaveTimer=0;colonyDropdown=false;logScroll=Vector2.zero;survivorScroll=Vector2.zero;if(view!=null)view.Dispose();if(worldRoot!=null){worldRoot.SetActive(false);Destroy(worldRoot);}worldRoot=new GameObject("Aftermath runtime actors");worldRoot.transform.SetParent(transform,false);settings.seed=seed;town=nextTown;sim=new WorldSimulation(town,settings);
             if(saved!=null){if(saved.buildings==null||saved.regions==null||saved.survivors==null||saved.buildings.Count!=town.buildings.Count||saved.regions.Count!=town.regions.Count)throw new InvalidDataException("Save map does not match generated town.");for(int i=0;i<town.buildings.Count;i++){saved.buildings[i].businessName=town.buildings[i].businessName;saved.buildings[i].streetAddress=town.buildings[i].streetAddress;saved.buildings[i].plotOutline=town.buildings[i].plotOutline;town.buildings[i]=saved.buildings[i];if(saved.buildings[i].colony)town.colonyId=i;}for(int i=0;i<town.regions.Count;i++)town.regions[i]=saved.regions[i];sim.minute=saved.minute;sim.weather=saved.weather;sim.temperature=saved.temperature;sim.rain=saved.rain;sim.wind=saved.wind;sim.surfaces=saved.surfaces;town.zombieKills=saved.zombieKills;town.initialZombies=Mathf.Max(saved.initialZombies,sim.ZombieTotal()+town.zombieKills);}
             var taken=new HashSet<string>();
             if(saved?.survivors!=null)foreach(var existing in saved.survivors)taken.Add(existing.appearanceId);
@@ -308,11 +312,11 @@ namespace Aftermath.Prototype
         Rect MenuRect{
             get{
                 var p=menuPositioned?ClampMenu(menuPosition):ClampMenu(new Vector2(HudMargin,colonyDropdown&&showColony?156:116));
-                return new Rect(p.x,p.y,156,showMenu?304:30);
+                return new Rect(p.x,p.y,156,showMenu?331:30);
             }
         }
         Vector2 ClampMenu(Vector2 p)=>new Vector2(Mathf.Clamp(p.x,0,Mathf.Max(0,HudWidth-156)),
-            Mathf.Clamp(p.y,0,Mathf.Max(0,HudHeight-(showMenu?304:30))));
+            Mathf.Clamp(p.y,0,Mathf.Max(0,HudHeight-(showMenu?331:30))));
         void HandleMenuPointer(Event e,Vector2 pointer){
             var r=MenuRect;var dragHeader=new Rect(r.x,r.y,r.width-30,27);
             if(e.type==EventType.MouseDown&&e.button==0&&dragHeader.Contains(pointer)){
@@ -435,6 +439,7 @@ namespace Aftermath.Prototype
             float x=r.x+7,y=r.y+30,w=r.width-14;
             if(ToggleButton(new Rect(x,y,w,24),"Colony selector",showColony))DeferHud(()=>{showColony=!showColony;colonyDropdown=false;});y+=27;
             if(ToggleButton(new Rect(x,y,w,24),"Survivors",showSurvivors))DeferHud(()=>showSurvivors=!showSurvivors);y+=27;
+            if(ToggleButton(new Rect(x,y,w,24),"Survivor names",showSurvivorNames))showSurvivorNames=!showSurvivorNames;y+=27;
             if(ToggleButton(new Rect(x,y,w,24),"Event log",showLog))DeferHud(()=>{showLog=!showLog;draggingLog=resizingLog=false;});y+=27;
             if(ToggleButton(new Rect(x,y,w,24),"Inspector",showInspector&&!showSandbox))DeferHud(()=>{showInspector=!showInspector||showSandbox;showSandbox=false;placingFire=false;});y+=27;
             if(ToggleButton(new Rect(x,y,w,24),"Sandbox / debug",showSandbox))DeferHud(()=>{showSandbox=!showSandbox;placingFire=false;sidebarScroll=Vector2.zero;});y+=27;
@@ -656,7 +661,6 @@ namespace Aftermath.Prototype
         Vector2 ToGUI(Vector2 v){var p=cam.WorldToScreenPoint(WorldPlane.ToWorld(v));return new Vector2(p.x,Screen.height-p.y);}
         void DrawMapOverlay(){GUI.BeginGroup(mapRect);if(showRegions){foreach(var r in town.regions){int x=r.id%town.Columns*Town.RegionSize,y=r.id/town.Columns*Town.RegionSize;float x1=Mathf.Min(x+Town.RegionSize,town.Side),y1=Mathf.Min(y+Town.RegionSize,town.Side);var a=MapGUI(x,y);var b=MapGUI(x1,y);var c=MapGUI(x1,y1);var d=MapGUI(x,y1);FillQuad(a,b,d,new Color(.85f,.19f,.12f,Mathf.Min(.35f,r.zombies*.006f)));var center=(a+c)*.5f;GUI.Label(new Rect(center.x-20,center.y-10,90,20),"Z "+r.zombies,small);}}
             var home=ToGUI(Town.Center(town.Colony.Interior))-mapRect.position;GUI.Label(new Rect(home.x-20,home.y-26,100,20),"COLONY",header);
-            if(selected!=null&&selected.state.health>0){Vector2 p=ToGUI(selected.state.position)-mapRect.position;Outline(new Rect(p.x-9,p.y-9,18,18),Color.cyan);if(showPaths){Vector2 previous=p;for(int i=selected.next;i<selected.path.Count;i++){Vector2 next=ToGUI(selected.path[i])-mapRect.position;Line(previous,next,new Color(.36f,.95f,.96f,.7f));previous=next;}}GUI.Label(new Rect(p.x+10,p.y-13,100,20),selected.state.name,small);}
             if(selectedBuilding!=null){var b=selectedBuilding;var tint=new Color(1,.79f,.32f);
                 if(b.plotOutline!=null&&b.plotOutline.Length>=3){
                     for(int i=0;i<b.plotOutline.Length;i++)Line(ToGUI(b.plotOutline[i])-mapRect.position,ToGUI(b.plotOutline[(i+1)%b.plotOutline.Length])-mapRect.position,tint);
@@ -672,16 +676,18 @@ namespace Aftermath.Prototype
             if(!mapRect.Contains(e.mousePosition))return;
             if(e.type==EventType.ScrollWheel){cameraRig.Scroll(e.delta.y);e.Use();return;}
             if(e.type==EventType.MouseDrag&&e.button==2){cameraRig.Drag(e.mousePosition-e.delta,e.mousePosition);e.Use();return;}
-            if(e.type!=EventType.MouseDown||!cameraRig.TryGroundPoint(e.mousePosition,out Vector2 pos))return;
+            if(e.type!=EventType.MouseDown)return;
+            if(e.button==0&&!(placingFire&&!hideHud)){
+                var picked=presentation?.Pick(e.mousePosition);
+                if(picked!=null){GUIUtility.keyboardControl=0;DeferHud(()=>{colonyDropdown=false;SelectSurvivor(picked,false);});e.Use();return;}
+            }
+            if(!cameraRig.TryGroundPoint(e.mousePosition,out Vector2 pos))return;
             var p=Town.Cell(pos);if(!town.Contains(p.x,p.y))return;var b=town.BuildingAt(p);
             if(e.button==0){
                 DeferHud(()=>colonyDropdown=false);
                 GUIUtility.keyboardControl=0;
                 if(placingFire&&!hideHud){if(b!=null){sim.Submit(new WorldRequest(RequestKind.Ignite,b.id,.45f));sim.ProcessRequests();placingFire=false;}e.Use();return;}
-                SurvivorActor near=null;float d=12f;
-                foreach(var a in actors.survivors){if(a.state.health<=0)continue;float n=Vector2.Distance(ToGUI(a.state.position),e.mousePosition);if(n<d){d=n;near=a;}}
-                if(near!=null)DeferHud(()=>SelectSurvivor(near,false));
-                else DeferHud(()=>{selected=null;selectedBuilding=b;if(b!=null){showInspector=true;showSandbox=false;sidebarScroll=Vector2.zero;}});
+                DeferHud(()=>{selected=null;selectedBuilding=b;if(b!=null){showInspector=true;showSandbox=false;sidebarScroll=Vector2.zero;}});
                 e.Use();
             }else if(e.button==1&&manualOrders&&!hideHud&&selected!=null&&selected.state.health>0){
                 if(b!=null&&!b.colony)actors.ScavengeOrder(selected,b);else if(b!=null&&b.colony)actors.Rally(selected);else actors.MoveOrder(selected,p);e.Use();
@@ -731,6 +737,6 @@ namespace Aftermath.Prototype
             }catch(Exception ex){if(next)Destroy(next);status="Load failed: "+ex.Message;Debug.LogException(ex);}
         }
         void OnApplicationQuit(){if(ready&&autosaveSeconds>0)SaveTo(AutosavePath,false);}
-        void OnDestroy(){if(view!=null)view.Dispose();if(settings!=null)Destroy(settings);if(white!=null)Destroy(white);if(avatarFallback!=null)Destroy(avatarFallback);}
+        void OnDestroy(){presentation?.Dispose();presentation=null;if(view!=null)view.Dispose();if(settings!=null)Destroy(settings);if(white!=null)Destroy(white);if(avatarFallback!=null)Destroy(avatarFallback);}
     }
 }
