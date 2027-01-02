@@ -90,10 +90,33 @@ namespace Aftermath.Prototype
                 EditorGUI.DrawRect(aid,new Color(.08f,.16f,.15f));
                 float t=Mathf.InverseLerp(min,max,value);
                 Color old=Handles.color;Handles.color=new Color(.52f,.84f,.6f);
-                if(diagram==1){
-                    float r=30*t;
-                    Handles.DrawAAPolyLine(2,new Vector3[]{new Vector3(aid.x+12,aid.y+12),new Vector3(aid.x+12,aid.y+60-r),
-                        new Vector3(aid.x+12+r*.30f,aid.y+60-r*.30f),new Vector3(aid.x+12+r,aid.y+60),new Vector3(aid.x+60,aid.y+60)});
+                if(diagram>=10&&diagram<=13){
+                    // Representative heading change in each band; green is the
+                    // actual trim distance along each leg, not a circle radius.
+                    float angle=diagram==10?7.5f:diagram==11?22.5f:diagram==12?37.5f:90f;
+                    float half=angle*Mathf.Deg2Rad*.5f;
+                    Vector2 u=new Vector2(Mathf.Cos(half),-Mathf.Sin(half));
+                    Vector2 v=new Vector2(Mathf.Cos(half),Mathf.Sin(half));
+                    Vector2 corner=aid.center-Vector2.down*(Mathf.Sin(half)*9);
+                    Vector2 a=corner-u*31,b=corner+v*31;
+                    float distance=30*t;
+                    Vector2 entry=corner-u*distance,exit=corner+v*distance;
+                    Color curve=Handles.color;
+                    Handles.color=new Color(.32f,.43f,.37f);
+                    Handles.DrawAAPolyLine(1,new Vector3[]{a,corner,b});
+                    Handles.color=curve;
+                    Handles.DrawAAPolyLine(2,new Vector3[]{a,entry});
+                    Handles.DrawAAPolyLine(2,new Vector3[]{exit,b});
+                    if(distance>.01f){
+                        var samples=new Vector3[13];
+                        for(int i=0;i<samples.Length;i++){
+                            float f=i/(float)(samples.Length-1);
+                            samples[i]=Vector2.Lerp(Vector2.Lerp(entry,corner,f),Vector2.Lerp(corner,exit,f),f);
+                        }
+                        Handles.DrawAAPolyLine(2,samples);
+                        EditorGUI.DrawRect(new Rect(entry.x-1.5f,entry.y-1.5f,3,3),Color.white);
+                        EditorGUI.DrawRect(new Rect(exit.x-1.5f,exit.y-1.5f,3,3),Color.white);
+                    }
                 }else if(diagram==2){
                     float spacing=3+19*t;
                     for(int i=-1;i<=1;i++)Handles.DrawAAPolyLine(i==0?3:1,new Vector3[]{
@@ -123,7 +146,10 @@ namespace Aftermath.Prototype
         }
         void PathfindingCards(){
             using(var data=new SerializedObject(library)){
-                FloatCard(data.FindProperty("maximumTurnRadius"),"Maximum turn radius (m)","Shrinks at tight corners; zero retains sharp turns.",0,3,1);
+                FloatCard(data.FindProperty("curveDistance0To15"),"0–15° curve distance (m)","Distance along each leg of a shallow turn.",0,CharacterLibrary.MaxCurveDistance,10);
+                FloatCard(data.FindProperty("curveDistance15To30"),"15–30° curve distance (m)","Distance along each leg of a gentle turn.",0,CharacterLibrary.MaxCurveDistance,11);
+                FloatCard(data.FindProperty("curveDistance30To45"),"30–45° curve distance (m)","Distance along each leg of a medium turn.",0,CharacterLibrary.MaxCurveDistance,12);
+                FloatCard(data.FindProperty("curveDistance45To180"),"45–180° curve distance (m)","Sharper turns; zero leaves the original corner.",0,CharacterLibrary.MaxCurveDistance,13);
                 FloatCard(data.FindProperty("pathClearance"),"Path clearance (m)","Extra clearance checked on each side of shortcuts and curves.",0,.45f,2);
                 if(data.ApplyModifiedProperties())EditorUtility.SetDirty(library);
             }

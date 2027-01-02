@@ -4,6 +4,7 @@ Shader "Aftermath/Survivor Presentation"
     {
         _MainTex("Font atlas",2D)="white"{}
         _Font("Font alpha",Float)=0
+        _LabelOpacity("Label opacity",Float)=1
         _AnchorWS("Occlusion anchor",Vector)=(0,0,0,0)
     }
     SubShader
@@ -23,6 +24,7 @@ Shader "Aftermath/Survivor Presentation"
             CBUFFER_START(UnityPerMaterial)
             float4 _AnchorWS;
             float _Font;
+            float _LabelOpacity;
             CBUFFER_END
             struct Attributes { float4 positionOS:POSITION; float4 color:COLOR; float2 uv:TEXCOORD0; };
             struct Varyings { float4 positionCS:SV_POSITION; float4 color:COLOR; float2 uv:TEXCOORD0; };
@@ -55,6 +57,7 @@ Shader "Aftermath/Survivor Presentation"
                     clip(sceneEye-anchorEye+.06);
                 }
                 float4 color=i.color;
+                color.a*=_LabelOpacity;
                 if(_Font>.5)color.a*=SAMPLE_TEXTURE2D(_MainTex,sampler_MainTex,i.uv).a;
                 return color;
             }

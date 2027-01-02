@@ -66,7 +66,19 @@ namespace Aftermath.Prototype
     public sealed class CharacterLibrary : ScriptableObject
     {
         public LabMovement defaults=new LabMovement();
-        [Range(0,3)] public float maximumTurnRadius=1.75f;
+        public const float MaxCurveDistance=12f;
+        const float ShallowDefault=6, GentleDefault=4, MediumDefault=2, SharpDefault=0;
+        [Range(0,MaxCurveDistance)] public float curveDistance0To15=ShallowDefault;
+        [Range(0,MaxCurveDistance)] public float curveDistance15To30=GentleDefault;
+        [Range(0,MaxCurveDistance)] public float curveDistance30To45=MediumDefault;
+        [Range(0,MaxCurveDistance)] public float curveDistance45To180=SharpDefault;
+        internal static float CurveDistance(CharacterLibrary library,float angle){
+            float distance=angle<=15?(library?library.curveDistance0To15:ShallowDefault):
+                angle<=30?(library?library.curveDistance15To30:GentleDefault):
+                angle<=45?(library?library.curveDistance30To45:MediumDefault):
+                (library?library.curveDistance45To180:SharpDefault);
+            return Mathf.Clamp(distance,0,MaxCurveDistance);
+        }
         [Range(0,.45f)] public float pathClearance=.18f;
         void OnEnable(){defaults?.UpgradeLegacyTiming();}
         public LabStats baseStats=new LabStats{strength=10,dexterity=10,constitution=10,intelligence=10,wisdom=10,charisma=10};

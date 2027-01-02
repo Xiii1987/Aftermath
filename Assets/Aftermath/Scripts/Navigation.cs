@@ -62,7 +62,7 @@ namespace Aftermath.Prototype
                             if(!town.CanTraverse(new Vector2Int(x,y),new Vector2Int(nx,ny)))continue;
                             int next=town.Offset(nx,ny);
                             if(done.Contains(next))continue;
-                            int cost=g+town.Cost(nx,ny),building=town.buildingIds[next];
+                            int cost=g+town.Cost(nx,ny)+town.SurvivorClearanceCost(nx,ny),building=town.buildingIds[next];
                             if(building>=0&&town.buildings[building].fire>.05f)cost+=70;
                             if(danger.TryGetValue(next,out int extra))cost+=extra;
                             if(visited.TryGetValue(next,out var old)&&old.cost<=cost)continue;

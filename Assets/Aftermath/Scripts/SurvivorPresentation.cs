@@ -11,6 +11,7 @@ namespace Aftermath.Prototype
     {
         static readonly int Anchor=Shader.PropertyToID("_AnchorWS");
         static readonly int MainTex=Shader.PropertyToID("_MainTex");
+        static readonly int Opacity=Shader.PropertyToID("_LabelOpacity");
         static readonly Color BaseLine=new Color(1,1,1,.58f),Pulse=new Color(3.5f,3.5f,3.5f,.95f);
         const int FontSize=32;
         readonly Camera camera;
@@ -90,8 +91,10 @@ namespace Aftermath.Prototype
             Vector2 a=pos+new Vector2(-.5f,-.5f),b=pos+new Vector2(.5f,-.5f),
                 c=pos+new Vector2(.5f,.5f),d=pos+new Vector2(-.5f,.5f);
             Quad(Ground(a),Ground(b),Ground(c),Ground(d),new Color(1,1,1,.17f),triangles);
-            float width=Mathf.Clamp(PixelMetres*1.3f,.035f,.11f);
-            Bracket(a,b,d,width);Bracket(b,a,c,width);Bracket(c,b,d,width);Bracket(d,a,c,width);
+            float markerWidth=Mathf.Clamp(PixelMetres*1.3f,.035f,.11f);
+            Bracket(a,b,d,markerWidth);Bracket(b,a,c,markerWidth);Bracket(c,b,d,markerWidth);Bracket(d,a,c,markerWidth);
+            // Only the route stroke is doubled; selection brackets retain their V1.1 weight.
+            float width=Mathf.Clamp(PixelMetres*2.6f,.07f,.22f);
             if(showPath&&!actor.queued&&actor.next<actor.path.Count&&!actor.arrived){
                 Vector2 previous=pos;float total=0;
                 for(int i=actor.next;i<actor.path.Count;i++){
@@ -110,8 +113,8 @@ namespace Aftermath.Prototype
                     travelled+=length;previous=next;
                 }
                 const float arm=.30f;
-                Stroke(previous-Vector2.right*arm,previous+Vector2.right*arm,width,Color.white,.06f);
-                Stroke(previous-Vector2.up*arm,previous+Vector2.up*arm,width,Color.white,.06f);
+                Stroke(previous-Vector2.right*arm,previous+Vector2.right*arm,markerWidth,Color.white,.06f);
+                Stroke(previous-Vector2.up*arm,previous+Vector2.up*arm,markerWidth,Color.white,.06f);
             }
             routeMesh.Clear();routeMesh.SetVertices(vertices);routeMesh.SetColors(colors);
             routeMesh.SetTriangles(triangles,0,true);
@@ -180,7 +183,7 @@ namespace Aftermath.Prototype
             v.mesh.subMeshCount=2;v.mesh.SetTriangles(triangles,0,false);v.mesh.SetTriangles(glyphs,1,true);
             v.text=name;
         }
-        void DrawNames(bool show){
+        void DrawNames(bool show,SurvivorActor selected){
             int frame=Time.frameCount;
             if(show&&font){
                 foreach(var a in actors.survivors){
@@ -201,20 +204,30 @@ namespace Aftermath.Prototype
                 if(!show||v.seen!=frame){v.renderer.enabled=false;continue;}
                 Vector3 head=Head(v),screen=camera.WorldToViewportPoint(head);
                 bool visible=screen.z>0&&screen.x>=-.02f&&screen.x<=1.02f&&screen.y>=0&&screen.y<=1;
-                v.renderer.enabled=visible;
-                if(!visible)continue;
-                // Fixed-pixel billboard, with a depth-tested head anchor. The label
-                // shader rejects the entire billboard if the actual head is hidden.
-                v.objectTransform.SetPositionAndRotation(head+Vector3.up*.18f,camera.transform.rotation);
-                v.objectTransform.localScale=Vector3.one*(PixelMetres*.56f);
+                if(!visible){v.renderer.enabled=false;continue;}
+                // Fade against the actual projected body size; selected names
+                // remain readable across a wider zoom range. Marker-only fallback
+                // uses its approximate visible diameter instead of a zero-height body.
+                Vector3 foot=camera.WorldToViewportPoint(Ground(v.actor.state.position));
+                Vector2 projected=new Vector2((screen.x-foot.x)*camera.pixelWidth,(screen.y-foot.y)*camera.pixelHeight);
+                float pixels=Mathf.Max(projected.magnitude,.6f/Mathf.Max(.0001f,PixelMetres));
+                bool focused=v.actor==selected;
+                float alpha=Mathf.SmoothStep(0,1,Mathf.InverseLerp(focused?4:8,focused?12:20,pixels));
+                v.renderer.enabled=alpha>.001f;
+                if(!v.renderer.enabled)continue;
+                // Half scale reduces both font and its background padding.
+                // The depth-tested head anchor still hides labels behind geometry.
+                v.objectTransform.SetPositionAndRotation(head+Vector3.up*.30f,camera.transform.rotation);
+                v.objectTransform.localScale=Vector3.one*(PixelMetres*.28f);
                 Vector3 anchor=head-camera.transform.forward*.12f;
                 block.SetVector(Anchor,new Vector4(anchor.x,anchor.y,anchor.z,1));
+                block.SetFloat(Opacity,alpha);
                 v.renderer.SetPropertyBlock(block);
             }
         }
         internal void Tick(SurvivorActor selected,bool showPath,bool showNames,bool hide){
             if(!root||!routeRenderer)return;
-            DrawRoute(hide?null:selected,showPath);DrawNames(!hide&&showNames);
+            DrawRoute(hide?null:selected,showPath);DrawNames(!hide&&showNames,selected);
         }
         public void Dispose(){
             if(font)Font.textureRebuilt-=AtlasRebuilt;

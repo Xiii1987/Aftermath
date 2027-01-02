@@ -89,7 +89,7 @@ namespace Aftermath.Prototype
     // Survivor A* post-processing only. Work is resumed by PumpRoutes, not by locomotion.
     internal sealed class SurvivorRouteSmoother
     {
-        const int Lookahead=64, AttemptReserve=512;
+        const int Lookahead=64, AttemptReserve=512, MaxCurveAttempts=12;
         internal const int ChecksPerUpdate=4096, ChecksPerJob=1536;
         static readonly Unity.Profiling.ProfilerMarker profile=new Unity.Profiling.ProfilerMarker("Aftermath.Navigation.SurvivorSmoothing");
         // One reusable job per survivor; no new route arrays or per-cell allocations.
@@ -97,10 +97,17 @@ namespace Aftermath.Prototype
         {
             internal readonly List<Vector2> raw=new List<Vector2>();
             internal readonly List<Vector2> result=new List<Vector2>();
+            internal readonly List<int> retained=new List<int>();
             internal bool found;
             internal Vector2 start;
-            internal int anchor,previous,candidate;
-            internal void Reset(){raw.Clear();result.Clear();found=false;anchor=previous=-1;candidate=-1;}
+            internal int anchor,candidate,curveIndex,curveAttempt;
+            internal int centreRejected,terrainRejected,clearanceRejected,fallbackSteps,protectedStops,curves,shrunkCurves;
+            internal float curveDistance;
+            internal void Reset(){
+                raw.Clear();result.Clear();retained.Clear();found=false;anchor=candidate=-1;
+                curveIndex=curveAttempt=centreRejected=terrainRejected=clearanceRejected=fallbackSteps=protectedStops=curves=shrunkCurves=0;
+                curveDistance=-1;
+            }
         }
         readonly Dictionary<int,int> original=new Dictionary<int,int>(Lookahead+1);
         readonly int[] maximum=new int[Lookahead+1];
@@ -124,7 +131,11 @@ namespace Aftermath.Prototype
             int building=town.buildingIds[id];
             return building>=0&&town.buildings[building].fire>.05f;
         }
-        bool Allowed(Town town,Navigation.Request request,Vector2Int c,int end,int maxTerrain,bool terrain,ref int budget){
+        // Only the road/pavement distinction is relaxed during smoothing. The
+        // A* surface weights, grass/floor/garden costs and all hazard checks stay intact.
+        static int TerrainCost(Town town,Vector2Int c)=>
+            town.tiles[town.Offset(c.x,c.y)]==Tile.Pavement?10:town.Cost(c.x,c.y);
+        bool Allowed(Town town,Navigation.Request request,Vector2Int c,int end,ref int budget){
             if(budget<=0)return false;
             --budget;
             if(!town.Walk(c.x,c.y))return false;
@@ -133,12 +144,16 @@ namespace Aftermath.Prototype
             // or by the clearance probes. Unexpected doorways must not be shortcut either.
             if((request.DangerAt(id)>0||Fire(town,id)||town.tiles[id]==Tile.Door)&&
                 (!original.TryGetValue(id,out int index)||index>end))return false;
-            return !terrain||town.Cost(c.x,c.y)<=maxTerrain;
+            return true;
         }
         // Exact grid-boundary traversal rather than fixed-distance sampling. At a corner
         // both side cells and all four incident edges must be clear (CanTraverse diagonal).
         bool Trace(Town town,Navigation.Request request,Vector2 a,Vector2 b,int end,
-            int maxTerrain,double average,bool weighted,ref int budget){
+            int maxTerrain,double average,bool weighted,ref int budget)=>
+            TraceMeasured(town,request,a,b,end,maxTerrain,average,weighted,ref budget,out _,out _,out _);
+        bool TraceMeasured(Town town,Navigation.Request request,Vector2 a,Vector2 b,int end,
+            int maxTerrain,double average,bool weighted,ref int budget,out double integral,out int highest,out bool terrainRejected){
+            integral=0;highest=0;terrainRejected=false;
             var c=Town.Cell(a);var goal=Town.Cell(b);
             double dx=(double)b.x-a.x,dy=(double)b.y-a.y;
             const double epsilon=1e-9;
@@ -149,23 +164,29 @@ namespace Aftermath.Prototype
             double ty=sy==0?double.PositiveInfinity:((sy>0?c.y+1:c.y)-a.y)/dy;
             double ix=sx==0?double.PositiveInfinity:1/System.Math.Abs(dx);
             double iy=sy==0?double.PositiveInfinity:1/System.Math.Abs(dy);
-            double t=0,integral=0;
+            double t=0;
             while(true){
-                if(!Allowed(town,request,c,end,maxTerrain,weighted,ref budget))return false;
+                if(!Allowed(town,request,c,end,ref budget))return false;
+                int terrain=weighted?TerrainCost(town,c):0;
+                if(weighted){
+                    if(terrain>maxTerrain){terrainRejected=true;return false;}
+                    highest=Mathf.Max(highest,terrain);
+                }
                 if(c==goal){
-                    if(weighted)integral+=(1-t)*town.Cost(c.x,c.y);
-                    return !weighted||integral<=average+1e-6;
+                    if(weighted)integral+=(1-t)*terrain;
+                    terrainRejected=weighted&&integral>average+1e-6;
+                    return !terrainRejected;
                 }
                 double x=c.x==goal.x?double.PositiveInfinity:tx;
                 double y=c.y==goal.y?double.PositiveInfinity:ty;
                 double crossing=System.Math.Min(x,y);
                 if(crossing>1+epsilon||crossing<t-epsilon)return false;
-                if(weighted)integral+=System.Math.Max(0,crossing-t)*town.Cost(c.x,c.y);
+                if(weighted)integral+=System.Math.Max(0,crossing-t)*terrain;
                 bool stepX=x<=y+epsilon,stepY=y<=x+epsilon;
                 var next=new Vector2Int(c.x+(stepX?sx:0),c.y+(stepY?sy:0));
                 if(stepX&&stepY){
-                    if(!Allowed(town,request,new Vector2Int(next.x,c.y),end,maxTerrain,false,ref budget)||
-                       !Allowed(town,request,new Vector2Int(c.x,next.y),end,maxTerrain,false,ref budget))return false;
+                    if(!Allowed(town,request,new Vector2Int(next.x,c.y),end,ref budget)||
+                       !Allowed(town,request,new Vector2Int(c.x,next.y),end,ref budget))return false;
                 }
                 if(!town.CanTraverse(c,next))return false;
                 if(end==int.MinValue){
@@ -188,51 +209,103 @@ namespace Aftermath.Prototype
             double average=(double)total[n]/n;
             int maxTerrain=maximum[n];
             var normal=new Vector2(-delta.y,delta.x).normalized*clearance;
-            return Trace(town,request,a,b,end,maxTerrain,average,true,ref budget)&&
-                Trace(town,request,a+normal,b+normal,end,maxTerrain,average,false,ref budget)&&
-                Trace(town,request,a-normal,b-normal,end,maxTerrain,average,false,ref budget);
-        }
-        // Curves are part of the actual route, validated chord by chord with the
-        // same supercover traversal and clearance as the string pull. No new
-        // risk or doorway cells are permitted during rounding.
-        readonly Vector2[] arc=new Vector2[13];
-        bool CurveChord(Town town,Navigation.Request request,Vector2 a,Vector2 b,int terrain,float clearance,ref int budget){
-            Vector2 delta=b-a,normal=new Vector2(-delta.y,delta.x).normalized*clearance;
-            return Trace(town,request,a,b,int.MinValue,terrain,terrain,true,ref budget)&&
-                (clearance<=0||Trace(town,request,a+normal,b+normal,int.MinValue,terrain,terrain,false,ref budget)&&
-                Trace(town,request,a-normal,b-normal,int.MinValue,terrain,terrain,false,ref budget));
-        }
-        void Accept(Town town,Navigation.Request request,Job job,int end,float maxRadius,float clearance,ref int budget){
-            Vector2 b=Point(job,job.anchor),c=job.raw[end];
-            if(job.anchor>=0&&maxRadius>0&&(job.anchor-job.previous>1||end-job.anchor>1)&&!Protected(town,job,job.anchor)){
-                Vector2 a=Point(job,job.previous),incoming=b-a,outgoing=c-b;
-                float il=incoming.magnitude,ol=outgoing.magnitude;
-                if(il>.25f&&ol>.25f){
-                    Vector2 u=incoming/il,v=outgoing/ol;float dot=Vector2.Dot(u,v);
-                    if(dot<.98f&&dot>-.8f){
-                        // Each adjacent corner uses at most 45% of its shared run.
-                        float r=Mathf.Min(maxRadius,.45f*Mathf.Min(il,ol));
-                        var cell=Town.Cell(b);int terrain=town.Cost(cell.x,cell.y);
-                        for(int attempt=0;attempt<7&&r>=.10f&&budget>40;attempt++,r*=.65f){
-                            Vector2 entry=b-u*r,exit=b+v*r;
-                            int count=Mathf.Clamp(Mathf.CeilToInt(2*r/.4f),2,12);
-                            arc[0]=entry;bool safe=true;
-                            for(int i=1;i<=count;i++){
-                                float t=i/(float)count;
-                                arc[i]=Vector2.Lerp(Vector2.Lerp(entry,b,t),Vector2.Lerp(b,exit,t),t);
-                                if(!CurveChord(town,request,arc[i-1],arc[i],terrain,clearance,ref budget)){safe=false;break;}
-                            }
-                            if(!safe)continue;
-                            job.result[job.result.Count-1]=entry;
-                            for(int i=1;i<=count;i++)job.result.Add(arc[i]);
-                            break;
-                        }
-                    }
-                }
+            if(!TraceMeasured(town,request,a,b,end,maxTerrain,average,true,ref budget,out _,out _,out bool terrainRejected)){
+                if(terrainRejected)job.terrainRejected++;else job.centreRejected++;
+                return false;
             }
-            job.result.Add(c);job.previous=job.anchor;job.anchor=end;job.candidate=-1;
+            if(clearance>0&&(!Trace(town,request,a+normal,b+normal,end,maxTerrain,average,false,ref budget)||
+                !Trace(town,request,a-normal,b-normal,end,maxTerrain,average,false,ref budget))){
+                job.clearanceRejected++;return false;
+            }
+            return true;
         }
-        internal bool Step(Town town,Navigation.Request request,Job job,float maxRadius,float clearance,ref int budget){
+        // Second pass operates on the completed string-pulled route. At most
+        // 60 chords for the 12m control maximum, with no per-attempt allocations.
+        readonly Vector2[] arc=new Vector2[61];
+        bool TryCurve(Town town,Navigation.Request request,Vector2 b,Vector2 u,Vector2 v,
+            float distance,int count,float clearance,ref int budget){
+            Vector2 entry=b-u*distance,exit=b+v*distance;
+            // Compare with the actual local incoming/outgoing portions, rather than
+            // the corner cell alone or the entire (possibly much longer) route.
+            // int.MinValue also excludes all fire, threat, door and gate crossings.
+            if(!TraceMeasured(town,request,entry,b,int.MinValue,int.MaxValue,double.PositiveInfinity,true,ref budget,
+                out double inCost,out int inMax,out _)||
+                !TraceMeasured(town,request,b,exit,int.MinValue,int.MaxValue,double.PositiveInfinity,true,ref budget,
+                out double outCost,out int outMax,out _))return false;
+            int maxTerrain=Mathf.Max(inMax,outMax);
+            double allowedAverage=(inCost+outCost)*.5;
+            double cost=0,length=0;
+            arc[0]=entry;
+            for(int i=1;i<=count;i++){
+                float t=i/(float)count;
+                arc[i]=Vector2.Lerp(Vector2.Lerp(entry,b,t),Vector2.Lerp(b,exit,t),t);
+                Vector2 a=arc[i-1],c=arc[i],delta=c-a;
+                float chord=delta.magnitude;
+                if(chord<.00001f)return false;
+                Vector2 normal=new Vector2(-delta.y,delta.x)*(clearance/chord);
+                if(!TraceMeasured(town,request,a,c,int.MinValue,maxTerrain,double.PositiveInfinity,true,ref budget,
+                    out double chordCost,out _,out _)||
+                    (clearance>0&&(!Trace(town,request,a+normal,c+normal,int.MinValue,maxTerrain,0,false,ref budget)||
+                    !Trace(town,request,a-normal,c-normal,int.MinValue,maxTerrain,0,false,ref budget))))return false;
+                cost+=chordCost*chord;length+=chord;
+            }
+            return length>0&&cost/length<=allowedAverage+1e-6;
+        }
+        void Retain(Job job,int end){
+            if(end==job.anchor+1)job.fallbackSteps++;
+            job.retained.Add(end);job.anchor=end;job.candidate=-1;
+        }
+        static void FinishCorner(Job job){
+            job.curveIndex++;job.curveDistance=-1;job.curveAttempt=0;
+        }
+        bool Round(Town town,Navigation.Request request,Job job,CharacterLibrary library,float clearance,ref int budget){
+            while(job.curveIndex<job.retained.Count){
+                if(budget<32)return false;
+                --budget;
+                int i=job.curveIndex,rawIndex=job.retained[i];
+                Vector2 b=job.raw[rawIndex];
+                if(i==job.retained.Count-1||Protected(town,job,rawIndex)){
+                    job.result.Add(b);FinishCorner(job);continue;
+                }
+                Vector2 a=i==0?job.start:job.raw[job.retained[i-1]],c=job.raw[job.retained[i+1]];
+                Vector2 incoming=b-a,outgoing=c-b;
+                float il=incoming.magnitude,ol=outgoing.magnitude;
+                if(il<.01f||ol<.01f){job.result.Add(b);FinishCorner(job);continue;}
+                Vector2 u=incoming/il,v=outgoing/ol;
+                float dot=Mathf.Clamp(Vector2.Dot(u,v),-1,1);
+                if(job.curveDistance<0){
+                    // Straight runs need no extra points; a reversal cannot be
+                    // rounded without changing the topology of the route.
+                    if(dot>=.999999f||dot<=-.999999f){
+                        job.result.Add(b);FinishCorner(job);continue;
+                    }
+                    float angle=Mathf.Acos(dot)*Mathf.Rad2Deg;
+                    // Equal trim on both legs; each adjacent corner may use
+                    // 45% of their shared run, leaving at least 10% between arcs.
+                    job.curveDistance=Mathf.Min(CharacterLibrary.CurveDistance(library,angle),.45f*Mathf.Min(il,ol));
+                }
+                bool accepted=false;
+                while(job.curveDistance>=.10f&&job.curveAttempt<MaxCurveAttempts){
+                    float distance=job.curveDistance;
+                    int count=Mathf.Clamp(Mathf.CeilToInt(2*distance/.4f),2,60);
+                    // The two measured legs plus three supercover rays per chord.
+                    // Reserve before attempting so a frame boundary cannot force
+                    // a smaller curve; a resumed job retries exactly the same radius.
+                    int reserve=48+16*count+Mathf.CeilToInt(distance*8);
+                    if(budget<reserve)return false;
+                    if(TryCurve(town,request,b,u,v,distance,count,clearance,ref budget)){
+                        for(int j=0;j<=count;j++)job.result.Add(arc[j]);
+                        job.curves++;if(job.curveAttempt>0)job.shrunkCurves++;
+                        accepted=true;break;
+                    }
+                    job.curveAttempt++;job.curveDistance*=.65f;
+                }
+                if(!accepted)job.result.Add(b);
+                FinishCorner(job);
+            }
+            return true;
+        }
+        internal bool Step(Town town,Navigation.Request request,Job job,CharacterLibrary library,float clearance,ref int budget){
             using(profile.Auto()){
                 while(job.anchor+1<job.raw.Count){
                     if(budget<AttemptReserve)return false;
@@ -240,18 +313,19 @@ namespace Aftermath.Prototype
                     Vector2Int from=Town.Cell(Point(job,job.anchor));
                     if(!town.Walk(from.x,from.y)){
                         // The search's fallback is unchanged; no speculative shortcut.
-                        Accept(town,request,job,job.anchor+1,0,clearance,ref budget);--budget;continue;
+                        Retain(job,job.anchor+1);--budget;continue;
                     }
                     original[town.Offset(from.x,from.y)]=job.anchor;
-                    maximum[0]=town.Cost(from.x,from.y);total[0]=0;
+                    maximum[0]=TerrainCost(town,from);total[0]=0;
                     int last=Mathf.Min(job.raw.Count-1,job.anchor+Lookahead);
+                    bool lastProtected=false;
                     for(int i=job.anchor+1;i<=last;i++){
                         --budget;
                         var cell=Town.Cell(job.raw[i]);int id=town.Offset(cell.x,cell.y);
                         if(!original.ContainsKey(id))original.Add(id,i);
-                        int n=i-job.anchor,cost=town.Cost(cell.x,cell.y);
+                        int n=i-job.anchor,cost=TerrainCost(town,cell);
                         maximum[n]=Mathf.Max(maximum[n-1],cost);total[n]=total[n-1]+cost;
-                        if(Protected(town,job,i)){last=i;break;}
+                        if(Protected(town,job,i)){last=i;lastProtected=true;break;}
                     }
                     int candidate=job.candidate<0?last:Mathf.Min(last,job.candidate);
                     while(candidate>job.anchor+1){
@@ -260,12 +334,11 @@ namespace Aftermath.Prototype
                         if(Shortcut(town,request,job,candidate,clearance,ref budget))break;
                         candidate--;
                     }
-                    // If none of the shortcuts is safe, retain the next exact A* waypoint.
-                    // Defer corner work rather than silently losing a curve at the frame budget.
-                    if(budget<AttemptReserve){job.candidate=candidate;return false;}
-                    Accept(town,request,job,candidate,maxRadius,clearance,ref budget);--budget;
+                    // If no shortcut is safe, retain the exact next A* waypoint.
+                    if(lastProtected&&candidate==last)job.protectedStops++;
+                    Retain(job,candidate);--budget;
                 }
-                return true;
+                return Round(town,request,job,library,clearance,ref budget);
             }
         }
     }
@@ -383,11 +456,12 @@ namespace Aftermath.Prototype
                 }
                 if(result==Navigation.Outcome.Found){
                     int allowance=Mathf.Min(smoothingBudget,SurvivorRouteSmoother.ChecksPerJob),leftover=allowance;
-                    bool ready=survivorSmoother.Step(town,q,job,
-                        library?Mathf.Clamp(library.maximumTurnRadius,0,3):1.75f,
+                    bool ready=survivorSmoother.Step(town,q,job,library,
                         library?Mathf.Clamp(library.pathClearance,0,.45f):.18f,ref leftover);
                     smoothingBudget-=allowance-leftover;
                     if(!ready)continue;
+                    if(settings.traceSurvivorRoutes)
+                        Debug.Log($"Route smoothing raw={job.raw.Count} retained={job.retained.Count} final={job.result.Count} centre rejects={job.centreRejected} terrain rejects={job.terrainRejected} clearance rejects={job.clearanceRejected} protected={job.protectedStops} single steps={job.fallbackSteps} curves={job.curves} shrunk={job.shrunkCurves}");
                     a.path.Clear();a.path.AddRange(job.result);job.Reset();
                 }
                 a.queued=false;a.pending=null;
